@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="180" viewBox="0 0 150 180">
+  <rect x="5" y="5" width="140" height="170" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2" />
+  <rect x="10" y="20" width="8" height="135" rx="1" fill="#1e293b" />
+  <rect x="132" y="20" width="8" height="135" rx="1" fill="#1e293b" />
+  <rect x="22" y="35" width="6" height="45" rx="1" fill="#0f172a" />
+  <rect x="22" y="85" width="6" height="55" rx="1" fill="#0f172a" />
+  <rect x="122" y="35" width="6" height="55" rx="1" fill="#0f172a" />
+  <rect x="122" y="95" width="6" height="45" rx="1" fill="#0f172a" />
+  <rect x="55" y="65" width="40" height="40" rx="1.5" fill="#475569" stroke="#1e293b" />
+  <rect x="60" y="70" width="30" height="30" fill="#1e293b" />
+  <circle cx="64" cy="74" r="1.5" fill="#cbd5e1" />
+  <text x="75" y="87" font-size="5" font-family="sans-serif" fill="#f8fafc" font-weight="bold" text-anchor="middle">STM32</text>
+  <rect x="35" y="10" width="14" height="14" rx="2" fill="#334155" stroke="#475569" />
+  <circle cx="42" cy="17" r="4.5" fill="#3b82f6" />
+  <text x="42" y="27" font-size="5" font-family="monospace" fill="#64748b" text-anchor="middle" font-weight="bold">USER</text>
+  <rect x="101" y="10" width="14" height="14" rx="2" fill="#334155" stroke="#475569" />
+  <circle cx="108" cy="17" r="4.5" fill="#1e293b" />
+  <text x="108" y="27" font-size="5" font-family="monospace" fill="#64748b" text-anchor="middle" font-weight="bold">RESET</text>
+  <line x1="5" y1="35" x2="145" y2="35" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3" />
+  <text x="75" y="25" font-size="6.5" font-family="sans-serif" fill="#64748b" font-weight="bold" text-anchor="middle">NUCLEO-F401RE</text>
+</svg>

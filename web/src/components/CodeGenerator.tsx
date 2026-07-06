@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { FileText, Copy, Check, Play, Settings, Server } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { FileText, Copy, Check, Settings, Server } from 'lucide-react';
 
 export const PLAYGROUND_PROJECTS = [
   { 
@@ -566,35 +566,54 @@ endmodule`
   }
 };
 
-export default function CodeGenerator({ activeProjectId, onCodeChange }) {
-  const [activeTab, setActiveTab] = useState('main');
-  const [copied, setCopied] = useState(false);
-  const [editorCodes, setEditorCodes] = useState({});
-  const [compilerUrl, setCompilerUrl] = useState('');
-  const [showSettings, setShowSettings] = useState(false);
+interface CodeGeneratorProps {
+  activeProjectId: string;
+  onCodeChange?: (code: string, files?: Record<string, string>) => void;
+}
+
+export default function CodeGenerator({ activeProjectId, onCodeChange }: CodeGeneratorProps) {
+  const [activeTab, setActiveTab] = useState<string>('main');
+  const [copied, setCopied] = useState<boolean>(false);
+  const [editorCodes, setEditorCodes] = useState<Record<string, string>>({});
+  const [compilerUrl, setCompilerUrl] = useState<string>(() => {
+    return localStorage.getItem('ss_compiler_url') || 'https://ssvisionlab.onrender.com';
+  });
+  const [showSettings, setShowSettings] = useState<boolean>(false);
 
   useEffect(() => {
-    const projectCode = CODE_DATABASE[activeProjectId] || CODE_DATABASE['blinky_f103'];
+    const projectCode = (CODE_DATABASE as any)[activeProjectId] || (CODE_DATABASE as any)['blinky_f103'];
     setEditorCodes({
       main: projectCode.main || '',
       startup: projectCode.startup || '',
       linker: projectCode.linker || ''
     });
     if (onCodeChange) {
-      onCodeChange(projectCode.main || '');
+      onCodeChange(projectCode.main || '', {
+        main: projectCode.main || '',
+        startup: projectCode.startup || '',
+        linker: projectCode.linker || ''
+      });
     }
   }, [activeProjectId]);
 
   const codeContent = editorCodes[activeTab] || '';
 
-  const handleTextChange = (e) => {
+  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
     setEditorCodes(prev => ({
       ...prev,
       [activeTab]: val
     }));
     if (activeTab === 'main' && onCodeChange) {
-      onCodeChange(val);
+      onCodeChange(val, {
+        ...editorCodes,
+        [activeTab]: val
+      });
+    } else if (onCodeChange) {
+      onCodeChange(editorCodes.main || '', {
+        ...editorCodes,
+        [activeTab]: val
+      });
     }
   };
 
@@ -606,7 +625,7 @@ export default function CodeGenerator({ activeProjectId, onCodeChange }) {
 
   const activeProjectObj = PLAYGROUND_PROJECTS.find(p => p.id === activeProjectId) || { family: activeProjectId?.includes('basys3') ? 'fpga' : 'stm32', core: 'XC7A35T', flash: '32M', ram: '1.8M', led: 'LD0-LD15' };
 
-  const getTabLabel = (tab) => {
+  const getTabLabel = (tab: string) => {
     if (activeProjectObj.family === 'fpga' || activeProjectId?.includes('basys3')) {
       if (tab === 'main') return 'design.v';
       if (tab === 'startup') return 'pins.xdc';
@@ -622,17 +641,27 @@ export default function CodeGenerator({ activeProjectId, onCodeChange }) {
   const lineNumbers = Array.from({ length: Math.max(lineCount, 1) }, (_, i) => i + 1).join('\n');
 
   return (
-    <div className="glass-card" id="bare-metal-tool" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="tabs-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div style={{ display: 'flex' }}>
-          <button className={`tab-btn ${activeTab === 'main' ? 'active' : ''}`} onClick={() => setActiveTab('main')}>{getTabLabel('main')}</button>
-          <button className={`tab-btn ${activeTab === 'startup' ? 'active' : ''}`} onClick={() => setActiveTab('startup')}>{getTabLabel('startup')}</button>
-          <button className={`tab-btn ${activeTab === 'linker' ? 'active' : ''}`} onClick={() => setActiveTab('linker')}>{getTabLabel('linker')}</button>
+    <div className="flex flex-col h-full bg-[#080d1a] overflow-hidden shadow-lg">
+      
+      {/* Tabs Header bar */}
+      <div className="flex items-center justify-between bg-[#0b1220] border-b border-slate-800/80 px-3 py-2 shrink-0">
+        <div className="flex gap-1 rounded-lg border border-slate-800 bg-slate-950/70 p-1">
+          {['main', 'startup', 'linker'].map((tab) => {
+            const active = activeTab === tab;
+            return (
+              <button 
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer bg-transparent border-none ${active ? 'text-white bg-sky-600 shadow-sm shadow-sky-600/10' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'}`}
+              >
+                {getTabLabel(tab)}
+              </button>
+            );
+          })}
         </div>
         <button 
           onClick={() => setShowSettings(!showSettings)} 
-          className="copy-btn" 
-          style={{ padding: '0.2rem', display: 'flex', alignItems: 'center', background: showSettings ? 'rgba(6,182,212,0.1)' : 'transparent' }}
+          className={`p-2 rounded-md transition-all cursor-pointer border-none bg-transparent ${showSettings ? 'text-sky-200 bg-sky-500/10' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'}`}
           title="Compiler endpoint config"
         >
           <Settings size={14} />
@@ -640,9 +669,9 @@ export default function CodeGenerator({ activeProjectId, onCodeChange }) {
       </div>
 
       {showSettings && (
-        <div style={{ background: '#090d16', padding: '0.75rem', borderRadius: '4px', border: '1px solid var(--border-color)', margin: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-          <span style={{ fontSize: '0.7rem', color: 'var(--accent-cyan)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <Server size={12} /> External Compiler Endpoint (e.g. Render.com)
+        <div className="m-3 p-3 bg-slate-900/80 border border-slate-700 rounded-lg flex flex-col gap-2 shrink-0 shadow-inner">
+          <span className="text-[10px] font-bold text-sky-400 flex items-center gap-1.5 uppercase tracking-wider">
+            <Server size={12} /> External Compiler Endpoint
           </span>
           <input
             type="text"
@@ -652,70 +681,42 @@ export default function CodeGenerator({ activeProjectId, onCodeChange }) {
               setCompilerUrl(e.target.value);
               localStorage.setItem('ss_compiler_url', e.target.value);
             }}
-            style={{
-              background: '#020617',
-              border: '1px solid var(--border-color)',
-              borderRadius: '4px',
-              padding: '0.25rem 0.5rem',
-              color: 'white',
-              fontSize: '0.75rem',
-              fontFamily: 'monospace',
-              outline: 'none'
-            }}
+            className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500 transition-all"
           />
-          <span style={{ fontSize: '0.6rem', color: 'var(--text-muted)' }}>If set, compilation queries will POST payload parameters to this URL endpoint.</span>
+          <span className="text-[9px] text-slate-500 leading-normal">Query compilation payloads will POST parameters to this URL endpoint.</span>
         </div>
       )}
 
-      <div className="code-viewer-container" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: '340px' }}>
-        <div className="code-header">
-          <div className="code-title">
-            <FileText size={14} />
+      {/* Editor Body */}
+      <div className="flex-1 flex flex-col min-h-0 bg-[#070b15]">
+        <div className="h-10 border-b border-slate-800/70 flex items-center justify-between px-4 bg-slate-950/50 shrink-0">
+          <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
+            <FileText size={12} className="text-slate-600" />
             <span>
               {activeProjectObj.family === 'fpga' || activeProjectId?.includes('basys3') ? (
-                activeTab === 'linker' ? 'Verilog Testbench (.tb / .v)' : activeTab === 'startup' ? 'Physical Constraint Map (.xdc)' : 'Verilog RTL Module (.v)'
+                activeTab === 'linker' ? 'Verilog Testbench (.tb)' : activeTab === 'startup' ? 'Physical Constraint Map (.xdc)' : 'Verilog RTL Module (.v)'
               ) : (
                 activeTab === 'linker' ? 'Memory Layout Info' : activeTab === 'startup' ? 'Startup Initialization Code' : 'Application Entry (main.c)'
               )}
             </span>
           </div>
-          <button className="copy-btn" onClick={handleCopy}>
-            {copied ? <Check size={12} style={{ color: 'var(--accent-green)' }} /> : <Copy size={12} />}
+          <button 
+            className="p-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-900 cursor-pointer bg-transparent border-none" 
+            onClick={handleCopy}
+          >
+            {copied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
           </button>
         </div>
 
-        <div style={{ display: 'flex', flex: 1, background: '#0a0f1d', borderRadius: '0 0 6px 6px', overflow: 'hidden' }}>
-          <pre style={{
-            margin: 0,
-            padding: '1rem 0.5rem 1rem 0.75rem',
-            textAlign: 'right',
-            color: 'rgba(255,255,255,0.2)',
-            background: 'rgba(0,0,0,0.15)',
-            fontSize: '0.8rem',
-            lineHeight: '1.4',
-            fontFamily: 'var(--font-mono)',
-            userSelect: 'none',
-            borderRight: '1px solid rgba(255,255,255,0.05)'
-          }}>
+        <div className="flex-1 flex min-h-0 bg-[#070b15]">
+          <pre className="m-0 py-4 px-3 text-right text-slate-600 bg-slate-950/30 text-[12px] leading-6 font-mono select-none border-r border-slate-800/70 w-12 shrink-0 overflow-hidden">
             {lineNumbers}
           </pre>
           <textarea
             value={codeContent}
             onChange={handleTextChange}
             spellCheck="false"
-            style={{
-              flex: 1,
-              border: 'none',
-              background: 'transparent',
-              color: '#94a3b8',
-              fontFamily: 'var(--font-mono)',
-              fontSize: '0.8rem',
-              lineHeight: '1.4',
-              padding: '1rem',
-              resize: 'none',
-              outline: 'none',
-              overflowY: 'auto'
-            }}
+            className="flex-1 border-none bg-transparent text-slate-200 font-mono text-[13px] leading-6 p-4 focus:outline-none resize-none overflow-y-auto"
           />
         </div>
       </div>

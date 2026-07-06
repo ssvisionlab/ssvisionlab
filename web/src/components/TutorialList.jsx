@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { BookOpen, ArrowRight, X, Layers, Code, Settings } from 'lucide-react';
-import { Youtube } from './Icons';
+
 
 
 

@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 /* CSS Reset and Variables */
 :root {
   --bg-primary: #080c14;
@@ -28,11 +30,7 @@
   --radius-lg: 12px;
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+
 
 body {
   background-color: var(--bg-primary);
@@ -63,7 +61,7 @@ body {
 /* Typography Utilities */
 h1, h2, h3, h4, h5, h6 {
   font-weight: 700;
-  letter-spacing: -0.025em;
+  letter-spacing: 0;
   color: #ffffff;
 }
 
@@ -198,7 +196,7 @@ a:hover {
   transform: translate(-50%, -50%);
   width: 400px;
   height: 400px;
-  background: radial-gradient(circle, rgba(6, 182, 212, 0.08) 0%, transparent 70%);
+  background: transparent;
   z-index: -1;
   pointer-events: none;
 }
@@ -763,3 +761,13 @@ a:hover {
   font-weight: 700;
   border-color: #22d3ee;
 }
+
+.grid-background {
+  background-color: #070b15;
+  background-image: 
+    linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+
