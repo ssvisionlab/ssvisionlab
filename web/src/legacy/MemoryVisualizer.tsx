@@ -821,7 +821,7 @@ export default function MemoryVisualizer({
     if (!simRunning) return;
 
     const interval = setInterval(() => {
-      NETLIST.rebuild(wires);
+      NETLIST.rebuild(wires, components);
       SIMULATOR.setComponents(components);
 
       const simTimeBeforeStep = SIMULATOR.getCurrentTime();
@@ -911,7 +911,7 @@ export default function MemoryVisualizer({
 
   // Instant re-evaluation hook when wires, components, or simRunning state changes
   useEffect(() => {
-    NETLIST.rebuild(wires);
+    NETLIST.rebuild(wires, components);
     SIMULATOR.setComponents(components);
 
     components.forEach(c => {

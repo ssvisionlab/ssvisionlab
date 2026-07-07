@@ -1,0 +1,26 @@
+{
+  "circuitName": "Voltage Divider Example",
+  "description": "Standard two-resistor voltage divider reducing 5V input to 2.5V output.",
+  "components": [
+    {
+      "id": "r1",
+      "type": "resistor",
+      "value": 10000,
+      "x": 100,
+      "y": 100
+    },
+    {
+      "id": "r2",
+      "type": "resistor",
+      "value": 10000,
+      "x": 100,
+      "y": 200
+    }
+  ],
+  "connections": [
+    {
+      "from": "r1.Term2",
+      "to": "r2.Term1"
+    }
+  ]
+}

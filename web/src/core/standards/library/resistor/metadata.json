@@ -1,0 +1,18 @@
+{
+  "electrical": {
+    "type": "resistor",
+    "resistance": {
+      "value": "10k",
+      "source": "E12",
+      "unit": "Ω"
+    },
+    "tolerance": "5%",
+    "powerRating": "0.25W",
+    "temperatureCoefficient": "200ppm/K",
+    "maxVoltage": "250V"
+  },
+  "physical": {
+    "package": "axial-0.25w",
+    "mounting": "THT"
+  }
+}

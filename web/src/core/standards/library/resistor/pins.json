@@ -1,0 +1,24 @@
+[
+  {
+    "id": "p1",
+    "name": "1",
+    "type": "passive",
+    "position": { "x": -20, "y": 0 },
+    "angle": 180,
+    "electricalLimits": {
+      "maxVoltage": "250V",
+      "maxCurrent": "1A"
+    }
+  },
+  {
+    "id": "p2",
+    "name": "2",
+    "type": "passive",
+    "position": { "x": 20, "y": 0 },
+    "angle": 0,
+    "electricalLimits": {
+      "maxVoltage": "250V",
+      "maxCurrent": "1A"
+    }
+  }
+]

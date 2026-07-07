@@ -1,0 +1,22 @@
+[
+  {
+    "name": "0603",
+    "type": "SMD",
+    "footprint": "LED0603",
+    "dimensions": { "width": 1.6, "height": 0.8, "depth": 0.6 },
+    "pinMapping": {
+      "anode": "1",
+      "cathode": "2"
+    }
+  },
+  {
+    "name": "5mm-Radial",
+    "type": "THT",
+    "footprint": "LED-5MM",
+    "dimensions": { "width": 5.0, "height": 5.0, "depth": 8.6 },
+    "pinMapping": {
+      "anode": "1",
+      "cathode": "2"
+    }
+  }
+]

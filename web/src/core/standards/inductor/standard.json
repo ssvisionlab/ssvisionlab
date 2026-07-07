@@ -1,0 +1,12 @@
+{
+  "series": "Standard Inductors",
+  "type": "inductor",
+  "unit": "H",
+  "values": [
+    1e-6, 2.2e-6, 3.3e-6, 4.7e-6, 1e-5, 2.2e-5, 3.3e-5, 4.7e-5, 1e-4, 2.2e-4, 3.3e-4, 4.7e-4, 1e-3, 2.2e-3, 1e-2
+  ],
+  "displayValues": [
+    "1 µH", "2.2 µH", "3.3 µH", "4.7 µH", "10 µH", "22 µH", "33 µH", "47 µH", "100 µH", "220 µH", "330 µH", "470 µH", "1 mH", "2.2 mH", "10 mH"
+  ],
+  "description": "Standard Axial and Power Inductor Values"
+}

@@ -1,0 +1,8 @@
+{
+  "displayName": "LED Indicator",
+  "description": "Standard 5mm Light-Emitting Diode (LED) indicator.",
+  "pins": {
+    "anode": "Anode (+)",
+    "cathode": "Cathode (-)"
+  }
+}

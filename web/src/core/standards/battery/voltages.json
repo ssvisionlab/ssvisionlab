@@ -1,0 +1,10 @@
+{
+  "series": "Battery Voltages",
+  "type": "battery",
+  "unit": "V",
+  "values": [1.2, 1.5, 3.0, 3.2, 3.7, 4.2, 9.0, 12.0],
+  "displayValues": [
+    "1.2V (NiMH)", "1.5V (Alkaline)", "3.0V (CR2032)", "3.2V (LiFePO4)", "3.7V (Li-Ion Nominal)", "4.2V (Li-Ion Charged)", "9V Block", "12V Lead Acid"
+  ],
+  "description": "Standard Battery Cell and Pack Operating Voltages"
+}

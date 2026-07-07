@@ -1,0 +1,198 @@
+import { Camera } from './Camera';
+import { Viewport } from './Viewport';
+import { Grid } from './Grid';
+import { Selection } from './Selection';
+import { ComponentManager } from '../component/ComponentManager';
+import { ComponentRenderer } from '../render/ComponentRenderer';
+import { RenderContext } from '../render/RenderContext';
+import { WorkspaceEventName, WorkspaceEventListener, WorkspaceEvent } from './WorkspaceEvents';
+import { CommandManager } from './Command';
+import { ShortcutManager } from './ShortcutManager';
+import { Pin } from '../pin/Pin';
+import { WireManager } from '../electrical/wire/WireManager';
+
+/**
+ * Root coordinate manager representing the core workspace session of the electronic simulator.
+ * Orchestrates camera zoom levels, coordinate projections, snapping grids, selections, and dependency-injected render sequences.
+ */
+export class Workspace {
+  public readonly camera = new Camera();
+  public readonly viewport: Viewport;
+  public readonly grid = new Grid();
+  public readonly selection = new Selection(() => {
+    this.emit('selectionChange', { selectedIds: this.selection.selectedComponentIds });
+  });
+  public readonly commandManager = new CommandManager(() => {
+    this.emit('historyChange', {});
+  });
+  public readonly shortcutManager = new ShortcutManager(this);
+  public readonly wireManager = new WireManager();
+  public selectedWireId: string | null = null;
+  
+  /**
+   * Currently hovered component ID for visual outline rendering.
+   */
+  public hoveredComponentId: string | null = null;
+
+  /**
+   * Currently selected pins (supports up to 2 concurrent selected pins).
+   */
+  public selectedPins: Pin[] = [];
+
+  private readonly eventListeners = new Map<WorkspaceEventName, Set<WorkspaceEventListener>>();
+
+  /**
+   * Creates an instance of Workspace.
+   * 
+   * @param componentManager Dependency-injected component manager.
+   * @param componentRenderer Dependency-injected renderer engine.
+   */
+  constructor(
+    public readonly componentManager: ComponentManager,
+    public readonly componentRenderer: ComponentRenderer
+  ) {
+    this.viewport = new Viewport(this.camera);
+    this.selection.setComponentResolver(() => this.componentManager.getAllComponents());
+  }
+
+  /**
+   * Subscribes a listener to Workspace events.
+   * 
+   * @param event The event classification.
+   * @param listener The callback handler.
+   * @returns Unsubscription function.
+   */
+  public addEventListener(event: WorkspaceEventName, listener: WorkspaceEventListener): () => void {
+    let set = this.eventListeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.eventListeners.set(event, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+    };
+  }
+
+  /**
+   * Broadcasts a WorkspaceEvent to registered listeners.
+   * 
+   * @param event Event classification name.
+   * @param details Key-value parameters.
+   */
+  public emit(event: WorkspaceEventName, details: Record<string, any>): void {
+    const set = this.eventListeners.get(event);
+    if (set) {
+      const workspaceEvent: WorkspaceEvent = {
+        type: event,
+        target: this,
+        timestamp: Date.now(),
+        details
+      };
+      for (const listener of set) {
+        try {
+          listener(workspaceEvent);
+        } catch (error) {
+          console.error(`Error notifying workspace event listener for "${event}":`, error);
+        }
+      }
+    }
+  }
+
+  /**
+   * Runs a complete rendering frame of the workspace components.
+   * Synchronizes active components, checks selection status, and forwards viewport parameters.
+   * 
+   * @param renderTargetContainer The rendering root target container.
+   * @param getLayerContainer Callback returning container elements for specified layers.
+   */
+  public updateRender(renderTargetContainer: any, getLayerContainer: (layerName: string) => any): void {
+    const components = this.componentManager.getAllComponents();
+    
+    // Sync components list inside the component renderer
+    this.componentRenderer.sync(components);
+
+    // Apply workspace selections onto component model states
+    components.forEach(comp => {
+      comp.setSelected(this.selection.isSelected(comp.id));
+    });
+
+    const context: RenderContext = {
+      container: renderTargetContainer,
+      viewport: {
+        translation: { ...this.camera.offset },
+        rotation: this.camera.rotation,
+        scale: this.camera.zoom
+      },
+      layering: {
+        getLayerContainer
+      },
+      options: {
+        selectedComponentIds: this.selection.selectedComponentIds,
+        hoveredComponentId: this.hoveredComponentId,
+        workspace: this
+      }
+    };
+
+    // Execute drawing passes
+    this.componentRenderer.render(context);
+  }
+
+  /**
+   * Handle hover interaction for a pin.
+   */
+  public hoverPin(pin: Pin, isHovered: boolean): void {
+    pin.setHovered(isHovered);
+    this.emit('pinInteractionChange', { pin, isHovered });
+  }
+
+  /**
+   * Handle select interaction for a pin.
+   * Limits selection to up to 2 concurrently selected pins.
+   */
+  public selectPin(pin: Pin): void {
+    if (this.selectedPins.includes(pin)) {
+      // Toggle selection: deselect if already selected
+      this.selectedPins = this.selectedPins.filter(p => p !== pin);
+      pin.setSelected(false);
+      this.emit('pinSelectionChange', { selectedPins: this.selectedPins });
+      return;
+    }
+
+    if (this.selectedPins.length >= 2) {
+      const oldest = this.selectedPins.shift();
+      if (oldest) {
+        oldest.setSelected(false);
+      }
+    }
+
+    this.selectedPins.push(pin);
+    pin.setSelected(true);
+    this.emit('pinSelectionChange', { selectedPins: this.selectedPins });
+  }
+
+  /**
+   * Clears the active pin selection.
+   */
+  public clearPinSelection(): void {
+    if (this.selectedPins.length > 0) {
+      this.selectedPins.forEach(p => p.setSelected(false));
+      this.selectedPins = [];
+      this.emit('pinSelectionChange', { selectedPins: [] });
+    }
+  }
+
+  /**
+   * Reset offsets, selections, and clear components.
+   */
+  public reset(): void {
+    this.clearPinSelection();
+    this.selection.clear();
+    this.camera.reset();
+    this.componentManager.clear();
+    this.commandManager.clear();
+    this.wireManager.clear();
+    this.selectedWireId = null;
+    this.emit('stateRestore', { reason: 'reset' });
+  }
+}

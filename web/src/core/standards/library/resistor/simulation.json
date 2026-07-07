@@ -1,0 +1,11 @@
+{
+  "modelType": "SPICE",
+  "modelName": "RES",
+  "parameters": {
+    "R": "resistance"
+  },
+  "equations": [
+    "I(p1, p2) = V(p1, p2) / R"
+  ],
+  "deltaCycleExecution": true
+}

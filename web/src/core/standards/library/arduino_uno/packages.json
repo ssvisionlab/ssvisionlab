@@ -1,0 +1,19 @@
+[
+  {
+    "name": "Uno-FormFactor",
+    "type": "Board",
+    "footprint": "ARDUINO_UNO_R3",
+    "dimensions": { "width": 68.6, "height": 53.4, "depth": 15.0 },
+    "pinMapping": {
+      "pin_gnd": "GND",
+      "pin_5v": "5V",
+      "pin_reset": "RESET",
+      "pin_a0": "A0",
+      "pin_a1": "A1",
+      "pin_d0": "D0",
+      "pin_d1": "D1",
+      "pin_d2": "D2",
+      "pin_d13": "D13"
+    }
+  }
+]

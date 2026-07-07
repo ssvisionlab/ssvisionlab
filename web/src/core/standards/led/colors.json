@@ -1,0 +1,10 @@
+{
+  "series": "LED Colors",
+  "type": "led",
+  "unit": "color",
+  "values": ["#ef4444", "#22c55e", "#3b82f6", "#eab308", "#f97316", "#ffffff"],
+  "displayValues": ["Red", "Green", "Blue", "Yellow", "Orange", "White"],
+  "wavelengths": ["630nm", "525nm", "470nm", "590nm", "605nm", "Full Spectrum"],
+  "typicalVoltages": [2.0, 3.2, 3.2, 2.1, 2.0, 3.2],
+  "description": "Standard T-1 3/4 (5mm) and SMD LED Color Characteristics"
+}

@@ -1,4 +1,5 @@
-import type { SignalState, Wire } from '../types';
+import type { SignalState, Wire, Component } from '../types';
+import { ElectricalConnectivityEngine } from './electrical/ElectricalConnectivityEngine';
 
 export class NetlistGraph {
   private pinToNet: Map<string, string> = new Map(); // pinKey -> netId
@@ -15,9 +16,16 @@ export class NetlistGraph {
     this.netToPins.clear();
   }
 
-  public rebuild(wires: Wire[]) {
+  public rebuild(wires: Wire[], components: Component[] = []) {
     this.clear();
     let netIdCounter = 0;
+
+    // Trigger our newly introduced Generic Electrical Connectivity Engine
+    try {
+      ElectricalConnectivityEngine.getInstance().rebuild(components, wires);
+    } catch (err) {
+      console.error('Error rebuilding generic electrical connectivity engine:', err);
+    }
 
     wires.forEach(w => {
       const pinA = this.getPinKey(w.from, w.fromPin);

@@ -1,0 +1,14 @@
+{
+  "modelType": "FirmwareSimulation",
+  "modelName": "ATMEGA328P",
+  "parameters": {
+    "clockHz": "clockSpeed",
+    "voltage": "operatingVoltage"
+  },
+  "peripherals": {
+    "timers": 3,
+    "adcChannels": 6,
+    "uartBaud": 115200
+  },
+  "deltaCycleExecution": false
+}

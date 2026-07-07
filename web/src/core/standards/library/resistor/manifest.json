@@ -1,0 +1,8 @@
+{
+  "id": "resistor",
+  "name": "Resistor",
+  "version": "1.0.0",
+  "categoryId": "passives",
+  "tags": ["resistor", "passive", "rc", "impedance"],
+  "description": "Standard axial carbon film resistor with configurable resistance E-series limits."
+}

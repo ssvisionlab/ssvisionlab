@@ -60,9 +60,12 @@ export default function EntryScreen({ onSelectProject }: EntryScreenProps) {
         {/* Decorative ambient background glows */}
         <div className="absolute -top-12 left-1/2 -translate-x-1/2 w-[500px] h-[300px] bg-gradient-to-b from-sky-500/5 to-transparent blur-3xl pointer-events-none" />
 
-        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/80 border border-slate-800 text-[11px] font-bold text-sky-400 tracking-wider uppercase shadow-inner">
-          <Sparkles size={12} className="animate-pulse" />
-          Hardware Simulator IDE
+        <div className="flex flex-col items-center gap-4">
+          <img src="/logo.png" alt="SSVisionLab Logo" className="h-16 w-auto object-contain" />
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/80 border border-slate-800 text-[11px] font-bold text-sky-400 tracking-wider uppercase shadow-inner">
+            <Sparkles size={12} className="animate-pulse" />
+            Hardware Simulator IDE
+          </div>
         </div>
 
         <div className="flex flex-col gap-3">

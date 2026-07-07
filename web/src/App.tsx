@@ -1,12 +1,13 @@
-import { useState, useEffect } from 'react';
-import CodeGenerator, { PLAYGROUND_PROJECTS } from './components/CodeGenerator';
-import MemoryVisualizer, { 
+import { useState } from 'react';
+import { PLAYGROUND_PROJECTS } from './components/CodeGenerator';
+import { 
   UNO_SVG, 
   STM32_SVG, 
   ESP32_SVG, 
   BASYS3_SVG 
-} from './components/MemoryVisualizer';
+} from './legacy/MemoryVisualizer';
 import EntryScreen from './components/EntryScreen';
+import { Simulator } from './simulator';
 import { 
   Cpu, 
   Code, 
@@ -14,18 +15,12 @@ import {
   BookOpen, 
   ChevronDown, 
   ChevronRight, 
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
   Home, 
   HelpCircle, 
   ArrowLeft, 
   Layers, 
   Sparkles,
-  Terminal,
-  Activity,
-  Search
+  Terminal
 } from 'lucide-react';
 
 // Documentation content for tutorials
@@ -201,121 +196,7 @@ const TRACK_SUMMARY = [
   { label: 'FPGA', count: '3 labs', tone: 'text-rose-300 bg-rose-500/10 border-rose-400/20' }
 ];
 
-function renderMiniSVGPreview(type: string) {
-  const commonClass = "max-h-full max-w-full select-none pointer-events-none";
-  switch (type) {
-    case 'resistor':
-      return (
-        <svg viewBox="0 0 40 20" className={commonClass}>
-          <line x1="0" y1="10" x2="40" y2="10" stroke="#94a3b8" strokeWidth="2" />
-          <rect x="10" y="5" width="20" height="10" rx="2" fill="#f5e0c3" stroke="#b45309" strokeWidth="1" />
-          <line x1="14" y1="5" x2="14" y2="15" stroke="#ef4444" strokeWidth="1" />
-          <line x1="18" y1="5" x2="18" y2="15" stroke="#3b82f6" strokeWidth="1" />
-          <line x1="22" y1="5" x2="22" y2="15" stroke="#eab308" strokeWidth="1" />
-        </svg>
-      );
-    case 'capacitor':
-      return (
-        <svg viewBox="0 0 30 30" className={commonClass}>
-          <line x1="10" y1="10" x2="10" y2="25" stroke="#cbd5e1" strokeWidth="1.5" />
-          <line x1="20" y1="10" x2="20" y2="25" stroke="#94a3b8" strokeWidth="1.5" />
-          <rect x="5" y="2" width="20" height="12" rx="1.5" fill="#1e3a8a" stroke="#1d4ed8" strokeWidth="1" />
-          <rect x="17" y="2" width="5" height="12" fill="#cbd5e1" />
-        </svg>
-      );
-    case 'led':
-      return (
-        <svg viewBox="0 0 20 40" className={commonClass}>
-          <line x1="6" y1="18" x2="6" y2="35" stroke="#94a3b8" strokeWidth="1.5" />
-          <line x1="14" y1="18" x2="14" y2="35" stroke="#cbd5e1" strokeWidth="1.5" />
-          <path d="M 3 18 A 7 7 0 0 1 17 18 Z" fill="#ef4444" stroke="#b91c1c" strokeWidth="1" />
-          <rect x="2" y="16" width="16" height="3" rx="1" fill="#ef4444" />
-        </svg>
-      );
-    case 'switch':
-      return (
-        <svg viewBox="0 0 40 25" className={commonClass}>
-          <rect x="2" y="4" width="36" height="14" rx="2" fill="#1e293b" stroke="#4b5563" strokeWidth="1" />
-          <rect x="18" y="6" width="12" height="10" rx="1" fill="#ef4444" />
-        </svg>
-      );
-    case 'button':
-      return (
-        <svg viewBox="0 0 30 30" className={commonClass}>
-          <line x1="5" y1="20" x2="5" y2="28" stroke="#cbd5e1" strokeWidth="1.5" />
-          <line x1="25" y1="20" x2="25" y2="28" stroke="#cbd5e1" strokeWidth="1.5" />
-          <rect x="2" y="2" width="26" height="20" rx="3" fill="#1f2937" stroke="#4b5563" strokeWidth="1" />
-          <circle cx="15" cy="12" r="6" fill="#ef4444" />
-        </svg>
-      );
-    case 'and':
-      return (
-        <svg viewBox="0 0 50 30" className={commonClass}>
-          <path d="M 10 5 H 25 A 10 10 0 0 1 35 15 A 10 10 0 0 1 25 25 H 10 Z" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
-        </svg>
-      );
-    case 'or':
-      return (
-        <svg viewBox="0 0 50 30" className={commonClass}>
-          <path d="M 10 5 C 13 8, 13 22, 10 25 C 18 25, 28 20, 35 15 C 28 10, 18 5, 10 5 Z" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
-        </svg>
-      );
-    case 'xor':
-      return (
-        <svg viewBox="0 0 50 30" className={commonClass}>
-          <path d="M 5 5 C 8 8, 8 22, 5 25" fill="none" stroke="#38bdf8" strokeWidth="1.5" />
-          <path d="M 10 5 C 13 8, 13 22, 10 25 C 18 25, 28 20, 35 15 C 28 10, 18 5, 10 5 Z" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
-        </svg>
-      );
-    case 'not':
-      return (
-        <svg viewBox="0 0 50 30" className={commonClass}>
-          <polygon points="10,5 25,15 10,25" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
-          <circle cx="29" cy="15" r="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1" />
-        </svg>
-      );
-    case 'dff':
-      return (
-        <svg viewBox="0 0 40 30" className={commonClass}>
-          <rect x="5" y="2" width="30" height="26" rx="2" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="2,2" />
-          <text x="20" y="18" fontSize="8" fill="#38bdf8" textAnchor="middle" fontWeight="bold">DFF</text>
-        </svg>
-      );
-    case 'breadboard':
-      return (
-        <svg viewBox="0 0 50 30" className={commonClass}>
-          <rect x="2" y="2" width="46" height="26" rx="2" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1" />
-          <circle cx="10" cy="10" r="1.5" fill="#475569" />
-          <circle cx="20" cy="10" r="1.5" fill="#475569" />
-          <circle cx="30" cy="10" r="1.5" fill="#475569" />
-          <circle cx="40" cy="10" r="1.5" fill="#475569" />
-        </svg>
-      );
-    case 'lcd1602':
-      return (
-        <svg viewBox="0 0 50 30" className={commonClass}>
-          <rect x="2" y="2" width="46" height="26" rx="2" fill="#14532d" stroke="#166534" strokeWidth="1" />
-          <rect x="8" y="8" width="34" height="14" fill="#0284c7" />
-        </svg>
-      );
-    case 'clock':
-      return (
-        <svg viewBox="0 0 40 30" className={commonClass}>
-          <rect x="2" y="2" width="36" height="26" rx="3" fill="#020617" stroke="#1e293b" strokeWidth="1" />
-          <path d="M 8 18 L 15 18 L 15 8 L 25 8 L 25 18 L 32 18" fill="none" stroke="#22c55e" strokeWidth="1.5" />
-        </svg>
-      );
-    case 'cro':
-      return (
-        <svg viewBox="0 0 40 30" className={commonClass}>
-          <rect x="2" y="2" width="36" height="26" rx="3" fill="#111827" stroke="#374151" strokeWidth="1" />
-          <path d="M 6 15 Q 12 5, 18 15 T 30 15" fill="none" stroke="#eab308" strokeWidth="1.5" />
-        </svg>
-      );
-    default:
-      return null;
-  }
-}
+
 
 export default function App() {
   const [activeView, setActiveView] = useState<string>('entry'); // 'entry', 'home', 'project_overview', 'playground', 'guide', 'privacy', 'terms', 'about', 'contact'
@@ -323,45 +204,7 @@ export default function App() {
   const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
   const sidebarOpen = true;
 
-  // Playground Workspace Panels state
-  const [showAnalyzer, setShowAnalyzer] = useState<boolean>(false);
-  const [librarySearch, setLibrarySearch] = useState<string>('');
-  const [spawnTrigger, setSpawnTrigger] = useState<{ type: string; timestamp: number } | null>(null);
 
-  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false);
-  const [rightCollapsed, setRightCollapsed] = useState<boolean>(false);
-
-  const [editableCode, setEditableCode] = useState<string>('');
-  const [simRunning, setSimRunning] = useState<boolean>(false);
-  const [codeWidth, setCodeWidth] = useState<number>(window.innerWidth * 0.3);
-
-  const isPlaygroundActive = activeView === 'playground';
-
-  // Auto-expand Logic Analyzer when simulation starts
-  useEffect(() => {
-    if (simRunning) {
-      setShowAnalyzer(true);
-    }
-  }, [simRunning]);
-
-  const startResizeCode = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = codeWidth;
-
-    const doDrag = (moveEvent: MouseEvent) => {
-      const newWidth = Math.max(200, Math.min(600, startWidth + (moveEvent.clientX - startX)));
-      setCodeWidth(newWidth);
-    };
-
-    const stopDrag = () => {
-      document.removeEventListener('mousemove', doDrag);
-      document.removeEventListener('mouseup', stopDrag);
-    };
-
-    document.addEventListener('mousemove', doDrag);
-    document.addEventListener('mouseup', stopDrag);
-  };
 
   // Sidebar tree expanding states
   const [stm32Expanded, setStm32Expanded] = useState<boolean>(true);
@@ -395,62 +238,34 @@ export default function App() {
     setActiveGuideId(null);
   };
 
-  const triggerSpawnItem = (type: string) => {
-    setSpawnTrigger({ type, timestamp: Date.now() });
-  };
+  const isPlaygroundActive = activeView === 'playground';
 
   // Condition to completely hide the sidebar to prevent visual clutter in playground view
   const showSidebar = sidebarOpen && !isPlaygroundActive;
 
   return (
     <div className="flex flex-col h-screen w-screen bg-slate-900 text-slate-300 overflow-hidden font-sans select-none">
-            {/* Top Header Bar */}
-      <header className="h-14 bg-slate-950 border-b border-slate-800 flex items-center justify-between px-6 shrink-0 z-30 shadow-md">
-        
-        {/* Left Side: Logo and Project Hub Back Button */}
-        <div className="flex items-center gap-3">
-          {activeView !== 'entry' && (
-            <button
-              onClick={() => setActiveView('entry')}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-slate-900 hover:bg-slate-850 border border-slate-800 hover:border-slate-700 text-slate-300 rounded-lg transition-all cursor-pointer mr-2 shadow-inner"
-            >
-              <ArrowLeft size={13} />
-              <span>Project Hub</span>
-            </button>
-          )}
-          
-          <img src="/logo.png" alt="SS Vision Lab" className="h-6 w-auto object-contain" />
-          <span className="font-bold text-xs tracking-wider text-slate-100 uppercase font-sans">SS VISION LAB CONSOLE</span>
-        </div>
+            {activeView !== 'playground' && (
+        <header className="h-14 bg-slate-950 border-b border-slate-800 flex items-center justify-between px-6 shrink-0 z-30 shadow-md">
+          {/* Left Side: Logo and Project Hub Back Button */}
+          <div className="flex items-center gap-3">
+            {activeView !== 'entry' && (
+              <button
+                onClick={() => setActiveView('entry')}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-slate-900 hover:bg-slate-850 border border-slate-800 hover:border-slate-700 text-slate-300 rounded-lg transition-all cursor-pointer mr-2 shadow-inner"
+              >
+                <ArrowLeft size={13} />
+                <span>Project Hub</span>
+              </button>
+            )}
+            
+            <img src="/logo.png" alt="SSVisionLab Logo" className="h-6 w-auto object-contain" />
+            <span className="font-bold text-xs tracking-wider text-slate-100 uppercase font-sans">SS VISION LAB CONSOLE</span>
+          </div>
 
-        {/* Center Side: Active Project Name display in IDE view */}
-        <div className="hidden md:flex items-center">
-          {isPlaygroundActive && (
-            <span className="text-xs font-mono font-bold text-slate-300 bg-slate-900/60 border border-slate-800/80 px-4 py-1.5 rounded-full shadow-inner">
-              Active Project: <span className="text-sky-400">{activeProjectObj?.name || 'Custom Sandbox'}</span>
-            </span>
-          )}
-        </div>
-
-        {/* Right Side: Prominent simulator start/stop button in Playground, else Home button */}
-        <div className="flex items-center gap-2">
-          {isPlaygroundActive ? (
-            <button
-              onClick={() => {
-                const nextVal = !simRunning;
-                setSimRunning(nextVal);
-              }}
-              className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all duration-150 cursor-pointer border-none shadow ${
-                simRunning 
-                  ? 'bg-rose-600 hover:bg-rose-500 text-white animate-pulse shadow-rose-600/20' 
-                  : 'bg-emerald-600 hover:bg-emerald-500 text-white hover:shadow-emerald-500/20'
-              }`}
-            >
-              <Activity size={14} className={simRunning ? 'animate-spin' : ''} />
-              <span>{simRunning ? 'Stop Simulation' : 'Run Simulator'}</span>
-            </button>
-          ) : (
-            activeView !== 'home' && (
+          {/* Right Side: Academy Dashboard button */}
+          <div className="flex items-center gap-2">
+            {activeView !== 'home' && (
               <button 
                 onClick={() => setActiveView('home')}
                 className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-300 font-bold text-xs transition-all cursor-pointer shadow-md"
@@ -458,10 +273,10 @@ export default function App() {
                 <Home size={14} />
                 Academy Dashboard
               </button>
-            )
-          )}
-        </div>
-      </header>
+            )}
+          </div>
+        </header>
+      )}
 
       {/* Main Workspace Layout Wrapper */}
       <div className="flex flex-1 overflow-hidden relative">
@@ -654,9 +469,12 @@ export default function App() {
             <div className="flex flex-col gap-12 max-w-6xl mx-auto py-12 px-6 md:px-12 relative z-10 select-none w-full">
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center w-full">
                 <div className="lg:col-span-7 flex flex-col items-start text-left">
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/80 border border-slate-800 text-[11px] font-bold text-sky-400 mb-6 tracking-wider uppercase shadow-inner">
-                    <Sparkles size={12} className="animate-pulse" />
-                    Low-Level Bare Metal Academy
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-6">
+                    <img src="/logo.png" alt="SSVisionLab Logo" className="h-10 w-auto object-contain self-start sm:self-auto" />
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/80 border border-slate-800 text-[11px] font-bold text-sky-400 tracking-wider uppercase shadow-inner">
+                      <Sparkles size={12} className="animate-pulse" />
+                      Low-Level Bare Metal Academy
+                    </div>
                   </div>
                   <h1 className="text-3xl md:text-5xl lg:text-6xl font-black tracking-tight text-white mb-6 leading-tight font-sans">
                     <span className="bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400">
@@ -878,152 +696,7 @@ export default function App() {
             }} />
           ) : (
             /* ------------------ PLAYGROUND WORKSPACE PANEL (Phase 2 & 3) ------------------ */
-            <div className="flex-1 flex flex-col overflow-hidden h-full">
-              
-              {/* Side by side layout inside Playground */}
-              <div className="flex-1 flex overflow-hidden relative h-full">
-                
-                {/* LEFT PANEL: Code Editor */}
-                <div 
-                  style={{ width: leftCollapsed ? '0px' : `${codeWidth}px`, display: leftCollapsed ? 'none' : 'flex' }} 
-                  className="border-r border-slate-800 bg-slate-950 flex flex-col shrink-0 h-full overflow-hidden relative"
-                >
-                  <CodeGenerator 
-                    activeProjectId={activeProjectId} 
-                    onCodeChange={(code) => setEditableCode(code)} 
-                  />
-                </div>
-
-                {/* Draggable Divider between Code and Canvas - hidden if left is collapsed */}
-                {!leftCollapsed && (
-                  <div 
-                    onMouseDown={startResizeCode}
-                    className="w-1 hover:w-1.5 cursor-col-resize bg-slate-850 hover:bg-sky-500 transition-all h-full shrink-0 z-20"
-                  />
-                )}
-
-                {/* CENTER PANEL: Canvas & Analyzer */}
-                <div className="flex-1 flex flex-col overflow-hidden bg-slate-900 relative h-full">
-                  
-                  {/* Floating Toggle for Code Editor */}
-                  <button
-                    onClick={() => setLeftCollapsed(!leftCollapsed)}
-                    className="absolute left-0 top-1/2 -translate-y-1/2 z-30 p-2 rounded-r-lg bg-slate-950 hover:bg-slate-900 border border-l-0 border-slate-800 text-slate-400 hover:text-sky-400 transition-all cursor-pointer shadow-xl flex items-center justify-center"
-                    style={{ height: '40px' }}
-                    title={leftCollapsed ? "Expand Code Editor" : "Collapse Code Editor"}
-                  >
-                    {leftCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-                  </button>
-
-                  {/* Floating Toggle for Parts Library */}
-                  <button
-                    onClick={() => setRightCollapsed(!rightCollapsed)}
-                    className="absolute right-0 top-1/2 -translate-y-1/2 z-30 p-2 rounded-l-lg bg-slate-950 hover:bg-slate-900 border border-r-0 border-slate-800 text-slate-400 hover:text-sky-400 transition-all cursor-pointer shadow-xl flex items-center justify-center"
-                    style={{ height: '40px' }}
-                    title={rightCollapsed ? "Expand Parts Library" : "Collapse Parts Library"}
-                  >
-                    {rightCollapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
-                  </button>
-
-                  <MemoryVisualizer 
-                    activeProjectId={activeProjectId} 
-                    editableCode={editableCode}
-                    simRunning={simRunning}
-                    spawnTrigger={spawnTrigger}
-                    showAnalyzer={showAnalyzer}
-                    setShowAnalyzer={setShowAnalyzer}
-                  />
-                </div>
-
-                {/* RIGHT PANEL: Component Library */}
-                <div 
-                  style={{ width: rightCollapsed ? '0px' : '256px', display: rightCollapsed ? 'none' : 'flex' }}
-                  className="border-l border-slate-800 bg-slate-950 flex flex-col select-none z-10 shrink-0 overflow-hidden"
-                >
-                  <div className="p-4 border-b border-slate-850 flex flex-col gap-3">
-                    <h3 className="text-xs font-black text-slate-200 uppercase tracking-wider font-sans">Parts Library</h3>
-                    <div className="relative">
-                      <Search size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-                      <input 
-                        type="text"
-                        placeholder="Search parts..."
-                        value={librarySearch}
-                        onChange={(e) => setLibrarySearch(e.target.value)}
-                        className="w-full bg-slate-900 border border-slate-805 text-xs text-white rounded-lg pl-8 pr-2.5 py-1.5 focus:outline-none focus:border-sky-500/50 transition-all"
-                      />
-                    </div>
-                  </div>
-                  
-                  <div className="flex-1 overflow-y-auto p-4 space-y-5">
-                    {[
-                      { cat: 'Passives', label: 'Passives' },
-                      { cat: 'Logic Gates', label: 'Logic Gates' },
-                      { cat: 'Devices', label: 'Boards & Displays' },
-                      { cat: 'Tools', label: 'Instruments' }
-                    ].map(group => {
-                      const filteredLibrary = [
-                        { type: 'resistor', name: 'Resistor', category: 'Passives' },
-                        { type: 'capacitor', name: 'Capacitor', category: 'Passives' },
-                        { type: 'led', name: 'LED Indicator', category: 'Passives' },
-                        { type: 'switch', name: 'Slide Switch', category: 'Passives' },
-                        { type: 'button', name: 'Push Button', category: 'Passives' },
-                        
-                        { type: 'and', name: 'AND Gate', category: 'Logic Gates' },
-                        { type: 'or', name: 'OR Gate', category: 'Logic Gates' },
-                        { type: 'xor', name: 'XOR Gate', category: 'Logic Gates' },
-                        { type: 'not', name: 'NOT Gate', category: 'Logic Gates' },
-                        { type: 'dff', name: 'D-Flip-Flop', category: 'Logic Gates' },
-                        
-                        { type: 'breadboard', name: 'Breadboard', category: 'Devices' },
-                        { type: 'lcd1602', name: 'LCD1602 Screen', category: 'Devices' },
-                        
-                        { type: 'clock', name: 'Clock Generator', category: 'Tools' },
-                        { type: 'cro', name: 'Oscilloscope', category: 'Tools' }
-                      ].filter(item => 
-                        item.category === group.cat && (
-                          item.name.toLowerCase().includes(librarySearch.toLowerCase()) ||
-                          item.category.toLowerCase().includes(librarySearch.toLowerCase())
-                        )
-                      );
-
-                      if (filteredLibrary.length === 0) return null;
-                      
-                      return (
-                        <div key={group.cat} className="space-y-2">
-                          <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono">
-                            {group.label}
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            {filteredLibrary.map(item => {
-                              return (
-                                <div
-                                  key={item.type}
-                                  draggable
-                                  onDragStart={(e) => {
-                                    e.dataTransfer.setData('text/plain', item.type);
-                                  }}
-                                  onClick={() => triggerSpawnItem(item.type)}
-                                  className="group flex flex-col gap-1.5 p-2 bg-slate-900/60 hover:bg-slate-900 border border-slate-850 hover:border-slate-700 hover:text-sky-400 rounded-lg cursor-grab active:cursor-grabbing text-slate-300 transition-all shadow-sm select-none"
-                                  title="Drag onto canvas or click to add"
-                                >
-                                  <span className="text-[10px] font-bold text-slate-300 group-hover:text-sky-400 truncate w-full text-center">
-                                    {item.name}
-                                  </span>
-                                  <div className="h-14 w-full p-1.5 flex items-center justify-center bg-slate-950/90 rounded border border-slate-800 shrink-0">
-                                    {renderMiniSVGPreview(item.type)}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-              </div>
-            </div>
+            <Simulator />
           )}
 
           {/* Minimal footer with compliance links */}

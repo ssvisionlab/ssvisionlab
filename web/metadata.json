@@ -1,0 +1,6 @@
+{
+  "name": "SSVisionLab",
+  "description": "Professional electronics design workspace, component schematic library, and interactive simulator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

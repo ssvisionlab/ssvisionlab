@@ -1,0 +1,260 @@
+.
+├── compiler-backend
+│   ├── Dockerfile
+│   ├── go.mod
+│   └── main.go
+├── docs
+│   ├── BUGS.md
+│   └── PROJECT_CONSTITUTION.md
+├── README.md
+├── struct.txt
+└── web
+    ├── ARCHITECTURE.md
+    ├── assets
+    ├── component-library
+    │   ├── examples
+    │   │   └── resistor
+    │   │       ├── component.json
+    │   │       ├── documentation.md
+    │   │       ├── examples
+    │   │       │   └── voltage_divider.json
+    │   │       ├── icon.svg
+    │   │       ├── locales
+    │   │       │   ├── en.json
+    │   │       │   └── es.json
+    │   │       └── schematic.svg
+    │   ├── passive
+    │   │   └── led
+    │   │       ├── component.svg
+    │   │       ├── icon.svg
+    │   │       ├── locales
+    │   │       │   ├── en.json
+    │   │       │   └── es.json
+    │   │       ├── manifest.json
+    │   │       ├── metadata.json
+    │   │       ├── pins.json
+    │   │       └── README.md
+    │   ├── schema.json
+    │   └── SPECIFICATION.md
+    ├── firebase.json
+    ├── index.html
+    ├── metadata.json
+    ├── package.json
+    ├── package-lock.json
+    ├── public
+    │   ├── basys3_board.svg
+    │   ├── blue_pill.svg
+    │   ├── component-library
+    │   │   ├── examples
+    │   │   │   ├── led
+    │   │   │   │   ├── component.svg
+    │   │   │   │   ├── icon.svg
+    │   │   │   │   ├── locales
+    │   │   │   │   │   ├── en.json
+    │   │   │   │   │   └── es.json
+    │   │   │   │   ├── manifest.json
+    │   │   │   │   ├── metadata.json
+    │   │   │   │   ├── pins.json
+    │   │   │   │   └── README.md
+    │   │   │   └── resistor
+    │   │   │       ├── component.json
+    │   │   │       ├── documentation.md
+    │   │   │       ├── examples
+    │   │   │       │   └── voltage_divider.json
+    │   │   │       ├── icon.svg
+    │   │   │       ├── locales
+    │   │   │       │   ├── en.json
+    │   │   │       │   └── es.json
+    │   │   │       └── schematic.svg
+    │   │   ├── passive
+    │   │   │   └── led
+    │   │   │       ├── component.svg
+    │   │   │       ├── icon.svg
+    │   │   │       ├── locales
+    │   │   │       │   ├── en.json
+    │   │   │       │   └── es.json
+    │   │   │       ├── manifest.json
+    │   │   │       ├── metadata.json
+    │   │   │       ├── pins.json
+    │   │   │       └── README.md
+    │   │   ├── schema.json
+    │   │   └── SPECIFICATION.md
+    │   ├── esp32_board.svg
+    │   ├── favicon.svg
+    │   ├── icons.svg
+    │   ├── logo.png
+    │   ├── nucleo_board.svg
+    │   ├── robots.txt
+    │   ├── sitemap.xml
+    │   └── uno_board.svg
+    ├── README.md
+    ├── skills-lock.json
+    ├── src
+    │   ├── App.css
+    │   ├── App.tsx
+    │   ├── canvas
+    │   │   └── LogicAnalyzer.ts
+    │   ├── components
+    │   │   ├── CodeGenerator.tsx
+    │   │   ├── EntryScreen.tsx
+    │   │   ├── Icons.jsx
+    │   │   └── TutorialList.jsx
+    │   ├── core
+    │   │   ├── abstractions
+    │   │   │   ├── Connection.ts
+    │   │   │   ├── Device.ts
+    │   │   │   ├── Entity.ts
+    │   │   │   ├── index.ts
+    │   │   │   ├── Network.ts
+    │   │   │   ├── Port.ts
+    │   │   │   └── README.md
+    │   │   ├── assets
+    │   │   │   ├── AssetLoader.ts
+    │   │   │   ├── AssetManifest.ts
+    │   │   │   ├── AssetTypes.ts
+    │   │   │   └── index.ts
+    │   │   ├── component
+    │   │   │   ├── ComponentFactory.ts
+    │   │   │   ├── ComponentInstance.ts
+    │   │   │   ├── ComponentManager.ts
+    │   │   │   ├── ComponentProperties.ts
+    │   │   │   ├── ComponentState.ts
+    │   │   │   ├── ComponentTransform.ts
+    │   │   │   ├── Component.ts
+    │   │   │   └── index.ts
+    │   │   ├── electrical
+    │   │   │   ├── analysis
+    │   │   │   │   ├── ConnectivityAnalyzer.ts
+    │   │   │   │   └── DRC.ts
+    │   │   │   ├── ElectricalConnectivityEngine.ts
+    │   │   │   ├── events
+    │   │   │   │   └── ConnectivityEvents.ts
+    │   │   │   ├── graph
+    │   │   │   │   ├── ConnectivityGraph.ts
+    │   │   │   │   └── NetBuilder.ts
+    │   │   │   ├── index.ts
+    │   │   │   ├── net
+    │   │   │   │   └── ElectricalNet.ts
+    │   │   │   ├── PassiveCircuitSolver.test.ts
+    │   │   │   ├── pin
+    │   │   │   │   └── RuntimePin.ts
+    │   │   │   └── wire
+    │   │   │       └── WireManager.ts
+    │   │   ├── GridEngine.ts
+    │   │   ├── NetlistGraph.ts
+    │   │   ├── pin
+    │   │   │   ├── index.ts
+    │   │   │   ├── PinDefinition.ts
+    │   │   │   ├── PinEvents.ts
+    │   │   │   ├── PinManager.ts
+    │   │   │   ├── Pin.ts
+    │   │   │   └── PinTypes.ts
+    │   │   ├── registry
+    │   │   │   ├── ComponentCategory.ts
+    │   │   │   ├── ComponentDefinitionLoader.ts
+    │   │   │   ├── ComponentDefinition.ts
+    │   │   │   ├── ComponentRegistry.ts
+    │   │   │   └── index.ts
+    │   │   ├── render
+    │   │   │   ├── ComponentRenderer.ts
+    │   │   │   ├── index.ts
+    │   │   │   ├── RenderContext.ts
+    │   │   │   ├── Renderer.ts
+    │   │   │   ├── SVGParser.ts
+    │   │   │   └── SVGRenderer.ts
+    │   │   ├── Scheduler.ts
+    │   │   ├── standards
+    │   │   │   ├── battery
+    │   │   │   │   └── voltages.json
+    │   │   │   ├── capacitor
+    │   │   │   │   ├── ceramic.json
+    │   │   │   │   └── electrolytic.json
+    │   │   │   ├── crystal
+    │   │   │   │   └── frequencies.json
+    │   │   │   ├── index.ts
+    │   │   │   ├── inductor
+    │   │   │   │   └── standard.json
+    │   │   │   ├── led
+    │   │   │   │   └── colors.json
+    │   │   │   ├── library
+    │   │   │   │   ├── arduino_uno
+    │   │   │   │   │   ├── component.svg
+    │   │   │   │   │   ├── documentation.md
+    │   │   │   │   │   ├── icon.svg
+    │   │   │   │   │   ├── manifest.json
+    │   │   │   │   │   ├── metadata.json
+    │   │   │   │   │   ├── packages.json
+    │   │   │   │   │   ├── pins.json
+    │   │   │   │   │   └── simulation.json
+    │   │   │   │   ├── led
+    │   │   │   │   │   ├── component.svg
+    │   │   │   │   │   ├── documentation.md
+    │   │   │   │   │   ├── icon.svg
+    │   │   │   │   │   ├── manifest.json
+    │   │   │   │   │   ├── metadata.json
+    │   │   │   │   │   ├── packages.json
+    │   │   │   │   │   ├── pins.json
+    │   │   │   │   │   └── simulation.json
+    │   │   │   │   └── resistor
+    │   │   │   │       ├── component.svg
+    │   │   │   │       ├── documentation.md
+    │   │   │   │       ├── icon.svg
+    │   │   │   │       ├── manifest.json
+    │   │   │   │       ├── metadata.json
+    │   │   │   │       ├── packages.json
+    │   │   │   │       ├── pins.json
+    │   │   │   │       └── simulation.json
+    │   │   │   ├── resistor
+    │   │   │   │   ├── E12.json
+    │   │   │   │   ├── E24.json
+    │   │   │   │   ├── E48.json
+    │   │   │   │   ├── E6.json
+    │   │   │   │   └── E96.json
+    │   │   │   └── StandardsManager.ts
+    │   │   └── workspace
+    │   │       ├── Camera.ts
+    │   │       ├── Command.ts
+    │   │       ├── Grid.ts
+    │   │       ├── index.ts
+    │   │       ├── ProjectSerializer.ts
+    │   │       ├── Selection.ts
+    │   │       ├── ShortcutManager.ts
+    │   │       ├── Viewport.ts
+    │   │       ├── WorkspaceEvents.ts
+    │   │       └── Workspace.ts
+    │   ├── firebase.ts
+    │   ├── index.css
+    │   ├── legacy
+    │   │   ├── LogicAnalyzer.tsx
+    │   │   ├── MemoryVisualizer.tsx
+    │   │   ├── PassiveComponents.tsx
+    │   │   └── SVGBoards.tsx
+    │   ├── main.tsx
+    │   ├── simulator
+    │   │   ├── components
+    │   │   │   ├── BottomConsole.tsx
+    │   │   │   ├── LeftSidebar.tsx
+    │   │   │   ├── library
+    │   │   │   │   ├── CategorySection.tsx
+    │   │   │   │   ├── ComponentCard.tsx
+    │   │   │   │   ├── ComponentLibrary.tsx
+    │   │   │   │   ├── index.ts
+    │   │   │   │   ├── SearchBox.tsx
+    │   │   │   │   └── useComponentLibrary.ts
+    │   │   │   ├── MenuBar.tsx
+    │   │   │   ├── RightSidebar.tsx
+    │   │   │   ├── SaveLoadDialog.tsx
+    │   │   │   ├── StatusBar.tsx
+    │   │   │   ├── Toolbar.tsx
+    │   │   │   └── WorkspaceView.tsx
+    │   │   ├── hooks
+    │   │   ├── index.ts
+    │   │   ├── pages
+    │   │   ├── Simulator.tsx
+    │   │   └── styles
+    │   └── types
+    │       └── index.ts
+    ├── tsconfig.json
+    └── vite.config.js
+
+60 directories, 196 files

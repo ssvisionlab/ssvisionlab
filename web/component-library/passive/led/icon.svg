@@ -1,0 +1,6 @@
+<svg id="led-icon" width="20" height="40" viewBox="0 0 20 40" xmlns="http://www.w3.org/2000/svg">
+  <line id="icon-cathode-leg" x1="6" y1="18" x2="6" y2="35" stroke="#94a3b8" stroke-width="1.5" />
+  <line id="icon-anode-leg" x1="14" y1="18" x2="14" y2="35" stroke="#cbd5e1" stroke-width="1.5" />
+  <path id="icon-dome" d="M 3 18 A 7 7 0 0 1 17 18 Z" fill="#ef4444" stroke="#b91c1c" stroke-width="1" />
+  <rect id="icon-rim" x="2" y="16" width="16" height="3" rx="1" fill="#ef4444" />
+</svg>

@@ -1,0 +1,8 @@
+{
+  "displayName": "Resistencia Estándar",
+  "description": "Restringe el flujo de corriente en un circuito de acuerdo con la ley de Ohm.",
+  "pins": {
+    "Term1": "Terminal 1",
+    "Term2": "Terminal 2"
+  }
+}
