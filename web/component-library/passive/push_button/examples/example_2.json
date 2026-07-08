@@ -1,0 +1,16 @@
+{
+  "example_id": "pb_ex_02",
+  "name": "Active-Low Reset Circuit",
+  "description": "An active-low reset circuit that pulls the reset net to 0V when the push button is pressed, and remains at 3.3V via pull-up resistor when released.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "3.3" } },
+    { "id": "R_pull", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "10k" } },
+    { "id": "PB1", "type": "com.ssvisionlab.passive.push_button", "properties": { "Pressed State": "released" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "R_pull.pin_1"],
+    ["R_pull.pin_2", "PB1.pin_1"],
+    ["PB1.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

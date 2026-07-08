@@ -1,0 +1,16 @@
+{
+  "example_id": "pot_ex_02",
+  "name": "Rheostat (Variable Resistor) Mode",
+  "description": "Potentiometer wired as a variable two-terminal resistor by tying the wiper pin to one of the outer pins.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "5" } },
+    { "id": "POT1", "type": "com.ssvisionlab.passive.potentiometer", "properties": { "Resistance": "5k", "Wiper Position": "30" } },
+    { "id": "R1", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "1k" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "POT1.pin_cw"],
+    ["POT1.pin_w", "POT1.pin_ccw", "R1.pin_1"],
+    ["R1.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

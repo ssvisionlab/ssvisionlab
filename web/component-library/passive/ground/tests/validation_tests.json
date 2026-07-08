@@ -1,0 +1,13 @@
+{
+  "suite_name": "Ground Validation Tests",
+  "tests": [
+    {
+      "test_id": "gnd_test_01",
+      "name": "Zero Volt Potential Reference",
+      "setup": "Connect Ground to negative terminal of 5V battery.",
+      "assertions": [
+        { "node": "pin_gnd", "measurement": "voltage", "expected": 0.0, "tolerance": 0.0001 }
+      ]
+    }
+  ]
+}

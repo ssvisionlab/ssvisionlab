@@ -1,0 +1,21 @@
+{
+  "suite_name": "Diode Validation Tests",
+  "tests": [
+    {
+      "test_id": "dio_test_01",
+      "name": "Forward Bias Knee Drop",
+      "setup": "Apply 5V forward bias across diode with 1k series resistor.",
+      "assertions": [
+        { "node": "pin_k", "measurement": "voltage", "expected": 4.3, "tolerance": 0.1 }
+      ]
+    },
+    {
+      "test_id": "dio_test_02",
+      "name": "Reverse Bias Isolation",
+      "setup": "Apply 10V reverse bias across diode.",
+      "assertions": [
+        { "node": "pin_a", "measurement": "current", "expected": 0.0, "tolerance": 1e-9 }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "example_id": "sw_ex_03",
+  "name": "Bypass Speed Selector",
+  "description": "A switch in parallel with a resistor. Closing the switch short-circuits the resistor, removing its current limiting effect to allow maximum power transfer to the load.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "12" } },
+    { "id": "R_limit", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "1k" } },
+    { "id": "SW_bypass", "type": "com.ssvisionlab.passive.switch_spst", "properties": { "State": "open" } },
+    { "id": "R_load", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "100" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "R_limit.pin_1", "SW_bypass.pin_1"],
+    ["R_limit.pin_2", "SW_bypass.pin_2", "R_load.pin_1"],
+    ["R_load.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

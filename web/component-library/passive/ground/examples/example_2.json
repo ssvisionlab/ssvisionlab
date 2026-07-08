@@ -1,0 +1,17 @@
+{
+  "example_id": "gnd_ex_02",
+  "name": "Common Ground Return",
+  "description": "Two sub-circuits sharing a common ground rail which acts as a low-impedance current return path.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "12" } },
+    { "id": "R1", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "10k" } },
+    { "id": "R2", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "10k" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" },
+    { "id": "G2", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "R1.pin_1", "R2.pin_1"],
+    ["R1.pin_2", "G1.pin_gnd"],
+    ["R2.pin_2", "V1.pin_neg", "G2.pin_gnd"]
+  ]
+}

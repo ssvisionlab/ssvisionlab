@@ -1,0 +1,14 @@
+{
+  "example_id": "bat_ex_01",
+  "name": "Simple DC Power Loop",
+  "description": "A basic DC circuit consisting of a 9V battery powering a 1k Ohm resistor referenced to ground.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "9" } },
+    { "id": "R1", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "1k" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "R1.pin_1"],
+    ["R1.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

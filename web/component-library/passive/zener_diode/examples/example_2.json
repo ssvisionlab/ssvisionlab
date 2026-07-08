@@ -1,0 +1,16 @@
+{
+  "example_id": "zen_ex_02",
+  "name": "Overvoltage Input Clamp",
+  "description": "A 5.1V Zener diode used to clamp input voltage signals to a safe 5.1V ceiling, protecting ADC pins from damage.",
+  "components": [
+    { "id": "V_spike", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "12" } },
+    { "id": "R_limit", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "1k" } },
+    { "id": "D_zener", "type": "com.ssvisionlab.passive.zener_diode", "properties": { "Zener Voltage": "5.1" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V_spike.pin_pos", "R_limit.pin_1"],
+    ["R_limit.pin_2", "D_zener.pin_k"],
+    ["D_zener.pin_a", "V_spike.pin_neg", "G1.pin_gnd"]
+  ]
+}

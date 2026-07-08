@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -32 40 38" width="40" height="38" fill="none">
+  <!-- Interactive Bounding Hitbox (Sized perfectly to match the vertical-dome structure with pins at -10 and 10) -->
+  <rect x="-20" y="-32" width="40" height="38" fill="transparent" pointer-events="all" />
+
+  <!-- Leads (Symmetrical straight slate lines extending down to pins) -->
+  <line x1="-10" y1="-12.5" x2="-10" y2="0" stroke="#94A3B8" stroke-width="2.3" stroke-linecap="round" />
+  <line x1="10" y1="-12.5" x2="10" y2="0" stroke="#94A3B8" stroke-width="2.3" stroke-linecap="round" />
+
+  <!-- LED Housing (Symmetrical bottom lip/rim spanning between the leads) -->
+  <rect x="-10.5" y="-12.5" width="21" height="2.5" fill="#EF4444" stroke="#1E293B" stroke-width="2" />
+
+  <!-- LED Dome (Centered beautifully over the leads with 20px span) -->
+  <path d="M -10 -12.5 C -10 -27.5, 10 -27.5, 10 -12.5 Z" fill="#EF4444" stroke="#1E293B" stroke-width="2" />
+
+  <!-- Glossy Reflection Highlight (Gives physical depth and curved glass texture) -->
+  <path d="M -5 -21 C -5 -25, -1 -25, -1 -21" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" fill="none" opacity="0.7" />
+
+  <!-- Internal Leadframe Detail (Highly educational, showing internal Anode Post and Cathode Anvil) -->
+  <line x1="-4" y1="-12.5" x2="-4" y2="-17.5" stroke="#FFFFFF" stroke-width="1.2" opacity="0.4" stroke-linecap="round" />
+  <path d="M 4 -12.5 L 4 -20.5 L -0.5 -17.5" stroke="#FFFFFF" stroke-width="1.2" fill="none" opacity="0.4" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Symmetrical Connector Pins (Perfect circles at bottom of the straight leads) -->
+  <circle cx="-10" cy="0" r="3.5" fill="#94A3B8" stroke="#1E293B" stroke-width="1.5" />
+  <circle cx="10" cy="0" r="3.5" fill="#94A3B8" stroke="#1E293B" stroke-width="1.5" />
+</svg>

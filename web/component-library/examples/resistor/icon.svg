@@ -1,7 +1,21 @@
-<svg width="40" height="20" viewBox="0 0 40 20" xmlns="http://www.w3.org/2000/svg">
-  <line x1="0" y1="10" x2="40" y2="10" stroke="#94a3b8" stroke-width="2" />
-  <rect x="10" y="5" width="20" height="10" rx="2" fill="#f5e0c3" stroke="#b45309" stroke-width="1" />
-  <line x1="14" y1="5" x2="14" y2="15" stroke="#ef4444" stroke-width="1" />
-  <line x1="18" y1="5" x2="18" y2="15" stroke="#ef4444" stroke-width="1" />
-  <line x1="22" y1="5" x2="22" y2="15" stroke="#fbbf24" stroke-width="1" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Interactive Bounding Hitbox -->
+  <rect x="0" y="0" width="64" height="64" fill="transparent" pointer-events="all" />
+  
+  <!-- Leads -->
+  <line x1="8" y1="32" x2="20" y2="32" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round" />
+  <line x1="44" y1="32" x2="56" y2="32" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round" />
+  
+  <!-- Resistor Body -->
+  <rect x="20" y="25" width="24" height="14" rx="3.5" fill="#EADDC9" stroke="#1E293B" stroke-width="2.5" />
+  
+  <!-- Standardized Flat Color Bands (Brown, Black, Red, Gold) -->
+  <rect x="25" y="26" width="2" height="12" fill="#B45309" />
+  <rect x="30" y="26" width="2" height="12" fill="#1E293B" />
+  <rect x="35" y="26" width="2" height="12" fill="#EF4444" />
+  <rect x="40" y="26" width="2" height="12" fill="#D97706" />
+  
+  <!-- Symmetrical Connector Pins -->
+  <circle cx="8" cy="32" r="3" fill="#94A3B8" stroke="#1E293B" stroke-width="1.5" />
+  <circle cx="56" cy="32" r="3" fill="#94A3B8" stroke="#1E293B" stroke-width="1.5" />
 </svg>

@@ -6,9 +6,9 @@ import {
   ToolKeyEvent,
   ToolOverlay,
   SelectionBoxOverlay,
-} from '../Tool';
-import { Component } from '../../core/component/Component';
-import { MoveComponentCommand } from '../../core/workspace/Command';
+} from './Tool';
+import { Component } from '../../electronics/component/Component';
+import { MoveComponentCommand } from '../commands/Command';
 
 /**
  * SelectionTool handles all selection-related workspace interactions:
@@ -169,12 +169,14 @@ export class SelectionTool implements Tool {
         // Update pins
         item.comp.pins.forEach(pin => {
           const pinDef = pin.definition as any;
-          const relativePinDef = item.comp.assetReference?.pins || [];
-          const match = relativePinDef.find((p: { id: string }) => p.id === pin.name);
+          const relativePins = item.comp.assetReference?.pins || (item.comp.definition as any).pins || [];
+          const match = relativePins.find((p: any) => (p.id || p.name) === pin.name);
           if (match) {
+            const localX = match.position?.x ?? match.x ?? 0;
+            const localY = match.position?.y ?? match.y ?? 0;
             pinDef.position = {
-              x: snappedPos.x + match.x,
-              y: snappedPos.y + match.y,
+              x: snappedPos.x + localX,
+              y: snappedPos.y + localY,
             };
           }
         });
@@ -306,12 +308,14 @@ export class SelectionTool implements Tool {
       // Restore pin positions
       item.comp.pins.forEach(pin => {
         const pinDef = pin.definition as any;
-        const relativePinDef = item.comp.assetReference?.pins || [];
-        const match = relativePinDef.find((p: { id: string }) => p.id === pin.name);
+        const relativePins = item.comp.assetReference?.pins || (item.comp.definition as any).pins || [];
+        const match = relativePins.find((p: any) => (p.id || p.name) === pin.name);
         if (match) {
+          const localX = match.position?.x ?? match.x ?? 0;
+          const localY = match.position?.y ?? match.y ?? 0;
           pinDef.position = {
-            x: item.startX + match.x,
-            y: item.startY + match.y,
+            x: item.startX + localX,
+            y: item.startY + localY,
           };
         }
       });

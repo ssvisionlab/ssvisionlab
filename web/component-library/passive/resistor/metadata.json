@@ -1,0 +1,9 @@
+{
+  "Display Name": "Resistor",
+  "Description": "A passive two-terminal electrical component that implements electrical resistance as a circuit element.",
+  "Category": "Passive",
+  "Keywords": ["resistor", "passive", "linear", "impedance", "ohms law"],
+  "Units": ["Ohm", "Kiloohm", "Megohm"],
+  "Standards": ["IEEE 315", "IEC 60617"],
+  "Package Types": ["Through Hole", "SMD"]
+}

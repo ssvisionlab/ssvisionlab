@@ -1,0 +1,39 @@
+{
+  "id": "led",
+  "version": "1.0.0",
+  "categoryId": "passives",
+  "compatibility": {
+    "specVersion": "1.0.0",
+    "hostVersion": ">=1.0.0",
+    "requiredPlugins": []
+  },
+  "assets": {
+    "schematic": "./component.svg",
+    "icon": "./icon.svg",
+    "documentation": "./README.md",
+    "simulation": "./simulation.js"
+  },
+  "pins": [
+    {
+      "id": "anode",
+      "electricalType": "passive",
+      "x": -10,
+      "y": 0
+    },
+    {
+      "id": "cathode",
+      "electricalType": "passive",
+      "x": 10,
+      "y": 0
+    }
+  ],
+  "locales": {
+    "en": "./locales/en.json",
+    "es": "./locales/es.json"
+  },
+  "tags": ["led", "light", "diode", "passive", "indicator"],
+  "metadata": {
+    "defaultColor": "#ef4444",
+    "voltageDrop": 2.0
+  }
+}

@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="130" height="170" viewBox="0 0 130 170">
+  <!-- PCB Board -->
+  <rect x="5" y="5" width="120" height="160" rx="6" fill="#0f172a" stroke="#334155" stroke-width="2" />
+  
+  <!-- Outer Gold Pin Headers -->
+  <rect x="10" y="15" width="8" height="140" fill="#1e293b" rx="1" />
+  <rect x="112" y="15" width="8" height="140" fill="#1e293b" rx="1" />
+  
+  <!-- Individual Pin Holes (Gold) -->
+  <!-- Left Side (19 pins) -->
+  <rect x="12" y="18.0" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="25.2" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="32.4" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="39.6" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="46.8" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="54.0" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="61.2" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="68.4" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="75.6" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="82.8" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="90.0" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="97.2" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="104.4" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="111.6" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="118.8" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="126.0" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="133.2" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="140.4" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="12" y="147.6" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <!-- Right Side (19 pins) -->
+  <rect x="114" y="18.0" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="25.2" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="32.4" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="39.6" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="46.8" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="54.0" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="61.2" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="68.4" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="75.6" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="82.8" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="90.0" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="97.2" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="104.4" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="111.6" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="118.8" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="126.0" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="133.2" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="140.4" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  <rect x="114" y="147.6" width="4" height="4" rx="0.5" fill="#facc15" stroke="#ca8a04" stroke-width="0.5" />
+  
+  <!-- Micro USB Port -->
+  <rect x="50" y="2" width="30" height="12" rx="2" fill="#475569" stroke="#334155" />
+  <rect x="54" y="2" width="22" height="6" fill="#1e293b" />
+  
+  <!-- Buttons: EN and BOOT -->
+  <rect x="22" y="15" width="12" height="12" rx="1" fill="#334155" stroke="#475569" />
+  <circle cx="28" cy="21" r="3" fill="#ef4444" />
+  <text x="28" y="32" font-size="5.5" font-family="monospace" fill="#94a3b8" text-anchor="middle" font-weight="bold">EN</text>
+
+  <rect x="96" y="15" width="12" height="12" rx="1" fill="#334155" stroke="#475569" />
+  <circle cx="102" cy="21" r="3" fill="#475569" />
+  <text x="102" y="32" font-size="5.5" font-family="monospace" fill="#94a3b8" text-anchor="middle" font-weight="bold">BOOT</text>
+
+  <!-- ESP32-WROOM-32 Module Shield -->
+  <rect x="35" y="45" width="60" height="70" rx="3" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1" />
+  <rect x="35" y="45" width="60" height="15" fill="#1e293b" rx="1" />
+  
+  <text x="65" y="75" font-size="6.5" font-family="sans-serif" fill="#1e293b" font-weight="bold" text-anchor="middle">ESP32-WROOM-32</text>
+  <text x="65" y="85" font-size="4.5" font-family="sans-serif" fill="#475569" text-anchor="middle">FCC ID: 2AC7Z-ESP32</text>
+  <text x="65" y="93" font-size="4.5" font-family="sans-serif" fill="#475569" text-anchor="middle">KCC-CRM-espressif</text>
+  
+  <!-- Voltage Regulator -->
+  <rect x="58" y="125" width="14" height="14" rx="1" fill="#334155" />
+  <rect x="61" y="139" width="2" height="5" fill="#cbd5e1" />
+  <rect x="67" y="139" width="2" height="5" fill="#cbd5e1" />
+  
+  <!-- On-board Blue LED -->
+  <rect x="42" y="128" width="6" height="4" fill="#3b82f6" stroke="#2563eb" stroke-width="0.5" />
+  <text x="65" y="155" font-size="6.5" font-family="sans-serif" fill="#64748b" font-weight="bold" text-anchor="middle">ESP32 DEVKIT V1</text>
+</svg>

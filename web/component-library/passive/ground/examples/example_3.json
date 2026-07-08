@@ -1,0 +1,16 @@
+{
+  "example_id": "gnd_ex_03",
+  "name": "Ground Reference in Voltage Divider",
+  "description": "A voltage divider circuit showing how potential measurements are referenced to the 0V ground node.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "10" } },
+    { "id": "R1", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "1k" } },
+    { "id": "R2", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "1k" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "R1.pin_1"],
+    ["R1.pin_2", "R2.pin_1"],
+    ["R2.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

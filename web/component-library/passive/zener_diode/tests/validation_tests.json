@@ -1,0 +1,21 @@
+{
+  "suite_name": "Zener Diode Validation Tests",
+  "tests": [
+    {
+      "test_id": "zen_test_01",
+      "name": "Zener Reverse Breakdown Regulation",
+      "setup": "Apply 10V reverse bias across a 5.1V Zener diode through 330 Ohm series resistor.",
+      "assertions": [
+        { "node": "pin_k", "measurement": "voltage", "expected": 5.1, "tolerance": 0.1 }
+      ]
+    },
+    {
+      "test_id": "zen_test_02",
+      "name": "Zener Forward Bias Drop Check",
+      "setup": "Apply forward bias across the Zener diode.",
+      "assertions": [
+        { "node": "pin_k", "measurement": "voltage", "expected": 0.7, "tolerance": 0.1 }
+      ]
+    }
+  ]
+}

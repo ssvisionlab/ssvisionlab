@@ -1,0 +1,16 @@
+{
+  "example_id": "dio_ex_01",
+  "name": "One-Way Conduction Rectifier",
+  "description": "A basic DC circuit where a silicon diode blocks current if reversed, but allows flow in forward direction with a 0.7V junction drop.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "5" } },
+    { "id": "D1", "type": "com.ssvisionlab.passive.diode", "properties": { "Forward Voltage Drop": "0.7" } },
+    { "id": "R1", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "1k" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "D1.pin_a"],
+    ["D1.pin_k", "R1.pin_1"],
+    ["R1.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

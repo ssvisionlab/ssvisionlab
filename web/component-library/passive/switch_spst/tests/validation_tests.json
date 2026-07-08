@@ -1,0 +1,21 @@
+{
+  "suite_name": "Switch Validation Tests",
+  "tests": [
+    {
+      "test_id": "sw_test_01",
+      "name": "Closed State Continuity",
+      "setup": "Set switch to closed.",
+      "assertions": [
+        { "node": "pin_2", "measurement": "voltage", "expected": "pin_1.voltage", "tolerance": 0.0001 }
+      ]
+    },
+    {
+      "test_id": "sw_test_02",
+      "name": "Open State Isolation",
+      "setup": "Set switch to open.",
+      "assertions": [
+        { "node": "pin_2", "measurement": "current", "expected": 0.0, "tolerance": 1e-12 }
+      ]
+    }
+  ]
+}

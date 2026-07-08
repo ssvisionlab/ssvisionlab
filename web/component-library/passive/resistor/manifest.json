@@ -1,0 +1,10 @@
+{
+  "id": "com.ssvisionlab.passive.resistor",
+  "version": "1.0.0",
+  "author": "SSVisionLab Component Engineering Team",
+  "license": "MIT",
+  "category": "Passive",
+  "tags": ["resistor", "passive", "linear", "impedance"],
+  "dependencies": {},
+  "compatible_engine_version": ">=2.0.0"
+}

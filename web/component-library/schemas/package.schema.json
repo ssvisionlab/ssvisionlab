@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ComponentPackageSchema",
+  "type": "object",
+  "required": ["Supported Footprints", "Future PCB support"],
+  "properties": {
+    "Supported Footprints": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "Future PCB support": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false
+}

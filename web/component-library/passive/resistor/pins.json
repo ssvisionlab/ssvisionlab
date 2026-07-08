@@ -1,0 +1,22 @@
+[
+  {
+    "id": "pin_1",
+    "name": "P1",
+    "number": 1,
+    "electrical type": "passive",
+    "direction": "bidirectional",
+    "side": "left",
+    "position": { "x": 0, "y": 10 },
+    "description": "Terminal 1"
+  },
+  {
+    "id": "pin_2",
+    "name": "P2",
+    "number": 2,
+    "electrical type": "passive",
+    "direction": "bidirectional",
+    "side": "right",
+    "position": { "x": 60, "y": 10 },
+    "description": "Terminal 2"
+  }
+]

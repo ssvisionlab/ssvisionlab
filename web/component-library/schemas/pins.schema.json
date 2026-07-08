@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ComponentPinsSchema",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["id", "name", "number", "electrical type", "direction", "side", "position", "description"],
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer"
+      },
+      "electrical type": {
+        "type": "string",
+        "enum": ["passive", "power", "ground", "input", "output", "bidirectional"]
+      },
+      "direction": {
+        "type": "string",
+        "enum": ["input", "output", "bidirectional"]
+      },
+      "side": {
+        "type": "string",
+        "enum": ["left", "right", "top", "bottom"]
+      },
+      "position": {
+        "type": "object",
+        "required": ["x", "y"],
+        "properties": {
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  }
+}

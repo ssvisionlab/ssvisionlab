@@ -1,0 +1,22 @@
+{
+  "suite_name": "Battery Validation Tests",
+  "tests": [
+    {
+      "test_id": "bat_test_01",
+      "name": "Standard 9V Output Verification",
+      "setup": "Load 9V battery with 1k resistor in parallel.",
+      "assertions": [
+        { "node": "pin_pos", "measurement": "voltage", "expected": 9.0, "tolerance": 0.001 },
+        { "node": "pin_pos", "measurement": "current", "expected": 0.009, "tolerance": 0.0001 }
+      ]
+    },
+    {
+      "test_id": "bat_test_02",
+      "name": "Reversed Polarity Verification",
+      "setup": "Apply reversed terminals into a resistive load.",
+      "assertions": [
+        { "node": "pin_neg", "measurement": "voltage", "expected": -9.0, "tolerance": 0.001 }
+      ]
+    }
+  ]
+}

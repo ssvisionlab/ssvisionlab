@@ -1,0 +1,16 @@
+{
+  "example_id": "cap_ex_01",
+  "name": "Low-Pass RC Filter",
+  "description": "A first-order passive low-pass RC filter that attenuates high-frequency signal noise while letting DC and low frequencies pass.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "5" } },
+    { "id": "R1", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "10k" } },
+    { "id": "C1", "type": "com.ssvisionlab.passive.capacitor", "properties": { "Capacitance": "100n" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "R1.pin_1"],
+    ["R1.pin_2", "C1.pin_1"],
+    ["C1.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

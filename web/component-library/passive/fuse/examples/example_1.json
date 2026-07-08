@@ -1,0 +1,16 @@
+{
+  "example_id": "fuse_ex_01",
+  "name": "Fuse-Protected Power Supply",
+  "description": "A basic 12V DC power loop with a 1A protective fuse connected in series with a 10 Ohm load resistor to handle nominal operational currents safely.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "12" } },
+    { "id": "F1", "type": "com.ssvisionlab.passive.fuse", "properties": { "Current Rating": "1", "Blow State": "intact" } },
+    { "id": "R_load", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "12" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "F1.pin_1"],
+    ["F1.pin_2", "R_load.pin_1"],
+    ["R_load.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

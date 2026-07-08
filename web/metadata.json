@@ -1,6 +1,8 @@
 {
-  "name": "SSVisionLab",
+  "name": "Remix: Remix: Remix: SSVisionLab",
   "description": "Professional electronics design workspace, component schematic library, and interactive simulator.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

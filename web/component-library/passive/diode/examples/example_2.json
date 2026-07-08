@@ -1,0 +1,16 @@
+{
+  "example_id": "dio_ex_02",
+  "name": "Reverse Polarity Protection Circuit",
+  "description": "Diode wired in series with a load resistor to protect the circuit from damage in case the battery is connected backwards.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "12" } },
+    { "id": "D_prot", "type": "com.ssvisionlab.passive.diode" },
+    { "id": "R_load", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "100" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "D_prot.pin_a"],
+    ["D_prot.pin_k", "R_load.pin_1"],
+    ["R_load.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

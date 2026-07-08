@@ -1,0 +1,19 @@
+{
+  "example_id": "fuse_ex_03",
+  "name": "Dual-Rail Fuse Protection",
+  "description": "Two separate DC supply lines protected by dedicated fuses to isolate localized circuit faults and keep the remaining system operational.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "12" } },
+    { "id": "F_rail1", "type": "com.ssvisionlab.passive.fuse", "properties": { "Current Rating": "0.5", "Blow State": "intact" } },
+    { "id": "F_rail2", "type": "com.ssvisionlab.passive.fuse", "properties": { "Current Rating": "2", "Blow State": "intact" } },
+    { "id": "R_load1", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "100" } },
+    { "id": "R_load2", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "10" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "F_rail1.pin_1", "F_rail2.pin_1"],
+    ["F_rail1.pin_2", "R_load1.pin_1"],
+    ["F_rail2.pin_2", "R_load2.pin_1"],
+    ["R_load1.pin_2", "R_load2.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

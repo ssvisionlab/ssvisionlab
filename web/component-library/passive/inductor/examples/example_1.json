@@ -1,0 +1,17 @@
+{
+  "example_id": "ind_ex_01",
+  "name": "Classic Passive LC Low-Pass Filter",
+  "description": "An LC low-pass filter stage combining a 10mH inductor and 10uF capacitor to reject switching noise.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "12" } },
+    { "id": "L1", "type": "com.ssvisionlab.passive.inductor", "properties": { "Inductance": "10m" } },
+    { "id": "C1", "type": "com.ssvisionlab.passive.capacitor", "properties": { "Capacitance": "10u" } },
+    { "id": "R_load", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "10" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "L1.pin_1"],
+    ["L1.pin_2", "C1.pin_1", "R_load.pin_1"],
+    ["R_load.pin_2", "C1.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

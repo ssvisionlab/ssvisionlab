@@ -1,0 +1,78 @@
+import { ComponentInstance } from './ComponentInstance';
+import { ResistorProcessor } from './processors/ResistorProcessor';
+import { LedProcessor } from './processors/LedProcessor';
+import { SwitchProcessor } from './processors/SwitchProcessor';
+
+/**
+ * Interface representing the Strategy Pattern for component dynamic appearances.
+ * Separates Layer 1 (Geometry) from Layer 2 (Appearance) manipulations.
+ */
+export interface AppearanceProcessor {
+  /**
+   * Processes and mutates the component's SVG representation dynamically.
+   * 
+   * @param svg The parsed root SVG DOM element.
+   * @param component The ComponentInstance state source.
+   */
+  process(svg: SVGElement, component: ComponentInstance): void;
+}
+
+/**
+ * Singleton/Central registry managing dynamic appearance strategies for all component definitions.
+ */
+export class ComponentAppearanceEngine {
+  private static instance: ComponentAppearanceEngine | null = null;
+  private readonly processors = new Map<string, AppearanceProcessor>();
+
+  private constructor() {
+    // Automatically register standard default processors
+    this.registerProcessor('resistor', new ResistorProcessor());
+    this.registerProcessor('led', new LedProcessor());
+    this.registerProcessor('switch', new SwitchProcessor());
+    this.registerProcessor('switch_spst', new SwitchProcessor());
+  }
+
+  /**
+   * Returns the global ComponentAppearanceEngine instance.
+   */
+  public static getInstance(): ComponentAppearanceEngine {
+    if (!this.instance) {
+      this.instance = new ComponentAppearanceEngine();
+    }
+    return this.instance;
+  }
+
+  /**
+   * Registers a visual appearance strategy for a specific component definition.
+   * 
+   * @param definitionId The ID of the component (e.g., "resistor", "led").
+   * @param processor The strategy instance.
+   */
+  public registerProcessor(definitionId: string, processor: AppearanceProcessor): void {
+    this.processors.set(definitionId, processor);
+  }
+
+  /**
+   * Checks if a processor exists for a component definition.
+   */
+  public hasProcessor(definitionId: string): boolean {
+    return this.processors.has(definitionId);
+  }
+
+  /**
+   * Delegates the visual processing of an SVG node to the registered strategy.
+   * 
+   * @param component The component instance.
+   * @param svg The root SVGElement to mutate.
+   */
+  public process(component: ComponentInstance, svg: SVGElement): void {
+    const processor = this.processors.get(component.definitionId);
+    if (processor) {
+      try {
+        processor.process(svg, component);
+      } catch (error) {
+        console.error(`AppearanceEngine failed to execute processor for component "${component.id}" (${component.definitionId}):`, error);
+      }
+    }
+  }
+}

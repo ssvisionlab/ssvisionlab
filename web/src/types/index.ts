@@ -66,6 +66,15 @@ export interface Wire {
   to: string; // componentId
   toPin: string;
   color: string;
+  
+  // Sprint M4.1 Wire Data Model requirements
+  startComponentId: string;
+  startPin: string;
+  endComponentId: string;
+  endPin: string;
+  segments?: Array<{ x: number; y: number }>;
+  style?: string;
+  selected?: boolean;
 }
 
 export interface SimEvent {

@@ -1,0 +1,16 @@
+{
+  "example_id": "sw_ex_01",
+  "name": "Switch Power Control Loop",
+  "description": "A basic loop circuit where a switch connects/disconnects a 9V battery source to a 1k Ohm load resistor.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "9" } },
+    { "id": "SW1", "type": "com.ssvisionlab.passive.switch_spst", "properties": { "State": "closed" } },
+    { "id": "R1", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "1k" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "SW1.pin_1"],
+    ["SW1.pin_2", "R1.pin_1"],
+    ["R1.pin_2", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}

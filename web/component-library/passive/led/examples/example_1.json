@@ -1,0 +1,16 @@
+{
+  "example_id": "led_ex_01",
+  "name": "Standard LED Indicator Loop",
+  "description": "A basic 9V circuit utilizing a 330 Ohm current-limiting resistor to protect a standard red LED from burnout.",
+  "components": [
+    { "id": "V1", "type": "com.ssvisionlab.passive.battery", "properties": { "Voltage": "9" } },
+    { "id": "R1", "type": "com.ssvisionlab.passive.resistor", "properties": { "Resistance": "330" } },
+    { "id": "LED1", "type": "com.ssvisionlab.passive.led", "properties": { "Color": "red", "Forward Current": "0.02", "Forward Voltage Drop": "2.0" } },
+    { "id": "G1", "type": "com.ssvisionlab.passive.ground" }
+  ],
+  "nets": [
+    ["V1.pin_pos", "R1.pin_1"],
+    ["R1.pin_2", "LED1.pin_a"],
+    ["LED1.pin_k", "V1.pin_neg", "G1.pin_gnd"]
+  ]
+}
