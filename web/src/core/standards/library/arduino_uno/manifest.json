@@ -1,8 +1,0 @@
-{
-  "id": "arduino_uno",
-  "name": "Arduino Uno R3",
-  "version": "1.0.0",
-  "categoryId": "mcus",
-  "tags": ["arduino", "mcu", "avr", "microcontroller", "board"],
-  "description": "Standard ATmega328P microcontroller board with analog/digital GPIO."
-}

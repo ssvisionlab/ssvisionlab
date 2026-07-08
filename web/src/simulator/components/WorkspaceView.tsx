@@ -7,7 +7,8 @@ import { ZoomIn, ZoomOut, Maximize, RotateCcw, Grid as GridIcon, Magnet } from '
 import { CameraController } from '../../editor/controllers/CameraController';
 import { ToolManager } from '../../editor/ToolManager';
 import { SelectionTool } from '../../editor/tools/SelectionTool';
-import { ToolContext } from '../../editor/Tool';
+import { ToolContext as CoreToolContext } from '../../editor/Tool';
+import { ToolContext as EditorToolContext } from '../../editor/tools/Tool';
 
 interface WorkspaceViewProps {
   readonly workspace: Workspace;
@@ -71,8 +72,8 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   // Activate the SelectionTool as default once context helpers are ready
   useEffect(() => {
     const ctx = makeToolContext();
-    toolManager.setActiveTool(selectionTool, ctx);
-    return () => { toolManager.setActiveTool(null, ctx); };
+    toolManager.setActiveTool(selectionTool as unknown as Parameters<ToolManager['setActiveTool']>[0], ctx as unknown as CoreToolContext);
+    return () => { toolManager.setActiveTool(null, ctx as unknown as CoreToolContext); };
   }, [workspace, toolManager, selectionTool, onSelectComponent, onUpdate]);
 
   // Register Escape interceptor with the Shortcut Manager
@@ -80,7 +81,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     const unsubscribe = workspace.shortcutManager.registerEscapeInterceptor(() => {
       // Let the active tool cancel first (e.g. cancel drag / selection box)
       const ctx = makeToolContext();
-      if (toolManager.cancel(ctx)) {
+      if (toolManager.cancel(ctx as unknown as CoreToolContext)) {
         return true; // Handled the Escape key
       }
 
@@ -224,11 +225,11 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   };
 
   // ToolContext factory – provides the tool with access to workspace helpers
-  const makeToolContext = (): ToolContext => ({
-    workspace,
+  const makeToolContext = (): EditorToolContext => ({
+    workspace: workspace as unknown as EditorToolContext['workspace'],
     getRelativeCoords,
-    getComponentFromElement,
-    onSelectComponent,
+    getComponentFromElement: getComponentFromElement as unknown as EditorToolContext['getComponentFromElement'],
+    onSelectComponent: onSelectComponent as unknown as EditorToolContext['onSelectComponent'],
     onUpdate,
     capturePointer: (pointerId: number) => {
       try { containerRef.current?.setPointerCapture(pointerId); } catch { /* ignore */ }
@@ -240,7 +241,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
   const handleDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const ctx = makeToolContext();
-    toolManager.doubleClick(ctx, e);
+    toolManager.doubleClick(ctx as unknown as CoreToolContext, e);
   };
 
   // Zoom management – delegated to CameraController
@@ -327,7 +328,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
     // Delegate to active tool (SelectionTool handles component click, drag init, selection box)
     const ctx = makeToolContext();
-    toolManager.pointerDown(ctx, e);
+    toolManager.pointerDown(ctx as unknown as CoreToolContext, e);
   };
 
   // Pointer Move Interaction
@@ -352,7 +353,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     } else {
       // Delegate to active tool (hover, drag, selection box)
       const ctx = makeToolContext();
-      toolManager.pointerMove(ctx, e);
+      toolManager.pointerMove(ctx as unknown as CoreToolContext, e);
     }
   };
 
@@ -360,7 +361,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
     // Delegate to active tool (drag end, selection box resolve)
     const ctx = makeToolContext();
-    toolManager.pointerUp(ctx, e);
+    toolManager.pointerUp(ctx as unknown as CoreToolContext, e);
 
     // End camera pan (always safe to call)
     cameraCtrl.endPan();
@@ -370,7 +371,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const handlePointerLeave = () => {
     // Clean up tool interactions
     const ctx = makeToolContext();
-    selectionTool.handlePointerLeave(ctx);
+    selectionTool.handlePointerLeave(ctx as unknown as EditorToolContext);
 
     // Clean up camera
     cameraCtrl.endPan();

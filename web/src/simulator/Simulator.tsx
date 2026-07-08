@@ -258,7 +258,11 @@ export const Simulator: React.FC = () => {
           fromPin: pinA.name,
           to: pinB.parentDeviceId,
           toPin: pinB.name,
-          color: '#10b981'
+          color: '#10b981',
+          startComponentId: pinA.parentDeviceId,
+          startPin: pinA.name,
+          endComponentId: pinB.parentDeviceId,
+          endPin: pinB.name
         };
 
         const cmd = new PlaceWireCommand(workspace, newWire, () => {

@@ -162,7 +162,9 @@ export class ComponentDefinitionLoader {
       }
     }
 
-    // Construct unified definition conforming directly to ComponentDefinition
+    // Embedded SVGs are currently the runtime representation for rendered components.
+    // They should not be manually edited unless the intent is to modify the runtime asset itself.
+    // Future synchronization should generate these embedded SVGs from the canonical component-library assets.
     const unifiedDefinition: UnifiedComponentDefinition = {
       id: manifest.id,
       displayName: manifest.name,

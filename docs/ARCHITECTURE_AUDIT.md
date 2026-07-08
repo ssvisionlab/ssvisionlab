@@ -11,6 +11,39 @@
   - Wire management
   - Application shell / UI wiring
 
+## 2. Lifecycle Status Model
+
+The following lifecycle labels are used for non-runtime assets and duplicate asset copies:
+
+- ACTIVE_RUNTIME: the asset currently used by the active application runtime.
+- AUTHORING_SOURCE: the canonical file-backed asset source for future edits.
+- FALLBACK: a published or mirrored copy retained as a compatibility or distribution fallback.
+- EXAMPLE_ONLY: an example/demo package asset that is not the canonical runtime asset.
+- LEGACY: an older or secondary copy that remains for historical compatibility.
+- GENERATED: a build-generated or derived asset.
+- UNUSED: an asset with no current runtime or React references.
+
+### Lifecycle assignments for duplicate and non-runtime assets
+
+| Asset area | Lifecycle status | Notes |
+| --- | --- | --- |
+| [web/src/main.tsx](web/src/main.tsx), [web/src/App.tsx](web/src/App.tsx), [web/src/simulator/Simulator.tsx](web/src/simulator/Simulator.tsx), [web/src/core](web/src/core) | ACTIVE_RUNTIME | These are the active runtime entrypoints and core systems. |
+| [web/component-library/passive](web/component-library/passive) | AUTHORING_SOURCE | Canonical authoring location for component SVGs and metadata. |
+| [web/component-library/examples](web/component-library/examples) | EXAMPLE_ONLY | Example/demo packages only. |
+| [web/public/component-library/passive](web/public/component-library/passive) | FALLBACK | Public mirror of the passive library for distribution. |
+| [web/public/component-library/examples](web/public/component-library/examples) | EXAMPLE_ONLY | Published example package mirror. |
+| [web/src/core/standards/library](web/src/core/standards/library) | LEGACY | Older standards copies retained as secondary assets. |
+| [web/public/boards](web/public/boards) | FALLBACK | Publicly served board-image mirror for deployment compatibility. |
+| [web/public/nucleo_board.svg](web/public/nucleo_board.svg), [web/public/esp32_board.svg](web/public/esp32_board.svg), [web/public/basys3_board.svg](web/public/basys3_board.svg), [web/public/icons.svg](web/public/icons.svg), [web/public/icons/icons.svg](web/public/icons/icons.svg) | UNUSED | No current runtime or React references found. |
+
+### Assets marked as deprecated by policy
+
+- [web/component-library/examples](web/component-library/examples) — EXAMPLE_ONLY
+- [web/src/core/standards/library](web/src/core/standards/library) — LEGACY
+- [web/public/component-library/passive](web/public/component-library/passive) — FALLBACK
+- [web/public/boards](web/public/boards) — FALLBACK
+- [web/public/nucleo_board.svg](web/public/nucleo_board.svg), [web/public/esp32_board.svg](web/public/esp32_board.svg), [web/public/basys3_board.svg](web/public/basys3_board.svg), [web/public/icons.svg](web/public/icons.svg), [web/public/icons/icons.svg](web/public/icons/icons.svg) — UNUSED
+
 ## 2. Active Application Path
 
 ### Confirmed active runtime path

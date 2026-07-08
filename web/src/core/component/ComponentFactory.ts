@@ -64,6 +64,10 @@ export class ComponentFactory {
       pkg
     );
 
+    Object.entries(runtimeProperties).forEach(([key, value]) => {
+      instance.propertyManager.set(key, value, 'factory');
+    });
+
     // Register terminal pins dynamically from package pins, falling back to definition pins
     const pinsToRegister = (pkg && pkg.pins)
       ? pkg.pins.map(p => ({ id: p.id, x: p.x, y: p.y, electricalType: p.electricalType }))

@@ -15,6 +15,30 @@ interface LEDVectorProps {
   color?: string;
   glowing?: boolean;
 }
+
+interface WireStartState {
+  componentId: string;
+  pinName: string;
+  x: number;
+  y: number;
+}
+
+const toRuntimeWire = (wire: Pick<Wire, 'id' | 'from' | 'fromPin' | 'to' | 'toPin' | 'color'> & Partial<Pick<Wire, 'startComponentId' | 'startPin' | 'endComponentId' | 'endPin' | 'segments' | 'style' | 'selected'>>): Wire => ({
+  id: wire.id,
+  from: wire.from,
+  fromPin: wire.fromPin,
+  to: wire.to,
+  toPin: wire.toPin,
+  color: wire.color,
+  startComponentId: wire.startComponentId ?? wire.from,
+  startPin: wire.startPin ?? wire.fromPin,
+  endComponentId: wire.endComponentId ?? wire.to,
+  endPin: wire.endPin ?? wire.toPin,
+  segments: wire.segments,
+  style: wire.style,
+  selected: wire.selected,
+});
+
 function LEDVector({ color, glowing }: LEDVectorProps) {
   const activeColor = color || '#ef4444';
   return (
@@ -669,7 +693,7 @@ export default function MemoryVisualizer({
 
   const [components, setComponents] = useState<Component[]>([]);
   const [wires, setWires] = useState<Wire[]>([]);
-  const [wireStart, setWireStart] = useState<any>(null);
+  const [wireStart, setWireStart] = useState<WireStartState | null>(null);
   const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
   const [hoveredWireId, setHoveredWireId] = useState<string | null>(null);
   const [activeWireColor, setActiveWireColor] = useState<string>('#22c55e');
@@ -777,9 +801,9 @@ export default function MemoryVisualizer({
         { id: 'led1', type: 'led', name: 'LED (Red)', gridX: 19, gridY: 4, x: 380, y: 80, color: '#ef4444', pins: [{ name: 'Anode', x: 30, y: 100, type: 'input' }, { name: 'Cathode', x: 70, y: 100, type: 'input' }] }
       ];
       initialWires = [
-        { id: 'w1', from: 'mcu', fromPin: 'PC13', to: 'resistor1', toPin: 'Term1', color: '#ef4444' },
-        { id: 'w2', from: 'resistor1', fromPin: 'Term2', to: 'led1', toPin: 'Anode', color: '#eab308' },
-        { id: 'w3', from: 'led1', fromPin: 'Cathode', to: 'mcu', toPin: 'GND', color: '#111827' }
+        toRuntimeWire({ id: 'w1', from: 'mcu', fromPin: 'PC13', to: 'resistor1', toPin: 'Term1', color: '#ef4444' }),
+        toRuntimeWire({ id: 'w2', from: 'resistor1', fromPin: 'Term2', to: 'led1', toPin: 'Anode', color: '#eab308' }),
+        toRuntimeWire({ id: 'w3', from: 'led1', fromPin: 'Cathode', to: 'mcu', toPin: 'GND', color: '#111827' })
       ];
     } else if (activeProjectId.includes('basys3') || activeProjectId.includes('logic')) {
       initialComps = [
@@ -789,11 +813,11 @@ export default function MemoryVisualizer({
         { id: 'led1', type: 'led', name: 'Logic LED', gridX: 30, gridY: 5, x: 600, y: 100, color: '#22c55e', pins: [{ name: 'Anode', x: 30, y: 100, type: 'input' }, { name: 'Cathode', x: 70, y: 100, type: 'input' }] }
       ];
       initialWires = [
-        { id: 'w1', from: 'fpga', fromPin: 'SW0', to: 'switch1', toPin: 'COM', color: '#ef4444' },
-        { id: 'w2', from: 'switch1', fromPin: 'NO', to: 'fpga', toPin: 'LD0', color: '#22c55e' },
-        { id: 'w3', from: 'fpga', fromPin: 'SW1', to: 'switch2', toPin: 'COM', color: '#3b82f6' },
-        { id: 'w4', from: 'switch2', fromPin: 'NO', to: 'led1', toPin: 'Anode', color: '#eab308' },
-        { id: 'w5', from: 'led1', fromPin: 'Cathode', to: 'fpga', toPin: 'GND', color: '#111827' }
+        toRuntimeWire({ id: 'w1', from: 'fpga', fromPin: 'SW0', to: 'switch1', toPin: 'COM', color: '#ef4444' }),
+        toRuntimeWire({ id: 'w2', from: 'switch1', fromPin: 'NO', to: 'fpga', toPin: 'LD0', color: '#22c55e' }),
+        toRuntimeWire({ id: 'w3', from: 'fpga', fromPin: 'SW1', to: 'switch2', toPin: 'COM', color: '#3b82f6' }),
+        toRuntimeWire({ id: 'w4', from: 'switch2', fromPin: 'NO', to: 'led1', toPin: 'Anode', color: '#eab308' }),
+        toRuntimeWire({ id: 'w5', from: 'led1', fromPin: 'Cathode', to: 'fpga', toPin: 'GND', color: '#111827' })
       ];
     } else if (activeProjectId.includes('blank')) {
       initialComps = [];
@@ -806,8 +830,8 @@ export default function MemoryVisualizer({
         { id: 'led1', type: 'led', name: 'LED (Green)', gridX: 20, gridY: 5, x: 400, y: 100, color: '#10b981', pins: [{ name: 'Anode', x: 30, y: 100, type: 'input' }, { name: 'Cathode', x: 70, y: 100, type: 'input' }] }
       ];
       initialWires = [
-        { id: 'w1', from: 'mcu', fromPin: isUno ? 'D13' : isEsp32 ? 'GPIO2' : 'PA5', to: 'led1', toPin: 'Anode', color: '#ef4444' },
-        { id: 'w2', from: 'led1', fromPin: 'Cathode', to: 'mcu', toPin: 'GND', color: '#111827' }
+        toRuntimeWire({ id: 'w1', from: 'mcu', fromPin: isUno ? 'D13' : isEsp32 ? 'GPIO2' : 'PA5', to: 'led1', toPin: 'Anode', color: '#ef4444' }),
+        toRuntimeWire({ id: 'w2', from: 'led1', fromPin: 'Cathode', to: 'mcu', toPin: 'GND', color: '#111827' })
       ];
     }
 
@@ -1029,14 +1053,14 @@ export default function MemoryVisualizer({
         setWireStart(null);
         return;
       }
-      const newWire = {
+      const newWire = toRuntimeWire({
         id: `wire_${Date.now()}`,
         from: wireStart.componentId,
         fromPin: wireStart.pinName,
         to: compId,
         toPin: pinName,
         color: activeWireColor
-      };
+      });
       setWires(prev => [...prev, newWire]);
       setWireStart(null);
     }
@@ -1739,7 +1763,7 @@ export default function MemoryVisualizer({
                       const relY = pinPos.y - c.y;
                       
                       const isPinHovered = hoveredPin?.compId === c.id && hoveredPin?.pinName === p;
-                      const isWireSource = wireStart && wireStart.compId === c.id && wireStart.pinName === p;
+                      const isWireSource = wireStart && wireStart.componentId === c.id && wireStart.pinName === p;
                       const isGlowing = isPinHovered || isWireSource;
 
                       return (

@@ -1,8 +1,0 @@
-{
-  "id": "led",
-  "name": "LED Indicator",
-  "version": "1.0.0",
-  "categoryId": "passives",
-  "tags": ["led", "diode", "optoelectronics", "passive"],
-  "description": "Standard 5mm Light-Emitting Diode status indicator with configurable color spectrum."
-}

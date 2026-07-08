@@ -2,6 +2,8 @@ import { Renderer } from './Renderer';
 import { RenderContext } from './RenderContext';
 import { Component } from '../component/Component';
 import { SVGParser } from './SVGParser';
+import { ComponentAppearanceEngine } from '../../electronics/component/AppearanceEngine';
+import type { ComponentInstance as ElectronicsComponentInstance } from '../../electronics/component/ComponentInstance';
 
 /**
  * Concrete renderer class for SVG vector components.
@@ -85,35 +87,9 @@ export class SVGRenderer implements Renderer {
       }
     });
 
-    // 1. Dynamic Switch Lever Rendering
-    if (this.component.definitionId === 'switch') {
-      const isClosed = !!this.component.properties.closed;
-      const lever = svg.querySelector('.switch-lever');
-      if (lever instanceof SVGElement) {
-        lever.setAttribute('d', isClosed ? 'M 35 20 L 65 20' : 'M 35 20 L 60 5');
-      }
-    }
-
-    // 2. Dynamic LED Indicator Rendering
-    if (this.component.definitionId === 'led') {
-      const isOn = !!this.component.properties.on;
-      const color = this.component.properties.color || '#ef4444';
-      const ledColor = isOn ? color : '#475569';
-      const fillColor = isOn ? color : '#1e293b';
-
-      const elements = svg.querySelectorAll('path, circle, rect');
-      elements.forEach(el => {
-        // Update stroke
-        const stroke = el.getAttribute('stroke');
-        if (stroke && stroke !== '#00d8f6' && stroke !== '#475569' && stroke !== '#94a3b8') {
-          el.setAttribute('stroke', ledColor);
-        }
-        // Update fill
-        const fill = el.getAttribute('fill');
-        if (fill && fill !== 'none' && fill !== '#0f1319' && fill !== '#1e293b') {
-          el.setAttribute('fill', fillColor);
-        }
-      });
+    const appearanceEngine = ComponentAppearanceEngine.getInstance();
+    if (appearanceEngine.hasProcessor(this.component.definitionId)) {
+      appearanceEngine.process(this.component as unknown as ElectronicsComponentInstance, svg);
     }
 
     // Attach SVG node to the corresponding layer container

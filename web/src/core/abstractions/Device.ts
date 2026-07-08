@@ -4,6 +4,7 @@ import { ComponentTransform } from '../component/ComponentTransform';
 import { ComponentProperties } from '../component/ComponentProperties';
 import { ComponentPackage } from '../assets/AssetTypes';
 import { Port } from './Port';
+import { PropertyManager } from '../properties/PropertyManager';
 
 /**
  * Type alias/interface extension for ComponentDefinition.
@@ -18,6 +19,8 @@ export interface DeviceDefinition extends ComponentDefinition {}
 export class DeviceInstance extends Entity {
   private readonly _ports: Port[] = [];
   private readonly _properties: ComponentProperties = {};
+  private readonly _propertyManager: PropertyManager;
+  private readonly _propertiesProxy: ComponentProperties;
   private _metadataProxy: Record<string, any> | null = null;
   private readonly _transform: ComponentTransform;
   private readonly _simulationInstance: any;
@@ -36,8 +39,46 @@ export class DeviceInstance extends Entity {
       scale: { ...transform.scale }
     };
 
+    this._propertyManager = new PropertyManager(id, definition.id);
+    this._propertyManager.onChange(change => {
+      if (change.value === undefined) {
+        delete this._properties[change.key];
+      } else {
+        this._properties[change.key] = change.value;
+      }
+    });
+    this._propertiesProxy = new Proxy(this._properties, {
+      get: (target, prop, receiver) => {
+        if (typeof prop === 'string') {
+          return Reflect.get(target, prop, receiver);
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+      set: (target, prop, value) => {
+        if (typeof prop === 'string') {
+          target[prop] = value;
+          this._propertyManager.set(prop, value, 'proxy');
+          return true;
+        }
+        return Reflect.set(target, prop, value);
+      },
+      deleteProperty: (target, prop) => {
+        if (typeof prop === 'string') {
+          delete target[prop];
+          this._propertyManager.delete(prop);
+          return true;
+        }
+        return Reflect.deleteProperty(target, prop);
+      },
+      ownKeys: (target) => Reflect.ownKeys(target),
+      getOwnPropertyDescriptor: (target, prop) => {
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      }
+    }) as ComponentProperties;
+
     if (initialProperties) {
       Object.assign(this._properties, initialProperties);
+      this._propertyManager.hydrate(initialProperties);
     }
 
     if (definition.simulationClass) {
@@ -58,7 +99,11 @@ export class DeviceInstance extends Entity {
   }
 
   public get properties(): ComponentProperties {
-    return this._properties;
+    return this._propertiesProxy;
+  }
+
+  public get propertyManager(): PropertyManager {
+    return this._propertyManager;
   }
 
   public get ports(): Port[] {
@@ -122,7 +167,7 @@ export class DeviceInstance extends Entity {
         rotation: this._transform.rotation,
         scale: { ...this._transform.scale }
       },
-      properties: { ...this._properties },
+      properties: this.propertyManager.snapshot(),
       isSelected: this.isSelected,
       visibility: this.visibility,
       locked: this.locked,

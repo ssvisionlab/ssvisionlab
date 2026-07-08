@@ -1,6 +1,7 @@
 import { Workspace } from './Workspace';
 import { ComponentTransform } from '../component/ComponentTransform';
 import { ComponentProperties } from '../component/ComponentProperties';
+import { Wire } from '../../types';
 
 export interface ProjectMetadata {
   name: string;
@@ -63,7 +64,7 @@ export class ProjectSerializer {
         rotation: comp.transform.rotation,
         scale: { ...comp.transform.scale }
       },
-      properties: { ...comp.properties },
+      properties: { ...comp.propertyManager.snapshot() },
       metadata: { ...comp.metadata },
       isSelected: comp.isSelected
     }));
@@ -167,7 +168,19 @@ export class ProjectSerializer {
       workspace.wireManager.clear();
       if (data.wires && Array.isArray(data.wires)) {
         data.wires.forEach(w => {
-          workspace.wireManager.registerWire(w);
+          const runtimeWire: Wire = {
+            id: w.id,
+            from: w.from,
+            fromPin: w.fromPin,
+            to: w.to,
+            toPin: w.toPin,
+            color: w.color,
+            startComponentId: w.from,
+            startPin: w.fromPin,
+            endComponentId: w.to,
+            endPin: w.toPin
+          };
+          workspace.wireManager.registerWire(runtimeWire);
         });
       }
     }
