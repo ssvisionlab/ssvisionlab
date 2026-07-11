@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"ssvisionlab/engineering-kernel/internal/domain/errors"
+	"ssvisionlab/engineering-kernel/internal/engineering/parser"
 )
 
 // Plugin implements domain/interfaces.ToolchainPlugin for Icarus Verilog.
@@ -88,6 +90,9 @@ func (p *Plugin) Execute(ctx context.Context, workingDir string, inputs map[stri
 		logs += stderr.String()
 	}
 
+	// Write compile.log to the workspace
+	_ = os.WriteFile(filepath.Join(workingDir, "compile.log"), []byte(logs), 0644)
+
 	exitCode := 0
 	if err != nil {
 		exitCode = 1
@@ -98,6 +103,7 @@ func (p *Plugin) Execute(ctx context.Context, workingDir string, inputs map[stri
 		result := map[string]interface{}{
 			"success":           false,
 			"errors":            parseDiagnostics(logs),
+			"diagnostics":       parser.ParseCompilerDiagnostics(logs),
 			"warnings":          []string{},
 			"generatedFilePath": "",
 			"exitCode":          exitCode,
@@ -109,6 +115,7 @@ func (p *Plugin) Execute(ctx context.Context, workingDir string, inputs map[stri
 	result := map[string]interface{}{
 		"success":           true,
 		"errors":            []string{},
+		"diagnostics":       parser.ParseCompilerDiagnostics(logs),
 		"warnings":          parseDiagnostics(logs),
 		"generatedFilePath": outputPath,
 		"exitCode":          0,

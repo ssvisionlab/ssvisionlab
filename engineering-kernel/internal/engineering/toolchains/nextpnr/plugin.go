@@ -102,6 +102,9 @@ func (p *Plugin) Execute(ctx context.Context, workingDir string, inputs map[stri
 		logs += timingReport
 	}
 
+	// Write nextpnr.log to workspace
+	_ = os.WriteFile(filepath.Join(workingDir, "nextpnr.log"), []byte(logs), 0644)
+
 	exitCode := 0
 	if err != nil {
 		exitCode = 1

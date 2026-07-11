@@ -2,8 +2,14 @@
 package api
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"ssvisionlab/engineering-kernel/internal/application/jobs"
@@ -67,6 +73,7 @@ func RegisterRoutes(
 		v1.POST("/synthesize", synthesizeHandler(projectService, jobService))
 		v1.POST("/place-route", pnrHandler(projectService, jobService))
 		v1.POST("/program", programHandler(projectService, jobService))
+		v1.POST("/simulation/input", simulationInputHandler(projectService))
 	}
 }
 
@@ -439,4 +446,190 @@ func handleError(c *gin.Context, err error) {
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+}
+
+type simulationInputPayload struct {
+	ProjectID string                 `json:"projectId" binding:"required"`
+	Signals   map[string]interface{} `json:"signals" binding:"required"`
+}
+
+func simulationInputHandler(ps *projects.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req simulationInputPayload
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		// 1. Get resolved workspace path
+		absWorkDir, err := ps.GetWorkspacePath(req.ProjectID)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		// 2. Load project files
+		files, err := ps.ListFiles(req.ProjectID)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		// 3. Find top level Verilog module
+		var topContent string
+		for _, f := range files {
+			if strings.HasSuffix(f.Path, "top.v") {
+				topContent = f.Content
+				break
+			}
+		}
+
+		// Fallback to first verilog file
+		if topContent == "" {
+			for _, f := range files {
+				if strings.HasSuffix(f.Path, ".v") && !strings.Contains(f.Path, "tb") {
+					topContent = f.Content
+					break
+				}
+			}
+		}
+
+		if topContent == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "no top-level verilog file found"})
+			return
+		}
+
+		// 4. Parse inputs and outputs from topContent
+		rePort := regexp.MustCompile(`(?i)(input|output)\s+(?:wire\s+|reg\s+)?(?:\[\d+:\d+\]\s+)?(\w+)`)
+		matches := rePort.FindAllStringSubmatch(topContent, -1)
+
+		var inputs []string
+		var outputs []string
+
+		for _, m := range matches {
+			direction := strings.ToLower(m[1])
+			name := m[2]
+			if name == "clk" || name == "rst" {
+				continue
+			}
+			if direction == "input" {
+				inputs = append(inputs, name)
+			} else if direction == "output" {
+				outputs = append(outputs, name)
+			}
+		}
+
+		// 5. Generate tb_interactive.v content
+		var sb strings.Builder
+		sb.WriteString("`timescale 1ns/1ps\n")
+		sb.WriteString("module tb_interactive;\n")
+
+		// Inputs as reg
+		for _, inp := range inputs {
+			sb.WriteString(fmt.Sprintf("  reg %s;\n", inp))
+		}
+		// Outputs as wire
+		for _, out := range outputs {
+			sb.WriteString(fmt.Sprintf("  wire %s;\n", out))
+		}
+
+		// Instantiate UUT
+		sb.WriteString("  top uut (\n")
+		var portMaps []string
+		for _, inp := range inputs {
+			portMaps = append(portMaps, fmt.Sprintf("    .%s(%s)", inp, inp))
+		}
+		for _, out := range outputs {
+			portMaps = append(portMaps, fmt.Sprintf("    .%s(%s)", out, out))
+		}
+		sb.WriteString(strings.Join(portMaps, ",\n"))
+		sb.WriteString("\n  );\n")
+
+		// Stimulus initial block
+		sb.WriteString("  initial begin\n")
+		sb.WriteString("    $dumpfile(\"dump.vcd\");\n")
+		sb.WriteString("    $dumpvars(0, tb_interactive);\n")
+
+		// Drive inputs from payload
+		for _, inp := range inputs {
+			val := 0
+			if rawVal, exists := req.Signals[inp]; exists {
+				if bVal, ok := rawVal.(bool); ok && bVal {
+					val = 1
+				} else if fVal, ok := rawVal.(float64); ok && fVal > 0 {
+					val = int(fVal)
+				} else if iVal, ok := rawVal.(int); ok && iVal > 0 {
+					val = iVal
+				}
+			}
+			sb.WriteString(fmt.Sprintf("    %s = %d;\n", inp, val))
+		}
+
+		sb.WriteString("    #10;\n")
+		sb.WriteString("    $finish;\n")
+		sb.WriteString("  end\n")
+		sb.WriteString("endmodule\n")
+
+		// 6. Save tb_interactive.v to project
+		tbFile := entities.File{
+			Path:    "tb_interactive.v",
+			Content: sb.String(),
+		}
+		if err := ps.SaveFiles(req.ProjectID, []entities.File{tbFile}); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+
+		// Clean up tb_interactive.v after compilation
+		defer func() {
+			_ = os.Remove(filepath.Join(absWorkDir, "tb_interactive.v"))
+		}()
+
+		// 7. Compile via iverilog
+		var topPaths []string
+		for _, f := range files {
+			if strings.HasSuffix(f.Path, ".v") && !strings.Contains(f.Path, "tb") && !strings.Contains(f.Path, "tb_interactive") {
+				topPaths = append(topPaths, filepath.Join(absWorkDir, f.Path))
+			}
+		}
+		topPaths = append(topPaths, filepath.Join(absWorkDir, "tb_interactive.v"))
+
+		execOutput := filepath.Join(absWorkDir, "interactive.vvp")
+		args := append([]string{"-g2012", "-o", execOutput}, topPaths...)
+
+		cmdCompile := exec.Command("iverilog", args...)
+		cmdCompile.Dir = absWorkDir
+		if compileErr := cmdCompile.Run(); compileErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("iverilog compilation failed: %v", compileErr)})
+			return
+		}
+		defer func() {
+			_ = os.Remove(execOutput)
+		}()
+
+		// 8. Run via vvp
+		cmdSim := exec.Command("vvp", execOutput)
+		cmdSim.Dir = absWorkDir
+		if simErr := cmdSim.Run(); simErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("vvp simulation failed: %v", simErr)})
+			return
+		}
+
+		// 9. Read dump.vcd
+		vcdPath := filepath.Join(absWorkDir, "dump.vcd")
+		vcdData, readErr := os.ReadFile(vcdPath)
+		if readErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("failed to read generated VCD: %v", readErr)})
+			return
+		}
+		defer func() {
+			_ = os.Remove(vcdPath)
+		}()
+
+		// 10. Return VCD content
+		c.JSON(http.StatusOK, gin.H{
+			"success":    true,
+			"vcdContent": string(vcdData),
+		})
+	}
 }

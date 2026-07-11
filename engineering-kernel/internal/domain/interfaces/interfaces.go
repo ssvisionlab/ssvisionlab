@@ -20,6 +20,7 @@ type ProjectRepository interface {
 	List() ([]*entities.Project, error)
 	SaveFiles(projectID string, files []entities.File) error
 	ListFiles(projectID string) ([]entities.File, error)
+	GetWorkspacePath(projectID string) (string, error)
 }
 
 // JobRepository defines operations for asynchronous job metadata tracking.

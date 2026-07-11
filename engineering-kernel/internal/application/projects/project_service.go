@@ -79,3 +79,8 @@ func (s *Service) SaveFiles(projectID string, files []entities.File) error {
 func (s *Service) ListFiles(projectID string) ([]entities.File, error) {
 	return s.repo.ListFiles(projectID)
 }
+
+// GetWorkspacePath returns the absolute directory path of the project workspace.
+func (s *Service) GetWorkspacePath(projectID string) (string, error) {
+	return s.repo.GetWorkspacePath(projectID)
+}

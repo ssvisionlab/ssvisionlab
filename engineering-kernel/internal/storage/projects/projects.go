@@ -163,3 +163,9 @@ func (r *FileRepository) ListFiles(projectID string) ([]entities.File, error) {
 
 	return files, nil
 }
+
+// GetWorkspacePath returns the absolute sandbox workspace path for the project.
+func (r *FileRepository) GetWorkspacePath(projectID string) (string, error) {
+	projectPath := filepath.Join("projects", projectID, "workspace")
+	return r.sandbox.ResolvePath(projectPath)
+}

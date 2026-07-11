@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"ssvisionlab/engineering-kernel/internal/api"
 	"ssvisionlab/engineering-kernel/internal/engineering/boards"
 	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
@@ -23,7 +25,7 @@ import (
 	projectsStore "ssvisionlab/engineering-kernel/internal/storage/projects"
 )
 
-func TestHealthCheckAndTools(t *testing.T) {
+func setupTestRouter() (*gin.Engine, func()) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 
@@ -31,11 +33,8 @@ func TestHealthCheckAndTools(t *testing.T) {
 	eb := eventbus.New()
 	sb, err := filesystem.NewSandbox("test_jobs_sandbox")
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
-	defer func() {
-		_ = sb.Remove(".")
-	}()
 
 	projectRepo := projectsStore.New(sb)
 	jobRepo := jobsStore.New()
@@ -52,29 +51,111 @@ func TestHealthCheckAndTools(t *testing.T) {
 
 	api.RegisterRoutes(router, ps, js, artifactRepo, boardReg, hub, log)
 
-	// Test Health Endpoint
-	req, _ := http.NewRequest("GET", "/api/v1/health", nil)
+	cleanup := func() {
+		_ = sb.Remove(".")
+	}
+
+	return router, cleanup
+}
+
+func TestHealthCheck(t *testing.T) {
+	router, cleanup := setupTestRouter()
+	defer cleanup()
+
 	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/api/v1/health", nil)
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d", w.Code)
-	}
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"status":"ok"}`, w.Body.String())
+}
 
-	var healthResp map[string]string
-	if err := json.Unmarshal(w.Body.Bytes(), &healthResp); err != nil {
-		t.Fatal(err)
-	}
-	if healthResp["status"] != "ok" {
-		t.Fatalf("expected status ok, got %s", healthResp["status"])
-	}
+func TestGetToolsStatus(t *testing.T) {
+	router, cleanup := setupTestRouter()
+	defer cleanup()
 
-	// Test Tools Endpoint
-	req2, _ := http.NewRequest("GET", "/api/v1/tools", nil)
-	w2 := httptest.NewRecorder()
-	router.ServeHTTP(w2, req2)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/api/v1/tools", nil)
+	router.ServeHTTP(w, req)
 
-	if w2.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d", w2.Code)
-	}
+	assert.Equal(t, http.StatusOK, w.Code)
+	// a simple check to see if the response is a json
+	assert.Contains(t, w.Body.String(), "iverilog")
+}
+
+func TestListBoards(t *testing.T) {
+	router, cleanup := setupTestRouter()
+	defer cleanup()
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/api/v1/boards", nil)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	// a simple check to see if the response is a json array
+	assert.True(t, len(w.Body.String()) > 2)
+	assert.Equal(t, '[', rune(w.Body.String()[0]))
+}
+
+func TestProjectHandlers(t *testing.T) {
+	router, cleanup := setupTestRouter()
+	defer cleanup()
+
+	var projectID string
+
+	// 1. Test Create Project
+	t.Run("CreateProject", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		createPayload := `{"name": "Test Project"}`
+		req, _ := http.NewRequest("POST", "/api/v1/project/create", strings.NewReader(createPayload))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+		assert.Contains(t, w.Body.String(), "Test Project")
+
+		var createResp map[string]interface{}
+		err := json.Unmarshal(w.Body.Bytes(), &createResp)
+		assert.NoError(t, err)
+		projectID = createResp["id"].(string)
+	})
+
+	// 2. Test List Projects
+	t.Run("ListProjects", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", "/api/v1/project/list", nil)
+		router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Body.String(), "Test Project")
+	})
+
+	// 3. Test Open Project
+	t.Run("OpenProject", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		openPayload := `{"projectId": "` + projectID + `"}`
+		req, _ := http.NewRequest("POST", "/api/v1/project/open", strings.NewReader(openPayload))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Body.String(), "Test Project")
+	})
+
+	// 4. Test Save Project
+	t.Run("SaveProject", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		savePayload := `{
+			"projectId": "` + projectID + `",
+			"files": [
+				{"path": "top.v", "content": "module top; endmodule"}
+			]
+		}`
+		req, _ := http.NewRequest("POST", "/api/v1/project/save", strings.NewReader(savePayload))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.JSONEq(t, `{"status":"project files saved"}`, w.Body.String())
+	})
 }
