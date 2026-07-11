@@ -1,0 +1,7 @@
+{
+  "Simulation Model": "RELAY_SPDT",
+  "parameters": {
+    "Rcoil": "coil_resistance",
+    "Vnom": "nominal_voltage"
+  }
+}

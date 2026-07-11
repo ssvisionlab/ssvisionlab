@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50">
+  <!-- Schematic Body -->
+  <!-- Coil Connections -->
+  <line x1="-17.00" y1="-10.00" x2="-10.00" y2="-10.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="-17.00" y1="10.00" x2="-10.00" y2="10.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Solenoid Coil winding -->
+  <path d="M -10,-10 C -4,-10 -4,-5 -10,-5 C -4,-5 -4,0 -10,0 C -4,0 -4,5 -10,5 C -4,5 -4,10 -10,10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="miter" />
+
+  <!-- Magnetic Isolation Barrier -->
+  <line x1="-1" y1="-15" x2="-1" y2="15" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3,3" />
+
+  <!-- Switch Pole terminal -->
+  <line x1="17.00" y1="-10.00" x2="10.00" y2="-10.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Armature Switch Lever (Normally Open) -->
+  <line x1="10" y1="-10" x2="4" y2="4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+
+  <!-- Switch NO Terminal -->
+  <line x1="17.00" y1="10.00" x2="10.00" y2="10.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <circle cx="10" cy="10" r="1.5" fill="currentColor" />
+
+  <!-- Mechanical Linkage -->
+  <line x1="-1" y1="0" x2="6" y2="0" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2,2" />
+
+  <!-- Action Motion Arrow -->
+  <path d="M 5.5,1 A 6,6 0 0,0 8.5,5" fill="none" stroke="currentColor" stroke-width="1" />
+  <polygon points="8.5,3.5 8.5,5 7,5" fill="currentColor" />
+
+  <!-- Connection Terminals -->
+  <!-- Terminal COIL1 -->
+  <circle cx="-20" cy="-10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="-10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal COIL2 -->
+  <circle cx="-20" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal COM -->
+  <circle cx="20" cy="-10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="-10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal NO -->
+  <circle cx="20" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

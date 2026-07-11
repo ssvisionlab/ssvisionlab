@@ -1,5 +1,6 @@
 import type { SignalState, Wire, Component } from '../../types';
 import { ElectricalConnectivityEngine } from './ElectricalConnectivityEngine';
+import { NetManager } from './NetManager';
 
 export class NetlistGraph {
   private pinToNet: Map<string, string> = new Map(); // pinKey -> netId
@@ -23,6 +24,7 @@ export class NetlistGraph {
     // Trigger our newly introduced Generic Electrical Connectivity Engine
     try {
       ElectricalConnectivityEngine.getInstance().rebuild(components, wires);
+      NetManager.getInstance().rebuild(components, wires);
     } catch (err) {
       console.error('Error rebuilding generic electrical connectivity engine:', err);
     }

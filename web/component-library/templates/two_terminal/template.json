@@ -1,0 +1,38 @@
+{
+  "familyId": "FamilyA",
+  "familyName": "Two-Terminal Bilateral / Polar",
+  "description": "Standard horizontal two-terminal components with centered origin and bilateral symmetry.",
+  "defaultCanvas": {
+    "width": 50,
+    "height": 30,
+    "viewBox": "-25 -15 50 30"
+  },
+  "defaultOrigin": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultRotationCenter": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultMirrorBehavior": "HORIZONTAL_FLIP_NEGATION",
+  "defaultSelectionBehavior": "BOUNDING_BOX_GLOW",
+  "defaultHoverBehavior": "UNIFORM_4PX_EXPANSION",
+  "defaultWireTermination": "CONTACT_TARGET_RADIUS_4PX",
+  "defaultPinStrategy": "GRID_SNAP_10PX_HORIZONTAL",
+  "defaultLabelStrategy": "STACKED_Y_AXIS_ALIGNMENT",
+  "pins": [
+    {
+      "id": "1",
+      "name": "A",
+      "position": { "x": -20, "y": 0 },
+      "direction": [ -1, 0 ]
+    },
+    {
+      "id": "2",
+      "name": "B",
+      "position": { "x": 20, "y": 0 },
+      "direction": [ 1, 0 ]
+    }
+  ]
+}

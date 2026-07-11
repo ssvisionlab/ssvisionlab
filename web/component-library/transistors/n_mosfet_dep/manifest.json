@@ -1,0 +1,12 @@
+{
+  "id": "n_mosfet_dep",
+  "version": "1.0.0",
+  "category": "Transistors",
+  "tags": [
+    "nmos",
+    "mosfet",
+    "depletion",
+    "transistor",
+    "semiconductor"
+  ]
+}

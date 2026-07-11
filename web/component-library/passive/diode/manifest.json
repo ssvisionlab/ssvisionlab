@@ -1,0 +1,10 @@
+{
+  "id": "diode",
+  "version": "2.0.0",
+  "category": "Passive",
+  "tags": [
+    "diode",
+    "rectifier",
+    "semiconductor"
+  ]
+}

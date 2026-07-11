@@ -1,0 +1,11 @@
+{
+  "Display Name": "DIAC",
+  "Category": "Semiconductors",
+  "electrical": {
+    "type": "diac"
+  },
+  "physical": {
+    "package": "DIP-4",
+    "mounting": "THT"
+  }
+}

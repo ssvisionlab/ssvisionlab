@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50">
+  <!-- Soft Backdrop for Coil -->
+  <rect x="-16" y="-12" width="12" height="24" rx="2" fill="#3b82f6" fill-opacity="0.06" stroke="#1e3a8a" stroke-width="0.8" stroke-dasharray="1,1" />
+  <!-- Soft Backdrop for Switch -->
+  <rect x="6" y="-14" width="16" height="28" rx="2" fill="#10b981" fill-opacity="0.04" stroke="#047857" stroke-width="0.8" stroke-dasharray="1,1" />
+
+  <!-- Coil Leads -->
+  <line x1="-10" y1="-20" x2="-10" y2="-8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="-10" y1="20" x2="-10" y2="8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Coil Rectangular Box -->
+  <rect x="-14" y="-8" width="8" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+  <line x1="-14" y1="-8" x2="-6" y2="8" stroke="currentColor" stroke-width="1.8" />
+
+  <!-- Switch Leads -->
+  <line x1="20" y1="0" x2="8" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="20" y1="-10" x2="12" y2="-10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="20" y1="10" x2="12" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+
+  <!-- Contact Points -->
+  <circle cx="12" cy="-10" r="1.5" fill="currentColor" />
+  <circle cx="12" cy="10" r="1.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+
+  <!-- Switch Lever -->
+  <line x1="8" y1="0" x2="11.5" y2="-8.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+
+  <!-- Magnetic Coupling -->
+  <line x1="-6" y1="0" x2="7" y2="0" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2,2" />
+
+  <!-- Educational Labels -->
+  <text x="-10" y="0" font-family="system-ui, sans-serif" font-size="2" fill="#1e3a8a" font-weight="bold" text-anchor="middle">COIL</text>
+  <text x="14" y="-12" font-family="system-ui, sans-serif" font-size="2" fill="#047857" font-weight="bold" text-anchor="start">NC</text>
+  <text x="14" y="8" font-family="system-ui, sans-serif" font-size="2" fill="#047857" font-weight="bold" text-anchor="start">NO</text>
+  <text x="14" y="-2" font-family="system-ui, sans-serif" font-size="2" fill="#047857" font-weight="bold" text-anchor="start">COM</text>
+
+  <!-- Connection Terminals -->
+  <circle cx="-10" cy="-20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-10" cy="-20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="-10" cy="20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-10" cy="20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="-10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="-10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

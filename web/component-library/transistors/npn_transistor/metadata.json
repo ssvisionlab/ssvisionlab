@@ -1,0 +1,11 @@
+{
+  "Display Name": "NPN Transistor",
+  "Category": "Transistors",
+  "electrical": {
+    "type": "npn_transistor"
+  },
+  "physical": {
+    "package": "TO-92",
+    "mounting": "THT"
+  }
+}

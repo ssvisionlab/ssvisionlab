@@ -1,0 +1,6 @@
+{
+  "id": "basys3_fpga",
+  "version": "1.0.0",
+  "category": "fpga",
+  "tags": ["fpga", "basys3", "artix", "programmable", "board"]
+}

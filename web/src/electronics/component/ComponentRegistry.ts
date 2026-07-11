@@ -27,11 +27,25 @@ export interface RegistryListener {
   onCategoryUnregistered?(categoryId: string): void;
 }
 
+export interface IComponentRegistry {
+  addListener(listener: RegistryListener): () => void;
+  registerCategory(category: ComponentCategory): void;
+  unregisterCategory(categoryId: string): void;
+  registerComponent(definition: ComponentDefinition): void;
+  unregisterComponent(definitionId: string): void;
+  getComponent(id: string): ComponentDefinition | undefined;
+  getCategory(id: string): ComponentCategory | undefined;
+  getAllCategories(): ComponentCategory[];
+  getAllComponents(): ComponentDefinition[];
+  getComponentsByCategory(categoryId: string): ComponentDefinition[];
+  search(query: string): ComponentDefinition[];
+}
+
 /**
  * Registry class for managing categories and component definitions.
  * Follows SOLID principles and does not contain hardcoded components or switch statements.
  */
-export class ComponentRegistry {
+export class ComponentRegistry implements IComponentRegistry {
   private readonly definitions = new Map<string, ComponentDefinition>();
   private readonly categories = new Map<string, ComponentCategory>();
   private readonly listeners = new Set<RegistryListener>();

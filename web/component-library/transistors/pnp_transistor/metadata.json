@@ -1,0 +1,11 @@
+{
+  "Display Name": "PNP Transistor",
+  "Category": "Transistors",
+  "electrical": {
+    "type": "pnp_transistor"
+  },
+  "physical": {
+    "package": "TO-92",
+    "mounting": "THT"
+  }
+}

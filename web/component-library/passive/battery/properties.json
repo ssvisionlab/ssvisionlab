@@ -1,0 +1,9 @@
+[
+  {
+    "id": "voltage",
+    "name": "Voltage",
+    "type": "number",
+    "defaultValue": 9,
+    "unit": "V"
+  }
+]

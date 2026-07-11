@@ -1,0 +1,4 @@
+[
+  { "id": "turns_ratio", "name": "Turns Ratio (N1:N2)", "type": "number", "defaultValue": 1, "unit": "" },
+  { "id": "inductance", "name": "Primary Inductance", "type": "number", "defaultValue": 0.001, "unit": "H" }
+]

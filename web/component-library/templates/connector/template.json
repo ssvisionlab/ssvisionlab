@@ -1,0 +1,24 @@
+{
+  "familyId": "Family_Connector",
+  "familyName": "Electrical Connection Header",
+  "description": "Board headers, jumper arrays, and terminal blocks with scalable 10px pitch grid snaps.",
+  "defaultCanvas": {
+    "width": 20,
+    "height": 40,
+    "viewBox": "-10 -20 20 40"
+  },
+  "defaultOrigin": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultRotationCenter": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultMirrorBehavior": "HORIZONTAL_OR_VERTICAL_FLIP",
+  "defaultSelectionBehavior": "BOUNDING_BOX_GLOW",
+  "defaultHoverBehavior": "UNIFORM_4PX_EXPANSION",
+  "defaultWireTermination": "CONTACT_TARGET_RADIUS_4PX",
+  "defaultPinStrategy": "LINEAR_10PX_PITCH",
+  "defaultLabelStrategy": "PIN_NUMBERS_ONLY"
+}

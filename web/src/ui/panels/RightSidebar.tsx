@@ -24,7 +24,31 @@ import {
 } from 'lucide-react';
 import { Component } from '../../electronics/component/Component';
 import { Workspace } from '../../editor/workspace/Workspace';
+import { getComponentSvgDimensions, transformLocalToWorkspace } from '../../electronics/component/ComponentTransform';
 import { StandardsManager } from '../../core/standards/StandardsManager';
+import { getComponentPropertySchemas, ComponentPropertySchema } from '../../core/properties/ComponentPropertyMetadata';
+import { Wire } from '../../types';
+import { DeleteWireCommand, UpdateComponentPropertiesCommand, PropertyDelta } from '../../editor/commands/Command';
+
+const getPinWorldPosition = (workspace: Workspace, componentId: string, pinName: string) => {
+  const component = workspace.componentManager.getComponent(componentId);
+  if (!component) return { x: 0, y: 0 };
+
+  const relativePins = component.assetReference?.pins || (component.definition as any).pins || [];
+  const relativeMatch = relativePins.find((pin: any) => pin.name === pinName || pin.id === pinName);
+
+  const relX = relativeMatch ? relativeMatch.position?.x ?? relativeMatch.x ?? 0 : 0;
+  const relY = relativeMatch ? relativeMatch.position?.y ?? relativeMatch.y ?? 0 : 0;
+
+  const svgDims = getComponentSvgDimensions(component);
+  return transformLocalToWorkspace({ x: relX, y: relY }, component.transform, svgDims);
+};
+
+const getWireLength = (workspace: Workspace, wire: Wire): number => {
+  const start = getPinWorldPosition(workspace, wire.startComponentId || wire.from, wire.startPin || wire.fromPin);
+  const end = getPinWorldPosition(workspace, wire.endComponentId || wire.to, wire.endPin || wire.toPin);
+  return Math.hypot(end.x - start.x, end.y - start.y);
+};
 
 const getUnitForKey = (key: string): string | null => {
   const k = key.toLowerCase();
@@ -81,6 +105,145 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  const selectedWire = workspace.selectedWireId ? workspace.wireManager.getWire(workspace.selectedWireId) : null;
+  const selectedWireLength = selectedWire ? getWireLength(workspace, selectedWire) : 0;
+
+  if (selectedWire) {
+    const startPinStr = `${selectedWire.startComponentId || selectedWire.from} [${selectedWire.startPin || selectedWire.fromPin}]`;
+    const endPinStr = `${selectedWire.endComponentId || selectedWire.to} [${selectedWire.endPin || selectedWire.toPin}]`;
+    const wireColor = selectedWire.color || '#10b981';
+    const wireThickness = selectedWire.thickness || 2;
+
+    const handleColorChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      selectedWire.color = e.target.value;
+      onUpdate();
+    };
+
+    const handleThicknessChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const val = parseInt(e.target.value, 10);
+      if (!isNaN(val) && val >= 1 && val <= 10) {
+        selectedWire.thickness = val;
+        onUpdate();
+      }
+    };
+
+    const handleDeleteWire = () => {
+      const cmd = new DeleteWireCommand(workspace, selectedWire, () => {
+        workspace.emit('stateRestore', { reason: 'simulation' });
+      });
+      workspace.commandManager.execute(cmd);
+      workspace.selectedWireId = null;
+      onUpdate();
+    };
+
+    return (
+      <div
+        id="wire-inspector"
+        className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full text-slate-200 overflow-y-auto"
+        style={{ width }}
+      >
+        <div className="p-4 border-b border-[#1e293b]">
+          <div className="flex items-center justify-between mb-2">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-[0.25em] text-cyan-400 font-mono">
+                Wire Inspector
+              </div>
+              <div className="text-[11px] text-slate-400 font-mono mt-0.5 flex items-center gap-1.5">
+                <span className="truncate max-w-[120px]">{selectedWire.id}</span>
+                <button
+                  onClick={() => handleCopyId(selectedWire.id)}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
+                  title="Copy Wire ID"
+                >
+                  {copiedId === selectedWire.id ? (
+                    <Check className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
+            </div>
+            <button
+              id="delete-wire-btn"
+              onClick={handleDeleteWire}
+              className="p-1.5 rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors"
+              title="Delete Wire"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 space-y-4">
+          {/* Wire Details */}
+          <div className="space-y-3">
+            <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3">
+              <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1">Length</div>
+              <div className="text-sm font-semibold text-slate-100 font-mono">
+                {selectedWireLength.toFixed(1)} <span className="text-xs text-slate-500">px</span>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3">
+              <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1">Start Pin</div>
+              <div className="text-xs font-mono text-slate-200 truncate" title={startPinStr}>
+                {startPinStr}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3">
+              <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1">End Pin</div>
+              <div className="text-xs font-mono text-slate-200 truncate" title={endPinStr}>
+                {endPinStr}
+              </div>
+            </div>
+
+            {/* Wire Settings (Editable) */}
+            <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-3">
+              <div>
+                <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5">Wire Color</div>
+                <div className="flex items-center gap-3">
+                  <input
+                    id="wire-color-picker"
+                    type="color"
+                    value={wireColor}
+                    onChange={handleColorChange}
+                    className="w-8 h-8 rounded border border-slate-700 bg-transparent cursor-pointer"
+                  />
+                  <input
+                    id="wire-color-text"
+                    type="text"
+                    value={wireColor}
+                    onChange={(e) => {
+                      selectedWire.color = e.target.value;
+                      onUpdate();
+                    }}
+                    className="flex-1 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5">Wire Thickness ({wireThickness}px)</div>
+                <div className="flex items-center gap-3">
+                  <input
+                    id="wire-thickness-slider"
+                    type="range"
+                    min="1"
+                    max="10"
+                    value={wireThickness}
+                    onChange={handleThicknessChange}
+                    className="flex-1 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // 1. Zero components selected empty state
   if (selectedComponents.length === 0) {
     return (
@@ -116,152 +279,307 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     const properties = activeComp.properties || {};
 
     const handleXChange = (val: number) => {
-      (activeComp.transform as any).position = {
-        ...activeComp.transform.position,
-        x: val
+      const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
+      const newTransform = {
+        ...prevTransform,
+        position: { ...prevTransform.position, x: val }
       };
-      onUpdate();
+      const delta: PropertyDelta = {
+        componentId: activeComp.id,
+        previousTransform: prevTransform,
+        newTransform: newTransform
+      };
+      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
     };
 
     const handleYChange = (val: number) => {
-      (activeComp.transform as any).position = {
-        ...activeComp.transform.position,
-        y: val
+      const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
+      const newTransform = {
+        ...prevTransform,
+        position: { ...prevTransform.position, y: val }
       };
-      onUpdate();
+      const delta: PropertyDelta = {
+        componentId: activeComp.id,
+        previousTransform: prevTransform,
+        newTransform: newTransform
+      };
+      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
     };
 
     const handleScaleXChange = (val: number) => {
-      const scale = activeComp.transform.scale || { x: 1, y: 1 };
-      (activeComp.transform as any).scale = {
-        ...scale,
-        x: val
+      const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
+      const scale = prevTransform.scale || { x: 1, y: 1 };
+      const newTransform = {
+        ...prevTransform,
+        scale: { ...scale, x: val }
       };
-      onUpdate();
+      const delta: PropertyDelta = {
+        componentId: activeComp.id,
+        previousTransform: prevTransform,
+        newTransform: newTransform
+      };
+      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
     };
 
     const handleScaleYChange = (val: number) => {
-      const scale = activeComp.transform.scale || { x: 1, y: 1 };
-      (activeComp.transform as any).scale = {
-        ...scale,
-        y: val
+      const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
+      const scale = prevTransform.scale || { x: 1, y: 1 };
+      const newTransform = {
+        ...prevTransform,
+        scale: { ...scale, y: val }
       };
-      onUpdate();
+      const delta: PropertyDelta = {
+        componentId: activeComp.id,
+        previousTransform: prevTransform,
+        newTransform: newTransform
+      };
+      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
     };
 
     const handleRotationChange = (val: number) => {
-      (activeComp.transform as any).rotation = val;
-      onUpdate();
+      const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
+      const newTransform = {
+        ...prevTransform,
+        rotation: val
+      };
+      const delta: PropertyDelta = {
+        componentId: activeComp.id,
+        previousTransform: prevTransform,
+        newTransform: newTransform
+      };
+      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
     };
 
     const handleNameChange = (val: string) => {
-      activeComp.setName(val);
-      onUpdate();
+      const delta: PropertyDelta = {
+        componentId: activeComp.id,
+        previousName: activeComp.name,
+        newName: val
+      };
+      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
     };
 
     // Update single key in metadata/properties
     const updateComponentKey = (key: string, value: any, isMeta: boolean) => {
+      const delta: PropertyDelta = {
+        componentId: activeComp.id
+      };
       if (isMeta) {
-        activeComp.metadata[key] = value;
+        delta.previousMetadata = JSON.parse(JSON.stringify(activeComp.metadata));
+        delta.newMetadata = {
+          ...delta.previousMetadata,
+          [key]: value
+        };
       } else {
-        activeComp.properties[key] = value;
-        workspace.emit('DeviceStateChanged', { componentId: activeComp.id, key, value });
+        delta.previousProperties = JSON.parse(JSON.stringify(activeComp.properties));
+        delta.newProperties = {
+          ...delta.previousProperties,
+          [key]: value
+        };
       }
-      onUpdate();
+      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
     };
 
-    // Helper to render property standard options or text field dynamically
-    const renderPropertyField = (key: string, isMeta: boolean) => {
-      const rawVal = isMeta ? activeComp.metadata[key] : activeComp.properties[key];
+    const schemas = getComponentPropertySchemas(activeComp.definitionId);
+    const schemaKeys = new Set(schemas.map(s => s.key));
+
+    const electricalSchemas = schemas.filter(s => s.category === 'Electrical');
+    const appearanceSchemas = schemas.filter(s => s.category === 'Appearance');
+    const simulationSchemas = schemas.filter(s => s.category === 'Simulation');
+    const generalSchemas = schemas.filter(s => s.category === 'General' || s.category === 'Metadata');
+
+    // Helper to render property standard options, checkboxes, colors, ranges, or text fields dynamically
+    const renderSchemaPropertyField = (schema: ComponentPropertySchema) => {
+      const { key, type, unit, options, minimum, maximum, step, target } = schema;
       
-      let sourceName: string | null = null;
-      let currentValue: any = '';
+      // Route reading based on target
+      let rawVal: any;
+      if (target === 'METADATA') {
+        rawVal = activeComp.metadata[key];
+      } else { // PROPERTY
+        rawVal = activeComp.properties[key];
+        // Backward compatibility: if it should be in PROPERTY but currently lives in METADATA
+        if (rawVal === undefined && activeComp.metadata[key] !== undefined) {
+          rawVal = activeComp.metadata[key];
+        }
+      }
+      
+      let currentValue: any = rawVal !== undefined ? rawVal : schema.defaultValue;
       let isObjectStructure = false;
 
-      if (rawVal && typeof rawVal === 'object' && 'source' in rawVal) {
-        sourceName = rawVal.source;
+      if (rawVal && typeof rawVal === 'object' && 'value' in rawVal) {
         currentValue = rawVal.value !== undefined ? rawVal.value : '';
         isObjectStructure = true;
-      } else {
-        const defMeta = activeComp.definition.metadata || {};
-        if (defMeta[key] && typeof defMeta[key] === 'object' && 'source' in defMeta[key]) {
-          sourceName = defMeta[key].source;
-          currentValue = rawVal !== undefined ? rawVal : (defMeta[key].value !== undefined ? defMeta[key].value : '');
-        } else if (key === 'resistance') {
-          // Fallback to auto-detecting standard series for typical electronics properties
-          sourceName = 'E12';
-          currentValue = rawVal !== undefined ? rawVal : '10k';
-        } else if (key === 'capacitance') {
-          sourceName = activeComp.definitionId === 'polarized-capacitor' ? 'electrolytic' : 'ceramic';
-          currentValue = rawVal !== undefined ? rawVal : '100n';
-        } else if (key === 'inductance') {
-          sourceName = 'standardInductors';
-          currentValue = rawVal !== undefined ? rawVal : '10u';
-        } else if (key === 'color' && activeComp.definitionId === 'led') {
-          sourceName = 'ledColors';
-          currentValue = rawVal !== undefined ? rawVal : '#ef4444';
-        } else if (key === 'frequency' && activeComp.definitionId === 'crystal') {
-          sourceName = 'crystalFrequencies';
-          currentValue = rawVal !== undefined ? rawVal : '16000000';
-        } else if (key === 'voltage' && activeComp.definitionId === 'battery') {
-          sourceName = 'batteryVoltages';
-          currentValue = rawVal !== undefined ? rawVal : '3.7';
-        } else {
-          currentValue = rawVal !== undefined ? rawVal : '';
-        }
       }
 
       const handleChange = (val: any) => {
+        let finalVal = val;
         if (isObjectStructure) {
-          const updatedObj = { ...(rawVal as object), value: val };
-          updateComponentKey(key, updatedObj, isMeta);
-        } else {
-          updateComponentKey(key, val, isMeta);
+          finalVal = { ...(rawVal as object), value: val };
         }
+
+        switch (target) {
+          case 'METADATA':
+            activeComp.metadata[key] = finalVal;
+            break;
+          case 'PROPERTY':
+          default:
+            activeComp.properties[key] = finalVal;
+            // Clean up from metadata if it was stored there due to past bugs
+            if (activeComp.metadata[key] !== undefined) {
+              delete activeComp.metadata[key];
+            }
+            workspace.emit('DeviceStateChanged', { componentId: activeComp.id, key, value: finalVal });
+            break;
+        }
+        onUpdate();
       };
 
-      if (sourceName) {
-        const standards = StandardsManager.getInstance();
-        const series = standards.getSeries(sourceName);
-        if (series) {
-          const options = standards.getExpandedDecadicValues(series.id);
-          return (
-            <div className="relative flex-1 flex items-center">
-              <select
-                value={currentValue}
-                onChange={(e) => handleChange(e.target.value)}
-                className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-8 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono cursor-pointer appearance-none"
-              >
-                {options.map((opt) => (
-                  <option key={opt.value} value={opt.value} className="bg-[#0f1319]">
-                    {opt.label}
+      if (type === 'boolean') {
+        return (
+          <div className="flex items-center">
+            <input
+              type="checkbox"
+              id={`prop-${key}`}
+              checked={!!currentValue}
+              onChange={(e) => handleChange(e.target.checked)}
+              className="w-4 h-4 text-cyan-500 accent-cyan-500 rounded bg-[#0f1319] border-[#1e293b] focus:ring-0 cursor-pointer"
+            />
+          </div>
+        );
+      }
+
+      if (type === 'enum' && options) {
+        return (
+          <div className="relative flex-1 flex items-center">
+            <select
+              id={`prop-${key}`}
+              value={currentValue}
+              onChange={(e) => handleChange(e.target.value)}
+              className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-8 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono cursor-pointer appearance-none"
+            >
+              {options.map((opt) => {
+                const label = typeof opt === 'string' ? opt : opt.label;
+                const val = typeof opt === 'string' ? opt : opt.value;
+                return (
+                  <option key={val} value={val} className="bg-[#0f1319]">
+                    {label}
                   </option>
-                ))}
-              </select>
-              <div className="absolute right-2 pointer-events-none flex items-center text-slate-500">
-                <ChevronDown className="w-3 h-3" />
-              </div>
+                );
+              })}
+            </select>
+            <div className="absolute right-2 pointer-events-none flex items-center text-slate-500">
+              <ChevronDown className="w-3 h-3" />
             </div>
-          );
+          </div>
+        );
+      }
+
+      if (type === 'color') {
+        return (
+          <div className="flex space-x-2 flex-1">
+            <input
+              type="color"
+              id={`prop-${key}-picker`}
+              value={currentValue || '#ef4444'}
+              onChange={(e) => handleChange(e.target.value)}
+              className="w-7 h-7 bg-[#0f1319] border border-[#1e293b] rounded cursor-pointer p-0"
+            />
+            <input
+              type="text"
+              id={`prop-${key}`}
+              value={currentValue || ''}
+              onChange={(e) => handleChange(e.target.value)}
+              className="flex-1 bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono"
+            />
+          </div>
+        );
+      }
+
+      if (type === 'number' && minimum !== undefined && maximum !== undefined) {
+        return (
+          <div className="flex items-center space-x-3 flex-1">
+            <input
+              type="range"
+              id={`prop-${key}`}
+              min={minimum}
+              max={maximum}
+              step={step || 1}
+              value={currentValue !== undefined ? currentValue : minimum}
+              onChange={(e) => handleChange(Number(e.target.value))}
+              className="flex-1 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+            />
+            <span className="text-[10px] font-mono text-slate-400 min-w-[32px] text-right">
+              {currentValue}
+              {unit || ''}
+            </span>
+          </div>
+        );
+      }
+
+      let seriesOptions: { label: string; value: any }[] | null = null;
+      if (['resistance', 'capacitance', 'voltage', 'current', 'frequency'].includes(type)) {
+        let sourceName: string | null = null;
+        if (key === 'resistance') {
+          sourceName = 'E12';
+        } else if (key === 'capacitance') {
+          sourceName = activeComp.definitionId === 'polarized-capacitor' ? 'electrolytic' : 'ceramic';
+        } else if (key === 'inductance') {
+          sourceName = 'standardInductors';
+        } else if (key === 'frequency') {
+          sourceName = 'crystalFrequencies';
+        } else if (key === 'voltage' && activeComp.definitionId === 'battery') {
+          sourceName = 'batteryVoltages';
+        }
+
+        if (sourceName) {
+          const standards = StandardsManager.getInstance();
+          const series = standards.getSeries(sourceName);
+          if (series) {
+            seriesOptions = standards.getExpandedDecadicValues(series.id);
+          }
         }
       }
 
-      // Default normal input renderer (fallback if no standard source matches)
-      const unit = getUnitForKey(key);
+      if (seriesOptions) {
+        return (
+          <div className="relative flex-1 flex items-center">
+            <select
+              id={`prop-${key}`}
+              value={currentValue}
+              onChange={(e) => handleChange(e.target.value)}
+              className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-8 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono cursor-pointer appearance-none"
+            >
+              {seriesOptions.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-[#0f1319]">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <div className="absolute right-2 pointer-events-none flex items-center text-slate-500">
+              <ChevronDown className="w-3 h-3" />
+            </div>
+          </div>
+        );
+      }
+
+      const displayUnit = unit || getUnitForKey(key);
       return (
         <div className="relative flex-1 flex items-center">
           <input
-            type="text"
+            type={type === 'number' ? 'number' : 'text'}
+            id={`prop-${key}`}
             value={currentValue !== undefined ? currentValue : ''}
-            onChange={(e) => handleChange(e.target.value)}
-            className={`w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 ${unit ? 'pr-8' : 'pr-2.5'} py-1 text-xs outline-none focus:border-cyan-500/50 font-mono`}
+            onChange={(e) => handleChange(type === 'number' ? Number(e.target.value) : e.target.value)}
+            className={`w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 ${displayUnit ? 'pr-8' : 'pr-2.5'} py-1 text-xs outline-none focus:border-cyan-500/50 font-mono`}
           />
-          {unit && (
-            <span className="absolute right-2 text-[10px] font-mono text-slate-500 pointer-events-none font-bold">{unit}</span>
+          {displayUnit && (
+            <span className="absolute right-2 text-[10px] font-mono text-slate-500 pointer-events-none font-bold">{displayUnit}</span>
           )}
         </div>
       );
     };
+
 
     // Add new dynamic parameter
     const handleAddParam = () => {
@@ -374,6 +692,14 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                     className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 transition-colors"
                   />
                 </div>
+
+                {/* Dynamic General Schema Fields */}
+                {generalSchemas.map((schema) => (
+                  <div key={schema.key}>
+                    <label className="text-[9px] text-slate-500 font-mono block mb-1 uppercase tracking-wider">{schema.displayName}</label>
+                    {renderSchemaPropertyField(schema)}
+                  </div>
+                ))}
 
                 {/* Registry Type Info */}
                 <div className="grid grid-cols-2 gap-2 text-[10px] font-mono bg-slate-950/30 p-2 rounded border border-[#1e293b]/40">
@@ -525,43 +851,59 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 <div className="space-y-2">
                   <span className="text-[9px] text-slate-500 uppercase tracking-wider font-mono font-bold block mb-1">Customizable values</span>
                   
-                  {/* Resistor resistance */}
-                  {metadata.resistance !== undefined && (
-                    <div className="grid grid-cols-3 gap-2 items-center">
-                      <span className="text-[10px] text-slate-400 font-mono col-span-1">Resistance</span>
+                  {/* Dynamic schema properties (Electrical) */}
+                  {electricalSchemas.map(schema => (
+                    <div key={schema.key} className="grid grid-cols-3 gap-2 items-center">
+                      <span className="text-[10px] text-slate-400 font-mono col-span-1" title={schema.description}>
+                        {schema.displayName}
+                      </span>
                       <div className="col-span-2 flex items-center">
-                        {renderPropertyField('resistance', true)}
+                        {renderSchemaPropertyField(schema)}
                       </div>
                     </div>
-                  )}
+                  ))}
 
-                  {/* Dynamic properties table */}
-                  {Object.keys(properties).filter(k => k !== 'color' && k !== 'fill' && k !== 'opacity').map(key => {
-                    return (
-                      <div key={key} className="grid grid-cols-3 gap-2 items-center">
-                        <span className="text-[10px] text-slate-400 font-mono col-span-1 truncate" title={key}>{key}</span>
-                        <div className="col-span-2 flex items-center space-x-1">
-                          {typeof properties[key] === 'boolean' ? (
-                            <input
-                              type="checkbox"
-                              checked={!!properties[key]}
-                              onChange={(e) => updateComponentKey(key, e.target.checked, false)}
-                              className="w-3.5 h-3.5 accent-cyan-500 rounded bg-[#0f1319] border-[#1e293b] focus:ring-0 cursor-pointer"
-                            />
-                          ) : (
-                            renderPropertyField(key, false)
-                          )}
-                          <button
-                            onClick={() => handleDeleteParam(key, false)}
-                            className="text-rose-500 hover:text-rose-400 px-1 text-[10px] font-bold"
-                            title="Delete Property"
-                          >
-                            ×
-                          </button>
+                  {/* Fallback Customizable Values (unregistered keys) */}
+                  {(() => {
+                    const isStandardKey = (k: string) => {
+                      return ['id', 'name', 'x', 'y', 'rotation', 'scale', 'width', 'height', 'schematicWireframe'].includes(k);
+                    };
+                    const fallbackKeys = Array.from(new Set([
+                      ...Object.keys(properties),
+                      ...Object.keys(metadata)
+                    ])).filter(k => !schemaKeys.has(k) && !isStandardKey(k));
+
+                    return fallbackKeys.map(key => {
+                      const val = properties[key] !== undefined ? properties[key] : metadata[key];
+                      // Construct an ad-hoc schema for the fallback key
+                      const adhocSchema: ComponentPropertySchema = {
+                        key,
+                        displayName: key,
+                        type: typeof val === 'number' ? 'number' : (typeof val === 'boolean' ? 'boolean' : 'text'),
+                        defaultValue: val,
+                        category: 'Electrical',
+                        editable: true,
+                        target: properties[key] !== undefined ? 'PROPERTY' : 'METADATA'
+                      };
+                      return (
+                        <div key={key} className="grid grid-cols-3 gap-2 items-center">
+                          <span className="text-[10px] text-slate-400 font-mono col-span-1 truncate" title={key}>
+                            {key}
+                          </span>
+                          <div className="col-span-2 flex items-center space-x-1">
+                            {renderSchemaPropertyField(adhocSchema)}
+                            <button
+                              onClick={() => handleDeleteParam(key, metadata[key] !== undefined)}
+                              className="text-rose-500 hover:text-rose-400 px-1 text-[10px] font-bold font-mono"
+                              title="Delete Property"
+                            >
+                              ×
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    });
+                  })()}
 
                   {/* Add parameter trigger form */}
                   {showAddParam ? (
@@ -692,66 +1034,78 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
             {isAppearanceOpen && (
               <div className="p-3 space-y-3.5">
-                {/* Primary color selection (HEX and Picker) */}
-                <div>
-                  <label className="text-[9px] text-slate-500 font-mono block mb-1 uppercase tracking-wider">Device Color theme</label>
-                  <div className="flex space-x-2">
-                    {/* Visual Color Picker block */}
-                    <input
-                      type="color"
-                      value={activeColor}
-                      onChange={(e) => {
-                        const targetColor = e.target.value;
-                        if (metadata.defaultColor !== undefined) {
-                          updateComponentKey('defaultColor', targetColor, true);
-                        } else {
-                          updateComponentKey('color', targetColor, false);
-                        }
-                      }}
-                      className="w-7 h-7 bg-[#0f1319] border border-[#1e293b] rounded cursor-pointer p-0"
-                    />
-                    {/* Color text field */}
-                    <input
-                      type="text"
-                      value={activeColor}
-                      onChange={(e) => {
-                        const targetColor = e.target.value;
-                        if (metadata.defaultColor !== undefined) {
-                          updateComponentKey('defaultColor', targetColor, true);
-                        } else {
-                          updateComponentKey('color', targetColor, false);
-                        }
-                      }}
-                      className="flex-1 bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono"
-                    />
-                  </div>
-                </div>
+                {/* Dynamic Schema-Driven Appearance Fields */}
+                {appearanceSchemas.length > 0 ? (
+                  appearanceSchemas.map((schema) => (
+                    <div key={schema.key} className="space-y-1.5">
+                      <div className="flex justify-between items-center">
+                        <label className="text-[9px] text-slate-500 font-mono block uppercase tracking-wider">
+                          {schema.displayName}
+                        </label>
+                      </div>
+                      <div className="flex items-center">
+                        {renderSchemaPropertyField(schema)}
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <>
+                    {/* Fallback color picker */}
+                    <div>
+                      <label className="text-[9px] text-slate-500 font-mono block mb-1 uppercase tracking-wider">Device Color theme</label>
+                      <div className="flex space-x-2">
+                        <input
+                          type="color"
+                          value={activeColor}
+                          onChange={(e) => {
+                            const targetColor = e.target.value;
+                            if (metadata.defaultColor !== undefined) {
+                              updateComponentKey('defaultColor', targetColor, true);
+                            } else {
+                              updateComponentKey('color', targetColor, false);
+                            }
+                          }}
+                          className="w-7 h-7 bg-[#0f1319] border border-[#1e293b] rounded cursor-pointer p-0"
+                        />
+                        <input
+                          type="text"
+                          value={activeColor}
+                          onChange={(e) => {
+                            const targetColor = e.target.value;
+                            if (metadata.defaultColor !== undefined) {
+                              updateComponentKey('defaultColor', targetColor, true);
+                            } else {
+                              updateComponentKey('color', targetColor, false);
+                            }
+                          }}
+                          className="flex-1 bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono"
+                        />
+                      </div>
+                    </div>
 
-                {/* Opacity range slider */}
-                <div>
-                  <div className="flex justify-between items-center mb-1">
-                    <label className="text-[9px] text-slate-500 font-mono uppercase tracking-wider">Component Opacity</label>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {Math.round(activeOpacity * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={activeOpacity}
-                    onChange={(e) => {
-                      const op = Number(e.target.value);
-                      if (properties.opacity !== undefined) {
-                        updateComponentKey('opacity', op, false);
-                      } else {
-                        updateComponentKey('opacity', op, false);
-                      }
-                    }}
-                    className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-                  />
-                </div>
+                    {/* Fallback opacity range slider */}
+                    <div>
+                      <div className="flex justify-between items-center mb-1">
+                        <label className="text-[9px] text-slate-500 font-mono uppercase tracking-wider">Component Opacity</label>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {Math.round(activeOpacity * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.05"
+                        value={activeOpacity}
+                        onChange={(e) => {
+                          const op = Number(e.target.value);
+                          updateComponentKey('opacity', op, false);
+                        }}
+                        className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+                      />
+                    </div>
+                  </>
+                )}
 
                 {/* Solid/Outline styling flags */}
                 <div className="flex items-center justify-between p-2.5 bg-[#0b0f19] border border-[#1e293b]/60 rounded">
@@ -785,6 +1139,16 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
             {isSimulationOpen && (
               <div className="p-3 space-y-3 font-mono text-[10px]">
+                {/* Dynamic Schema-Driven Simulation Fields */}
+                {simulationSchemas.map((schema) => (
+                  <div key={schema.key} className="space-y-1">
+                    <span className="text-slate-500 block uppercase text-[8px] tracking-wide">{schema.displayName}</span>
+                    <div className="flex items-center">
+                      {renderSchemaPropertyField(schema)}
+                    </div>
+                  </div>
+                ))}
+
                 <div>
                   <span className="text-slate-500 block uppercase text-[8px] tracking-wide mb-1">Execution Mode</span>
                   <select
@@ -856,77 +1220,136 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
   // Multi mutators
   const handleMultiXChange = (val: number) => {
-    selectedComponents.forEach(c => {
-      (c.transform as any).position = {
-        ...c.transform.position,
-        x: val
+    const deltas: PropertyDelta[] = selectedComponents.map(c => {
+      const prevTransform = JSON.parse(JSON.stringify(c.transform));
+      const newTransform = {
+        ...prevTransform,
+        position: { ...prevTransform.position, x: val }
+      };
+      return {
+        componentId: c.id,
+        previousTransform: prevTransform,
+        newTransform: newTransform
       };
     });
-    onUpdate();
+    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
   };
 
   const handleMultiYChange = (val: number) => {
-    selectedComponents.forEach(c => {
-      (c.transform as any).position = {
-        ...c.transform.position,
-        y: val
+    const deltas: PropertyDelta[] = selectedComponents.map(c => {
+      const prevTransform = JSON.parse(JSON.stringify(c.transform));
+      const newTransform = {
+        ...prevTransform,
+        position: { ...prevTransform.position, y: val }
+      };
+      return {
+        componentId: c.id,
+        previousTransform: prevTransform,
+        newTransform: newTransform
       };
     });
-    onUpdate();
+    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
   };
 
   const handleMultiScaleXChange = (val: number) => {
-    selectedComponents.forEach(c => {
-      const scale = c.transform.scale || { x: 1, y: 1 };
-      (c.transform as any).scale = {
-        ...scale,
-        x: val
+    const deltas: PropertyDelta[] = selectedComponents.map(c => {
+      const prevTransform = JSON.parse(JSON.stringify(c.transform));
+      const scale = prevTransform.scale || { x: 1, y: 1 };
+      const newTransform = {
+        ...prevTransform,
+        scale: { ...scale, x: val }
+      };
+      return {
+        componentId: c.id,
+        previousTransform: prevTransform,
+        newTransform: newTransform
       };
     });
-    onUpdate();
+    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
   };
 
   const handleMultiScaleYChange = (val: number) => {
-    selectedComponents.forEach(c => {
-      const scale = c.transform.scale || { x: 1, y: 1 };
-      (c.transform as any).scale = {
-        ...scale,
-        y: val
+    const deltas: PropertyDelta[] = selectedComponents.map(c => {
+      const prevTransform = JSON.parse(JSON.stringify(c.transform));
+      const scale = prevTransform.scale || { x: 1, y: 1 };
+      const newTransform = {
+        ...prevTransform,
+        scale: { ...scale, y: val }
+      };
+      return {
+        componentId: c.id,
+        previousTransform: prevTransform,
+        newTransform: newTransform
       };
     });
-    onUpdate();
+    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
   };
 
   const handleMultiRotationChange = (val: number) => {
-    selectedComponents.forEach(c => {
-      (c.transform as any).rotation = val;
+    const deltas: PropertyDelta[] = selectedComponents.map(c => {
+      const prevTransform = JSON.parse(JSON.stringify(c.transform));
+      const newTransform = {
+        ...prevTransform,
+        rotation: val
+      };
+      return {
+        componentId: c.id,
+        previousTransform: prevTransform,
+        newTransform: newTransform
+      };
     });
-    onUpdate();
+    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
   };
 
   const handleMultiColorChange = (color: string) => {
-    selectedComponents.forEach(c => {
+    const deltas: PropertyDelta[] = selectedComponents.map(c => {
+      const prevProperties = JSON.parse(JSON.stringify(c.properties));
+      const prevMetadata = JSON.parse(JSON.stringify(c.metadata));
+      const newProperties = { ...prevProperties };
+      const newMetadata = { ...prevMetadata };
+
       if (c.metadata?.defaultColor !== undefined) {
-        c.metadata.defaultColor = color;
+        newMetadata.defaultColor = color;
       } else {
-        c.properties.color = color;
+        newProperties.color = color;
       }
+
+      return {
+        componentId: c.id,
+        previousProperties: prevProperties,
+        newProperties: newProperties,
+        previousMetadata: prevMetadata,
+        newMetadata: newMetadata
+      };
     });
-    onUpdate();
+    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
   };
 
   const handleMultiOpacityChange = (val: number) => {
-    selectedComponents.forEach(c => {
-      c.properties.opacity = val;
+    const deltas: PropertyDelta[] = selectedComponents.map(c => {
+      const prevProperties = JSON.parse(JSON.stringify(c.properties));
+      const newProperties = {
+        ...prevProperties,
+        opacity: val
+      };
+      return {
+        componentId: c.id,
+        previousProperties: prevProperties,
+        newProperties: newProperties
+      };
     });
-    onUpdate();
+    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
   };
 
   const handleMultiVisibilityToggle = (isVisible: boolean) => {
-    selectedComponents.forEach(c => {
-      c.setVisibility(isVisible);
+    const deltas: PropertyDelta[] = selectedComponents.map(c => {
+      return {
+        componentId: c.id,
+        previousVisibility: c.isVisible !== false,
+        newVisibility: isVisible
+      };
     });
-    onUpdate();
+    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
   };
 
   return (

@@ -1,4 +1,4 @@
 export * from './ComponentCategory';
 export * from './ComponentDefinition';
-export * from './ComponentRegistry';
+export { ComponentRegistry } from '../../electronics/component/ComponentRegistry';
 export * from './ComponentDefinitionLoader';

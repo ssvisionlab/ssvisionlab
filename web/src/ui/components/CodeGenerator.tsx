@@ -576,7 +576,14 @@ export default function CodeGenerator({ activeProjectId, onCodeChange }: CodeGen
   const [copied, setCopied] = useState<boolean>(false);
   const [editorCodes, setEditorCodes] = useState<Record<string, string>>({});
   const [compilerUrl, setCompilerUrl] = useState<string>(() => {
-    return localStorage.getItem('ss_compiler_url') || 'https://ssvisionlab.onrender.com';
+    try {
+      if (typeof window !== 'undefined') {
+        return localStorage.getItem('ss_compiler_url') || 'https://ssvisionlab.onrender.com';
+      }
+    } catch (e) {
+      console.warn('Storage read blocked (likely running in a sandboxed iframe):', e);
+    }
+    return 'https://ssvisionlab.onrender.com';
   });
   const [showSettings, setShowSettings] = useState<boolean>(false);
 
@@ -679,7 +686,13 @@ export default function CodeGenerator({ activeProjectId, onCodeChange }: CodeGen
             value={compilerUrl}
             onChange={(e) => {
               setCompilerUrl(e.target.value);
-              localStorage.setItem('ss_compiler_url', e.target.value);
+              try {
+                if (typeof window !== 'undefined') {
+                  localStorage.setItem('ss_compiler_url', e.target.value);
+                }
+              } catch (err) {
+                console.warn('Storage write blocked (likely running in a sandboxed iframe):', err);
+              }
             }}
             className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500 transition-all"
           />

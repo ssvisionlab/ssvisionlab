@@ -1,0 +1,4 @@
+[
+  { "id": "coil_resistance", "name": "Coil Resistance", "type": "number", "defaultValue": 400, "unit": "Ω" },
+  { "id": "nominal_voltage", "name": "Nominal Voltage", "type": "number", "defaultValue": 5, "unit": "V" }
+]

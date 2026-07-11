@@ -22,11 +22,20 @@ export interface StandardSeries {
   [key: string]: any;
 }
 
+export interface IStandardsManager {
+  registerSeries(series: StandardSeries): void;
+  getSeries(id: string): StandardSeries | undefined;
+  getSeriesList(): StandardSeries[];
+  getSeriesByType(type: string): StandardSeries[];
+  getUnit(id: string): string;
+  getValues(id: string): any[];
+}
+
 /**
  * StandardsManager manages, caches, and queries standard electronic components datasets.
  * It strictly decouples static electronic characteristics from UI and simulation modules.
  */
-export class StandardsManager {
+export class StandardsManager implements IStandardsManager {
   private static instance: StandardsManager | null = null;
   private readonly seriesMap = new Map<string, StandardSeries>();
   private readonly searchCache = new Map<string, any[]>();

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50">
+  <!-- Schematic Body -->
+  <!-- MT1 Lead -->
+  <line x1="0" y1="-20" x2="0" y2="-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- MT2 Lead -->
+  <line x1="0" y1="20" x2="0" y2="6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Overlapping Triangles -->
+  <polygon points="-8,4 8,4 0,-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+  <polygon points="-8,-4 8,-4 0,6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+  <!-- Bars -->
+  <line x1="-8" y1="-6" x2="8" y2="-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="-8" y1="6" x2="8" y2="6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Gate Connection -->
+  <line x1="4" y1="4" x2="10" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="10" y1="10" x2="20" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+
+  <!-- Connection Terminals -->
+  <!-- Terminal MT1 -->
+  <circle cx="0" cy="-20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="0" cy="-20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal MT2 -->
+  <circle cx="0" cy="20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="0" cy="20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal G -->
+  <circle cx="20" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

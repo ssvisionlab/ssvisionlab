@@ -1,0 +1,12 @@
+{
+  "id": "phototransistor",
+  "version": "1.0.0",
+  "category": "Semiconductors",
+  "tags": [
+    "phototransistor",
+    "transistor",
+    "sensor",
+    "opto",
+    "semiconductor"
+  ]
+}

@@ -1,0 +1,9 @@
+[
+  {
+    "id": "beta",
+    "name": "Current Gain (hFE)",
+    "type": "number",
+    "defaultValue": 100,
+    "unit": ""
+  }
+]

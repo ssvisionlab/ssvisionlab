@@ -8,6 +8,9 @@ export class WireManager {
   }
 
   public registerWire(wire: Wire): void {
+    if (!wire.bendPoints) {
+      wire.bendPoints = [];
+    }
     console.debug('[DEBUG 5] WireManager.registerWire():', {
       called: true,
       wireId: wire.id,

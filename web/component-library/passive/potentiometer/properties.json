@@ -1,0 +1,16 @@
+[
+  {
+    "id": "total_resistance",
+    "name": "Total Resistance",
+    "type": "number",
+    "defaultValue": 10000,
+    "unit": "Ω"
+  },
+  {
+    "id": "wiper_position",
+    "name": "Wiper Position",
+    "type": "number",
+    "defaultValue": 0.5,
+    "unit": ""
+  }
+]

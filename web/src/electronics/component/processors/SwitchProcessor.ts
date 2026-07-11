@@ -7,8 +7,12 @@ import { ComponentInstance } from '../ComponentInstance';
  */
 export class SwitchProcessor implements AppearanceProcessor {
   public process(svg: SVGElement, component: ComponentInstance): void {
-    const isClosed = !!component.properties.closed;
-    const lever = svg.querySelector('.switch-lever');
+    const state = component.properties.state;
+    const isClosed = state !== undefined
+      ? (state === true || state === 'on' || state === 'closed')
+      : !!component.properties.closed;
+
+    const lever = svg.querySelector('.switch-lever') || svg.querySelector('#lever');
     if (lever instanceof SVGElement) {
       lever.setAttribute('d', isClosed ? 'M -10 0 L 10 0' : 'M -10 0 L 8 -8');
     }

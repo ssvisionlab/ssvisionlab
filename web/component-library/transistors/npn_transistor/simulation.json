@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "BJT_NPN",
+  "parameters": {
+    "beta": "beta"
+  }
+}

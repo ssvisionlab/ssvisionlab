@@ -1,0 +1,11 @@
+{
+  "Display Name": "Photodiode",
+  "Category": "Semiconductors",
+  "electrical": {
+    "type": "photodiode"
+  },
+  "physical": {
+    "package": "DIP-4",
+    "mounting": "THT"
+  }
+}

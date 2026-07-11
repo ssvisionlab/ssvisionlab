@@ -1,0 +1,9 @@
+[
+  {
+    "id": "inductance",
+    "name": "Inductance",
+    "type": "number",
+    "defaultValue": 0.001,
+    "unit": "H"
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "Display Name": "Darlington Pair (NPN)",
+  "Category": "Transistors",
+  "electrical": {
+    "type": "darlington_npn"
+  },
+  "physical": {
+    "package": "TO-92",
+    "mounting": "THT"
+  }
+}

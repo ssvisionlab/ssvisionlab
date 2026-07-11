@@ -1,0 +1,3 @@
+[
+  { "id": "frequency", "name": "Frequency", "type": "number", "defaultValue": 10000000, "unit": "Hz" }
+]

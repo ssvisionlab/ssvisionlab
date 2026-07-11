@@ -1,0 +1,6 @@
+{
+  "id": "dc_voltage",
+  "version": "1.0.0",
+  "category": "Sources",
+  "tags": ["dc", "voltage", "source", "battery", "power", "analog"]
+}

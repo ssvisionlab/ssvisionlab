@@ -121,9 +121,9 @@ export class Workspace {
     const context: RenderContext = {
       container: renderTargetContainer,
       viewport: {
-        translation: { ...this.camera.offset },
-        rotation: this.camera.rotation,
-        scale: this.camera.zoom
+        translation: { x: 0, y: 0 },
+        rotation: 0,
+        scale: 1
       },
       layering: {
         getLayerContainer

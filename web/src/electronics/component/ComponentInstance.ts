@@ -37,6 +37,14 @@ export class ComponentInstance extends DeviceInstance {
     return this._pins;
   }
 
+  public get visibleBounds(): any {
+    return (this.definition as any).visibleBounds || (this.assetReference as any)?.visibleBounds;
+  }
+
+  public get normalizedBounds(): any {
+    return (this.definition as any).normalizedBounds || (this.assetReference as any)?.normalizedBounds;
+  }
+
   public addPin(pin: Pin): void {
     this._pins.push(pin);
     this.addPort(pin);

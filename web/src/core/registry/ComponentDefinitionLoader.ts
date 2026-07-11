@@ -1,4 +1,5 @@
 import { ComponentDefinition, SimulationClassRef } from './ComponentDefinition';
+import { SVGGeometryAnalyzer } from '../svg/SVGGeometryAnalyzer';
 
 /**
  * Interface representing the virtual or physical file contents of a component folder.
@@ -211,6 +212,15 @@ export class ComponentDefinitionLoader {
       componentSvg: files.componentSvg
     };
 
+    // Analyze and normalize geometry dynamically on load (ASGNE)
+    try {
+      const geometry = SVGGeometryAnalyzer.analyze(files.componentSvg);
+      (unifiedDefinition as any).visibleBounds = geometry.visibleBounds;
+      (unifiedDefinition as any).normalizedBounds = geometry.normalizedBounds;
+    } catch (e) {
+      console.warn(`ASGNE failed to analyze geometry for component ${manifest.id}:`, e);
+    }
+
     return unifiedDefinition;
   }
 
@@ -380,7 +390,7 @@ export class ComponentDefinitionLoader {
       ],
       documentation: `# Resistor Standard Component\n\nA resistor is a passive two-terminal electrical component that implements electrical resistance.\n`,
       iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M2 12h4l2-5 3 10 3-10 2 5h4" stroke="#1E293B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>`,
-      componentSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -15 50 30" fill="none"><rect x="-25" y="-15" width="50" height="30" fill="transparent" /><line x1="-20" y1="0" x2="-10.5" y2="0" stroke="#94A3B8" stroke-width="2.3" stroke-linecap="round" /><line x1="10.5" y1="0" x2="20" y2="0" stroke="#94A3B8" stroke-width="2.3" stroke-linecap="round" /><rect x="-10.5" y="-4.5" width="21" height="9" rx="2.5" fill="#F3E8D5" stroke="#1E293B" stroke-width="2" /><rect id="resistor-band-1" x="-7" y="-3.5" width="2" height="7" fill="#B45309" /><rect id="resistor-band-2" x="-3" y="-3.5" width="2" height="7" fill="#1E293B" /><rect id="resistor-band-3" x="1" y="-3.5" width="2" height="7" fill="#EF4444" /><rect id="resistor-band-4" x="5" y="-3.5" width="2" height="7" fill="#D97706" /><circle cx="-20" cy="0" r="3.5" fill="#94A3B8" stroke="#1E293B" stroke-width="1.5" /><circle cx="20" cy="0" r="3.5" fill="#94A3B8" stroke="#1E293B" stroke-width="1.5" /></svg>`
+      componentSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -15 50 30" fill="none"><line x1="-20" y1="0" x2="-12" y2="0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" /><line x1="12" y1="0" x2="20" y2="0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" /><rect x="-12" y="-5" width="24" height="10" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2.0" /><circle cx="-20" cy="0" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.5" /><circle cx="20" cy="0" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.5" /></svg>`
     });
 
     // 2. LED Virtual Library
@@ -469,7 +479,7 @@ export class ComponentDefinitionLoader {
       ],
       documentation: `# LED Standard Component\n\nA light-emitting diode (LED) is a semiconductor light source.\n`,
       iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M8 12h8" stroke="#1E293B" stroke-width="2" stroke-linecap="round" /><path d="M10 9h4" stroke="#1E293B" stroke-width="2" stroke-linecap="round" /><path d="M11 6l2 6 2-6" stroke="#EF4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>`,
-      componentSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -32 50 38" fill="none"><rect x="-25" y="-32" width="50" height="38" fill="transparent" /><path d="M -20 0 L -10 0 L -10 -6 L -5 -11 L -5 -12.5" stroke="#94A3B8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" /><path d="M 20 0 L 10 0 L 10 -6 L 5 -11 L 5 -12.5" stroke="#94A3B8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" /><line x1="-5" y1="-12.5" x2="-5" y2="-22" stroke="#94A3B8" stroke-width="1.8" stroke-linecap="round" /><path d="M 5 -12.5 L 5 -19.5 L 2 -19.5 L 1.5 -24 L 7.5 -24 L 5 -19.5" stroke="#94A3B8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><rect id="led-die" x="3.5" y="-25" width="2" height="1" fill="#EF4444" stroke="#1E293B" stroke-width="0.8" rx="0.3" /><path id="led-collar" d="M -11.5 -10 L 9.5 -10 L 9.5 -12.5 L -10 -12.5 C -10.8 -12.5 -11.5 -11.8 -11.5 -11 Z" fill="#EF4444" fill-opacity="0.45" stroke="#1E293B" stroke-width="2" stroke-linejoin="round" /><path id="led-dome" d="M -10 -12.5 L -10 -21 C -10 -26.5, -5 -31, 0 -31 C 5 -31, 9.5 -26.5, 9.5 -21 L 9.5 -12.5 Z" fill="#EF4444" fill-opacity="0.25" stroke="#1E293B" stroke-width="2" stroke-linejoin="round" /><path id="led-highlight" d="M -7 -20 C -7 -26, -4 -28, -1 -28" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" fill="none" opacity="0.6" /><circle cx="-20" cy="0" r="3.5" fill="#94A3B8" stroke="#1E293B" stroke-width="1.5" /><circle cx="20" cy="0" r="3.5" fill="#94A3B8" stroke="#1E293B" stroke-width="1.5" /></svg>`
+      componentSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -15 50 30" fill="none"><line x1="-20" y1="0" x2="-6" y2="0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" /><line x1="6" y1="0" x2="20" y2="0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" /><polygon points="-6,-8 6,0 -6,8" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linejoin="round" /><line x1="6" y1="-8" x2="6" y2="8" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" /><path d="M -3 -10 L 1 -14 M -1 -14 L 1 -14 L 1 -12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /><path d="M 2 -10 L 6 -14 M 4 -14 L 6 -14 L 6 -12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /><circle cx="-20" cy="0" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.5" /><circle cx="20" cy="0" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.5" /></svg>`
     });
 
     // 3. Arduino Uno Virtual Library
@@ -610,8 +620,8 @@ export class ComponentDefinitionLoader {
         }
       ],
       documentation: `# Battery Specification\n\nDC voltage source.`,
-      iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="16" height="10" rx="2"/><path d="M22 11v2"/></svg>`,
-      componentSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M 10 20 L 40 20 M 60 20 L 90 20" stroke="#00d8f6" /><path d="M 40 5 L 40 35" stroke="#00d8f6" stroke-width="3" /><path d="M 60 12 L 60 28" stroke="#00d8f6" stroke-width="3" /><text x="25" y="15" fill="#00d8f6" font-size="12" font-family="monospace">+</text><text x="70" y="15" fill="#00d8f6" font-size="12" font-family="monospace">-</text><circle cx="10" cy="20" r="3" fill="#0f1319" stroke="#00d8f6" /><circle cx="90" cy="20" r="3" fill="#0f1319" stroke="#00d8f6" /></svg>`
+      iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M2 12h5M17 12h5M7 6v12M11 9v6M14 6v12M17 9v6" stroke="#1E293B" stroke-width="2" stroke-linecap="round" /></svg>`,
+      componentSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -15 50 30" fill="none"><line x1="-20" y1="0" x2="-4" y2="0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" /><line x1="4" y1="0" x2="20" y2="0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" /><line x1="-4" y1="-10" x2="-4" y2="10" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" /><line x1="4" y1="-5" x2="4" y2="5" stroke="currentColor" stroke-width="3.0" stroke-linecap="round" /><path d="M -12 -7 H -8 M -10 -9 V -5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /><path d="M 8 -7 H 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /><circle cx="-20" cy="0" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.5" /><circle cx="20" cy="0" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.5" /></svg>`
     });
 
     // 5. Switch Virtual Library
@@ -671,8 +681,8 @@ export class ComponentDefinitionLoader {
         }
       ],
       documentation: `# Switch Specification\n\nSPST switch with toggleable closed/open state.`,
-      iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 12h10"/></svg>`,
-      componentSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M 10 20 L 35 20 M 65 20 L 90 20" stroke="#00d8f6" /><circle cx="35" cy="20" r="3" fill="#0f1319" stroke="#00d8f6" /><circle cx="65" cy="20" r="3" fill="#0f1319" stroke="#00d8f6" /><path d="M 35 20 L 60 5" stroke="#00d8f6" stroke-width="2" class="switch-lever" /><circle cx="10" cy="20" r="3" fill="#0f1319" stroke="#00d8f6" /><circle cx="90" cy="20" r="3" fill="#0f1319" stroke="#00d8f6" /></svg>`
+      iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M2 12h6M16 12h6M8 12l8-5" stroke="#1E293B" stroke-width="2" stroke-linecap="round" /><circle cx="8" cy="12" r="1.5" fill="#1E293B" /><circle cx="16" cy="12" r="1.5" fill="#1E293B" /></svg>`,
+      componentSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -15 50 30" fill="none"><line x1="-20" y1="0" x2="-10" y2="0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" /><line x1="10" y1="0" x2="20" y2="0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" /><circle cx="-10" cy="0" r="2.5" fill="none" stroke="currentColor" stroke-width="2.0" /><circle cx="10" cy="0" r="2.5" fill="none" stroke="currentColor" stroke-width="2.0" /><line x1="-10" y1="0" x2="10" y2="-8" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" /><circle cx="-20" cy="0" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.5" /><circle cx="20" cy="0" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.5" /></svg>`
     });
   }
 }

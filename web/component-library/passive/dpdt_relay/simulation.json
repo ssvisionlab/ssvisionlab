@@ -1,0 +1,7 @@
+{
+  "Simulation Model": "RELAY_DPDT",
+  "parameters": {
+    "Rcoil": "coil_resistance",
+    "Vnom": "nominal_voltage"
+  }
+}

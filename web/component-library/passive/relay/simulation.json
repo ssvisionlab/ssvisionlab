@@ -1,0 +1,7 @@
+{
+  "Simulation Model": "RELAY",
+  "parameters": {
+    "Rcoil": "coil_resistance",
+    "Vnom": "nominal_voltage"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "familyId": "FamilyK",
+  "familyName": "Large Integrated Circuit / Programmable System",
+  "description": "High-density multi-pin microcontrollers and FPGAs with quad-sided or expanded dual-row grid snaps.",
+  "defaultCanvas": {
+    "width": 120,
+    "height": 160,
+    "viewBox": "-60 -80 120 160"
+  },
+  "defaultOrigin": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultRotationCenter": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultMirrorBehavior": "HORIZONTAL_FLIP_NEGATION",
+  "defaultSelectionBehavior": "BOUNDING_BOX_GLOW",
+  "defaultHoverBehavior": "UNIFORM_4PX_EXPANSION",
+  "defaultWireTermination": "CONTACT_TARGET_RADIUS_4PX",
+  "defaultPinStrategy": "QUAD_SIDED_GRID_SNAP_10PX",
+  "defaultLabelStrategy": "EXPANDED_BODY_LABELS"
+}

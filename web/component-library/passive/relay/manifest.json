@@ -1,0 +1,6 @@
+{
+  "id": "relay",
+  "version": "1.0.0",
+  "category": "Passive",
+  "tags": ["relay", "magnetic", "switch", "spdt", "solenoid", "passive"]
+}

@@ -1,0 +1,7 @@
+{
+  "Simulation Model": "COMPARATOR",
+  "parameters": {
+    "Tpd": "propagation_delay",
+    "Vhys": "hysteresis_voltage"
+  }
+}

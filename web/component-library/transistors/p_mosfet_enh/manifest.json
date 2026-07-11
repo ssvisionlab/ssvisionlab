@@ -1,0 +1,12 @@
+{
+  "id": "p_mosfet_enh",
+  "version": "1.0.0",
+  "category": "Transistors",
+  "tags": [
+    "pmos",
+    "mosfet",
+    "enhancement",
+    "transistor",
+    "semiconductor"
+  ]
+}

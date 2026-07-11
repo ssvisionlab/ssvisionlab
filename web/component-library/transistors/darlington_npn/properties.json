@@ -1,0 +1,9 @@
+[
+  {
+    "id": "beta",
+    "name": "Combined Gain (hFE)",
+    "type": "number",
+    "defaultValue": 10000,
+    "unit": ""
+  }
+]

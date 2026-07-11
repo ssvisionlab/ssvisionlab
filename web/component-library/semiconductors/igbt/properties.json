@@ -1,0 +1,9 @@
+[
+  {
+    "id": "vth",
+    "name": "Threshold Voltage (Vth)",
+    "type": "number",
+    "defaultValue": 4,
+    "unit": "V"
+  }
+]

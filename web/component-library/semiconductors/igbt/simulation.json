@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "IGBT_MODEL",
+  "parameters": {
+    "vth": "vth"
+  }
+}

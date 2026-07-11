@@ -1,0 +1,7 @@
+{
+  "Simulation Model": "POT",
+  "parameters": {
+    "Rtot": "total_resistance",
+    "alpha": "wiper_position"
+  }
+}

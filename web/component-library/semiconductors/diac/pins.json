@@ -1,0 +1,32 @@
+[
+  {
+    "id": "MT1",
+    "name": "MT1",
+    "number": 1,
+    "electrical type": "passive",
+    "direction": [
+      -1,
+      0
+    ],
+    "side": "left",
+    "position": {
+      "x": -20,
+      "y": 0
+    }
+  },
+  {
+    "id": "MT2",
+    "name": "MT2",
+    "number": 2,
+    "electrical type": "passive",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 20,
+      "y": 0
+    }
+  }
+]

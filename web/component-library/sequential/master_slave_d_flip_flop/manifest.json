@@ -1,0 +1,11 @@
+{
+  "id": "master_slave_d_flip_flop",
+  "version": "2.0.0",
+  "category": "Sequential",
+  "tags": [
+    "master_slave_d_flip_flop",
+    "flip_flop",
+    "master-slave",
+    "sequential"
+  ]
+}

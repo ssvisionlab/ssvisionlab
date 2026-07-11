@@ -1,0 +1,38 @@
+{
+  "familyId": "FamilyG",
+  "familyName": "Voltage & Signal Source",
+  "description": "Standard vertical source components with top/bottom dual terminal connection guides.",
+  "defaultCanvas": {
+    "width": 50,
+    "height": 50,
+    "viewBox": "-25 -25 50 50"
+  },
+  "defaultOrigin": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultRotationCenter": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultMirrorBehavior": "VERTICAL_FLIP_NEGATION",
+  "defaultSelectionBehavior": "BOUNDING_BOX_GLOW",
+  "defaultHoverBehavior": "UNIFORM_4PX_EXPANSION",
+  "defaultWireTermination": "CONTACT_TARGET_RADIUS_4PX",
+  "defaultPinStrategy": "GRID_SNAP_10PX_VERTICAL",
+  "defaultLabelStrategy": "STACKED_X_AXIS_ALIGNMENT",
+  "pins": [
+    {
+      "id": "1",
+      "name": "POS",
+      "position": { "x": 0, "y": -20 },
+      "direction": [ 0, -1 ]
+    },
+    {
+      "id": "2",
+      "name": "NEG",
+      "position": { "x": 0, "y": 20 },
+      "direction": [ 0, 1 ]
+    }
+  ]
+}

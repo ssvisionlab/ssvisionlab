@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { Workspace } from '../../editor/workspace/Workspace';
-import { Play, Square, RotateCcw, Bug } from 'lucide-react';
+import * as LucideIcons from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
+import { useWorkspaceManager, WorkspaceType } from '../../core/services/WorkspaceContext';
+import { WorkspaceRegistry } from '../../core/workspace/WorkspaceRegistry';
+import { PlaceComponentCommand, DeleteComponentCommand } from '../../editor/commands/Command';
+import { ERCManager } from '../../electronics/electrical/ERCManager';
+import { ValidationReportModal } from './library/ValidationReportModal';
 
 interface MenuBarProps {
   readonly workspace?: Workspace;
@@ -23,8 +29,22 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   isSimulating = false,
   onToggleSimulation
 }) => {
+  const { activeWorkspace, setWorkspace, getWorkspaceLabel, layouts, updateLayout } = useWorkspaceManager();
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
+  const [isWorkspaceDropdownOpen, setIsWorkspaceDropdownOpen] = useState(false);
+  const [isValidationReportOpen, setIsValidationReportOpen] = useState(false);
+
+  const workspaceOptions = WorkspaceRegistry.getAll().map(opt => {
+    const IconComp = (LucideIcons as any)[opt.icon] || LucideIcons.LayoutGrid;
+    const colorClass = opt.id === 'schematic' ? 'text-cyan-400' : opt.id === 'logic_simulation' ? 'text-emerald-400' : 'text-rose-400';
+    return {
+      id: opt.id as WorkspaceType,
+      label: opt.name,
+      icon: <IconComp className={`w-3.5 h-3.5 ${colorClass}`} />,
+      desc: opt.description
+    };
+  });
 
   const canUndo = workspace ? workspace.commandManager.getUndoStack().length > 0 : false;
   const canRedo = workspace ? workspace.commandManager.getRedoStack().length > 0 : false;
@@ -70,9 +90,81 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           disabled: !canRedo
         },
         { type: 'separator' },
-        { label: 'Cut', action: () => alert('Cut feature (Ctrl+X / Cmd+X)') },
-        { label: 'Copy', action: () => alert('Copy feature (Ctrl+C / Cmd+C)') },
-        { label: 'Paste', action: () => alert('Paste feature (Ctrl+V / Cmd+V)') }
+        { 
+          label: 'Cut', 
+          action: () => {
+            if (workspace) {
+              const selectedIds = workspace.selection.selectedComponentIds;
+              if (selectedIds.length > 0) {
+                const comp = workspace.componentManager.getComponent(selectedIds[0]);
+                if (comp) {
+                  const serialized = {
+                    definitionId: comp.definitionId,
+                    transform: comp.transform,
+                    properties: comp.properties,
+                    metadata: comp.metadata
+                  };
+                  localStorage.setItem('ssvisionlab_clipboard_component', JSON.stringify(serialized));
+                  const command = new DeleteComponentCommand(workspace, [comp], undefined, onUpdate);
+                  workspace.commandManager.execute(command);
+                  onUpdate?.();
+                }
+              }
+            }
+          }
+        },
+        { 
+          label: 'Copy', 
+          action: () => {
+            if (workspace) {
+              const selectedIds = workspace.selection.selectedComponentIds;
+              if (selectedIds.length > 0) {
+                const comp = workspace.componentManager.getComponent(selectedIds[0]);
+                if (comp) {
+                  const serialized = {
+                    definitionId: comp.definitionId,
+                    transform: comp.transform,
+                    properties: comp.properties,
+                    metadata: comp.metadata
+                  };
+                  localStorage.setItem('ssvisionlab_clipboard_component', JSON.stringify(serialized));
+                }
+              }
+            }
+          } 
+        },
+        { 
+          label: 'Paste', 
+          action: () => {
+            if (workspace) {
+              const serializedStr = localStorage.getItem('ssvisionlab_clipboard_component');
+              if (serializedStr) {
+                const serialized = JSON.parse(serializedStr);
+                const newId = `${serialized.definitionId}_${Date.now()}`;
+                const newTransform = {
+                  position: {
+                    x: (serialized.transform?.position?.x ?? 0) + 40,
+                    y: (serialized.transform?.position?.y ?? 0) + 40,
+                  },
+                  rotation: serialized.transform?.rotation ?? 0,
+                  scale: serialized.transform?.scale ?? { x: 1, y: 1 }
+                };
+                const command = new PlaceComponentCommand(
+                  workspace,
+                  newId,
+                  serialized.definitionId,
+                  newTransform,
+                  serialized.properties,
+                  serialized.metadata,
+                  undefined,
+                  onUpdate
+                );
+                workspace.commandManager.execute(command);
+                onUpdate?.();
+              }
+            }
+          } 
+        }
       ]
     },
     {
@@ -117,8 +209,28 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       id: 'place',
       label: 'Place',
       items: [
-        { label: 'Place Connection Wire', action: () => alert('Click and drag between any open pins to route wire.') },
-        { label: 'Browse Components', action: () => alert('Use the Left Sidebar Explorer to select and place components.') }
+        { 
+          label: 'Place Connection Wire', 
+          action: () => {
+            if (workspace) {
+              (workspace as any).currentTool = 'wire';
+              workspace.emit('toolChange' as any, { tool: 'wire' });
+              onUpdate?.();
+            }
+          }
+        },
+        { 
+          label: 'Browse Components', 
+          action: () => {
+            if (workspace) {
+              const current = layouts[activeWorkspace];
+              if (current.propertyPanelWidth === 0) {
+                updateLayout(activeWorkspace, { propertyPanelWidth: 280 });
+              }
+              onUpdate?.();
+            }
+          } 
+        }
       ]
     },
     {
@@ -135,24 +247,82 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       id: 'tools',
       label: 'Tools',
       items: [
-        { label: 'Logic Analyzer Waveform Viewer', action: () => alert('Use the bottom panel Logic Analyzer to view real-time traces.') },
-        { label: 'UART Serial Terminal Host', action: () => alert('Use the bottom panel UART tab to debug active microcontrollers.') },
-        { label: 'Verify Pin Conflicts', action: () => alert('All checks passed: 0 pin conflicts detected.') }
+        { 
+          label: 'Logic Analyzer Waveform Viewer', 
+          action: () => {
+            if (workspace) {
+              updateLayout(activeWorkspace, { isBottomOpen: true });
+              workspace.emit('selectBottomTab' as any, { tab: 'analyzer' });
+              onUpdate?.();
+            }
+          } 
+        },
+        { 
+          label: 'UART Serial Terminal Host', 
+          action: () => {
+            if (workspace) {
+              updateLayout(activeWorkspace, { isBottomOpen: true });
+              workspace.emit('selectBottomTab' as any, { tab: 'uart' });
+              onUpdate?.();
+            }
+          } 
+        },
+        { 
+          label: 'Verify Pin Conflicts', 
+          action: () => {
+            if (workspace) {
+              const comps = workspace.componentManager.getAllComponents();
+              const wires = workspace.wireManager ? workspace.wireManager.getWires() : [];
+              const violations = ERCManager.getInstance().runChecks(comps, wires);
+              if (violations.length === 0) {
+                if (typeof (workspace as any).showToast === 'function') {
+                  (workspace as any).showToast('Electrical Rules Check (ERC) Completed Successfully: ✓ No pin conflicts, floating inputs, or short circuits detected.', 'success');
+                }
+              } else {
+                const violationSummary = violations.map(v => `[${v.severity}] ${v.description}`).join('; ');
+                if (typeof (workspace as any).showToast === 'function') {
+                  (workspace as any).showToast(`ERC completed with ${violations.length} violation(s): ${violationSummary.slice(0, 120)}...`, 'warning');
+                }
+              }
+            } else {
+              console.warn('No active workspace to verify.');
+            }
+          } 
+        }
       ]
     },
     {
       id: 'window',
       label: 'Window',
       items: [
-        { label: 'Toggle Explorer Panel', action: () => alert('Component explorer is pinned to the left.') },
-        { label: 'Toggle Properties Inspector', action: () => alert('Properties panel is pinned to the right.') }
+        { 
+          label: 'Toggle Explorer Panel', 
+          action: () => {
+            const current = layouts[activeWorkspace];
+            const newWidth = current.propertyPanelWidth > 0 ? 0 : 280;
+            updateLayout(activeWorkspace, { propertyPanelWidth: newWidth });
+            onUpdate?.();
+          } 
+        },
+        { 
+          label: 'Toggle Properties Inspector', 
+          action: () => {
+            const current = layouts[activeWorkspace];
+            const newWidth = current.sidebarWidth > 0 ? 0 : 310;
+            updateLayout(activeWorkspace, { sidebarWidth: newWidth });
+            onUpdate?.();
+          } 
+        }
       ]
     },
     {
       id: 'help',
       label: 'Help',
       items: [
-        { label: 'IDE Technical Documentation', action: () => alert('SSVisionLab User Guide and Component Schema spec.') },
+        { 
+          label: 'IDE Technical Documentation', 
+          action: () => setIsValidationReportOpen(true) 
+        },
         { label: 'About SSVisionLab...', action: () => setIsAboutOpen(true) }
       ]
     }
@@ -222,81 +392,65 @@ export const MenuBar: React.FC<MenuBarProps> = ({
             </div>
           ))}
         </div>
+
+        <div className="h-4 w-px bg-[#1e293b]/60 mx-1" />
+        
+        {/* Workspace Swapper */}
+        <div className="relative">
+          <button
+            onClick={() => {
+              setIsWorkspaceDropdownOpen(!isWorkspaceDropdownOpen);
+              setActiveMenu(null);
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#101622] hover:bg-[#1e293b]/60 border border-[#1e293b]/80 text-[#94a3b8] hover:text-slate-100 transition-all font-medium text-[10px] uppercase tracking-wider cursor-pointer"
+          >
+            {workspaceOptions.find(opt => opt.id === activeWorkspace)?.icon}
+            <span>{getWorkspaceLabel(activeWorkspace)}</span>
+            <ChevronDown className="w-3 h-3 text-[#475569]" />
+          </button>
+
+          {isWorkspaceDropdownOpen && (
+            <div className="absolute top-7 left-0 w-64 bg-[#090d13] border border-[#1e293b] rounded-md shadow-2xl py-1 z-[60]">
+              <div className="px-2.5 py-1 text-[9px] uppercase tracking-wider text-slate-500 font-bold border-b border-[#1e293b]/50 mb-1">
+                Select Active Workspace
+              </div>
+              {workspaceOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() => {
+                    setWorkspace(opt.id, workspace);
+                    setIsWorkspaceDropdownOpen(false);
+                    onUpdate?.();
+                  }}
+                  className={`w-full text-left px-3 py-2 flex flex-col gap-0.5 hover:bg-[#1e293b] transition-colors cursor-pointer ${
+                    activeWorkspace === opt.id ? 'bg-[#101622] text-cyan-400 font-semibold' : 'text-[#8a99ad]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 text-[11px] font-semibold">
+                    {opt.icon}
+                    <span className={activeWorkspace === opt.id ? 'text-slate-100' : ''}>{opt.label}</span>
+                  </div>
+                  <span className="text-[9px] text-[#475569] leading-tight pl-5">
+                    {opt.desc}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Far Right: Compact Simulation & Debug controls */}
+      {/* Far Right: Clean, empty space */}
       <div className="flex items-center space-x-2">
-        <div className="flex items-center space-x-0.5 bg-[#101622] p-0.5 rounded border border-[#1e293b]/85">
-          {/* RUN BUTTON */}
-          <button
-            onClick={() => !isSimulating && onToggleSimulation?.()}
-            disabled={isSimulating}
-            className={`p-1 rounded flex items-center space-x-1 transition-all ${
-              isSimulating 
-                ? 'text-[#334155] cursor-not-allowed opacity-40' 
-                : 'text-emerald-500 hover:bg-emerald-500/15 hover:text-emerald-400'
-            }`}
-            title="Run Solver / Simulator"
-          >
-            <Play className="w-3 h-3 fill-current" />
-            <span className="text-[10px] font-sans font-medium px-0.5">Run</span>
-          </button>
-
-          {/* STOP BUTTON */}
-          <button
-            onClick={() => isSimulating && onToggleSimulation?.()}
-            disabled={!isSimulating}
-            className={`p-1 rounded flex items-center space-x-1 transition-all ${
-              !isSimulating 
-                ? 'text-[#334155] cursor-not-allowed opacity-40' 
-                : 'text-rose-500 hover:bg-rose-500/15 hover:text-rose-400'
-            }`}
-            title="Halt Simulator"
-          >
-            <Square className="w-3 h-3 fill-current" />
-            <span className="text-[10px] font-sans font-medium px-0.5">Stop</span>
-          </button>
-
-          <div className="w-px h-3.5 bg-[#1e293b] mx-0.5" />
-
-          {/* RESET BUTTON */}
-          <button
-            onClick={onResetWorkspace}
-            className="p-1 rounded flex items-center space-x-1 text-[#8a99ad] hover:text-slate-100 hover:bg-[#1e293b]/50 transition-all"
-            title="Reset Workspace"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span className="text-[10px] font-sans font-medium px-0.5">Reset</span>
-          </button>
-
-          <div className="w-px h-3.5 bg-[#1e293b] mx-0.5" />
-
-          {/* DEBUG BUTTON (Disabled placeholder) */}
-          <button
-            disabled
-            className="p-1 rounded flex items-center space-x-1 text-[#334155] cursor-not-allowed opacity-40"
-            title="Register/Memory Debug (Locked)"
-          >
-            <Bug className="w-3 h-3" />
-            <span className="text-[10px] font-sans font-medium px-0.5">Debug</span>
-          </button>
-        </div>
-
-        {/* SIMULATION STATUS INDICATOR (🟢 Idle, 🟡 Running) */}
-        <div className={`flex items-center space-x-1.5 px-2.5 py-0.5 rounded border text-[9px] font-bold font-mono tracking-wider transition-all duration-300 ${
-          isSimulating
-            ? 'bg-yellow-950/30 border-yellow-500/20 text-yellow-500'
-            : 'bg-emerald-950/20 border-emerald-500/20 text-emerald-500'
-        }`}>
-          <span className={`w-1.5 h-1.5 rounded-full ${isSimulating ? 'bg-yellow-500 animate-pulse' : 'bg-emerald-500'}`} />
-          <span>{isSimulating ? 'RUNNING' : 'IDLE'}</span>
-        </div>
       </div>
 
       {/* Global overlay to close open menus */}
-      {activeMenu && (
+      {(activeMenu || isWorkspaceDropdownOpen) && (
         <div 
-          onClick={() => setActiveMenu(null)}
+          onClick={() => {
+            setActiveMenu(null);
+            setIsWorkspaceDropdownOpen(false);
+          }}
           className="fixed inset-0 z-40 bg-transparent"
         />
       )}
@@ -323,6 +477,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           </div>
         </div>
       )}
+
+      {/* Validation Report Modal */}
+      <ValidationReportModal 
+        isOpen={isValidationReportOpen} 
+        onClose={() => setIsValidationReportOpen(false)} 
+      />
     </div>
   );
 };

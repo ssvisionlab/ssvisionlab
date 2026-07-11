@@ -1,0 +1,7 @@
+{
+  "Simulation Model": "TRANSFORMER",
+  "parameters": {
+    "N": "turns_ratio",
+    "L": "inductance"
+  }
+}

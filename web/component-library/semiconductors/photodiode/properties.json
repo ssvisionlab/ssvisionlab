@@ -1,0 +1,9 @@
+[
+  {
+    "id": "sensitivity",
+    "name": "Sensitivity",
+    "type": "number",
+    "defaultValue": 0.5,
+    "unit": "A/W"
+  }
+]

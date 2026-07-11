@@ -1,0 +1,74 @@
+{
+  "familyId": "FamilyH",
+  "familyName": "Rectangular Integrated Circuit",
+  "description": "Standard Dual-In-Line (DIP) rectangular integrated circuits with symmetric dual-sided pins.",
+  "defaultCanvas": {
+    "width": 60,
+    "height": 80,
+    "viewBox": "-30 -40 60 80"
+  },
+  "defaultOrigin": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultRotationCenter": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultMirrorBehavior": "HORIZONTAL_FLIP_NEGATION",
+  "defaultSelectionBehavior": "BOUNDING_BOX_GLOW",
+  "defaultHoverBehavior": "UNIFORM_4PX_EXPANSION",
+  "defaultWireTermination": "CONTACT_TARGET_RADIUS_4PX",
+  "defaultPinStrategy": "GRID_SNAP_10PX_DUAL_ROW",
+  "defaultLabelStrategy": "CENTER_DIP_BODY_TEXT",
+  "pins": [
+    {
+      "id": "1",
+      "name": "P1",
+      "position": { "x": -25, "y": -30 },
+      "direction": [ -1, 0 ]
+    },
+    {
+      "id": "2",
+      "name": "P2",
+      "position": { "x": -25, "y": -10 },
+      "direction": [ -1, 0 ]
+    },
+    {
+      "id": "3",
+      "name": "P3",
+      "position": { "x": -25, "y": 10 },
+      "direction": [ -1, 0 ]
+    },
+    {
+      "id": "4",
+      "name": "P4",
+      "position": { "x": -25, "y": 30 },
+      "direction": [ -1, 0 ]
+    },
+    {
+      "id": "5",
+      "name": "P5",
+      "position": { "x": 25, "y": 30 },
+      "direction": [ 1, 0 ]
+    },
+    {
+      "id": "6",
+      "name": "P6",
+      "position": { "x": 25, "y": 10 },
+      "direction": [ 1, 0 ]
+    },
+    {
+      "id": "7",
+      "name": "P7",
+      "position": { "x": 25, "y": -10 },
+      "direction": [ 1, 0 ]
+    },
+    {
+      "id": "8",
+      "name": "P8",
+      "position": { "x": 25, "y": -30 },
+      "direction": [ 1, 0 ]
+    }
+  ]
+}

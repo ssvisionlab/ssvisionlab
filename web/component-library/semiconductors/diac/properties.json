@@ -1,0 +1,9 @@
+[
+  {
+    "id": "vbo",
+    "name": "Breakover Voltage (Vbo)",
+    "type": "number",
+    "defaultValue": 30,
+    "unit": "V"
+  }
+]

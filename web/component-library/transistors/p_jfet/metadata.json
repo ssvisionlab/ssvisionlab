@@ -1,0 +1,11 @@
+{
+  "Display Name": "P-Channel JFET",
+  "Category": "Transistors",
+  "electrical": {
+    "type": "p_jfet"
+  },
+  "physical": {
+    "package": "TO-92",
+    "mounting": "THT"
+  }
+}

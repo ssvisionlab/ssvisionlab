@@ -1,9 +1,5 @@
 {
-  "name": "LED Indicator",
-  "description": "Standard 5mm light-emitting diode indicator.",
-  "category": "passives",
-  "keywords": ["led", "diode", "indicator", "light", "semiconductor"],
-  "author": "SSVisionLab Team",
-  "version": "1.0.0",
-  "license": "MIT"
+  "Display Name": "LED",
+  "Category": "Passive",
+  "Description": "Light emitting semiconductor diode."
 }

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -15 50 30" width="50" height="30">
+  <!-- Toggle Switch Slide Casing (Blue metal casing) -->
+  <rect x="-11" y="-8" width="22" height="16" rx="2.5" fill="#455a64" stroke="#37474f" stroke-width="1" />
+  <!-- Silver Center Slide slot -->
+  <rect x="-6" y="-3" width="12" height="6" rx="1" fill="#cfd8dc" stroke="#78909c" stroke-width="0.5" />
+  <!-- Red slide knob switch positioned to the left (Open/Off state) -->
+  <rect x="-5" y="-5" width="4" height="10" rx="1" fill="#e53935" stroke="#c62828" stroke-width="0.5" />
+  <!-- Leads -->
+  <line x1="-17" y1="0" x2="-11" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="11" y1="0" x2="17" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Overlay Contact circles -->
+  <circle cx="-10" cy="0" r="2.5" fill="#ffffff" stroke="currentColor" stroke-width="1.8" opacity="0.8" />
+  <circle cx="10" cy="0" r="2.5" fill="#ffffff" stroke="currentColor" stroke-width="1.8" opacity="0.8" />
+  <!-- Connection Terminals -->
+  <circle cx="-20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

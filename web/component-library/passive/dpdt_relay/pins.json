@@ -1,0 +1,122 @@
+[
+  {
+    "id": "COIL1",
+    "name": "Coil 1",
+    "number": 1,
+    "electrical type": "passive",
+    "direction": [
+      -1,
+      0
+    ],
+    "side": "left",
+    "position": {
+      "x": -20,
+      "y": -25
+    }
+  },
+  {
+    "id": "COIL2",
+    "name": "Coil 2",
+    "number": 2,
+    "electrical type": "passive",
+    "direction": [
+      -1,
+      0
+    ],
+    "side": "left",
+    "position": {
+      "x": -20,
+      "y": 25
+    }
+  },
+  {
+    "id": "COM1",
+    "name": "COM 1",
+    "number": 3,
+    "electrical type": "passive",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 20,
+      "y": -10
+    }
+  },
+  {
+    "id": "NC1",
+    "name": "NC 1",
+    "number": 4,
+    "electrical type": "passive",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 20,
+      "y": -20
+    }
+  },
+  {
+    "id": "NO1",
+    "name": "NO 1",
+    "number": 5,
+    "electrical type": "passive",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 20,
+      "y": -3
+    }
+  },
+  {
+    "id": "COM2",
+    "name": "COM 2",
+    "number": 6,
+    "electrical type": "passive",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 20,
+      "y": 10
+    }
+  },
+  {
+    "id": "NC2",
+    "name": "NC 2",
+    "number": 7,
+    "electrical type": "passive",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 20,
+      "y": 3
+    }
+  },
+  {
+    "id": "NO2",
+    "name": "NO 2",
+    "number": 8,
+    "electrical type": "passive",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 20,
+      "y": 20
+    }
+  }
+]

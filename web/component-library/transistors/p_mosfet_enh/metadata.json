@@ -1,0 +1,11 @@
+{
+  "Display Name": "P-Channel Enhancement MOSFET",
+  "Category": "Transistors",
+  "electrical": {
+    "type": "p_mosfet_enh"
+  },
+  "physical": {
+    "package": "TO-92",
+    "mounting": "THT"
+  }
+}

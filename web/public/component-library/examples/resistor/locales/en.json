@@ -1,8 +1,0 @@
-{
-  "displayName": "Standard Resistor",
-  "description": "Restricts current flow in a circuit according to Ohm's Law.",
-  "pins": {
-    "Term1": "Terminal 1",
-    "Term2": "Terminal 2"
-  }
-}

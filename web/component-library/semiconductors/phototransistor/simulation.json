@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "PHOTOTRANSISTOR_MODEL",
+  "parameters": {
+    "sensitivity": "sensitivity"
+  }
+}

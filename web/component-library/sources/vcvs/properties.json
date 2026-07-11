@@ -1,0 +1,3 @@
+[
+  { "id": "gain", "name": "Voltage Gain (E)", "type": "number", "defaultValue": 2, "unit": "V/V" }
+]

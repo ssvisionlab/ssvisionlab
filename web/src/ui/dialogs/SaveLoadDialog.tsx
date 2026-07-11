@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Upload, Download, Cloud, Share2, AlertCircle, CheckCircle, FileJson, Code } from 'lucide-react';
+import { X, Upload, Download, Cloud, Share2, AlertCircle, CheckCircle, FileJson, Code, LayoutGrid, Activity, Cpu } from 'lucide-react';
 import { Workspace } from '../../editor/workspace/Workspace';
 import { ProjectSerializer, ProjectData } from '../../editor/workspace/ProjectSerializer';
+import { useWorkspaceManager, WorkspaceType } from '../../core/services/WorkspaceContext';
 
 interface SaveLoadDialogProps {
   readonly workspace: Workspace;
@@ -22,6 +23,15 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
   projectName: initialProjectName,
   onProjectNameChange
 }) => {
+  const { activeWorkspace, setWorkspace } = useWorkspaceManager();
+  const [selectedNewWorkspace, setSelectedNewWorkspace] = useState<WorkspaceType>('schematic');
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedNewWorkspace(activeWorkspace);
+    }
+  }, [isOpen, activeWorkspace]);
+
   const [activeTab, setActiveTab] = useState<'local' | 'cloud' | 'gist' | 'share'>(() => {
     if (mode === 'save') return 'local';
     if (mode === 'load') return 'local';
@@ -217,10 +227,57 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
             <p className="text-xs text-slate-400 leading-relaxed">
               Are you sure you want to create a new project? This will reset the workspace canvas, clear all components, deselect all elements, and reset the camera. Any unsaved changes will be lost.
             </p>
+
+            <div className="flex flex-col gap-2 mt-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
+                Select Initial Workspace Template:
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedNewWorkspace('schematic')}
+                  className={`p-3 rounded-lg border text-center flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
+                    selectedNewWorkspace === 'schematic'
+                      ? 'bg-cyan-950/40 border-cyan-500 text-cyan-400'
+                      : 'bg-[#141922] border-[#1e293b] text-slate-400 hover:border-slate-750 hover:text-slate-200'
+                  }`}
+                >
+                  <LayoutGrid className="w-5 h-5" />
+                  <span className="text-[10px] font-bold">Schematic</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedNewWorkspace('logic_simulation')}
+                  className={`p-3 rounded-lg border text-center flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
+                    selectedNewWorkspace === 'logic_simulation'
+                      ? 'bg-emerald-950/40 border-emerald-500 text-emerald-400'
+                      : 'bg-[#141922] border-[#1e293b] text-slate-400 hover:border-slate-750 hover:text-slate-200'
+                  }`}
+                >
+                  <Activity className="w-5 h-5" />
+                  <span className="text-[10px] font-bold">Logic Sim</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedNewWorkspace('fpga_development')}
+                  className={`p-3 rounded-lg border text-center flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
+                    selectedNewWorkspace === 'fpga_development'
+                      ? 'bg-rose-950/40 border-rose-500 text-rose-400'
+                      : 'bg-[#141922] border-[#1e293b] text-slate-400 hover:border-slate-750 hover:text-slate-200'
+                  }`}
+                >
+                  <Cpu className="w-5 h-5" />
+                  <span className="text-[10px] font-bold">FPGA Dev</span>
+                </button>
+              </div>
+            </div>
+
             <div className="flex items-center justify-end gap-3 mt-2">
               <button
                 onClick={onClose}
-                className="px-4 py-2 bg-[#1e293b] text-xs font-medium rounded-lg hover:bg-slate-800 text-slate-300 transition-all"
+                className="px-4 py-2 bg-[#1e293b] text-xs font-medium rounded-lg hover:bg-slate-800 text-slate-300 transition-all cursor-pointer border-none"
               >
                 Cancel
               </button>
@@ -228,10 +285,11 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                 onClick={() => {
                   workspace.reset();
                   onProjectNameChange('Untitled Project');
+                  setWorkspace(selectedNewWorkspace, workspace);
                   onUpdate();
                   onClose();
                 }}
-                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-xs font-semibold rounded-lg text-white transition-all shadow-md"
+                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-xs font-semibold rounded-lg text-white transition-all shadow-md cursor-pointer border-none"
               >
                 Yes, Reset Workspace
               </button>

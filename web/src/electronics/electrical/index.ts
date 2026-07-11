@@ -9,3 +9,12 @@ export { RuntimePin } from './RuntimePin';
 export { WireManager } from './WireManager';
 export { NetlistGraph } from './NetlistGraph';
 export { DRC, type DRCViolation } from './DRC';
+export { NetManager } from './NetManager';
+export { Net } from './Net';
+export { NetNode } from './NetNode';
+export type { ERCViolation, ERCViolationSeverity } from './ERCViolation';
+export type { ERCRule, ERCPinType } from './ERCRule';
+export { getERCPinType } from './ERCRule';
+export { ERCEngine } from './ERCEngine';
+export { ERCManager } from './ERCManager';
+

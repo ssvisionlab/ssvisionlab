@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "SCR_THYRISTOR",
+  "parameters": {
+    "vgt": "vgt"
+  }
+}

@@ -1,0 +1,9 @@
+[
+  {
+    "id": "state",
+    "name": "Closed State",
+    "type": "number",
+    "defaultValue": 0,
+    "unit": ""
+  }
+]

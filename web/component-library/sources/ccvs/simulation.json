@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "CCVS",
+  "parameters": {
+    "H": "transresistance"
+  }
+}

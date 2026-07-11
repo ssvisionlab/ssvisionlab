@@ -1,8 +1,0 @@
-{
-  "displayName": "Indicador LED",
-  "description": "Indicador estándar de diodo emisor de luz (LED) de 5 mm.",
-  "pins": {
-    "anode": "Ánodo (+)",
-    "cathode": "Cátodo (-)"
-  }
-}

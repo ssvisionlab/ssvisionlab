@@ -1,0 +1,9 @@
+[
+  {
+    "id": "vto",
+    "name": "Threshold Voltage (Vto)",
+    "type": "number",
+    "defaultValue": -2,
+    "unit": "V"
+  }
+]

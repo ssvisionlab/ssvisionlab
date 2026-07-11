@@ -1,0 +1,9 @@
+[
+  {
+    "id": "current_rating",
+    "name": "Current Rating",
+    "type": "number",
+    "defaultValue": 1,
+    "unit": "A"
+  }
+]

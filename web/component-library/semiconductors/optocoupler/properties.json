@@ -1,0 +1,9 @@
+[
+  {
+    "id": "ctr",
+    "name": "Current Transfer Ratio (CTR)",
+    "type": "number",
+    "defaultValue": 100,
+    "unit": "%"
+  }
+]

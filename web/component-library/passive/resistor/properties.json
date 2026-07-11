@@ -1,29 +1,9 @@
 [
   {
-    "id": "prop_resistance",
-    "displayName": "Resistance",
-    "type": "numeric",
-    "unit": "Ohm",
-    "defaultValue": "1k",
-    "validation": { "min": 0 },
-    "standards source": "E12"
-  },
-  {
-    "id": "prop_tolerance",
-    "displayName": "Tolerance",
-    "type": "numeric",
-    "unit": "Percent",
-    "defaultValue": "5",
-    "validation": { "min": 0, "max": 100 },
-    "standards source": "StandardTolerance"
-  },
-  {
-    "id": "prop_power_rating",
-    "displayName": "Power Rating",
-    "type": "numeric",
-    "unit": "Watt",
-    "defaultValue": "0.25",
-    "validation": { "min": 0 },
-    "standards source": "StandardPowerRatings"
+    "id": "resistance",
+    "name": "Resistance",
+    "type": "number",
+    "defaultValue": 1000,
+    "unit": "Ω"
   }
 ]

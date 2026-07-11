@@ -1,0 +1,12 @@
+{
+  "id": "spdt_relay",
+  "version": "1.0.0",
+  "category": "Passive",
+  "tags": [
+    "relay",
+    "spdt",
+    "electromechanical",
+    "switch",
+    "coil"
+  ]
+}

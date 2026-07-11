@@ -1,0 +1,3 @@
+[
+  { "id": "transconductance", "name": "Transconductance (G)", "type": "number", "defaultValue": 0.05, "unit": "A/V" }
+]

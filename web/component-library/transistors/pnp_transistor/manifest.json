@@ -1,0 +1,11 @@
+{
+  "id": "pnp_transistor",
+  "version": "1.0.0",
+  "category": "Transistors",
+  "tags": [
+    "pnp",
+    "bjt",
+    "transistor",
+    "semiconductor"
+  ]
+}

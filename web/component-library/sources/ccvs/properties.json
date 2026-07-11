@@ -1,0 +1,3 @@
+[
+  { "id": "transresistance", "name": "Transresistance (H)", "type": "number", "defaultValue": 100, "unit": "V/A" }
+]

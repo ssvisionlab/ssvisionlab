@@ -1,0 +1,5 @@
+{
+  "Display Name": "JK Flip-Flop",
+  "Category": "Sequential",
+  "Description": "Edge-triggered JK flip-flop with clock input."
+}

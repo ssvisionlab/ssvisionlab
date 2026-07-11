@@ -1,0 +1,6 @@
+{
+  "id": "oscillator",
+  "version": "1.0.0",
+  "category": "Analog",
+  "tags": ["oscillator", "mixed-signal", "crystal", "clock", "sine", "square"]
+}

@@ -1,0 +1,4 @@
+[
+  { "id": "pos", "name": "V+", "number": 1, "electrical type": "power", "direction": [0, -1], "side": "top", "position": { "x": 0, "y": -20 } },
+  { "id": "neg", "name": "V-", "number": 2, "electrical type": "power", "direction": [0, 1], "side": "bottom", "position": { "x": 0, "y": 20 } }
+]

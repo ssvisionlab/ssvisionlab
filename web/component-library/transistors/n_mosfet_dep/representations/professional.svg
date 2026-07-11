@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50">
+  <!-- Schematic Body -->
+  <!-- Gate Lead -->
+  <line x1="-20" y1="0" x2="-6" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Gate Plate -->
+  <line x1="-6" y1="-10" x2="-6" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Depletion Solid Channel Plate -->
+  <line x1="-2" y1="-10" x2="-2" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Drain Connection -->
+  <line x1="10" y1="-20" x2="10" y2="-7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="10" y1="-7" x2="-2" y2="-7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Source Connection -->
+  <line x1="10" y1="20" x2="10" y2="7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="10" y1="7" x2="-2" y2="7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Bulk Substrate connection from center segment to Source -->
+  <line x1="-2" y1="0" x2="4" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="4" y1="0" x2="4" y2="7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- N-Channel Arrow pointing inward on Bulk Substrate -->
+  <polygon points="1.5,-3.5 -2.5,0 1.5,3.5" fill="currentColor" />
+
+  <!-- Connection Terminals -->
+  <!-- Terminal G -->
+  <circle cx="-20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal D -->
+  <circle cx="10" cy="-20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="10" cy="-20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal S -->
+  <circle cx="10" cy="20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="10" cy="20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

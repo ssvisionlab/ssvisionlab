@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-15 -15 30 30" width="30" height="30">
+  <!-- Green Earth Glow/Backdrop -->
+  <circle cx="0" cy="4" r="7" fill="#4caf50" opacity="0.15" />
+  <!-- Connection Lead -->
+  <line x1="0" y1="-7" x2="0" y2="0" stroke="#4caf50" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Ground Bars -->
+  <line x1="-10" y1="0" x2="10" y2="0" stroke="#4caf50" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="-6" y1="4" x2="6" y2="4" stroke="#4caf50" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="-2" y1="8" x2="2" y2="8" stroke="#4caf50" stroke-width="2.4" stroke-linecap="round" />
+  <!-- GND Label -->
+  <text x="5" y="-3" font-family="sans-serif" font-weight="bold" font-size="5" fill="#4caf50">GND</text>
+  <!-- Connection Terminal -->
+  <circle cx="0" cy="-10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="0" cy="-10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

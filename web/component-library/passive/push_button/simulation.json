@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "SWITCH",
+  "parameters": {
+    "closed": "state"
+  }
+}

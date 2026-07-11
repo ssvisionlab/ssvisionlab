@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "FUSE",
+  "parameters": {
+    "Imax": "current_rating"
+  }
+}

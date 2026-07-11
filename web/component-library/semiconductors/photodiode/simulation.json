@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "PHOTODIODE_MODEL",
+  "parameters": {
+    "sensitivity": "sensitivity"
+  }
+}

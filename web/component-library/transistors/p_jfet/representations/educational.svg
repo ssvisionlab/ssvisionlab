@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50">
+  <!-- Soft Educational Backdrop -->
+  <!-- Soft Highlight Circle -->
+  <circle cx="0" cy="0" r="15" fill="#0288d1" fill-opacity="0.08" stroke="#0288d1" stroke-width="1.2" stroke-dasharray="3,3" />
+  <text x="0" y="-15" font-family="system-ui, sans-serif" font-size="4" fill="#0288d1" font-weight="bold" text-anchor="middle">P-CH JFET</text>
+  <!-- Pins Educational Labels -->
+  <text x="-13" y="-5" font-family="system-ui, sans-serif" font-size="4" fill="#0288d1" font-weight="bold">G</text>
+  <text x="12" y="-12" font-family="system-ui, sans-serif" font-size="4" fill="#0288d1" font-weight="bold">D</text>
+  <text x="12" y="15" font-family="system-ui, sans-serif" font-size="4" fill="#0288d1" font-weight="bold">S</text>
+
+  <!-- Schematic Body -->
+  <!-- Gate Lead -->
+  <line x1="-20" y1="0" x2="3" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Thick Channel Bar -->
+  <line x1="3" y1="-10" x2="3" y2="10" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" />
+  <!-- Drain Lead -->
+  <line x1="10" y1="-20" x2="10" y2="-10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="10" y1="-10" x2="3" y2="-10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Source Lead -->
+  <line x1="10" y1="20" x2="10" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="10" y1="10" x2="3" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- P-Channel Arrow pointing outward (left) on Gate Lead -->
+  <polygon points="-1,-3.5 -5,0 -1,3.5" fill="currentColor" />
+
+  <!-- Connection Terminals -->
+  <!-- Terminal G -->
+  <circle cx="-20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal D -->
+  <circle cx="10" cy="-20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="10" cy="-20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal S -->
+  <circle cx="10" cy="20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="10" cy="20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

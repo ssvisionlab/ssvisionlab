@@ -1,0 +1,4 @@
+[
+  { "id": "open_loop_gain", "name": "Open Loop Gain", "type": "number", "defaultValue": 100000, "unit": "V/V" },
+  { "id": "gain_bandwidth", "name": "Gain Bandwidth", "type": "number", "defaultValue": 1000000, "unit": "Hz" }
+]

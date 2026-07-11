@@ -417,3 +417,127 @@ export class DeleteWireCommand implements Command {
     this.execute();
   }
 }
+
+export interface PropertyDelta {
+  componentId: string;
+  previousName?: string;
+  newName?: string;
+  previousTransform?: ComponentTransform;
+  newTransform?: ComponentTransform;
+  previousProperties?: ComponentProperties;
+  newProperties?: ComponentProperties;
+  previousMetadata?: Record<string, any>;
+  newMetadata?: Record<string, any>;
+  previousVisibility?: boolean;
+  newVisibility?: boolean;
+}
+
+export class UpdateComponentPropertiesCommand implements Command {
+  public readonly timestamp = Date.now();
+
+  constructor(
+    private readonly workspace: Workspace,
+    private readonly deltas: PropertyDelta[],
+    private readonly onUpdate?: () => void
+  ) {}
+
+  public description(): string {
+    return `Edit properties of ${this.deltas.length} component(s)`;
+  }
+
+  public execute(): void {
+    this.deltas.forEach(delta => {
+      const comp = this.workspace.componentManager.getComponent(delta.componentId);
+      if (!comp) return;
+
+      if (delta.newName !== undefined) {
+        comp.setName(delta.newName);
+      }
+      if (delta.newTransform !== undefined) {
+        const transform = comp.transform as any;
+        transform.position = { ...delta.newTransform.position };
+        transform.rotation = delta.newTransform.rotation;
+        transform.scale = { ...delta.newTransform.scale };
+        
+        comp.pins.forEach((pin: any) => {
+          const pinDef = pin.definition as any;
+          const relativePins = comp.assetReference?.pins || (comp.definition as any).pins || [];
+          const match = relativePins.find((p: any) => (p.id || p.name) === pin.name);
+          if (match) {
+            const localX = match.position?.x ?? match.x ?? 0;
+            const localY = match.position?.y ?? match.y ?? 0;
+            pinDef.position = {
+              x: delta.newTransform!.position.x + localX,
+              y: delta.newTransform!.position.y + localY
+            };
+          }
+        });
+      }
+      if (delta.newProperties !== undefined) {
+        Object.keys(comp.properties).forEach(key => delete comp.properties[key]);
+        Object.assign(comp.properties, JSON.parse(JSON.stringify(delta.newProperties)));
+        Object.entries(delta.newProperties).forEach(([key, value]) => {
+          this.workspace.emit('DeviceStateChanged', { componentId: comp.id, key, value });
+        });
+      }
+      if (delta.newMetadata !== undefined) {
+        Object.keys(comp.metadata).forEach(key => delete comp.metadata[key]);
+        Object.assign(comp.metadata, JSON.parse(JSON.stringify(delta.newMetadata)));
+      }
+      if (delta.newVisibility !== undefined) {
+        comp.setVisibility(delta.newVisibility);
+      }
+    });
+    this.onUpdate?.();
+  }
+
+  public undo(): void {
+    this.deltas.forEach(delta => {
+      const comp = this.workspace.componentManager.getComponent(delta.componentId);
+      if (!comp) return;
+
+      if (delta.previousName !== undefined) {
+        comp.setName(delta.previousName);
+      }
+      if (delta.previousTransform !== undefined) {
+        const transform = comp.transform as any;
+        transform.position = { ...delta.previousTransform.position };
+        transform.rotation = delta.previousTransform.rotation;
+        transform.scale = { ...delta.previousTransform.scale };
+        
+        comp.pins.forEach((pin: any) => {
+          const pinDef = pin.definition as any;
+          const relativePins = comp.assetReference?.pins || (comp.definition as any).pins || [];
+          const match = relativePins.find((p: any) => (p.id || p.name) === pin.name);
+          if (match) {
+            const localX = match.position?.x ?? match.x ?? 0;
+            const localY = match.position?.y ?? match.y ?? 0;
+            pinDef.position = {
+              x: delta.previousTransform!.position.x + localX,
+              y: delta.previousTransform!.position.y + localY
+            };
+          }
+        });
+      }
+      if (delta.previousProperties !== undefined) {
+        Object.keys(comp.properties).forEach(key => delete comp.properties[key]);
+        Object.assign(comp.properties, JSON.parse(JSON.stringify(delta.previousProperties)));
+        Object.entries(delta.previousProperties).forEach(([key, value]) => {
+          this.workspace.emit('DeviceStateChanged', { componentId: comp.id, key, value });
+        });
+      }
+      if (delta.previousMetadata !== undefined) {
+        Object.keys(comp.metadata).forEach(key => delete comp.metadata[key]);
+        Object.assign(comp.metadata, JSON.parse(JSON.stringify(delta.previousMetadata)));
+      }
+      if (delta.previousVisibility !== undefined) {
+        comp.setVisibility(delta.previousVisibility);
+      }
+    });
+    this.onUpdate?.();
+  }
+
+  public redo(): void {
+    this.execute();
+  }
+}

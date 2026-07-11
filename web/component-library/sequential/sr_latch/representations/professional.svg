@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 -30 60 60" width="60" height="60">
+  <!-- Connection Leads -->
+  <line x1="-22" y1="-10" x2="-15" y2="-10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" / />
+  <line x1="-22" y1="10" x2="-15" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" / />
+  <line x1="22" y1="-10" x2="15" y2="-10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" / />
+  <line x1="22" y1="10" x2="15" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" / />
+  <!-- Component Body Box -->
+  <rect x="-15" y="-20" width="30" height="40" rx="3" ry="3" fill="none" stroke="currentColor" stroke-width="2.4" />
+  <!-- Pin Labels -->
+  <text x="-12" y="-8.8" font-family="system-ui, sans-serif" font-size="4" fill="currentColor" font-weight="600" text-anchor="start">S</text>
+  <text x="-12" y="11.2" font-family="system-ui, sans-serif" font-size="4" fill="currentColor" font-weight="600" text-anchor="start">R</text>
+  <text x="12" y="-8.8" font-family="system-ui, sans-serif" font-size="4" fill="currentColor" font-weight="600" text-anchor="end">Q</text>
+  <text x="12" y="11.2" font-family="system-ui, sans-serif" font-size="4" fill="currentColor" font-weight="600" text-anchor="end">Q̅</text>
+  <!-- Connection Terminals -->
+  <circle cx="-25" cy="-10" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.8" />
+  <circle cx="-25" cy="10" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.8" />
+  <circle cx="25" cy="-10" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.8" />
+  <circle cx="25" cy="10" r="3" fill="#ffffff" stroke="currentColor" stroke-width="1.8" />
+</svg>

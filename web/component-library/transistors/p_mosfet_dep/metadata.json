@@ -1,0 +1,11 @@
+{
+  "Display Name": "P-Channel Depletion MOSFET",
+  "Category": "Transistors",
+  "electrical": {
+    "type": "p_mosfet_dep"
+  },
+  "physical": {
+    "package": "TO-92",
+    "mounting": "THT"
+  }
+}

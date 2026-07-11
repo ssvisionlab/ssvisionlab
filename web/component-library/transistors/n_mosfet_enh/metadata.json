@@ -1,0 +1,11 @@
+{
+  "Display Name": "N-Channel Enhancement MOSFET",
+  "Category": "Transistors",
+  "electrical": {
+    "type": "n_mosfet_enh"
+  },
+  "physical": {
+    "package": "TO-92",
+    "mounting": "THT"
+  }
+}

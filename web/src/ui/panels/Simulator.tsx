@@ -7,29 +7,27 @@ import { PinManager } from '../../electronics/component/PinManager';
 import { ComponentManager } from '../../electronics/component/ComponentManager';
 import { ComponentRenderer } from '../../core/services/render/ComponentRenderer';
 import { Workspace } from '../../editor/workspace/Workspace';
-import { ProjectSerializer } from '../../editor/workspace/ProjectSerializer';
-import { DeleteComponentCommand, PlaceWireCommand } from '../../editor/commands/Command';
 import { Component } from '../../electronics/component/Component';
 
 // Shell UI Parts
 import { MenuBar } from '../components/MenuBar';
-import { RightSidebar } from './RightSidebar';
-import { LeftSidebar } from './LeftSidebar';
-import { WorkspaceView } from '../../editor/workspace/WorkspaceView';
-import { BottomConsole } from './BottomConsole';
 import { StatusBar } from '../components/StatusBar';
 import { SaveLoadDialog } from '../dialogs/SaveLoadDialog';
+import { EmbeddedPlatformIDE } from './EmbeddedPlatform/EmbeddedPlatformIDE';
 
-import { ComponentDefinitionLoader } from '../../electronics/component/ComponentDefinitionLoader';
+import { GenericComponentDefinitionLoader } from '../../core/registry/GenericComponentDefinitionLoader';
 import { SimulationEngine } from '../../electronics/simulation/SimulationEngine';
+import { SimulationKernel } from '../../electronics/simulation/SimulationKernel';
+import { useWorkspaceManager } from '../../core/services/WorkspaceContext';
+import { applySimulationMode } from '../../electronics/simulation/simulationFlow';
 
-// Empty mock simulation constructor class mapping (SOLID requirement)
-class MockSimulation {
-  constructor(public readonly component: any) {}
-}
+// Import workspace registration system (Part 4)
+import { WorkspaceRegistry } from '../../core/workspace/WorkspaceRegistry';
+import '../workspaces'; // This runs registration on module load!
+import { Info, AlertTriangle, CheckCircle, X } from 'lucide-react';
 
 export const Simulator: React.FC = () => {
-  // 1. Initialize core engines once
+  // 1. Initialize core engines once (Part 7: Shared platform services are global)
   const { workspace, registry, assetLoader, netlist, scheduler } = useMemo(() => {
     const reg = new ComponentRegistry();
     const loader = new AssetLoader();
@@ -50,55 +48,14 @@ export const Simulator: React.FC = () => {
     reg.registerCategory({ id: 'displays', displayName: 'Displays' });
     reg.registerCategory({ id: 'comm', displayName: 'Communication' });
     reg.registerCategory({ id: 'power', displayName: 'Power' });
-
-    const defLoader = ComponentDefinitionLoader.getInstance();
-
-    // Load and register unified components from the component definition system
-    try {
-      const ledDef = defLoader.loadFromFolder('led', MockSimulation);
-      reg.registerComponent(ledDef);
-
-      const resistorDef = defLoader.loadFromFolder('resistor', MockSimulation);
-      reg.registerComponent(resistorDef);
-
-      const arduinoDef = defLoader.loadFromFolder('arduino_uno', MockSimulation);
-      reg.registerComponent(arduinoDef);
-
-      const batteryDef = defLoader.loadFromFolder('battery', MockSimulation);
-      reg.registerComponent(batteryDef);
-
-      const switchDef = defLoader.loadFromFolder('switch', MockSimulation);
-      reg.registerComponent(switchDef);
-
-      const groundDef = defLoader.loadFromFolder('ground', MockSimulation);
-      reg.registerComponent(groundDef);
-
-      const capacitorDef = defLoader.loadFromFolder('capacitor', MockSimulation);
-      reg.registerComponent(capacitorDef);
-
-      const diodeDef = defLoader.loadFromFolder('diode', MockSimulation);
-      reg.registerComponent(diodeDef);
-
-      const zenerDiodeDef = defLoader.loadFromFolder('zener_diode', MockSimulation);
-      reg.registerComponent(zenerDiodeDef);
-
-      const inductorDef = defLoader.loadFromFolder('inductor', MockSimulation);
-      reg.registerComponent(inductorDef);
-
-      const potentiometerDef = defLoader.loadFromFolder('potentiometer', MockSimulation);
-      reg.registerComponent(potentiometerDef);
-
-      const pushButtonDef = defLoader.loadFromFolder('push_button', MockSimulation);
-      reg.registerComponent(pushButtonDef);
-
-      const fuseDef = defLoader.loadFromFolder('fuse', MockSimulation);
-      reg.registerComponent(fuseDef);
-
-      const switchSpstDef = defLoader.loadFromFolder('switch_spst', MockSimulation);
-      reg.registerComponent(switchSpstDef);
-    } catch (err) {
-      console.error('Error loading component library definitions:', err);
-    }
+    reg.registerCategory({ id: 'arithmetic', displayName: 'Arithmetic' });
+    reg.registerCategory({ id: 'sequential', displayName: 'Sequential' });
+    reg.registerCategory({ id: 'sources', displayName: 'Sources' });
+    reg.registerCategory({ id: 'semiconductors', displayName: 'Semiconductors' });
+    reg.registerCategory({ id: 'transistors', displayName: 'Transistors' });
+    reg.registerCategory({ id: 'analogICs', displayName: 'Analog ICs' });
+    reg.registerCategory({ id: 'mixedSignal', displayName: 'Mixed-Signal' });
+    reg.registerCategory({ id: 'instruments', displayName: 'Instruments' });
 
     return {
       registry: reg,
@@ -112,68 +69,91 @@ export const Simulator: React.FC = () => {
     };
   }, []);
 
-  // 2. State & Render trigger ticks
+  // Load parallel generic components from the new component-library
+  useEffect(() => {
+    GenericComponentDefinitionLoader.getInstance().loadAndRegisterAll(registry);
+  }, [registry]);
+
+  const { activeWorkspace, setWorkspace } = useWorkspaceManager();
+
+  // App Shell / Project States (Part 1)
   const [updateTrigger, setUpdateTrigger] = useState(0);
-  const triggerUpdate = () => setUpdateTrigger(prev => prev + 1);
-
-  // Selected Component state
-  const [selectedComponent, setSelectedComponent] = useState<Component | null>(null);
-
-  // Panel layout sizes
-  const [propertyPanelWidth, setPropertyPanelWidth] = useState(280);
-  const [sidebarWidth, setSidebarWidth] = useState(285);
-  const [bottomPanelHeight, setBottomPanelHeight] = useState(180);
-  const [isBottomOpen, setIsBottomOpen] = useState(false);
-  
-  // Simulation trigger state
-  const [isSimulating, setIsSimulating] = useState(false);
-
-  // Cursor coordinates
-  const [cursorPos, setCursorPos] = useState({ x: 0, y: 0 });
-
-  // Project state
-  const [projectName, setProjectName] = useState('My Schematic Project');
-
-  // Project save/load dialog states
+  const [projectName, setProjectName] = useState('Untitled Project');
   const [saveLoadOpen, setSaveLoadOpen] = useState(false);
   const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | 'new'>('save');
 
-  // Check for shared project in URL hash on mount
+  const [selectedComponent, setSelectedComponent] = useState<Component | null>(null);
+
+  // Embedded project overlay state (Part 9 preservation)
+  const [activeEmbeddedProject, setActiveEmbeddedProject] = useState<{
+    componentId: string;
+    definitionId: string;
+    name: string;
+  } | null>(null);
+
+  // Simulation states
+  const [isSimulating, setIsSimulating] = useState(false);
+
+  // Toast notifications state
+  const [toasts, setToasts] = useState<Array<{
+    id: string;
+    message: string;
+    type: 'success' | 'warning' | 'info' | 'error';
+  }>>([]);
+
+  // Setup toast notification event listener and workspace helper methods
   useEffect(() => {
-    const loadSharedProject = async () => {
-      const hash = window.location.hash;
-      if (hash && hash.startsWith('#project=')) {
-        try {
-          const b64 = hash.substring('#project='.length);
-          if (b64) {
-            const jsonString = decodeURIComponent(atob(b64));
-            const data = await ProjectSerializer.deserialize(workspace, jsonString);
-            if (data?.metadata?.name) {
-              setProjectName(data.metadata.name);
-            }
-            triggerUpdate();
-            // Clear hash so it doesn't re-trigger or pollute URL forever
-            window.location.hash = '';
-          }
-        } catch (err) {
-          console.error('Failed to parse shared project from URL:', err);
-        }
+    if (!workspace) return;
+    
+    const unsub = workspace.addEventListener('showToast' as any, (e: any) => {
+      const { message, type = 'info' } = e.details || {};
+      if (message) {
+        const id = Math.random().toString(36).substring(2, 9);
+        setToasts(prev => [...prev, { id, message, type }]);
+        setTimeout(() => {
+          setToasts(prev => prev.filter(t => t.id !== id));
+        }, 5000);
       }
+    });
+
+    (workspace as any).showToast = (message: string, type: 'success' | 'warning' | 'info' | 'error' = 'info') => {
+      workspace.emit('showToast' as any, { message, type });
     };
-    const timer = setTimeout(loadSharedProject, 300);
-    return () => clearTimeout(timer);
+
+    return unsub;
   }, [workspace]);
 
-  // Sync workspace events with React state
+  const triggerUpdate = React.useCallback(() => setUpdateTrigger(prev => prev + 1), []);
+
+  // Listen to board selection and switch workspace / open embedded IDE (Part 2, 3, 6)
   useEffect(() => {
-    const unsubHistory = workspace.addEventListener('historyChange', () => {
+    const unsubFPGAProject = workspace.addEventListener('openFPGAProject', () => {
+      // Transition from Schematic to dedicated FPGA Workspace (Part 2 / 3)
+      setWorkspace('fpga_development', workspace);
       triggerUpdate();
     });
-    
-    const unsubSelection = workspace.addEventListener('selectionChange', (e) => {
-      const selectedIds = e.details.selectedIds || [];
-      if (selectedIds.length > 0) {
-        const comp = workspace.componentManager.getComponent(selectedIds[selectedIds.length - 1]);
+
+    const unsubEmbeddedProject = workspace.addEventListener('openEmbeddedProject' as any, (e: any) => {
+      setActiveEmbeddedProject({
+        componentId: e.details.componentId,
+        definitionId: e.details.definitionId,
+        name: e.details.name
+      });
+      triggerUpdate();
+    });
+
+    return () => {
+      unsubFPGAProject();
+      unsubEmbeddedProject();
+    };
+  }, [workspace, setWorkspace]);
+
+  // Handle active selection synchronization
+  useEffect(() => {
+    const unsubSelection = workspace.addEventListener('selectionChange', () => {
+      const selectedId = Array.from(workspace.selection.selectedComponentIds)[0];
+      if (selectedId) {
+        const comp = workspace.componentManager.getComponent(selectedId);
         setSelectedComponent(comp || null);
       } else {
         setSelectedComponent(null);
@@ -181,131 +161,39 @@ export const Simulator: React.FC = () => {
       triggerUpdate();
     });
 
-    const unsubPinSelection = workspace.addEventListener('pinSelectionChange' as any, () => {
-      if (workspace.selectedPins.length === 2) {
-        const pinA = workspace.selectedPins[0];
-        const pinB = workspace.selectedPins[1];
-        workspace.clearPinSelection();
-
-        const newWire = {
-          id: `wire_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-          from: pinA.parentDeviceId,
-          fromPin: pinA.name,
-          to: pinB.parentDeviceId,
-          toPin: pinB.name,
-          color: '#10b981',
-          startComponentId: pinA.parentDeviceId,
-          startPin: pinA.name,
-          endComponentId: pinB.parentDeviceId,
-          endPin: pinB.name,
-          segments: [],
-          style: 'solid'
-        };
-
-        const cmd = new PlaceWireCommand(workspace, newWire, () => {
-          workspace.emit('stateRestore', { reason: 'simulation' });
-        });
-        workspace.commandManager.execute(cmd);
-      }
-      triggerUpdate();
-    });
-
-    const unsubPinInteraction = workspace.addEventListener('pinInteractionChange' as any, () => {
-      triggerUpdate();
-    });
-
-    const unsubTool = workspace.addEventListener('toolChange' as any, () => {
-      triggerUpdate();
-    });
-
-    return () => {
-      unsubHistory();
-      unsubSelection();
-      unsubPinSelection();
-      unsubPinInteraction();
-      unsubTool();
-    };
+    return unsubSelection;
   }, [workspace]);
 
-  // Handle panel resizing
-  const handlePropertyResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = propertyPanelWidth;
-
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      const dx = moveEvent.clientX - startX;
-      setPropertyPanelWidth(Math.max(180, Math.min(450, startWidth + dx)));
+  // Kernel states synchronization
+  useEffect(() => {
+    const kernel = SimulationKernel.getInstance();
+    
+    const handleEvent = (_event: any) => {
+      triggerUpdate();
     };
 
-    const onMouseUp = () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+    const unsubStart = kernel.addListener('SimulationStarted', handleEvent);
+    const unsubStop = kernel.addListener('SimulationStopped', handleEvent);
+    const unsubPause = kernel.addListener('SimulationPaused', handleEvent);
+    const unsubResume = kernel.addListener('SimulationResumed', handleEvent);
+    const unsubTick = kernel.addListener('TickCompleted', handleEvent);
+    const unsubReset = kernel.addListener('SimulationReset', handleEvent);
+
+    return () => {
+      unsubStart();
+      unsubStop();
+      unsubPause();
+      unsubResume();
+      unsubTick();
+      unsubReset();
     };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-  };
-
-  const handleSidebarResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = sidebarWidth;
-
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      const dx = moveEvent.clientX - startX;
-      setSidebarWidth(Math.max(180, Math.min(450, startWidth - dx)));
-    };
-
-    const onMouseUp = () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-  };
-
-  // Sync selection with state
-  const handleSelectComponent = (comp: Component | null) => {
-    setSelectedComponent(comp);
-    triggerUpdate();
-  };
-
-  const handleDeleteComponent = (id: string) => {
-    try {
-      const selectedIds = [...workspace.selection.selectedComponentIds];
-      const targetIds = (selectedIds.includes(id) || selectedIds.length > 1) ? selectedIds : [id];
-      const compsToDelete = targetIds
-        .map(cid => workspace.componentManager.getComponent(cid))
-        .filter((c): c is Component => !!c);
-
-      if (compsToDelete.length > 0) {
-        const cmd = new DeleteComponentCommand(workspace, compsToDelete, handleSelectComponent, triggerUpdate);
-        workspace.commandManager.execute(cmd);
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const handleToggleSimulation = () => {
-    const nextState = !isSimulating;
-    setIsSimulating(nextState);
-    if (nextState) {
-      setIsBottomOpen(true);
-      SimulationEngine.getInstance().run();
-    } else {
-      SimulationEngine.getInstance().stop();
-    }
-  };
+  }, [triggerUpdate]);
 
   // Run simulation solver on updates or simulation toggle
   useEffect(() => {
     const components = workspace.componentManager.getAllComponents();
     const wires = workspace.wireManager ? workspace.wireManager.getWires() : [];
 
-    // 1. Sync pin.setConnected states
     components.forEach(comp => {
       comp.pins.forEach(pin => {
         const isConnected = wires.some(w =>
@@ -316,15 +204,11 @@ export const Simulator: React.FC = () => {
       });
     });
 
-    // Rebuild netlist graph and update scheduler
     netlist.rebuild(wires, components as any);
     scheduler.setComponents(components as any);
 
-    // Sync Simulation Context
     const simEngine = SimulationEngine.getInstance();
-    simEngine.setContext(workspace);
 
-    // 2. Solve circuit state
     if (!isSimulating) {
       components.forEach(comp => {
         if (comp.definitionId === 'led') {
@@ -332,99 +216,80 @@ export const Simulator: React.FC = () => {
         }
       });
       scheduler.reset();
-      simEngine.stop();
-    } else {
-      simEngine.solve();
-      // Step the scheduler to process clock and component evaluation events if any
-      scheduler.step(1000);
     }
 
-    // Force canvas refresh
+    applySimulationMode(simEngine, workspace, isSimulating);
+
     workspace.emit('stateRestore', { reason: 'simulation' });
-  }, [isSimulating, updateTrigger, workspace, netlist, scheduler]);
+  }, [
+    isSimulating, 
+    workspace, 
+    netlist, 
+    scheduler, 
+    workspace.componentManager.getAllComponents().length, 
+    workspace.wireManager ? workspace.wireManager.getWires().length : 0
+  ]);
+
+  // Simulation action triggers
+  const handleResetSimulation = () => {
+    SimulationKernel.getInstance().reset();
+    workspace.reset();
+    triggerUpdate();
+  };
+
+  // Get active workspace config from Registration (Part 4 / 5)
+  const activeWorkspaceConfig = WorkspaceRegistry.get(activeWorkspace);
+  const WorkspaceComponent = activeWorkspaceConfig?.entryComponent;
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden text-slate-100 bg-[#0b0f19]">
-      {/* Top Menu Bar */}
+    <div className="flex flex-col h-screen overflow-hidden text-slate-100 bg-[#060a12] font-sans" id="application-shell-root">
+      
+      {/* 1. Permanent Application Shell: Menu Bar */}
       <MenuBar
         workspace={workspace}
         onUpdate={triggerUpdate}
-        onResetWorkspace={() => {
-          workspace.reset();
-          SimulationEngine.getInstance().reset();
-          setIsSimulating(false);
-          triggerUpdate();
-        }}
+        onResetWorkspace={handleResetSimulation}
         onNewProject={() => { setSaveLoadMode('new'); setSaveLoadOpen(true); }}
         onOpenProject={() => { setSaveLoadMode('load'); setSaveLoadOpen(true); }}
         onSaveProject={() => { setSaveLoadMode('save'); setSaveLoadOpen(true); }}
         isSimulating={isSimulating}
-        onToggleSimulation={handleToggleSimulation}
+        onToggleSimulation={() => setIsSimulating(!isSimulating)}
       />
 
-      {/* Main Content Workspace Layout */}
-      <div className="flex-1 flex overflow-hidden relative">
-        {/* Left Side: Component Library */}
-        <LeftSidebar
-          workspace={workspace}
-          registry={registry}
-          width={propertyPanelWidth}
-        />
-
-        {/* Resizer Handle Left */}
-        <div
-          onMouseDown={handlePropertyResize}
-          className="w-1 cursor-col-resize hover:bg-cyan-500/50 bg-[#1e293b]/40 border-r border-[#1e293b]/80 transition-colors z-10"
-        />
-
-        {/* Center Canvas Area */}
-        <div className="flex-1 flex flex-col min-w-0">
-          <WorkspaceView
+      {/* 2. Workspace Host: Loads exactly one workspace layout from registry */}
+      <main className="flex-1 flex overflow-hidden relative" id="workspace-host-container">
+        {WorkspaceComponent ? (
+          <WorkspaceComponent
             workspace={workspace}
             registry={registry}
             assetLoader={assetLoader}
-            onSelectComponent={handleSelectComponent}
-            onCursorMove={(x, y) => setCursorPos({ x, y })}
+            projectName={projectName}
+            setProjectName={setProjectName}
             updateTrigger={updateTrigger}
-            onUpdate={triggerUpdate}
+            triggerUpdate={triggerUpdate}
+            isSimulating={isSimulating}
+            setIsSimulating={setIsSimulating}
+            selectedComponent={selectedComponent}
+            setSelectedComponent={setSelectedComponent}
           />
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-slate-400 gap-2">
+            <Info className="text-cyan-400" size={20} />
+            <span>Workspace {activeWorkspace} not registered in engineering library.</span>
+          </div>
+        )}
+      </main>
 
-          {/* Bottom Diagnostics Panel */}
-          {isBottomOpen && (
-            <BottomConsole
-              height={bottomPanelHeight}
-              onResize={setBottomPanelHeight}
-              onClose={() => setIsBottomOpen(false)}
-            />
-          )}
-        </div>
-
-        {/* Resizer Handle Right */}
-        <div
-          onMouseDown={handleSidebarResize}
-          className="w-1 cursor-col-resize hover:bg-cyan-500/50 bg-[#1e293b]/40 border-l border-[#1e293b]/80 transition-colors z-10"
-        />
-
-        {/* Right Side: Properties Panel */}
-        <RightSidebar
-          workspace={workspace}
-          selectedComponent={selectedComponent}
-          onDeleteComponent={handleDeleteComponent}
-          onUpdate={triggerUpdate}
-          width={sidebarWidth}
-        />
-      </div>
-
-      {/* Bottom Status Bar */}
+      {/* 3. Permanent Application Shell: Global Status Bar */}
       <StatusBar
         workspace={workspace}
-        cursorPosition={cursorPos}
+        cursorPosition={{ x: 0, y: 0 }}
         selectedComponentName={selectedComponent ? selectedComponent.name : null}
         isSimulating={isSimulating}
         projectName={projectName}
       />
 
-      {/* Save/Load Overlay Modal */}
+      {/* 4. Permanent Application Shell: Project Management dialogs */}
       <SaveLoadDialog
         workspace={workspace}
         isOpen={saveLoadOpen}
@@ -434,6 +299,50 @@ export const Simulator: React.FC = () => {
         projectName={projectName}
         onProjectNameChange={setProjectName}
       />
+
+      {/* Embedded Platform Workspace overlay */}
+      {activeEmbeddedProject && (
+        <EmbeddedPlatformIDE
+          componentId={activeEmbeddedProject.componentId}
+          definitionId={activeEmbeddedProject.definitionId}
+          componentName={activeEmbeddedProject.name}
+          onClose={() => setActiveEmbeddedProject(null)}
+        />
+      )}
+
+      {/* 5. Toast Notifications Center */}
+      <div className="fixed bottom-12 right-4 z-[9999] flex flex-col gap-2 max-w-sm pointer-events-none">
+        {toasts.map(t => {
+          let bgColor = 'bg-[#0f172a]/95 text-sky-400 border-sky-500/30';
+          let icon = <Info className="w-4 h-4 shrink-0 text-sky-400" />;
+          if (t.type === 'success') {
+            bgColor = 'bg-[#061e14]/95 text-emerald-400 border-emerald-500/30';
+            icon = <CheckCircle className="w-4 h-4 shrink-0 text-emerald-400" />;
+          } else if (t.type === 'warning') {
+            bgColor = 'bg-[#1c1204]/95 text-amber-400 border-amber-500/30';
+            icon = <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />;
+          } else if (t.type === 'error') {
+            bgColor = 'bg-[#1e0a0a]/95 text-rose-400 border-rose-500/30';
+            icon = <X className="w-4 h-4 shrink-0 text-rose-400" />;
+          }
+          return (
+            <div
+              key={t.id}
+              className={`flex items-start gap-2.5 p-3 rounded-lg border shadow-xl backdrop-blur-sm pointer-events-auto transition-all animate-fade-in ${bgColor}`}
+            >
+              {icon}
+              <div className="flex-1 text-[11px] font-medium leading-normal pr-1">{t.message}</div>
+              <button
+                onClick={() => setToasts(prev => prev.filter(x => x.id !== t.id))}
+                className="text-slate-500 hover:text-slate-300 transition-colors shrink-0 p-0 border-none bg-transparent cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
     </div>
   );
 };

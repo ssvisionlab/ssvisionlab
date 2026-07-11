@@ -1,0 +1,5 @@
+{
+  "Display Name": "Tri-State Buffer",
+  "Category": "Logic",
+  "Description": "Non-inverting digital logic buffer with active-high enable control."
+}

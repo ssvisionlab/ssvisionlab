@@ -1,0 +1,9 @@
+[
+  {
+    "id": "delay",
+    "name": "Propagation Delay",
+    "type": "number",
+    "defaultValue": 5,
+    "unit": "ns"
+  }
+]

@@ -6,7 +6,7 @@ import { ConnectivityGraph } from './ConnectivityGraph';
 export class NetBuilder {
   private readonly pinsMap = new Map<string, RuntimePin>();
   private readonly netsMap = new Map<string, ElectricalNet>();
-  private readonly graph = new ConnectivityGraph();
+  public readonly graph = new ConnectivityGraph();
 
   /**
    * Rebuilds all electrical networks using BFS graph traversal.

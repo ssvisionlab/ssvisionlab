@@ -1,0 +1,12 @@
+{
+  "id": "spst_relay",
+  "version": "1.0.0",
+  "category": "Passive",
+  "tags": [
+    "relay",
+    "spst",
+    "electromechanical",
+    "switch",
+    "coil"
+  ]
+}

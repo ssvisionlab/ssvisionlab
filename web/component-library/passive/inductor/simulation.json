@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "IND",
+  "parameters": {
+    "L": "inductance"
+  }
+}

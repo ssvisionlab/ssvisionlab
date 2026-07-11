@@ -1,0 +1,6 @@
+{
+  "id": "ac_voltage",
+  "version": "1.0.0",
+  "category": "Sources",
+  "tags": ["ac", "voltage", "source", "sine", "power", "analog"]
+}

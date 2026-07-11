@@ -1,8 +1,6 @@
 {
-  "Simulation Model": "R",
-  "Runtime Variables": ["voltage", "current", "power"],
-  "Future Extensions": ["Temperature coefficient", "Parasitic inductance", "Parasitic capacitance"],
-  "Validation Rules": {
-    "max_power": "prop_power_rating"
+  "Simulation Model": "RES",
+  "parameters": {
+    "R": "resistance"
   }
 }

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50">
+  <!-- End Terminal Leads -->
+  <line x1="-17" y1="0" x2="-12" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="12" y1="0" x2="17" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Wiper Contact Lead -->
+  <line x1="0" y1="17" x2="0" y2="7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Symmetrical Golden-Ratio Zigzag Body -->
+  <polyline points="-12,0 -9.6,-5.5 -4.8,5.5 0,-5.5 4.8,5.5 9.6,-5.5 12,0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Wiper Arrowhead -->
+  <polygon points="-3,7.5 0,1.5 3,7.5" fill="currentColor" stroke="currentColor" stroke-width="1" />
+  <!-- Connection Terminals -->
+  <circle cx="-20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="0" cy="20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="0" cy="20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

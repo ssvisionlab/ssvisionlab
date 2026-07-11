@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "MOSFET_PMOS_DEP",
+  "parameters": {
+    "vth": "vth"
+  }
+}

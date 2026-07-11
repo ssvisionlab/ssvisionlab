@@ -1,0 +1,11 @@
+{
+  "Display Name": "SPST Relay",
+  "Category": "Passive",
+  "electrical": {
+    "type": "spst_relay"
+  },
+  "physical": {
+    "package": "Relay-DIP",
+    "mounting": "THT"
+  }
+}

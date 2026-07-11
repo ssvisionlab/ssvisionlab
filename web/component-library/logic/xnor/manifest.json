@@ -1,0 +1,6 @@
+{
+  "id": "xnor_gate",
+  "version": "2.0.0",
+  "category": "Logic",
+  "tags": ["xnor", "gate", "logic", "exclusive-nor"]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "shift_register",
+  "version": "2.0.0",
+  "category": "Sequential",
+  "tags": [
+    "shift_register",
+    "register",
+    "shift",
+    "SIPO",
+    "sequential"
+  ]
+}

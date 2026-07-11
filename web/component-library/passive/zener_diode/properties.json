@@ -1,0 +1,9 @@
+[
+  {
+    "id": "zener_voltage",
+    "name": "Zener Voltage",
+    "type": "number",
+    "defaultValue": 5.1,
+    "unit": "V"
+  }
+]

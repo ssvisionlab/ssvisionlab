@@ -1,0 +1,9 @@
+[
+  {
+    "id": "sensitivity",
+    "name": "Light Sensitivity",
+    "type": "number",
+    "defaultValue": 10,
+    "unit": "mA/mW"
+  }
+]

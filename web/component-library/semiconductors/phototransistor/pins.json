@@ -1,0 +1,32 @@
+[
+  {
+    "id": "C",
+    "name": "C",
+    "number": 1,
+    "electrical type": "passive",
+    "direction": [
+      0,
+      -1
+    ],
+    "side": "top",
+    "position": {
+      "x": 10,
+      "y": -20
+    }
+  },
+  {
+    "id": "E",
+    "name": "E",
+    "number": 2,
+    "electrical type": "passive",
+    "direction": [
+      0,
+      1
+    ],
+    "side": "bottom",
+    "position": {
+      "x": 10,
+      "y": 20
+    }
+  }
+]

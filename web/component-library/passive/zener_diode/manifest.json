@@ -1,0 +1,11 @@
+{
+  "id": "zener_diode",
+  "version": "2.0.0",
+  "category": "Passive",
+  "tags": [
+    "zener",
+    "diode",
+    "regulator",
+    "reference"
+  ]
+}

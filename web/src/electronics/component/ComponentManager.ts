@@ -27,6 +27,10 @@ export class ComponentManager {
     private readonly pinManager: PinManager
   ) {}
 
+  public getRegistry(): ComponentRegistry {
+    return this.registry;
+  }
+
   /**
    * Spawns a component dynamically on the canvas.
    * Pulls structural specifications from the registry, downloads vector layouts via asset loader,
@@ -58,7 +62,18 @@ export class ComponentManager {
     // Load component library assets
     let pkg;
     try {
-      pkg = await this.assetLoader.loadPackage(`./component-library/examples/${definitionId}`);
+      const getCategoryFolder = (catId: string): string => {
+        const id = (catId || 'passive').toLowerCase();
+        if (id === 'passives' || id === 'passive') return 'passive';
+        if (id === 'logic') return 'logic';
+        if (id === 'mcus' || id === 'mcu') return 'mcu';
+        if (id === 'fpgas' || id === 'fpga') return 'fpga';
+        if (id === 'mixedsignal' || id === 'mixed_signal') return 'mixed_signal';
+        if (id === 'analogics' || id === 'analog') return 'analog';
+        return id;
+      };
+      const catFolder = getCategoryFolder(definition.categoryId);
+      pkg = await this.assetLoader.loadPackage(`./component-library/${catFolder}/${definitionId}`);
     } catch (err) {
       console.warn(`Could not load package for ${definitionId}:`, err);
     }

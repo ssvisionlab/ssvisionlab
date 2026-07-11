@@ -1,0 +1,12 @@
+{
+  "id": "dpdt_relay",
+  "version": "1.0.0",
+  "category": "Passive",
+  "tags": [
+    "relay",
+    "dpdt",
+    "electromechanical",
+    "switch",
+    "coil"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "BJT_NPN_DARLINGTON",
+  "parameters": {
+    "beta": "beta"
+  }
+}

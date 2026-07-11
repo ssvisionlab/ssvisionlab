@@ -1,0 +1,7 @@
+{
+  "Simulation Model": "ISOURCE",
+  "parameters": {
+    "I": "amplitude",
+    "F": "frequency"
+  }
+}

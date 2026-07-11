@@ -1,5 +1,6 @@
 import { ComponentPackage } from './AssetTypes';
 import { AssetManifest } from './AssetManifest';
+import { SVGGeometryAnalyzer } from '../svg/SVGGeometryAnalyzer';
 
 /**
  * Interface abstracting network or file reads.
@@ -33,7 +34,16 @@ export class DefaultFetchProvider implements AssetFetchProvider {
     if (!response.ok) {
       throw new Error(`Failed to load text asset: ${path} (status: ${response.status})`);
     }
-    return response.text();
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('text/html')) {
+      throw new Error(`Expected text asset but received HTML document: ${path}`);
+    }
+    const text = await response.text();
+    const trimmed = text.trim();
+    if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<!doctype') || trimmed.startsWith('<html') || trimmed.startsWith('<HTML')) {
+      throw new Error(`Received HTML document instead of text asset: ${path}`);
+    }
+    return text;
   }
 
   public async readJsonFile<T>(path: string): Promise<T> {
@@ -41,7 +51,20 @@ export class DefaultFetchProvider implements AssetFetchProvider {
     if (!response.ok) {
       throw new Error(`Failed to load JSON asset: ${path} (status: ${response.status})`);
     }
-    return response.json() as Promise<T>;
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('text/html')) {
+      throw new Error(`Expected JSON asset but received HTML document: ${path}`);
+    }
+    const text = await response.text();
+    const trimmed = text.trim();
+    if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<!doctype') || trimmed.startsWith('<html') || trimmed.startsWith('<HTML')) {
+      throw new Error(`Received HTML document instead of JSON asset: ${path}`);
+    }
+    try {
+      return JSON.parse(text) as T;
+    } catch (err: any) {
+      throw new Error(`Failed to parse JSON response for asset: ${path}. Error: ${err.message}`);
+    }
   }
 }
 
@@ -154,6 +177,15 @@ export class AssetLoader {
       documentationMarkdown: docText,
       localizedStrings: localizationDict
     };
+
+    // Analyze and normalize geometry dynamically on load (ASGNE)
+    try {
+      const geometry = SVGGeometryAnalyzer.analyze(schematicText);
+      (componentPackage as any).visibleBounds = geometry.visibleBounds;
+      (componentPackage as any).normalizedBounds = geometry.normalizedBounds;
+    } catch (e) {
+      console.warn(`ASGNE failed to analyze geometry for component ${manifest.id}:`, e);
+    }
 
     return componentPackage;
   }

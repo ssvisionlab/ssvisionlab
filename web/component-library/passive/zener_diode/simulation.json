@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "ZENER",
+  "parameters": {
+    "Vz": "zener_voltage"
+  }
+}

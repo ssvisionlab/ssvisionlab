@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { WorkspaceProvider } from '../core/services';
+import { EngineeringKernel } from '../core/kernel/EngineeringKernel';
 import { PLAYGROUND_PROJECTS } from '../ui/components/CodeGenerator';
 import { 
   UNO_SVG, 
@@ -8,6 +10,7 @@ import {
 } from '../ui/components/BoardSVGs';
 import EntryScreen from '../ui/panels/EntryScreen';
 import { Simulator } from '../ui/panels/Simulator';
+import { InteractionValidation } from '../dev/InteractionValidation';
 import { 
   Cpu, 
   Code, 
@@ -18,9 +21,9 @@ import {
   Home, 
   HelpCircle, 
   ArrowLeft, 
-  Layers, 
   Sparkles,
-  Terminal
+  Terminal,
+  CheckSquare
 } from 'lucide-react';
 
 // Documentation content for tutorials
@@ -201,6 +204,13 @@ const TRACK_SUMMARY = [
 export default function App() {
   const [activeView, setActiveView] = useState<string>('entry'); // 'entry', 'home', 'project_overview', 'playground', 'guide', 'privacy', 'terms', 'about', 'contact'
   const [activeProjectId, setActiveProjectId] = useState<string>('blinky_f103');
+
+  useEffect(() => {
+    EngineeringKernel.getInstance().connect();
+    return () => {
+      EngineeringKernel.getInstance().disconnect();
+    };
+  }, []);
   const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
   const sidebarOpen = true;
 
@@ -244,7 +254,8 @@ export default function App() {
   const showSidebar = sidebarOpen && !isPlaygroundActive;
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-slate-900 text-slate-300 overflow-hidden font-sans select-none">
+    <WorkspaceProvider>
+      <div className="flex flex-col h-screen w-screen bg-slate-900 text-slate-300 overflow-hidden font-sans select-none">
             {activeView !== 'playground' && (
         <header className="h-14 bg-slate-950 border-b border-slate-800 flex items-center justify-between px-6 shrink-0 z-30 shadow-md">
           {/* Left Side: Logo and Project Hub Back Button */}
@@ -265,6 +276,13 @@ export default function App() {
 
           {/* Right Side: Academy Dashboard button */}
           <div className="flex items-center gap-2">
+            <button 
+              onClick={() => setActiveView('validation')}
+              className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg border font-bold text-xs transition-all cursor-pointer shadow-md ${activeView === 'validation' ? 'bg-sky-600 border-sky-500 text-white' : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300'}`}
+            >
+              <CheckSquare size={14} />
+              Interaction Validation
+            </button>
             {activeView !== 'home' && (
               <button 
                 onClick={() => setActiveView('home')}
@@ -553,23 +571,7 @@ export default function App() {
                 {/* Description Column */}
                 <div className="lg:col-span-8 flex flex-col gap-6">
 
-                  <div className="bg-slate-950 border border-slate-800/80 border-l-4 border-l-sky-500 p-5 rounded-r-lg shadow-lg">
-                    <h3 className="text-xs font-bold text-slate-100 mb-3 flex items-center gap-2 uppercase tracking-wider">
-                      <Layers size={14} className="text-sky-400" />
-                      Register Configuration Steps
-                    </h3>
-                    <div className="flex flex-col gap-3">
-                      {overviewObj.registers.map((r, idx) => (
-                        <div key={idx} className="text-xs bg-slate-900 border border-slate-800/50 p-3.5 rounded hover:border-slate-800 transition-all">
-                          <div className="flex justify-between font-mono mb-1.5">
-                            <strong className="text-emerald-400 font-bold">{r.name}</strong>
-                            <span className="text-slate-500">Addr: {r.addr} (Offset: {r.offset})</span>
-                          </div>
-                          <span className="text-slate-400 leading-relaxed font-sans">{r.desc}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+
 
                   <div className="bg-slate-950 border border-slate-800/80 border-l-4 border-l-amber-500 p-5 rounded-r-lg shadow-lg">
                     <h3 className="text-xs font-bold text-slate-100 mb-2.5 flex items-center gap-2 uppercase tracking-wider">
@@ -683,6 +685,8 @@ export default function App() {
               setActiveProjectId(projectId);
               setActiveView('playground');
             }} />
+          ) : activeView === 'validation' ? (
+            <InteractionValidation />
           ) : (
             /* ------------------ PLAYGROUND WORKSPACE PANEL (Phase 2 & 3) ------------------ */
             <Simulator />
@@ -706,5 +710,6 @@ export default function App() {
         </main>
       </div>
     </div>
+    </WorkspaceProvider>
   );
 }

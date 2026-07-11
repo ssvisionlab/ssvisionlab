@@ -1,0 +1,38 @@
+{
+  "familyId": "FamilyI",
+  "familyName": "Virtual Measuring Instrument",
+  "description": "Standardized measuring display interfaces with Probe / Terminal point mappings.",
+  "defaultCanvas": {
+    "width": 80,
+    "height": 60,
+    "viewBox": "-40 -30 80 60"
+  },
+  "defaultOrigin": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultRotationCenter": {
+    "x": 0,
+    "y": 0
+  },
+  "defaultMirrorBehavior": "HORIZONTAL_FLIP_NEGATION",
+  "defaultSelectionBehavior": "BOUNDING_BOX_GLOW",
+  "defaultHoverBehavior": "UNIFORM_4PX_EXPANSION",
+  "defaultWireTermination": "CONTACT_TARGET_RADIUS_4PX",
+  "defaultPinStrategy": "BOTTOM_ROW_10PX_GRID",
+  "defaultLabelStrategy": "ON_SCREEN_VALUE_DISPLAY",
+  "pins": [
+    {
+      "id": "probe_p",
+      "name": "PROBE+",
+      "position": { "x": -20, "y": 25 },
+      "direction": [ 0, 1 ]
+    },
+    {
+      "id": "probe_n",
+      "name": "PROBE-",
+      "position": { "x": 20, "y": 25 },
+      "direction": [ 0, 1 ]
+    }
+  ]
+}

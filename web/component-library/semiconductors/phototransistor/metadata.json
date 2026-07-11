@@ -1,0 +1,11 @@
+{
+  "Display Name": "Phototransistor",
+  "Category": "Semiconductors",
+  "electrical": {
+    "type": "phototransistor"
+  },
+  "physical": {
+    "package": "DIP-4",
+    "mounting": "THT"
+  }
+}

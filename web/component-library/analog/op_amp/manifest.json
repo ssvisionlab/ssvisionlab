@@ -1,0 +1,6 @@
+{
+  "id": "op_amp",
+  "version": "1.0.0",
+  "category": "Analog",
+  "tags": ["opamp", "amplifier", "linear", "analog", "gain"]
+}

@@ -1,0 +1,11 @@
+{
+  "Display Name": "DPDT Relay",
+  "Category": "Passive",
+  "electrical": {
+    "type": "dpdt_relay"
+  },
+  "physical": {
+    "package": "Relay-DIP",
+    "mounting": "THT"
+  }
+}

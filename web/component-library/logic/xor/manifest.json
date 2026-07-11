@@ -1,0 +1,6 @@
+{
+  "id": "xor_gate",
+  "version": "2.0.0",
+  "category": "Logic",
+  "tags": ["xor", "gate", "logic", "exclusive-or"]
+}

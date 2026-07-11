@@ -1,0 +1,7 @@
+{
+  "Simulation Model": "INAMP",
+  "parameters": {
+    "Rg": "resistor_gain",
+    "Cmrr": "cmrr"
+  }
+}

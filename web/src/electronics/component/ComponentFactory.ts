@@ -5,6 +5,7 @@ import { ComponentProperties } from './ComponentProperties';
 import { ComponentPackage } from '../../core/services/AssetTypes';
 import { Pin } from './Pin';
 import { PinDefinition } from './PinDefinition';
+import { SymbolScale, classifyComponentToFamily } from '../../core/symbols';
 
 /**
  * Factory class responsible for creating, cloning, serializing, and deserializing component instances.
@@ -33,12 +34,26 @@ export class ComponentFactory {
   ): ComponentInstance {
     const id = customId || this.generateId(definition.id);
 
-    // Provide default layout transform if none specified
-    const componentTransform: ComponentTransform = transform || {
-      position: { x: 0, y: 0 },
-      rotation: 0,
-      scale: { x: 1, y: 1 }
-    };
+    // Unify and apply the family scale factor from the Golden Symbol System
+    const family = classifyComponentToFamily(definition.id);
+    const scaleFactor = SymbolScale.getFamilyScaleFactor(family, (definition as any).pins?.length || 2);
+
+    let componentTransform: ComponentTransform;
+    if (transform) {
+      const sx = transform.scale && transform.scale.x !== 1 ? transform.scale.x : scaleFactor;
+      const sy = transform.scale && transform.scale.y !== 1 ? transform.scale.y : scaleFactor;
+      componentTransform = {
+        position: transform.position || { x: 0, y: 0 },
+        rotation: transform.rotation || 0,
+        scale: { x: sx, y: sy }
+      };
+    } else {
+      componentTransform = {
+        position: { x: 0, y: 0 },
+        rotation: 0,
+        scale: { x: scaleFactor, y: scaleFactor }
+      };
+    }
 
     // Safely resolve runtime properties using definition metadata defaults if needed
     const runtimeProperties: ComponentProperties = {};
@@ -66,7 +81,7 @@ export class ComponentFactory {
 
     // Register terminal pins dynamically from package pins, falling back to definition pins
     const pinsToRegister = (pkg && pkg.pins)
-      ? pkg.pins.map((p: any) => ({ id: p.id, x: p.x, y: p.y, electricalType: p.electricalType }))
+      ? pkg.pins.map((p: any) => ({ id: p.id, x: p.position?.x ?? 0, y: p.position?.y ?? 0, electricalType: p.electricalType }))
       : ((definition as any).pins
         ? (definition as any).pins.map((p: any) => ({
             id: p.id || p.name,

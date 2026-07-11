@@ -1,0 +1,10 @@
+{
+  "id": "inductor",
+  "version": "2.0.0",
+  "category": "Passive",
+  "tags": [
+    "inductor",
+    "l",
+    "passive"
+  ]
+}

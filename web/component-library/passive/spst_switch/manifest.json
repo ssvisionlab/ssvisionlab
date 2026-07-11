@@ -1,0 +1,10 @@
+{
+  "id": "spst_switch",
+  "version": "2.0.0",
+  "category": "Passive",
+  "tags": [
+    "switch",
+    "spst",
+    "toggle"
+  ]
+}

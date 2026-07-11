@@ -11,6 +11,16 @@ function serveComponentLibrary() {
     configureServer(server: any) {
       server.middlewares.use((req: any, res: any, next: any) => {
         if (req.url && req.url.startsWith('/component-library/')) {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', '*');
+
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 200;
+            res.end();
+            return;
+          }
+
           const cleanUrl = decodeURIComponent(req.url.split('?')[0]);
           const filePath = path.join(__dirname, cleanUrl);
           if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
@@ -61,6 +71,7 @@ export default defineConfig(() => {
       },
     },
     server: {
+      cors: true,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify - file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

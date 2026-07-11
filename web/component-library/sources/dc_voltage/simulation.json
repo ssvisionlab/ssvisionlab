@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "VSOURCE",
+  "parameters": {
+    "V": "voltage"
+  }
+}

@@ -1,0 +1,9 @@
+[
+  {
+    "id": "vgt",
+    "name": "Gate Trigger Voltage (Vgt)",
+    "type": "number",
+    "defaultValue": 1.2,
+    "unit": "V"
+  }
+]

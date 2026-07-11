@@ -8,7 +8,25 @@ import {
   SelectionBoxOverlay,
 } from './Tool';
 import { Component } from '../../electronics/component/Component';
+import { getComponentWorkspaceBounds } from '../../electronics/component/ComponentTransform';
 import { MoveComponentCommand } from '../commands/Command';
+
+const getWireIdFromElement = (element: Element | null): string | null => {
+  let curr: Element | null = element;
+  while (curr && curr.tagName && curr.tagName.toLowerCase() !== 'svg') {
+    if (curr.id && curr.id.startsWith('wire_')) {
+      return curr.id;
+    }
+    if (curr.classList && curr.classList.contains('wire-group')) {
+      const path = curr.querySelector('path');
+      if (path && path.id && path.id.startsWith('wire_')) {
+        return path.id;
+      }
+    }
+    curr = curr.parentElement;
+  }
+  return null;
+};
 
 /**
  * SelectionTool handles all selection-related workspace interactions:
@@ -109,26 +127,36 @@ export class SelectionTool implements Tool {
       ctx.onUpdate();
 
     } else {
-      // ---- Left click on empty workspace → start selection box ----
-      this.isSelectingBox = true;
-      const coords = ctx.getRelativeCoords(e.clientX, e.clientY);
-      const worldPos = workspace.viewport.screenToWorld(coords.x, coords.y);
-      this.selectionBoxStart = { x: worldPos.x, y: worldPos.y };
-      this.selectionBox = {
-        startX: worldPos.x,
-        startY: worldPos.y,
-        endX: worldPos.x,
-        endY: worldPos.y,
-      };
-
-      if (!isCtrlPressed) {
+      const targetWireId = getWireIdFromElement(e.target as Element);
+      if (targetWireId) {
+        // ---- Click on wire ----
         workspace.selection.clear();
-        workspace.selectedWireId = null;
+        workspace.selectedWireId = targetWireId;
         ctx.onSelectComponent(null);
-      }
+        ctx.onUpdate();
+        e.stopPropagation();
+      } else {
+        // ---- Left click on empty workspace → start selection box ----
+        this.isSelectingBox = true;
+        const coords = ctx.getRelativeCoords(e.clientX, e.clientY);
+        const worldPos = workspace.viewport.screenToWorld(coords.x, coords.y);
+        this.selectionBoxStart = { x: worldPos.x, y: worldPos.y };
+        this.selectionBox = {
+          startX: worldPos.x,
+          startY: worldPos.y,
+          endX: worldPos.x,
+          endY: worldPos.y,
+        };
 
-      ctx.capturePointer(e.pointerId);
-      ctx.onUpdate();
+        if (!isCtrlPressed) {
+          workspace.selection.clear();
+          workspace.selectedWireId = null;
+          ctx.onSelectComponent(null);
+        }
+
+        ctx.capturePointer(e.pointerId);
+        ctx.onUpdate();
+      }
     }
   }
 
@@ -237,10 +265,45 @@ export class SelectionTool implements Tool {
 
   doubleClick(ctx: ToolContext, e: ToolMouseEvent): void {
     const targetComp = ctx.getComponentFromElement(e.target as Element);
-    if (targetComp && targetComp.definitionId === 'switch') {
-      targetComp.properties.closed = !targetComp.properties.closed;
-      ctx.workspace.emit('stateRestore', { reason: 'simulation' });
-      ctx.onUpdate();
+    if (targetComp) {
+      if (targetComp.definitionId === 'switch') {
+        targetComp.properties.closed = !targetComp.properties.closed;
+        ctx.workspace.emit('stateRestore', { reason: 'simulation' });
+        ctx.onUpdate();
+      } else if (targetComp.definitionId === 'basys3_fpga' || targetComp.definitionId.toLowerCase().includes('fpga')) {
+        ctx.workspace.emit('openFPGAProject', {
+          componentId: targetComp.id,
+          definitionId: targetComp.definitionId,
+          name: targetComp.properties?.name?.value || targetComp.name || 'Basys 3 FPGA Board'
+        });
+        ctx.onUpdate();
+      } else {
+        const defIdLower = targetComp.definitionId.toLowerCase();
+        const nameLower = (targetComp.name || '').toLowerCase();
+        const isMCU = defIdLower.includes('mcu') || 
+                      defIdLower.includes('esp32') || 
+                      defIdLower.includes('stm32') || 
+                      defIdLower.includes('atmega') || 
+                      defIdLower.includes('arduino') ||
+                      defIdLower.includes('pic') ||
+                      defIdLower.includes('8051') ||
+                      defIdLower.includes('msp430') ||
+                      defIdLower.includes('rp2040') ||
+                      defIdLower.includes('cpu') ||
+                      nameLower.includes('mcu') ||
+                      nameLower.includes('microcontroller') ||
+                      nameLower.includes('esp32') ||
+                      nameLower.includes('stm32');
+
+        if (isMCU) {
+          ctx.workspace.emit('openEmbeddedProject' as any, {
+            componentId: targetComp.id,
+            definitionId: targetComp.definitionId,
+            name: targetComp.properties?.name?.value || targetComp.name || 'Microcontroller Unit'
+          });
+          ctx.onUpdate();
+        }
+      }
     }
   }
 
@@ -334,12 +397,7 @@ export class SelectionTool implements Tool {
     const { workspace } = ctx;
 
     const getComponentBounds = (comp: Component) => {
-      const pos = comp.transform.position;
-      let width = 50;
-      let height = 50;
-      if (comp.definitionId === 'resistor') { width = 90; height = 30; }
-      else if (comp.definitionId === 'led') { width = 50; height = 80; }
-      return { x: pos.x, y: pos.y, width, height };
+      return getComponentWorkspaceBounds(comp, true);
     };
 
     const box = {

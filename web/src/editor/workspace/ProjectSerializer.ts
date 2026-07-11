@@ -35,6 +35,7 @@ export interface SerializedWireData {
   to: string;
   toPin: string;
   color: string;
+  bendPoints?: Array<{ x: number; y: number }>;
 }
 
 export interface ProjectData {
@@ -182,7 +183,8 @@ export class ProjectSerializer {
             endPin: raw.endPin || raw.toPin,
             segments: raw.segments || [],
             style: raw.style || 'solid',
-            selected: raw.selected
+            selected: raw.selected,
+            bendPoints: raw.bendPoints || []
           };
           workspace.wireManager.registerWire(wire);
         });

@@ -1,0 +1,5 @@
+{
+  "Display Name": "D Flip-Flop",
+  "Category": "Sequential",
+  "Description": "Edge-triggered D-type flip-flop with dynamic clock input."
+}

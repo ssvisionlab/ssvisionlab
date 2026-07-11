@@ -1,6 +1,13 @@
 import { PropertyManager, PropertySchemaEntry } from './PropertyManager';
 
-export class PropertyRegistry {
+export interface IPropertyRegistry {
+  registerComponent(componentId: string, definitionId: string, schema?: PropertySchemaEntry[]): PropertyManager;
+  getManager(componentId: string): PropertyManager | undefined;
+  removeManager(componentId: string): void;
+  getAllManagers(): PropertyManager[];
+}
+
+export class PropertyRegistry implements IPropertyRegistry {
   private readonly managers = new Map<string, PropertyManager>();
 
   public registerComponent(componentId: string, definitionId: string, schema: PropertySchemaEntry[] = []): PropertyManager {

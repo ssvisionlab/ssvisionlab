@@ -1,0 +1,9 @@
+[
+  {
+    "id": "forward_voltage",
+    "name": "Forward Voltage",
+    "type": "number",
+    "defaultValue": 2,
+    "unit": "V"
+  }
+]

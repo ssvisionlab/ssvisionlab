@@ -1,0 +1,20 @@
+{
+  "name": {
+    "type": "string",
+    "value": "Basys 3 Board",
+    "editable": true,
+    "description": "User-defined board instance label"
+  },
+  "part": {
+    "type": "string",
+    "value": "xc7a35tcpg236-1",
+    "editable": false,
+    "description": "Artix-7 physical chip model"
+  },
+  "frequency": {
+    "type": "number",
+    "value": 100,
+    "editable": true,
+    "description": "Onboard oscillator speed in MHz"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "type": "custom",
+  "engine": "FPGASimulationEngine",
+  "states": {
+    "active": "boolean",
+    "programmed": "boolean",
+    "clk_freq": "number"
+  },
+  "defaults": {
+    "active": true,
+    "programmed": false,
+    "clk_freq": 100000000
+  }
+}

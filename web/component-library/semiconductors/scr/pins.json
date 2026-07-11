@@ -1,0 +1,47 @@
+[
+  {
+    "id": "A",
+    "name": "A",
+    "number": 1,
+    "electrical type": "passive",
+    "direction": [
+      -1,
+      0
+    ],
+    "side": "left",
+    "position": {
+      "x": -20,
+      "y": 0
+    }
+  },
+  {
+    "id": "K",
+    "name": "K",
+    "number": 2,
+    "electrical type": "passive",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 20,
+      "y": 0
+    }
+  },
+  {
+    "id": "G",
+    "name": "G",
+    "number": 3,
+    "electrical type": "input",
+    "direction": [
+      0,
+      1
+    ],
+    "side": "bottom",
+    "position": {
+      "x": 0,
+      "y": 20
+    }
+  }
+]

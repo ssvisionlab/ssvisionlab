@@ -1,0 +1,7 @@
+[
+  { "id": "p1_top", "name": "P1+", "number": 1, "electrical type": "passive", "direction": [-1, 0], "side": "left", "position": { "x": -20, "y": -15 } },
+  { "id": "p1_bot", "name": "P1-", "number": 2, "electrical type": "passive", "direction": [-1, 0], "side": "left", "position": { "x": -20, "y": 15 } },
+  { "id": "p2_top", "name": "P2+", "number": 3, "electrical type": "passive", "direction": [1, 0], "side": "right", "position": { "x": 20, "y": -15 } },
+  { "id": "p2_mid", "name": "P2_TAP", "number": 4, "electrical type": "passive", "direction": [1, 0], "side": "right", "position": { "x": 20, "y": 0 } },
+  { "id": "p2_bot", "name": "P2-", "number": 5, "electrical type": "passive", "direction": [1, 0], "side": "right", "position": { "x": 20, "y": 15 } }
+]

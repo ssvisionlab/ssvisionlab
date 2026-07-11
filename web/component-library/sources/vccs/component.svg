@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50">
+  <!-- Input Leads -->
+  <line x1="-17.00" y1="-10.00" x2="-10.00" y2="-10.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="-17.00" y1="10.00" x2="-10.00" y2="10.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Input labels inside -->
+  <text x="-12" y="-10.5" font-family="system-ui, sans-serif" font-size="7.5" font-weight="bold" fill="currentColor" text-anchor="middle">+</text>
+  <text x="-12" y="15" font-family="system-ui, sans-serif" font-size="8.5" font-weight="bold" fill="currentColor" text-anchor="middle">-</text>
+  
+  <!-- Output Leads -->
+  <line x1="6.00" y1="-10.00" x2="17.00" y2="-10.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="6.00" y1="10.00" x2="17.00" y2="10.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+
+  <!-- Controlled Source Diamond (centered at 6, 0) -->
+  <polygon points="6,-10 16,0 6,10 -4,0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+  <!-- Arrow inside Diamond -->
+  <line x1="6" y1="5" x2="6" y2="-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+  <path d="M 3.2 -1.8 L 6 -5 L 8.8 -1.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Connection Terminals -->
+  <circle cx="-20" cy="-10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="-10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="-20" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="-10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="-10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

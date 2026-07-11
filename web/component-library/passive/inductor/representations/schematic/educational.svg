@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -15 50 30" width="50" height="30">
+  <!-- Core Bar (Ferrite) -->
+  <rect x="-13" y="-5" width="26" height="10" rx="2" fill="#424242" stroke="#212121" stroke-width="1.0" />
+  <!-- Core copper windings background lines -->
+  <path d="M -11 5 L -9 -5 M -6 5 L -4 -5 M -1 5 L 1 -5 M 4 5 L 6 -5 M 9 5 L 11 -5" stroke="#ffb74d" stroke-width="1.5" stroke-linecap="round" />
+  <!-- Leads -->
+  <line x1="-17" y1="0" x2="-14" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="14" y1="0" x2="17" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Symmetrical Overlay Loops -->
+  <path d="M -14 0 A 3.5 3.5 0 0 1 -7 0 A 3.5 3.5 0 0 1 0 0 A 3.5 3.5 0 0 1 7 0 A 3.5 3.5 0 0 1 14 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9" />
+  <!-- Connection Terminals -->
+  <circle cx="-20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

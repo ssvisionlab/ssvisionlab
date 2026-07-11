@@ -1,0 +1,5 @@
+{
+  "Display Name": "JK Latch",
+  "Category": "Sequential",
+  "Description": "Gated JK Latch with enable control."
+}

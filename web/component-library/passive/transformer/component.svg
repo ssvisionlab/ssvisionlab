@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50">
+  <!-- Primary Leads -->
+  <line x1="-17.00" y1="-15.00" x2="-6.00" y2="-15.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="-17.00" y1="15.00" x2="-6.00" y2="15.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Secondary Leads -->
+  <line x1="17.00" y1="-15.00" x2="6.00" y2="-15.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="17.00" y1="15.00" x2="6.00" y2="15.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+
+  <!-- Primary Coil (bulges left, 4 turns, radius=3.75) -->
+  <path d="M -6 -15 A 3.75 3.75 0 0 0 -6 -7.5 A 3.75 3.75 0 0 0 -6 0 A 3.75 3.75 0 0 0 -6 7.5 A 3.75 3.75 0 0 0 -6 15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Secondary Coil (bulges right, 4 turns, radius=3.75) -->
+  <path d="M 6 -15 A 3.75 3.75 0 0 1 6 -7.5 A 3.75 3.75 0 0 1 6 0 A 3.75 3.75 0 0 1 6 7.5 A 3.75 3.75 0 0 1 6 15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Isolation Core Lines (enhanced visibility) -->
+  <line x1="-1.5" y1="-15" x2="-1.5" y2="15" stroke="currentColor" stroke-width="1.6" />
+  <line x1="1.5" y1="-15" x2="1.5" y2="15" stroke="currentColor" stroke-width="1.6" />
+
+  <!-- Connection Terminals -->
+  <circle cx="-20" cy="-15" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="-15" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="-20" cy="15" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="15" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="-15" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="-15" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="15" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="15" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

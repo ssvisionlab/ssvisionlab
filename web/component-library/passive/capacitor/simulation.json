@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "CAP",
+  "parameters": {
+    "C": "capacitance"
+  }
+}

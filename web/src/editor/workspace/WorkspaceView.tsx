@@ -10,6 +10,10 @@ import { ToolManager } from '../tools/ToolManager';
 import { SelectionTool } from '../tools/SelectionTool';
 import { ToolContext } from '../tools/Tool';
 import { Pin } from '../../electronics/component/Pin';
+import { NetManager } from '../../electronics/electrical/NetManager';
+import { getComponentSvgDimensions, getVisibleArtworkBounds, resolvePinWorldPosition } from '../../electronics/component/ComponentTransform';
+import { SymbolSelectionStyle, SymbolPinStyle, SymbolMetrics } from '../../core/symbols';
+import { InteractionTheme } from '../../theme/InteractionTheme';
 
 function isValidConnection(pinA: Pin, pinB: Pin, existingWires: any[]): { valid: boolean; reason?: string } {
   if (pinA.id === pinB.id && pinA.parentComponentId === pinB.parentComponentId) {
@@ -33,6 +37,40 @@ function isValidConnection(pinA: Pin, pinB: Pin, existingWires: any[]): { valid:
 
   return { valid: true };
 }
+
+const generateOrthogonalPath = (
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  bendPoints: Array<{ x: number; y: number }> = []
+): string => {
+  const pts: Array<{ x: number; y: number }> = [start];
+
+  if (bendPoints && bendPoints.length > 0) {
+    let current = start;
+    for (const bp of bendPoints) {
+      pts.push({ x: bp.x, y: current.y });
+      pts.push(bp);
+      current = bp;
+    }
+    pts.push({ x: end.x, y: current.y });
+    pts.push(end);
+  } else {
+    pts.push({ x: end.x, y: start.y });
+    pts.push(end);
+  }
+
+  const pathParts: string[] = [];
+  pathParts.push(`M ${pts[0].x} ${pts[0].y}`);
+  for (let i = 1; i < pts.length; i++) {
+    if (pts[i].x !== pts[i - 1].x || pts[i].y !== pts[i - 1].y) {
+      pathParts.push(`L ${pts[i].x} ${pts[i].y}`);
+    }
+  }
+  if (pathParts.length === 1) {
+    pathParts.push(`L ${pts[0].x} ${pts[0].y}`);
+  }
+  return pathParts.join(' ');
+};
 
 interface WorkspaceViewProps {
   readonly workspace: Workspace;
@@ -80,6 +118,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number } | null>(null);
   const [wireStartPin, setWireStartPin] = useState<Pin | null>(null);
   const [wireError, setWireError] = useState<string | null>(null);
+  const [hoveredWireId, setHoveredWireId] = useState<string | null>(null);
 
   // Cancel active wire preview if we exit wire mode
   useEffect(() => {
@@ -189,7 +228,18 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     if (!definition) return;
 
     // Use same assetLoader resolution path
-    const basePath = `./component-library/examples/${activeTool}`;
+    const getCategoryFolder = (catId: string): string => {
+      const id = (catId || 'passive').toLowerCase();
+      if (id === 'passives' || id === 'passive') return 'passive';
+      if (id === 'logic') return 'logic';
+      if (id === 'mcus' || id === 'mcu') return 'mcu';
+      if (id === 'fpgas' || id === 'fpga') return 'fpga';
+      if (id === 'mixedsignal' || id === 'mixed_signal') return 'mixed_signal';
+      if (id === 'analogics' || id === 'analog') return 'analog';
+      return id;
+    };
+    const catFolder = getCategoryFolder(definition.categoryId);
+    const basePath = `./component-library/${catFolder}/${activeTool}`;
     assetLoader.loadPackage(basePath)
       .then(pkg => {
         setGhostSvgContent(pkg.schematicSvgContent || (definition as any).componentSvg || null);
@@ -240,21 +290,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const getPinAbsolutePosition = (ws: Workspace, compId: string, pinName: string): { x: number, y: number } => {
     const comp = ws.componentManager.getComponent(compId);
     if (!comp) return { x: 0, y: 0 };
-
-    const relativePins = comp.assetReference?.pins || (comp.definition as any).pins || [];
-    const relativeMatch = relativePins.find((p: any) => p.name === pinName || p.id === pinName);
-
-    const relX = relativeMatch ? relativeMatch.position?.x ?? relativeMatch.x ?? 0 : 0;
-    const relY = relativeMatch ? relativeMatch.position?.y ?? relativeMatch.y ?? 0 : 0;
-
-    const rad = (comp.transform.rotation * Math.PI) / 180;
-    const rotX = relX * Math.cos(rad) - relY * Math.sin(rad);
-    const rotY = relX * Math.sin(rad) + relY * Math.cos(rad);
-
-    return {
-      x: comp.transform.position.x + rotX,
-      y: comp.transform.position.y + rotY
-    };
+    return resolvePinWorldPosition(comp, { name: pinName });
   };
 
   const getPinFromElement = (element: Element): { componentId: string; pinName: string } | null => {
@@ -535,8 +571,18 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     e.preventDefault();
     if (!containerRef.current) return;
 
-    const definitionId = e.dataTransfer.getData('text/plain');
+    const rawId = e.dataTransfer.getData('text/plain');
+    if (!rawId) return;
+
+    const definitionId = rawId.trim();
     if (!definitionId) return;
+
+    // Only allow dropping valid, registered component definitions
+    const exists = workspace.componentManager.getRegistry().getComponent(definitionId);
+    if (!exists) {
+      console.debug(`Dropped text "${definitionId}" is not a registered component definition. Ignoring.`);
+      return;
+    }
 
     // Resolve coordinates to world space and grid snap
     const coords = getRelativeCoords(e.clientX, e.clientY);
@@ -590,10 +636,25 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       return null;
     }
 
-    // Convert world coordinates to screen coordinate projection
-    const tx = pointerPos.x * workspace.camera.zoom + workspace.camera.offset.x;
-    const ty = pointerPos.y * workspace.camera.zoom + workspace.camera.offset.y;
-    const uniformScale = workspace.camera.zoom;
+    // Parse viewBox to find minX and minY to align visual (0,0) with placement coordinate
+    let minX = 0;
+    let minY = 0;
+    const svgTagMatch = ghostSvgContent.match(/<svg([^>]+)>/i);
+    if (svgTagMatch) {
+      const attrs = svgTagMatch[1];
+      const viewBoxMatch = attrs.match(/viewBox\s*=\s*["']([^"']+)["']/i);
+      if (viewBoxMatch) {
+        const parts = viewBoxMatch[1].trim().split(/\s+/).map(parseFloat);
+        if (parts.length === 4 && parts.every(p => !isNaN(p))) {
+          minX = parts[0];
+          minY = parts[1];
+        }
+      }
+    }
+
+    // Convert world coordinates to world coordinate projection
+    const tx = pointerPos.x + minX;
+    const ty = pointerPos.y + minY;
 
     return (
       <>
@@ -606,7 +667,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         <g
           className="ghost-preview"
           style={{ opacity: 0.5, pointerEvents: 'none' }}
-          transform={`translate(${tx}, ${ty}) scale(${uniformScale})`}
+          transform={`translate(${tx}, ${ty})`}
           dangerouslySetInnerHTML={{ __html: ghostSvgContent }}
         />
       </>
@@ -615,23 +676,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
   return (
     <div className="w-full h-full relative overflow-hidden bg-[#0b0f19]">
-      {/* Grid Pattern Layer */}
-      {workspace.grid.visible && (
-        <div 
-          className="absolute inset-0 pointer-events-none opacity-20"
-          style={{
-            backgroundImage: `radial-gradient(#475569 1px, transparent 1px)`,
-            backgroundSize: `${workspace.grid.snapSize * workspace.camera.zoom}px ${workspace.grid.snapSize * workspace.camera.zoom}px`,
-            backgroundPosition: `${workspace.camera.offset.x}px ${workspace.camera.offset.y}px`
-          }}
-        />
-      )}
-
       {/* Drawing Canvas */}
       <svg
         ref={containerRef}
         className="w-full h-full select-none outline-none overflow-visible"
-        style={{ cursor: cameraCtrl.getCursor() }}
+        style={{
+          cursor: (hoveredWireId && !activeTool && !wireStartPin && !cameraCtrl.isPanning && !cameraCtrl.isSpacePressed)
+            ? 'pointer'
+            : cameraCtrl.getCursor()
+        }}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -643,38 +696,154 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         onContextMenu={(e) => e.preventDefault()}
         onDoubleClick={handleDoubleClick}
       >
-        <g ref={componentsLayerRef} id="components-layer" />
+        <defs>
+          <pattern
+            id="grid-dots-pattern"
+            width={workspace.grid.snapSize}
+            height={workspace.grid.snapSize}
+            patternUnits="userSpaceOnUse"
+          >
+            <circle
+              cx={0}
+              cy={0}
+              r={1}
+              fill="#475569"
+            />
+          </pattern>
+        </defs>
+
+        <g id="camera-transform-viewport" transform={`translate(${workspace.camera.offset.x}, ${workspace.camera.offset.y}) scale(${workspace.camera.zoom})`}>
+          {/* Grid Pattern Layer inside the SVG under the transform */}
+          {workspace.grid.visible && (
+            <rect
+              x="-50000"
+              y="-50000"
+              width="100000"
+              height="100000"
+              fill="url(#grid-dots-pattern)"
+              pointerEvents="none"
+              opacity="0.2"
+            />
+          )}
+
+          <g ref={componentsLayerRef} id="components-layer" />
 
         {/* Wires Layer */}
         <g id="wires-layer">
           {(() => {
             const wires = (workspace.wireManager && workspace.wireManager.getWires()) || [];
+            const components = workspace.componentManager.getAllComponents();
+            NetManager.getInstance().rebuild(components, wires);
             console.debug('[DEBUG 6] Renderer: number of wires rendered =', wires.length);
+
+            const netManager = NetManager.getInstance();
+            const highlightedNet = (() => {
+              if (workspace.selectedWireId) {
+                return netManager.getWireNet(workspace.selectedWireId);
+              }
+              if (workspace.selectedPins && workspace.selectedPins.length > 0) {
+                const activePin = workspace.selectedPins[workspace.selectedPins.length - 1];
+                const pinKey = `${activePin.parentComponentId}_${activePin.name.toUpperCase()}`;
+                return netManager.getPinNet(pinKey);
+              }
+              return undefined;
+            })();
+
             return wires.map(w => {
               const posA = getPinAbsolutePosition(workspace, w.from, w.fromPin);
               const posB = getPinAbsolutePosition(workspace, w.to, w.toPin);
 
-              const x1 = posA.x * workspace.camera.zoom + workspace.camera.offset.x;
-              const y1 = posA.y * workspace.camera.zoom + workspace.camera.offset.y;
-              const x2 = posB.x * workspace.camera.zoom + workspace.camera.offset.x;
-              const y2 = posB.y * workspace.camera.zoom + workspace.camera.offset.y;
+              const x1 = posA.x;
+              const y1 = posA.y;
+              const x2 = posB.x;
+              const y2 = posB.y;
 
-              const dx = Math.abs(x2 - x1);
-              const cx1 = x1 + Math.min(dx * 0.5, 80) * (x2 > x1 ? 1 : -1);
-              const cy1 = y1;
-              const cx2 = x2 - Math.min(dx * 0.5, 80) * (x2 > x1 ? 1 : -1);
-              const cy2 = y2;
-              const pathD = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
+              const pathD = generateOrthogonalPath(
+                { x: x1, y: y1 },
+                { x: x2, y: y2 },
+                w.bendPoints || []
+              );
+
               const isSelected = workspace.selectedWireId === w.id;
+              const isNetHighlighted = !!(highlightedNet && Array.from(highlightedNet.connectedWires).some(nw => nw.id === w.id));
+
+              const isHovered = hoveredWireId === w.id && !activeTool && !wireStartPin && !cameraCtrl.isPanning && !cameraCtrl.isSpacePressed;
+              const isRouting = activeTool === 'wire' || wireStartPin !== null;
+              const pointerEvents = isRouting ? 'none' : 'auto';
 
               return (
-                <g key={w.id} className="wire-group cursor-pointer">
+                <g
+                  key={w.id}
+                  className="wire-group cursor-pointer"
+                  style={{ pointerEvents }}
+                >
+                  {/* Visual Glow Layer (Selected / Hovered / Net Highlighted) */}
+                  {isSelected ? (
+                    <path
+                      d={pathD}
+                      fill="none"
+                      stroke={InteractionTheme.wireGlow.selectedStroke}
+                      strokeWidth={w.thickness ? w.thickness + InteractionTheme.wireGlow.selectedStrokeWidthDelta : InteractionTheme.coreWire.defaultWidth + InteractionTheme.wireGlow.selectedStrokeWidthDelta}
+                      strokeOpacity={InteractionTheme.wireGlow.selectedOpacity}
+                      pointerEvents="none"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ) : isNetHighlighted ? (
+                    <path
+                      d={pathD}
+                      fill="none"
+                      stroke={InteractionTheme.wireGlow.netStroke}
+                      strokeWidth={w.thickness ? w.thickness + InteractionTheme.wireGlow.netStrokeWidthDelta : InteractionTheme.coreWire.defaultWidth + InteractionTheme.wireGlow.netStrokeWidthDelta}
+                      strokeOpacity={InteractionTheme.wireGlow.netOpacity}
+                      pointerEvents="none"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ) : (
+                    isHovered && (
+                      <path
+                        d={pathD}
+                        fill="none"
+                        stroke={w.color || InteractionTheme.wireGlow.hoverStroke}
+                        strokeWidth={w.thickness ? w.thickness + InteractionTheme.wireGlow.hoverStrokeWidthDelta : InteractionTheme.coreWire.defaultWidth + InteractionTheme.wireGlow.hoverStrokeWidthDelta}
+                        strokeOpacity={InteractionTheme.wireGlow.hoverOpacity}
+                        pointerEvents="none"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    )
+                  )}
+
+                  {/* Core Visible Wire */}
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke={isSelected ? InteractionTheme.coreWire.selectedColor : (isNetHighlighted ? InteractionTheme.coreWire.netHighlightedColor : (w.color || InteractionTheme.coreWire.defaultColor))}
+                    strokeWidth={isSelected || isNetHighlighted ? (w.thickness ? w.thickness + InteractionTheme.coreWire.selectedWidthDelta : InteractionTheme.coreWire.defaultWidth + InteractionTheme.coreWire.selectedWidthDelta) : (w.thickness || InteractionTheme.coreWire.defaultWidth)}
+                    pointerEvents="none"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+
+                  {/* Professional Invisible Interaction Hit Path */}
                   <path
                     id={w.id}
                     d={pathD}
                     fill="none"
                     stroke="transparent"
-                    strokeWidth={10}
+                    strokeWidth={12}
+                    pointerEvents={isRouting ? 'none' : 'stroke'}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    onMouseEnter={() => {
+                      if (!isRouting && !cameraCtrl.isPanning && !cameraCtrl.isSpacePressed) {
+                        setHoveredWireId(w.id);
+                      }
+                    }}
+                    onMouseLeave={() => {
+                      setHoveredWireId(null);
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
                       workspace.selectedWireId = w.id;
@@ -683,47 +852,225 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                       onUpdate();
                     }}
                   />
-                  {isSelected && (
-                    <path
-                      d={pathD}
-                      fill="none"
-                      stroke="#f59e0b"
-                      strokeWidth={7}
-                      strokeOpacity={0.45}
-                      pointerEvents="none"
-                    />
-                  )}
-                  <path
-                    d={pathD}
-                    fill="none"
-                    stroke={isSelected ? '#fbbf24' : w.color || '#10b981'}
-                    strokeWidth={isSelected ? 3 : 2}
-                    pointerEvents="none"
-                  />
                 </g>
               );
             });
           })()}
         </g>
 
+        {/* Pins Layer */}
+        <g id="pins-layer">
+          {workspace.componentManager.getAllComponents().map(comp => {
+            const highlightedNet = (() => {
+              const netManager = NetManager.getInstance();
+              if (workspace.selectedWireId) {
+                return netManager.getWireNet(workspace.selectedWireId);
+              }
+              if (workspace.selectedPins && workspace.selectedPins.length > 0) {
+                const activePin = workspace.selectedPins[workspace.selectedPins.length - 1];
+                const pinKey = `${activePin.parentComponentId}_${activePin.name.toUpperCase()}`;
+                return netManager.getPinNet(pinKey);
+              }
+              return undefined;
+            })();
+
+            return comp.pins.map(pin => {
+              const pos = getPinAbsolutePosition(workspace, comp.id, pin.name);
+              const x = pos.x;
+              const y = pos.y;
+
+              const pinKey = `${comp.id}_${pin.name.toUpperCase()}`;
+              const isPinHighlighted = !!(highlightedNet && highlightedNet.connectedPins.has(pinKey));
+
+              const style = SymbolPinStyle.getPinStyle({
+                isSelected: pin.isSelected,
+                isHovered: pin.isHovered,
+                isConnected: pin.isConnected,
+                isHighlighted: isPinHighlighted
+              });
+
+              const scaleVal = pin.isSelected || isPinHighlighted ? 1.15 : (pin.isHovered ? 1.1 : 1.0);
+              const showGlow = pin.isSelected || pin.isHovered || isPinHighlighted;
+              const showOverlay = pin.isSelected || pin.isHovered || pin.isConnected || isPinHighlighted;
+
+              return (
+                <g
+                  key={pin.id}
+                  className="interactive-pin-marker group"
+                  data-pin-id={pin.id}
+                  style={{ cursor: 'crosshair' }}
+                >
+                  <title>{`${comp.name}.${pin.name}`}</title>
+                  
+                  {/* Glow circle - rendered only as temporary hover/selection overlay using pure SVG attributes */}
+                  {showGlow && (
+                    <circle
+                      cx={x}
+                      cy={y}
+                      r={style.glow.radius}
+                      fill={style.glow.fillColor}
+                      opacity={style.glow.opacity}
+                    />
+                  )}
+
+                  {/* Active Highlight Overlay (rendered using pure SVG concentric transparent circles on state changes) */}
+                  {showOverlay && (
+                    <>
+                      {/* Concentric Outer Highlight */}
+                      <circle
+                        cx={x}
+                        cy={y}
+                        r={style.head.radius}
+                        fill="none"
+                        stroke={style.head.strokeColor}
+                        strokeWidth={style.head.strokeWidth}
+                        opacity={style.head.opacity}
+                      />
+                      {/* Concentric Inner Highlight (keeps center fully transparent unless explicitly active-colored) */}
+                      <circle
+                        cx={x}
+                        cy={y}
+                        r={SymbolMetrics.PIN_INNER_CONTACT_RADIUS * scaleVal}
+                        fill={pin.isConnected || pin.isSelected || pin.isHovered || isPinHighlighted ? style.head.fillColor : 'none'}
+                        stroke={pin.isConnected || pin.isSelected || pin.isHovered || isPinHighlighted ? 'none' : style.head.strokeColor}
+                        strokeWidth={0.8}
+                        opacity={style.head.opacity}
+                      />
+                    </>
+                  )}
+
+                  {/* Larger transparent target zone for easy clicks */}
+                  <circle
+                    className="pin-trigger"
+                    cx={x}
+                    cy={y}
+                    r={9}
+                    fill="transparent"
+                    pointerEvents="all"
+                    onPointerEnter={() => {
+                      workspace.hoverPin(pin, true);
+                      onUpdate();
+                    }}
+                    onPointerLeave={() => {
+                      workspace.hoverPin(pin, false);
+                      onUpdate();
+                    }}
+                  />
+                </g>
+              );
+            });
+          })}
+        </g>
+
+        {/* Overlays Layer */}
+        <g id="overlays-layer" pointerEvents="none">
+          {workspace.componentManager.getAllComponents().map(comp => {
+            const isSelected = comp.isSelected;
+            const isHovered = workspace.hoveredComponentId === comp.id;
+
+            if (!isSelected && !isHovered) return null;
+
+            const artwork = getVisibleArtworkBounds(comp);
+            const selAttrs = SymbolSelectionStyle.getSelectionRect(artwork);
+            const hoverAttrs = SymbolSelectionStyle.getHoverRect(artwork);
+
+            const dimensions = getComponentSvgDimensions(comp);
+            const cx = dimensions.centerX;
+            const cy = dimensions.centerY;
+            const minX = dimensions.minX;
+            const minY = dimensions.minY;
+
+            const lcx = cx - minX;
+            const lcy = cy - minY;
+
+            const tx = comp.transform.position.x + minX;
+            const ty = comp.transform.position.y + minY;
+            const rotation = comp.transform.rotation;
+            const scaleX = comp.transform.scale?.x ?? 1;
+            const scaleY = comp.transform.scale?.y ?? 1;
+
+            const transformStr = `translate(${tx}, ${ty}) translate(${lcx}, ${lcy}) rotate(${rotation}) scale(${scaleX}, ${scaleY}) translate(${-lcx}, ${-lcy})`;
+
+            return (
+              <g key={comp.id} transform={transformStr}>
+                {isSelected && (
+                  <rect
+                    x={selAttrs.x - minX}
+                    y={selAttrs.y - minY}
+                    width={selAttrs.width}
+                    height={selAttrs.height}
+                    fill={selAttrs.fill}
+                    stroke={selAttrs.stroke}
+                    strokeWidth={selAttrs.strokeWidth}
+                    rx={selAttrs.rx}
+                  />
+                )}
+                {isHovered && (
+                  <rect
+                    x={hoverAttrs.x - minX}
+                    y={hoverAttrs.y - minY}
+                    width={hoverAttrs.width}
+                    height={hoverAttrs.height}
+                    fill={hoverAttrs.fill}
+                    stroke={hoverAttrs.stroke}
+                    strokeWidth={hoverAttrs.strokeWidth}
+                    strokeDasharray={hoverAttrs.strokeDasharray}
+                    strokeOpacity={hoverAttrs.strokeOpacity}
+                    rx={hoverAttrs.rx}
+                  />
+                )}
+              </g>
+            );
+          })}
+        </g>
+
+        {/* Snapping Visualization Layer */}
+        {wireStartPin && workspace.hoveredPin && (() => {
+          const pos = getPinAbsolutePosition(workspace, workspace.hoveredPin.parentComponentId, workspace.hoveredPin.name);
+          const x = pos.x;
+          const y = pos.y;
+          return (
+            <g id="snap-indicator-layer" pointerEvents="none">
+              <circle
+                cx={x}
+                cy={y}
+                r={InteractionTheme.snap.outerRadius}
+                fill="none"
+                stroke={InteractionTheme.snap.stroke}
+                strokeWidth={InteractionTheme.snap.strokeWidth - 0.5}
+                className="animate-ping"
+                style={{ transformOrigin: `${x}px ${y}px`, animationDuration: InteractionTheme.snap.animationDuration }}
+              />
+              <circle
+                cx={x}
+                cy={y}
+                r={InteractionTheme.snap.innerRadius}
+                fill="none"
+                stroke={InteractionTheme.snap.stroke}
+                strokeWidth={InteractionTheme.snap.strokeWidth}
+              />
+            </g>
+          );
+        })()}
+
         {/* Selected Pins Layer */}
         <g id="selected-pins-layer" pointerEvents="none">
           {workspace.selectedPins.map(pin => {
             const pos = getPinAbsolutePosition(workspace, pin.parentDeviceId, pin.name);
-            const x = pos.x * workspace.camera.zoom + workspace.camera.offset.x;
-            const y = pos.y * workspace.camera.zoom + workspace.camera.offset.y;
+            const x = pos.x;
+            const y = pos.y;
             return (
               <circle
                 key={pin.id}
                 cx={x}
                 cy={y}
-                r={8 * workspace.camera.zoom}
+                r={InteractionTheme.selectedPin.radius}
                 fill="none"
-                stroke="#10b981"
-                strokeWidth={2}
-                strokeDasharray="3,3"
+                stroke={InteractionTheme.selectedPin.stroke}
+                strokeWidth={InteractionTheme.selectedPin.strokeWidth}
+                strokeDasharray={InteractionTheme.selectedPin.strokeDasharray}
                 className="animate-spin"
-                style={{ transformOrigin: `${x}px ${y}px`, animationDuration: '3s' }}
+                style={{ transformOrigin: `${x}px ${y}px`, animationDuration: InteractionTheme.selectedPin.animationDuration }}
               />
             );
           })}
@@ -736,15 +1083,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           if (!overlay || overlay.type !== 'selectionBox') return null;
           return (
             <rect
-              x={overlay.worldX * workspace.camera.zoom + workspace.camera.offset.x}
-              y={overlay.worldY * workspace.camera.zoom + workspace.camera.offset.y}
-              width={overlay.worldWidth * workspace.camera.zoom}
-              height={overlay.worldHeight * workspace.camera.zoom}
-              fill="rgba(56, 189, 248, 0.08)"
-              stroke="#38bdf8"
-              strokeWidth="1.5"
-              strokeDasharray="4,4"
-              rx="2"
+              x={overlay.worldX}
+              y={overlay.worldY}
+              width={overlay.worldWidth}
+              height={overlay.worldHeight}
+              fill={InteractionTheme.selectionBox.fill}
+              stroke={InteractionTheme.selectionBox.stroke}
+              strokeWidth={InteractionTheme.selectionBox.strokeWidth}
+              strokeDasharray={InteractionTheme.selectionBox.strokeDasharray}
+              rx={InteractionTheme.selectionBox.rx}
               pointerEvents="none"
             />
           );
@@ -759,30 +1106,32 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 ? getPinAbsolutePosition(workspace, workspace.hoveredPin.parentComponentId, workspace.hoveredPin.name)
                 : pointerPos;
                 
-              const x1 = posA.x * workspace.camera.zoom + workspace.camera.offset.x;
-              const y1 = posA.y * workspace.camera.zoom + workspace.camera.offset.y;
-              const x2 = posB.x * workspace.camera.zoom + workspace.camera.offset.x;
-              const y2 = posB.y * workspace.camera.zoom + workspace.camera.offset.y;
+              const x1 = posA.x;
+              const y1 = posA.y;
+              const x2 = posB.x;
+              const y2 = posB.y;
 
-              const dx = Math.abs(x2 - x1);
-              const cx1 = x1 + Math.min(dx * 0.5, 80) * (x2 > x1 ? 1 : -1);
-              const cy1 = y1;
-              const cx2 = x2 - Math.min(dx * 0.5, 80) * (x2 > x1 ? 1 : -1);
-              const cy2 = y2;
-              const pathD = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
+              const pathD = generateOrthogonalPath(
+                { x: x1, y: y1 },
+                { x: x2, y: y2 },
+                []
+              );
               
               return (
                 <path
                   d={pathD}
                   fill="none"
-                  stroke="#10b981"
-                  strokeWidth={2}
-                  strokeDasharray="4,4"
+                  stroke={InteractionTheme.wirePreview.stroke}
+                  strokeWidth={InteractionTheme.wirePreview.strokeWidth}
+                  strokeDasharray={InteractionTheme.wirePreview.strokeDasharray}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 />
               );
             })()}
           </g>
         )}
+        </g>
       </svg>
 
       {/* Floating HUD Wire Error Banner (Task 5 feedback) */}

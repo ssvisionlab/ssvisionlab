@@ -14,5 +14,12 @@ const firebaseConfig = {
 // Initialize Firebase
 export const app = initializeApp(firebaseConfig);
 
-// Initialize Analytics if in browser environment
-export const analytics = typeof window !== 'undefined' ? getAnalytics(app) : null;
+// Initialize Analytics if in browser environment safely
+export const analytics = (() => {
+  try {
+    return typeof window !== 'undefined' ? getAnalytics(app) : null;
+  } catch (error) {
+    console.warn("Firebase Analytics failed to initialize (likely running in a sandboxed iframe):", error);
+    return null;
+  }
+})();

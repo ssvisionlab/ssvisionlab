@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -20 50 40" width="50" height="40">
+  <!-- Semi-transparent Educational Backdrop -->
+  <path d="M -10 -12 L 0 -12 A 12 12 0 0 1 12 0 A 12 12 0 0 1 0 12 L -10 12 Z" fill="#0288d1" fill-opacity="0.1" stroke="#0288d1" stroke-width="1.0" stroke-linejoin="round" />
+  <!-- Connection Leads -->
+  <line x1="-17" y1="-10" x2="-10" y2="-10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="-17" y1="10" x2="-10" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="17" y1="0" x2="20" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- NAND Gate Body -->
+  <path d="M -10 -12 L 0 -12 A 12 12 0 0 1 12 0 A 12 12 0 0 1 0 12 L -10 12 Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+  <!-- Inversion Bubble -->
+  <circle cx="14.5" cy="0" r="2.5" fill="#ffffff" stroke="currentColor" stroke-width="2.4" />
+  <!-- Text Labels -->
+  <text x="-15" y="-13" font-family="system-ui, sans-serif" font-size="3.5" fill="currentColor" text-anchor="middle" font-weight="600">A</text>
+  <text x="-15" y="7" font-family="system-ui, sans-serif" font-size="3.5" fill="currentColor" text-anchor="middle" font-weight="600">B</text>
+  <text x="16" y="-5" font-family="system-ui, sans-serif" font-size="4" fill="currentColor" text-anchor="middle" font-weight="600">Y</text>
+  <text x="-2" y="0" font-family="system-ui, sans-serif" font-size="3" fill="currentColor" text-anchor="middle" font-weight="600">NAND</text>
+  <!-- Connection Terminals -->
+  <circle cx="-20" cy="-10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="-10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="-20" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

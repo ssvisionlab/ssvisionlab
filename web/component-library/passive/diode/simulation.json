@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "DIODE",
+  "parameters": {
+    "Vf": "forward_voltage"
+  }
+}

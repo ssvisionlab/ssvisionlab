@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "ISOURCE",
+  "parameters": {
+    "I": "current"
+  }
+}

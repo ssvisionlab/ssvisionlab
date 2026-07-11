@@ -1,0 +1,5 @@
+{
+  "Display Name": "Register (8-bit)",
+  "Category": "Sequential",
+  "Description": "8-bit parallel-in, parallel-out storage register with enable and reset."
+}

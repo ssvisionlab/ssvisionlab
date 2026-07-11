@@ -1,0 +1,212 @@
+[
+  {
+    "id": "S0",
+    "name": "S0",
+    "number": 1,
+    "electrical type": "input",
+    "direction": [
+      -1,
+      0
+    ],
+    "side": "left",
+    "position": {
+      "x": -33,
+      "y": -30
+    }
+  },
+  {
+    "id": "S1",
+    "name": "S1",
+    "number": 2,
+    "electrical type": "input",
+    "direction": [
+      -1,
+      0
+    ],
+    "side": "left",
+    "position": {
+      "x": -33,
+      "y": -20
+    }
+  },
+  {
+    "id": "MSL",
+    "name": "MSL",
+    "number": 3,
+    "electrical type": "input",
+    "direction": [
+      -1,
+      0
+    ],
+    "side": "left",
+    "position": {
+      "x": -33,
+      "y": -10
+    }
+  },
+  {
+    "id": "MSR",
+    "name": "MSR",
+    "number": 4,
+    "electrical type": "input",
+    "direction": [
+      -1,
+      0
+    ],
+    "side": "left",
+    "position": {
+      "x": -33,
+      "y": 0
+    }
+  },
+  {
+    "id": "CLK",
+    "name": "CLK",
+    "number": 5,
+    "electrical type": "input",
+    "direction": [
+      -1,
+      0
+    ],
+    "side": "left",
+    "position": {
+      "x": -33,
+      "y": 20
+    }
+  },
+  {
+    "id": "D0",
+    "name": "D0",
+    "number": 6,
+    "electrical type": "input",
+    "direction": [
+      0,
+      -1
+    ],
+    "side": "top",
+    "position": {
+      "x": -15,
+      "y": -55
+    }
+  },
+  {
+    "id": "D1",
+    "name": "D1",
+    "number": 7,
+    "electrical type": "input",
+    "direction": [
+      0,
+      -1
+    ],
+    "side": "top",
+    "position": {
+      "x": -5,
+      "y": -55
+    }
+  },
+  {
+    "id": "D2",
+    "name": "D2",
+    "number": 8,
+    "electrical type": "input",
+    "direction": [
+      0,
+      -1
+    ],
+    "side": "top",
+    "position": {
+      "x": 5,
+      "y": -55
+    }
+  },
+  {
+    "id": "D3",
+    "name": "D3",
+    "number": 9,
+    "electrical type": "input",
+    "direction": [
+      0,
+      -1
+    ],
+    "side": "top",
+    "position": {
+      "x": 15,
+      "y": -55
+    }
+  },
+  {
+    "id": "Q0",
+    "name": "Q0",
+    "number": 10,
+    "electrical type": "output",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 33,
+      "y": -15
+    }
+  },
+  {
+    "id": "Q1",
+    "name": "Q1",
+    "number": 11,
+    "electrical type": "output",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 33,
+      "y": -5
+    }
+  },
+  {
+    "id": "Q2",
+    "name": "Q2",
+    "number": 12,
+    "electrical type": "output",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 33,
+      "y": 5
+    }
+  },
+  {
+    "id": "Q3",
+    "name": "Q3",
+    "number": 13,
+    "electrical type": "output",
+    "direction": [
+      1,
+      0
+    ],
+    "side": "right",
+    "position": {
+      "x": 33,
+      "y": 15
+    }
+  },
+  {
+    "id": "RST",
+    "name": "RST",
+    "number": 14,
+    "electrical type": "input",
+    "direction": [
+      0,
+      1
+    ],
+    "side": "bottom",
+    "position": {
+      "x": 0,
+      "y": 50
+    }
+  }
+]

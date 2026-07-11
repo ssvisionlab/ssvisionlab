@@ -1,0 +1,3 @@
+[
+  { "id": "gain", "name": "Current Gain (F)", "type": "number", "defaultValue": 10, "unit": "A/A" }
+]

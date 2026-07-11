@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "TRIAC_MODEL",
+  "parameters": {
+    "vgt": "vgt"
+  }
+}

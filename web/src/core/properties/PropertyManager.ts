@@ -1,4 +1,4 @@
-import type { ComponentProperties } from '../component/ComponentProperties';
+import type { ComponentProperties } from '../../electronics/component/ComponentProperties';
 
 export interface PropertyChange<T = any> {
   key: string;

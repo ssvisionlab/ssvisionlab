@@ -1,0 +1,4 @@
+[
+  { "id": "amplitude", "name": "Amplitude", "type": "number", "defaultValue": 5, "unit": "V" },
+  { "id": "frequency", "name": "Frequency", "type": "number", "defaultValue": 60, "unit": "Hz" }
+]

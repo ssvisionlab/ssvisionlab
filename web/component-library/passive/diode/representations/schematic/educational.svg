@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -15 50 30" width="50" height="30">
+  <!-- Silicon DO-41 Package Body (Dark Charcoal) -->
+  <rect x="-10" y="-6" width="20" height="12" rx="1.5" fill="#1e1e1e" stroke="#424242" stroke-width="1.0" />
+  <!-- Cathode Silver Band -->
+  <rect x="5" y="-6" width="3.5" height="12" fill="#e0e0e0" />
+  <!-- Leads -->
+  <line x1="-17" y1="0" x2="-10" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="10" y1="0" x2="17" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Symmetrical Overlay Triangle Diode Body -->
+  <polygon points="-5,-8 5,0 -5,8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" opacity="0.9" />
+  <line x1="5" y1="-8" x2="5" y2="8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.9" />
+  <!-- Connection Terminals -->
+  <circle cx="-20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

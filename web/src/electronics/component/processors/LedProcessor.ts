@@ -8,14 +8,13 @@ import { ComponentInstance } from '../ComponentInstance';
 export class LedProcessor implements AppearanceProcessor {
   public process(svg: SVGElement, component: ComponentInstance): void {
     const isOn = !!component.properties.on;
-    const color = component.properties.color || '#ef4444';
+    const color = component.properties.ledColor || component.properties.color || '#ef4444';
 
     const dome = svg.querySelector('#led-dome') as SVGElement | null;
     const collar = svg.querySelector('#led-collar') as SVGElement | null;
     const die = svg.querySelector('#led-die') as SVGElement | null;
     const highlight = svg.querySelector('#led-highlight') as SVGElement | null;
 
-    const strokeColor = isOn ? color : '#1E293B';
     const domeOpacity = isOn ? '0.75' : '0.25';
     const collarOpacity = isOn ? '0.90' : '0.40';
 
@@ -42,28 +41,28 @@ export class LedProcessor implements AppearanceProcessor {
     }
 
     if (!dome && !collar) {
+      // Schematic LED styling!
+      // When powered, color the diode polygon, vertical bar line, lead lines, arrows, and circles
+      const polygon = svg.querySelector('polygon');
+      if (polygon) {
+        polygon.setAttribute('stroke', isOn ? color : 'currentColor');
+        polygon.setAttribute('fill', isOn ? color : 'none');
+        polygon.setAttribute('fill-opacity', isOn ? '0.35' : '0');
+      }
+
       const paths = svg.querySelectorAll('path');
       paths.forEach(path => {
-        const fill = path.getAttribute('fill');
-        if (fill && fill !== 'none' && fill !== 'transparent' && fill !== '#1E293B' && fill !== '#1e293b') {
-          path.setAttribute('fill', color);
-          const fillOpacity = path.getAttribute('d')?.includes('C -10 -26.5') ? domeOpacity : collarOpacity;
-          path.setAttribute('fill-opacity', fillOpacity);
-        }
-
-        const stroke = path.getAttribute('stroke');
-        if (stroke && stroke !== '#94A3B8' && stroke !== '#94a3b8' && stroke !== '#E2E8F0' && stroke !== '#64748b' && stroke !== 'none') {
-          path.setAttribute('stroke', strokeColor);
-        }
+        path.setAttribute('stroke', isOn ? color : 'currentColor');
       });
 
-      const rects = svg.querySelectorAll('rect');
-      rects.forEach(rect => {
-        const fill = rect.getAttribute('fill');
-        if (fill === '#EF4444' || fill === '#ef4444') {
-          rect.setAttribute('fill', color);
-          rect.setAttribute('stroke', isOn ? '#FFFFFF' : '#1E293B');
-        }
+      const lines = svg.querySelectorAll('line');
+      lines.forEach(line => {
+        line.setAttribute('stroke', isOn ? color : 'currentColor');
+      });
+
+      const circles = svg.querySelectorAll('circle');
+      circles.forEach(circle => {
+        circle.setAttribute('stroke', isOn ? color : 'currentColor');
       });
     }
 

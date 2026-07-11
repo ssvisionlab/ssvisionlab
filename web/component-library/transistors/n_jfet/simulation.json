@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "JFET_NJFET",
+  "parameters": {
+    "vto": "vto"
+  }
+}

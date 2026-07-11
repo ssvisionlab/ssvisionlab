@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50">
+  <!-- Soft Backdrop -->
+  <polygon points="6,-12 18,0 6,12 -6,0" fill="#3b82f6" fill-opacity="0.08" stroke="#1e3a8a" stroke-width="1.2" />
+  
+  <!-- Closed input loop on the left -->
+  <line x1="-20" y1="-10" x2="-10" y2="-10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="-20" y1="10" x2="-10" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="-10" y1="-10" x2="-10" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Current Arrow on the input loop -->
+  <path d="M -13 1 L -10 4 L -7 1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="-15" y="1" font-family="system-ui, sans-serif" font-size="6.5" font-weight="bold" fill="currentColor" text-anchor="end">Ic</text>
+  
+  <!-- Output Leads -->
+  <line x1="6" y1="-10" x2="20" y2="-10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="6" y1="10" x2="20" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Vertical connections to diamond -->
+  <line x1="6" y1="-10" x2="6" y2="-12" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="6" y1="10" x2="6" y2="12" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+
+  <!-- Controlled Source Diamond -->
+  <polygon points="6,-12 18,0 6,12 -6,0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+  <!-- Arrow inside Diamond -->
+  <line x1="6" y1="6" x2="6" y2="-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+  <path d="M 3 -2.5 L 6 -6 L 9 -2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Educational helper text -->
+  <text x="-15" y="-17" font-family="system-ui, sans-serif" font-size="3" fill="#0288d1" font-weight="bold" text-anchor="start">CCCS</text>
+
+  <!-- Connection Terminals -->
+  <circle cx="-20" cy="-10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="-10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="-20" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="-10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="-10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <circle cx="20" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="20" cy="10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

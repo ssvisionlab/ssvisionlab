@@ -1,0 +1,11 @@
+{
+  "Display Name": "N-Channel JFET",
+  "Category": "Transistors",
+  "electrical": {
+    "type": "n_jfet"
+  },
+  "physical": {
+    "package": "TO-92",
+    "mounting": "THT"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "Simulation Model": "VSOURCE",
+  "parameters": {
+    "V": "amplitude",
+    "F": "frequency"
+  }
+}

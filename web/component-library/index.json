@@ -1,0 +1,152 @@
+{
+  "categories": [
+    {
+      "id": "passives",
+      "displayName": "Passive Components",
+      "description": "Resistors, capacitors, and passive circuit elements."
+    },
+    {
+      "id": "logic",
+      "displayName": "Logic Gates",
+      "description": "Combinational logic gates (AND, OR, NOT, NAND, etc.)."
+    },
+    {
+      "id": "sequential",
+      "displayName": "Sequential Logic",
+      "description": "Flip-flops, latches, registers, and counters."
+    },
+    {
+      "id": "arithmetic",
+      "displayName": "Arithmetic Blocks",
+      "description": "Adders, comparators, and arithmetic circuits."
+    },
+    {
+      "id": "analog",
+      "displayName": "Analog ICs",
+      "description": "Operational amplifiers, analog comparators, and filters."
+    },
+    {
+      "id": "mixed_signal",
+      "displayName": "Mixed Signal",
+      "description": "Analog-to-Digital and Digital-to-Analog converters."
+    },
+    {
+      "id": "sources",
+      "displayName": "Sources",
+      "description": "Voltage and current sources, batteries, and signal generators."
+    },
+    {
+      "id": "instruments",
+      "displayName": "Instruments",
+      "description": "Measurement devices, logic analyzers, and scopes."
+    },
+    {
+      "id": "memory",
+      "displayName": "Memory",
+      "description": "RAM, ROM, and flash memory elements."
+    },
+    {
+      "id": "mcu",
+      "displayName": "Microcontrollers",
+      "description": "MCU chips, stubs, and programmable boards."
+    },
+    {
+      "id": "fpga",
+      "displayName": "FPGA Boards",
+      "description": "Field Programmable Gate Array boards and chips."
+    },
+    {
+      "id": "support",
+      "displayName": "Support Components",
+      "description": "Hardware support, pins, and physical connections."
+    },
+    {
+      "id": "power",
+      "displayName": "Power Elements",
+      "description": "Voltage regulators, rails, grounds, and protections."
+    },
+    {
+      "id": "transistors",
+      "displayName": "Transistors",
+      "description": "Bipolar Junction Transistors, MOSFETs, and JFETs."
+    },
+    {
+      "id": "semiconductors",
+      "displayName": "Semiconductors",
+      "description": "Power semiconductors, optoelectronic and solid-state devices."
+    }
+  ],
+  "components": [
+    "passive/resistor",
+    "passive/capacitor",
+    "passive/inductor",
+    "passive/battery",
+    "passive/ground",
+    "passive/led",
+    "passive/diode",
+    "passive/zener_diode",
+    "passive/fuse",
+    "passive/potentiometer",
+    "passive/push_button",
+    "passive/spst_switch",
+    "logic/buffer",
+    "logic/not",
+    "logic/and",
+    "logic/nand",
+    "logic/or",
+    "logic/nor",
+    "logic/xor",
+    "logic/xnor",
+    "logic/tri_state_buffer",
+    "sequential/sr_latch",
+    "sequential/d_latch",
+    "sequential/jk_latch",
+    "sequential/d_flip_flop",
+    "sequential/jk_flip_flop",
+    "sequential/t_flip_flop",
+    "sequential/ms_d_flip_flop",
+    "sequential/ms_jk_flip_flop",
+    "sequential/register_4bit",
+    "sequential/register_8bit",
+    "sequential/shift_register",
+    "sequential/universal_shift_register",
+    "sequential/binary_counter",
+    "sequential/bcd_counter",
+    "analog/op_amp",
+    "analog/comparator",
+    "analog/instrumentation_amp",
+    "sources/dc_voltage",
+    "sources/ac_voltage",
+    "sources/dc_current",
+    "sources/ac_current",
+    "sources/vcvs",
+    "sources/v_controlled_c_source",
+    "sources/c_controlled_v_source",
+    "sources/cccs",
+    "passive/transformer",
+    "passive/center_tapped_transformer",
+    "passive/relay",
+    "passive/crystal",
+    "passive/oscillator",
+    "transistors/npn_transistor",
+    "transistors/pnp_transistor",
+    "transistors/darlington_npn",
+    "transistors/n_mosfet_enh",
+    "transistors/p_mosfet_enh",
+    "transistors/n_mosfet_dep",
+    "transistors/p_mosfet_dep",
+    "transistors/n_jfet",
+    "transistors/p_jfet",
+    "semiconductors/igbt",
+    "semiconductors/scr",
+    "semiconductors/triac",
+    "semiconductors/diac",
+    "semiconductors/photodiode",
+    "semiconductors/phototransistor",
+    "semiconductors/optocoupler",
+    "passive/spst_relay",
+    "passive/spdt_relay",
+    "passive/dpdt_relay",
+    "fpga/basys3"
+  ]
+}

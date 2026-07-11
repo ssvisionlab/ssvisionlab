@@ -1,0 +1,12 @@
+{
+  "id": "t_flip_flop",
+  "version": "2.0.0",
+  "category": "Sequential",
+  "tags": [
+    "t_flip_flop",
+    "flip_flop",
+    "sequential",
+    "logic",
+    "toggle-counter"
+  ]
+}

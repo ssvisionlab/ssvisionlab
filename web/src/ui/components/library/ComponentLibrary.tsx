@@ -40,24 +40,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({ workspace, r
   return (
     <div className="flex flex-col h-full bg-[#0f172a] border-r border-[#1e293b] select-none text-slate-300 font-sans">
       
-      {/* CAD-Style Header */}
-      <div className="p-3 border-b border-[#1e293b] flex flex-col gap-1.5 shrink-0 bg-[#0b0f19]">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <Cpu className="w-4 h-4 text-cyan-400" />
-            <h3 className="text-[11px] font-bold text-slate-200 uppercase tracking-wider font-mono">
-              Component Browser
-            </h3>
-          </div>
-          <span className="text-[8.5px] font-mono text-cyan-500 bg-cyan-950/40 px-1.5 py-0.5 rounded border border-cyan-500/20 uppercase tracking-tight">
-            CAD Lib
-          </span>
-        </div>
-        <p className="text-[10px] text-slate-500 leading-normal">
-          Search, star, or drag modules directly onto the active canvas
-        </p>
-      </div>
-
+      
       {/* Active Placement Tool Indicator */}
       {currentTool && (
         <div className="px-3 py-2 bg-cyan-950/30 border-b border-cyan-800/30 flex items-center justify-between text-[11px] text-cyan-400 shrink-0">
@@ -253,6 +236,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({ workspace, r
         )}
 
       </div>
+
     </div>
   );
 };

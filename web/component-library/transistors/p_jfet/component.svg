@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50">
+  <!-- Schematic Body -->
+  <!-- Gate Lead -->
+  <line x1="-17.00" y1="0.00" x2="3.00" y2="0.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Thick Channel Bar -->
+  <line x1="3" y1="-10" x2="3" y2="10" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" />
+  <!-- Drain Lead -->
+  <line x1="10.00" y1="-17.00" x2="10.00" y2="-10.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="10" y1="-10" x2="3" y2="-10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Source Lead -->
+  <line x1="10.00" y1="17.00" x2="10.00" y2="10.00" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="10" y1="10" x2="3" y2="10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <!-- P-Channel Arrow pointing outward (left) on Gate Lead -->
+  <polygon points="3,-4 -3,0 3,4" fill="currentColor" />
+
+  <!-- Connection Terminals -->
+  <!-- Terminal G -->
+  <circle cx="-20" cy="0" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="-20" cy="0" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal D -->
+  <circle cx="10" cy="-20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="10" cy="-20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <!-- Terminal S -->
+  <circle cx="10" cy="20" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <circle cx="10" cy="20" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+</svg>

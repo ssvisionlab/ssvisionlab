@@ -1,0 +1,6 @@
+{
+  "Simulation Model": "OPTOCOUPLER_MODEL",
+  "parameters": {
+    "ctr": "ctr"
+  }
+}

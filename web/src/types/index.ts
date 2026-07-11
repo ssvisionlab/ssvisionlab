@@ -66,6 +66,7 @@ export interface Wire {
   to: string; // componentId
   toPin: string;
   color: string;
+  thickness?: number;
   
   // Sprint M4.1 Wire Data Model requirements
   startComponentId: string;
@@ -75,6 +76,7 @@ export interface Wire {
   segments?: Array<{ x: number; y: number }>;
   style?: string;
   selected?: boolean;
+  bendPoints?: Array<{ x: number; y: number }>;
 }
 
 export interface SimEvent {
@@ -83,3 +85,42 @@ export interface SimEvent {
   targetPinName: string;
   value: SignalState;
 }
+
+export interface ChecklistItem {
+  id: string;
+  category: 'build' | 'security' | 'meta' | 'assets';
+  title: string;
+  description: string;
+  completed: boolean;
+  severity: 'high' | 'medium' | 'info';
+}
+
+export interface DeploymentPlatform {
+  id: string;
+  name: string;
+  iconName: string;
+  description: string;
+  steps: {
+    title: string;
+    description: string;
+    command?: string;
+    fileContent?: string;
+    fileName?: string;
+  }[];
+}
+
+export interface SimulatedMetric {
+  name: string;
+  value: string;
+  change: string;
+  trend: 'up' | 'down' | 'neutral';
+  color: string;
+  percentage: number;
+}
+
+export interface ConsoleLog {
+  timestamp: string;
+  type: 'info' | 'success' | 'warn' | 'error';
+  message: string;
+}
+

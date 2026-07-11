@@ -1,0 +1,11 @@
+{
+  "Display Name": "N-Channel Depletion MOSFET",
+  "Category": "Transistors",
+  "electrical": {
+    "type": "n_mosfet_dep"
+  },
+  "physical": {
+    "package": "TO-92",
+    "mounting": "THT"
+  }
+}

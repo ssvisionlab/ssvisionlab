@@ -1,0 +1,12 @@
+{
+  "id": "register_4bit",
+  "version": "2.0.0",
+  "category": "Sequential",
+  "tags": [
+    "register_4bit",
+    "register",
+    "storage",
+    "sequential",
+    "4-bit"
+  ]
+}

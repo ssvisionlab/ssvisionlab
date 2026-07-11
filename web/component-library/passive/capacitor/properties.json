@@ -1,0 +1,9 @@
+[
+  {
+    "id": "capacitance",
+    "name": "Capacitance",
+    "type": "number",
+    "defaultValue": 0.000001,
+    "unit": "F"
+  }
+]

@@ -1,0 +1,3 @@
+[
+  { "id": "current", "name": "Current", "type": "number", "defaultValue": 0.001, "unit": "A" }
+]

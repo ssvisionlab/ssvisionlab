@@ -2,6 +2,13 @@ import { ComponentInstance } from './ComponentInstance';
 import { ResistorProcessor } from './processors/ResistorProcessor';
 import { LedProcessor } from './processors/LedProcessor';
 import { SwitchProcessor } from './processors/SwitchProcessor';
+import { BatteryProcessor } from './processors/BatteryProcessor';
+import { CapacitorProcessor } from './processors/CapacitorProcessor';
+import { DiodeProcessor } from './processors/DiodeProcessor';
+import { ZenerDiodeProcessor } from './processors/ZenerDiodeProcessor';
+import { GroundProcessor } from './processors/GroundProcessor';
+import { FuseProcessor } from './processors/FuseProcessor';
+import { PotentiometerProcessor } from './processors/PotentiometerProcessor';
 
 /**
  * Interface representing the Strategy Pattern for component dynamic appearances.
@@ -30,6 +37,13 @@ export class ComponentAppearanceEngine {
     this.registerProcessor('led', new LedProcessor());
     this.registerProcessor('switch', new SwitchProcessor());
     this.registerProcessor('switch_spst', new SwitchProcessor());
+    this.registerProcessor('battery', new BatteryProcessor());
+    this.registerProcessor('capacitor', new CapacitorProcessor());
+    this.registerProcessor('diode', new DiodeProcessor());
+    this.registerProcessor('zener_diode', new ZenerDiodeProcessor());
+    this.registerProcessor('ground', new GroundProcessor());
+    this.registerProcessor('fuse', new FuseProcessor());
+    this.registerProcessor('potentiometer', new PotentiometerProcessor());
   }
 
   /**
