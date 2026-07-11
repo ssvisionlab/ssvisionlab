@@ -124,6 +124,62 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       handleRedo();
       return;
     }
+    // Comment Toggle: Ctrl+/ or Cmd+/
+    if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+      e.preventDefault();
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      
+      const beforeCursor = content.substring(0, start);
+      const afterCursor = content.substring(end);
+      const selectedText = content.substring(start, end);
+      
+      if (start !== end) {
+        const lines = selectedText.split('\n');
+        const allCommented = lines.every(line => line.trim().startsWith('//') || line.trim() === '');
+        
+        const toggledLines = lines.map(line => {
+          if (line.trim() === '') return line;
+          if (allCommented) {
+            return line.replace(/^(\s*)\/\/ ?/, '$1');
+          } else {
+            return line.startsWith('//') ? line : `// ${line}`;
+          }
+        });
+        
+        const newValue = beforeCursor + toggledLines.join('\n') + afterCursor;
+        saveHistoryState(newValue);
+        onUpdateFile(project.activeFilePath!, newValue);
+        
+        setTimeout(() => {
+          el.selectionStart = start;
+          el.selectionEnd = start + toggledLines.join('\n').length;
+        }, 0);
+      } else {
+        const linesBefore = beforeCursor.split('\n');
+        const currentLineIdx = linesBefore.length - 1;
+        const linesAll = content.split('\n');
+        const currentLine = linesAll[currentLineIdx];
+        
+        let newCurrentLine;
+        if (currentLine.trim().startsWith('//')) {
+          newCurrentLine = currentLine.replace(/^(\s*)\/\/ ?/, '$1');
+        } else {
+          newCurrentLine = `// ${currentLine}`;
+        }
+        
+        linesAll[currentLineIdx] = newCurrentLine;
+        const newValue = linesAll.join('\n');
+        saveHistoryState(newValue);
+        onUpdateFile(project.activeFilePath!, newValue);
+        
+        const diff = newCurrentLine.length - currentLine.length;
+        setTimeout(() => {
+          el.selectionStart = el.selectionEnd = Math.max(0, start + diff);
+        }, 0);
+      }
+      return;
+    }
 
     if (e.key === 'Tab') {
       e.preventDefault();
@@ -271,7 +327,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       {/* Editor Tab bar */}
       <div className="h-9 bg-[#010307] border-b border-slate-800 flex items-center justify-between px-2 shrink-0 select-none">
         <div className="flex items-center gap-1 overflow-x-auto max-w-[80%] scrollbar-none h-full">
-          {project.openFilePaths.map(path => {
+          {project.openFilePaths.filter((path, idx) => project.openFilePaths.indexOf(path) === idx).map(path => {
             const file = project.files[path];
             if (!file) return null;
             const isActive = project.activeFilePath === path;
@@ -284,7 +340,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 onClick={() => onSelectFile(path)}
               >
                 <FileCode size={12} className={isActive ? 'text-amber-400' : 'text-slate-500'} />
-                <span>{file.name}</span>
+                <span className="flex items-center gap-1">
+                  {file.name}
+                  {file.isDirty && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" title="Modified/Dirty" />
+                  )}
+                </span>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();

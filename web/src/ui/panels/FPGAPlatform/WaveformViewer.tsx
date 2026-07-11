@@ -7,6 +7,8 @@ import {
   SlidersHorizontal,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
+  RotateCcw,
   Sparkles,
   Info
 } from 'lucide-react';
@@ -36,6 +38,23 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
 
   const handleZoomIn = () => setZoom(z => Math.min(z * 1.5, 10));
   const handleZoomOut = () => setZoom(z => Math.max(z / 1.5, 0.2));
+  const handleResetZoom = () => setZoom(1.5);
+
+  const moveSignal = (idx: number, direction: 'up' | 'down') => {
+    setSignals(prev => {
+      const next = [...prev];
+      if (direction === 'up' && idx > 0) {
+        const temp = next[idx];
+        next[idx] = next[idx - 1];
+        next[idx - 1] = temp;
+      } else if (direction === 'down' && idx < next.length - 1) {
+        const temp = next[idx];
+        next[idx] = next[idx + 1];
+        next[idx + 1] = temp;
+      }
+      return next;
+    });
+  };
 
   const handleScrollLeft = () => setScrollOffset(s => Math.max(0, s - 100));
   const handleScrollRight = () => setScrollOffset(s => s + 100);
@@ -217,6 +236,7 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
         <div className="flex items-center gap-1.5">
           <button onClick={handleZoomOut} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Zoom Out"><ZoomOut size={14} /></button>
           <button onClick={handleZoomIn} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Zoom In"><ZoomIn size={14} /></button>
+          <button onClick={handleResetZoom} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Reset Zoom to 1.5x"><RotateCcw size={13} /></button>
           <div className="h-3.5 w-[1px] bg-slate-800 mx-1"></div>
           <button onClick={handleScrollLeft} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Scroll Left"><MoveLeft size={14} /></button>
           <button onClick={handleScrollRight} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Scroll Right"><MoveRight size={14} /></button>
@@ -239,7 +259,7 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
               const isBus = sig.name.includes('[') || sig.name.includes(':');
 
               return (
-                <div key={idx} className="h-10 px-2.5 flex items-center justify-between hover:bg-slate-800/20 text-xs">
+                <div key={idx} className="h-10 px-2.5 flex items-center justify-between hover:bg-slate-850/50 text-xs group relative">
                   <div className="flex items-center gap-1.5 font-mono font-medium truncate text-slate-300">
                     {isBus ? (
                       <button 
@@ -249,7 +269,28 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
                         {sig.expanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
                       </button>
                     ) : (
-                      <span className="w-4"></span>
+                      <span className="w-4 flex items-center justify-center">
+                        <div className="flex flex-col opacity-0 group-hover:opacity-100 transition-opacity">
+                          {idx > 0 && (
+                            <button 
+                              onClick={() => moveSignal(idx, 'up')}
+                              className="p-0 text-slate-500 hover:text-sky-400 bg-transparent border-none cursor-pointer leading-none flex items-center justify-center"
+                              title="Move Signal Up"
+                            >
+                              <ChevronUp size={9} />
+                            </button>
+                          )}
+                          {idx < signals.length - 1 && (
+                            <button 
+                              onClick={() => moveSignal(idx, 'down')}
+                              className="p-0 text-slate-500 hover:text-sky-400 bg-transparent border-none cursor-pointer leading-none flex items-center justify-center"
+                              title="Move Signal Down"
+                            >
+                              <ChevronDown size={9} />
+                            </button>
+                          )}
+                        </div>
+                      </span>
                     )}
                     <span className="truncate" title={sig.hierarchy + '.' + sig.name}>{sig.name}</span>
                   </div>

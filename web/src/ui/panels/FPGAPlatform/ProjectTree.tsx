@@ -47,6 +47,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   });
   const [showAddModal, setShowAddModal] = useState<string | null>(null); // folder name
   const [newFileName, setNewFileName] = useState('');
+  const [selectedTemplate, setSelectedTemplate] = useState('blank');
 
   const toggleFolder = (folder: string) => {
     setExpandedFolders(prev => ({ ...prev, [folder]: !prev[folder] }));
@@ -100,7 +101,15 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     let defaultContent = '';
     if (folder === 'hdl') {
       const moduleName = cleanName.replace('.v', '');
-      defaultContent = `// FPGA Design Module: ${moduleName}\nmodule ${moduleName} (\n    input wire clk,\n    input wire rst,\n    input wire [1:0] sw,\n    output reg [1:0] led\n);\n\n// Add design RTL logic here\n\nendmodule\n`;
+      if (selectedTemplate === 'and_gate') {
+        defaultContent = `// FPGA Design Module: AND Gate\nmodule ${moduleName} (\n    input wire a,\n    input wire b,\n    output wire y\n);\n\n    assign y = a & b;\n\nendmodule\n`;
+      } else if (selectedTemplate === 'counter') {
+        defaultContent = `// FPGA Design Module: 4-Bit Counter\nmodule ${moduleName} (\n    input wire clk,\n    input wire rst,\n    output reg [3:0] count\n);\n\n    always @(posedge clk or posedge rst) begin\n        if (rst) begin\n            count <= 4'b0000;\n        end else begin\n            count <= count + 1'b1;\n        end\n    end\n\nendmodule\n`;
+      } else if (selectedTemplate === 'dff') {
+        defaultContent = `// FPGA Design Module: D Flip-Flop\nmodule ${moduleName} (\n    input wire clk,\n    input wire rst,\n    input wire d,\n    output reg q\n);\n\n    always @(posedge clk or posedge rst) begin\n        if (rst) begin\n            q <= 1'b0;\n        end else begin\n            q <= d;\n        end\n    end\n\nendmodule\n`;
+      } else {
+        defaultContent = `// FPGA Design Module: ${moduleName}\nmodule ${moduleName} (\n    input wire clk,\n    input wire rst,\n    input wire [1:0] sw,\n    output reg [1:0] led\n);\n\n// Add design RTL logic here\n\nendmodule\n`;
+      }
     } else if (folder === 'testbench') {
       const tbName = cleanName.replace('.tb.v', '');
       defaultContent = `// Simulation Testbench: ${tbName}\n\`timescale 1ns / 1ps\n\nmodule ${tbName}_tb;\n\n    reg clk;\n    reg rst;\n    reg [1:0] sw;\n    wire [1:0] led;\n\n    // Instantiate Unit Under Test (UUT)\n    // uut_module uut (.clk(clk), .rst(rst), .sw(sw), .led(led));\n\n    // Clock generator\n    always #5 clk = ~clk;\n\n    initial begin\n        clk = 0;\n        rst = 1;\n        sw = 0;\n        #20;\n        rst = 0;\n        #100;\n        $finish;\n    end\n\nendmodule\n`;
@@ -177,7 +186,25 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                     }}
                     autoFocus
                   />
-                  <div className="flex justify-end gap-1.5">
+                  
+                  {/* Verilog templates selector (F04) */}
+                  {folder === 'hdl' && (
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wide">Select Template:</span>
+                      <select
+                        value={selectedTemplate}
+                        onChange={(e) => setSelectedTemplate(e.target.value)}
+                        className="w-full px-1.5 py-0.5 text-[10px] bg-slate-900 border border-slate-750 rounded text-slate-300 outline-none font-sans font-medium"
+                      >
+                        <option value="blank">Blank Module Shell</option>
+                        <option value="and_gate">Simple AND Gate</option>
+                        <option value="counter">Simple 4-Bit Counter</option>
+                        <option value="dff">Simple D Flip-Flop</option>
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-1.5 mt-1">
                     <button 
                       onClick={() => setShowAddModal(null)}
                       className="px-2 py-0.5 text-[10px] rounded hover:bg-slate-800 text-slate-400 bg-transparent border-none cursor-pointer"

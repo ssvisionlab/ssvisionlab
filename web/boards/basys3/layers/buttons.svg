@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 180">
+  <g id="btn_u" transform="translate(180, 60)">
+    <rect class="button-housing" x="0" y="0" width="10" height="10" rx="1.5" fill="#334155" stroke="#475569" stroke-width="0.5" />
+    <circle class="button-plunger" cx="5" cy="5" r="3" fill="#cbd5e1" />
+  </g>
+  <g id="btn_l" transform="translate(165, 75)">
+    <rect class="button-housing" x="0" y="0" width="10" height="10" rx="1.5" fill="#334155" stroke="#475569" stroke-width="0.5" />
+    <circle class="button-plunger" cx="5" cy="5" r="3" fill="#cbd5e1" />
+  </g>
+  <g id="btn_c" transform="translate(180, 75)">
+    <rect class="button-housing" x="0" y="0" width="10" height="10" rx="1.5" fill="#334155" stroke="#475569" stroke-width="0.5" />
+    <circle class="button-plunger" cx="5" cy="5" r="3" fill="#cbd5e1" />
+  </g>
+  <g id="btn_r" transform="translate(195, 75)">
+    <rect class="button-housing" x="0" y="0" width="10" height="10" rx="1.5" fill="#334155" stroke="#475569" stroke-width="0.5" />
+    <circle class="button-plunger" cx="5" cy="5" r="3" fill="#cbd5e1" />
+  </g>
+  <g id="btn_d" transform="translate(180, 90)">
+    <rect class="button-housing" x="0" y="0" width="10" height="10" rx="1.5" fill="#334155" stroke="#475569" stroke-width="0.5" />
+    <circle class="button-plunger" cx="5" cy="5" r="3" fill="#cbd5e1" />
+  </g>
+</svg>

@@ -14,8 +14,12 @@ export class EngineeringSocket {
     if (url) {
       this.url = url;
     } else {
-      // Automatically derive wss from backend url
-      this.url = 'wss://ssvisionlab.onrender.com/ws';
+      if (typeof window !== 'undefined') {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        this.url = `${protocol}//${window.location.host}/ws`;
+      } else {
+        this.url = 'wss://ssvisionlab.onrender.com/ws';
+      }
     }
   }
 

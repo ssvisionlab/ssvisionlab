@@ -1,0 +1,97 @@
+// Package scheduler implements a concurrent job execution queue that manages limits and cancellations.
+package scheduler
+
+import (
+	"context"
+	"sync"
+
+	"ssvisionlab/engineering-kernel/internal/domain/entities"
+)
+
+// Task represents a runnable unit of work wrapped in a job context.
+type Task struct {
+	Job    *entities.Job
+	Ctx    context.Context
+	Cancel context.CancelFunc
+	Run    func(ctx context.Context) error
+}
+
+// Scheduler coordinates queueing and thread-limited execution of Tasks.
+type Scheduler struct {
+	mu             sync.Mutex
+	activeTasks    map[string]*Task
+	queue          []*Task
+	maxConcurrency int
+	runningCount   int
+}
+
+// New creates a new Scheduler instance.
+func New(maxConcurrency int) *Scheduler {
+	return &Scheduler{
+		activeTasks:    make(map[string]*Task),
+		maxConcurrency: maxConcurrency,
+	}
+}
+
+// Submit enqueues a task for asynchronous execution.
+func (s *Scheduler) Submit(task *Task) {
+	s.mu.Lock()
+	task.Job.Status = entities.StatusQueued
+	s.queue = append(s.queue, task)
+	s.activeTasks[task.Job.ID] = task
+	s.mu.Unlock()
+
+	s.processQueue()
+}
+
+// Cancel interrupts a queued or currently executing task.
+func (s *Scheduler) Cancel(jobID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	task, exists := s.activeTasks[jobID]
+	if !exists {
+		return false
+	}
+
+	task.Cancel()
+	task.Job.Status = entities.StatusCancelled
+
+	// Remove from queue if it hasn't started running yet
+	for i, qTask := range s.queue {
+		if qTask.Job.ID == jobID {
+			s.queue = append(s.queue[:i], s.queue[i+1:]...)
+			delete(s.activeTasks, jobID)
+			return true
+		}
+	}
+
+	return true
+}
+
+func (s *Scheduler) processQueue() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.runningCount >= s.maxConcurrency || len(s.queue) == 0 {
+		return
+	}
+
+	// Dequeue
+	task := s.queue[0]
+	s.queue = s.queue[1:]
+	s.runningCount++
+	task.Job.Status = entities.StatusRunning
+
+	go func(t *Task) {
+		defer func() {
+			s.mu.Lock()
+			s.runningCount--
+			delete(s.activeTasks, t.Job.ID)
+			s.mu.Unlock()
+			s.processQueue()
+		}()
+
+		_ = t.Run(t.Ctx)
+	}(task)
+}

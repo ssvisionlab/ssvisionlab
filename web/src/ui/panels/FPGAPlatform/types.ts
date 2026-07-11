@@ -4,6 +4,7 @@ export interface HDLFile {
   content: string;
   language: 'verilog' | 'systemverilog' | 'xdc' | 'pcf' | 'vcd' | 'log' | 'json';
   isTestbench?: boolean;
+  isDirty?: boolean;
 }
 
 export interface FPGAProject {

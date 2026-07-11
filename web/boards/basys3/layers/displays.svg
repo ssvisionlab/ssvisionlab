@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 180">
+  <rect id="display-bg" x="75" y="15" width="70" height="28" rx="2" fill="#090d16" stroke="#1e293b" stroke-width="1.5" />
+  
+  <!-- DISP3 (Digit 3, Anode AN3) -->
+  <g id="seg_digit3" transform="translate(80, 20)">
+    <rect id="seg_digit3_a" x="2" y="2" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <rect id="seg_digit3_b" x="9" y="3.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit3_c" x="9" y="9.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit3_d" x="2" y="14" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <rect id="seg_digit3_e" x="1" y="9.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit3_f" x="1" y="3.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit3_g" x="2" y="8" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <circle id="seg_digit3_dp" cx="12" cy="15" r="0.75" fill="#180505" />
+  </g>
+
+  <!-- DISP2 (Digit 2, Anode AN2) -->
+  <g id="seg_digit2" transform="translate(96, 20)">
+    <rect id="seg_digit2_a" x="2" y="2" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <rect id="seg_digit2_b" x="9" y="3.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit2_c" x="9" y="9.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit2_d" x="2" y="14" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <rect id="seg_digit2_e" x="1" y="9.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit2_f" x="1" y="3.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit2_g" x="2" y="8" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <circle id="seg_digit2_dp" cx="12" cy="15" r="0.75" fill="#180505" />
+  </g>
+
+  <!-- DISP1 (Digit 1, Anode AN1) -->
+  <g id="seg_digit1" transform="translate(112, 20)">
+    <rect id="seg_digit1_a" x="2" y="2" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <rect id="seg_digit1_b" x="9" y="3.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit1_c" x="9" y="9.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit1_d" x="2" y="14" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <rect id="seg_digit1_e" x="1" y="9.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit1_f" x="1" y="3.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit1_g" x="2" y="8" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <circle id="seg_digit1_dp" cx="12" cy="15" r="0.75" fill="#180505" />
+  </g>
+
+  <!-- DISP0 (Digit 0, Anode AN0) -->
+  <g id="seg_digit0" transform="translate(128, 20)">
+    <rect id="seg_digit0_a" x="2" y="2" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <rect id="seg_digit0_b" x="9" y="3.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit0_c" x="9" y="9.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit0_d" x="2" y="14" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <rect id="seg_digit0_e" x="1" y="9.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit0_f" x="1" y="3.5" width="1.8" height="5" fill="#180505" rx="0.5" />
+    <rect id="seg_digit0_g" x="2" y="8" width="8" height="1.8" fill="#180505" rx="0.5" />
+    <circle id="seg_digit0_dp" cx="12" cy="15" r="0.75" fill="#180505" />
+  </g>
+</svg>

@@ -60,10 +60,10 @@ export class EngineeringKernel {
       return this.api.simulateRTL(req);
     },
     synthesize: async (project: any): Promise<EngineeringJobResponse<SynthesisResult>> => {
-      return this.api.request<any, EngineeringJobResponse<SynthesisResult>>('/api/fpga/synthesize', 'POST', { project });
+      return this.api.request<any, EngineeringJobResponse<SynthesisResult>>('/api/synthesize', 'POST', { project });
     },
     placeAndRoute: async (project: any): Promise<EngineeringJobResponse<PNRResult>> => {
-      return this.api.request<any, EngineeringJobResponse<PNRResult>>('/api/fpga/pnr', 'POST', { project });
+      return this.api.request<any, EngineeringJobResponse<PNRResult>>('/api/place-route', 'POST', { project });
     },
     programBoard: async (req: ProgramBoardRequest): Promise<EngineeringJobResponse<ProgrammingResult>> => {
       return this.api.programBoard(req);

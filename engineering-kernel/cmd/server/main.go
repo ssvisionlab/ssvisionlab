@@ -8,22 +8,37 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"ssvisionlab/engineering-kernel/internal/api"
 	"ssvisionlab/engineering-kernel/internal/config"
-	"ssvisionlab/engineering-kernel/internal/jobs"
+	"ssvisionlab/engineering-kernel/internal/domain/events"
+	"ssvisionlab/engineering-kernel/internal/engineering/boards"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains/iverilog"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains/nextpnr"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains/openfpgaloader"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains/vvp"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains/yosys"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/cleanup"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/eventbus"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 	"ssvisionlab/engineering-kernel/internal/logger"
 	"ssvisionlab/engineering-kernel/internal/middleware"
-	"ssvisionlab/engineering-kernel/internal/websocket"
-	"ssvisionlab/engineering-kernel/internal/workspace"
+
+	projectService "ssvisionlab/engineering-kernel/internal/application/projects"
+	jobService "ssvisionlab/engineering-kernel/internal/application/jobs"
+	projectsStore "ssvisionlab/engineering-kernel/internal/storage/projects"
+	jobsStore "ssvisionlab/engineering-kernel/internal/storage/jobs"
+	artifactsStore "ssvisionlab/engineering-kernel/internal/storage/artifacts"
 )
 
 func main() {
-	// Initialization
+	// Initialize Config and Logger
 	cfg := config.New()
 	log := logger.New(cfg.Env)
 
@@ -34,54 +49,82 @@ func main() {
 }
 
 func run(cfg *config.Config, log *slog.Logger) error {
-	// Detect tools on startup
-	tools := config.DetectTools()
-	log.Info("fpga toolchain detection completed",
-		"iverilog", tools.Iverilog,
-		"vvp", tools.Vvp,
-		"yosys", tools.Yosys,
-		"nextpnr", tools.Nextpnr,
-		"openFPGALoader", tools.OpenFPGALoader,
-	)
-
-	// Create root cancelable context for all background routines
+	// Create cancelable application context
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	defer rootCancel()
 
-	// Set Gin mode
+	// 1. Initialize Event Bus
+	eb := eventbus.New()
+
+	// 2. Initialize filesystem Sandbox
+	sb, err := filesystem.NewSandbox(cfg.WorkspaceRoot)
+	if err != nil {
+		return fmt.Errorf("failed to initialize sandbox directory: %w", err)
+	}
+
+	// 3. Initialize Repositories (Storage Layer)
+	projectRepo := projectsStore.New(sb)
+	jobRepo := jobsStore.New()
+	artifactRepo := artifactsStore.New(sb)
+
+	// 4. Initialize Toolchain Registry & Plugins
+	toolReg := toolchains.NewRegistry()
+	toolReg.Register(iverilog.New())
+	toolReg.Register(vvp.New())
+	toolReg.Register(yosys.New())
+	toolReg.Register(nextpnr.New())
+	toolReg.Register(openfpgaloader.New())
+
+	// 5. Initialize Board specification registry
+	boardReg := boards.NewRegistry()
+
+	// 6. Initialize WebSocket Hub
+	hub := websocket.NewHub(log)
+	go hub.Run()
+
+	// Subscribe WebSockets to Event Bus JobUpdated events
+	eb.Subscribe(events.EventJobUpdated, func(payload interface{}) {
+		hub.Broadcast("JobUpdated", payload)
+	})
+
+	// 7. Initialize scheduler (Limit concurrency to 4 jobs)
+	sched := scheduler.New(4)
+
+	// 8. Initialize Application Services
+	ps := projectService.NewService(projectRepo, eb)
+	js := jobService.NewService(jobRepo, artifactRepo, eb, sched, toolReg, sb)
+
+	// 9. Startup checks
+	log.Info("fpga toolchains registered successfully",
+		"iverilog", iverilog.New().CheckAvailability(),
+		"vvp", vvp.New().CheckAvailability(),
+		"yosys", yosys.New().CheckAvailability(),
+		"nextpnr", nextpnr.New().CheckAvailability(),
+		"openFPGALoader", openfpgaloader.New().CheckAvailability(),
+	)
+
+	// 10. Start cleanups worker (Checks hourly for workspaces older than 24h)
+	cleanup.StartWorker(cfg.WorkspaceRoot, 1*time.Hour, 24*time.Hour, log, rootCtx)
+
+	// 11. Configure Gin engine
 	if cfg.Env == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	} else {
 		gin.SetMode(gin.DebugMode)
 	}
-
-	// Create a new Gin router
 	router := gin.New()
 
-	// Initialize services
-	hub := websocket.NewHub(log)
-	go hub.Run()
-
-	jobManager := jobs.NewManager(log, hub)
-	workspaceService := workspace.NewService(cfg.WorkspaceRoot, log)
-
-	// Start the cleanup worker to remove temporary job workspaces older than 24 hours.
-	// Runs once every hour, scanning for directories older than 24 hours.
-	startCleanupWorker(cfg.WorkspaceRoot, 1*time.Hour, 24*time.Hour, log, rootCtx)
-
-	// Setup middleware
+	// Setup middleware stack
 	router.Use(middleware.RequestID())
 	router.Use(middleware.StructuredLogger(log))
 	router.Use(middleware.Recovery(log))
 	router.Use(middleware.CORS(cfg.AllowedOrigins))
-	
-	// Timeout middleware (2 minutes for longer running nextpnr/yosys jobs)
 	router.Use(middleware.Timeout(2 * time.Minute))
 
-	// Register API routes
-	api.RegisterRoutes(router, jobManager, workspaceService, hub, log)
+	// Register REST API routers
+	api.RegisterRoutes(router, ps, js, artifactRepo, boardReg, hub, log)
 
-	// Create the HTTP server
+	// 12. Create HTTP Server
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
 		Handler:      router,
@@ -90,23 +133,22 @@ func run(cfg *config.Config, log *slog.Logger) error {
 		IdleTimeout:  120 * time.Second,
 	}
 
-	// Start the server in a goroutine
-	log.Info("starting server", "addr", srv.Addr, "env", cfg.Env)
+	// Boot Server
+	log.Info("starting engineering kernel server", "addr", srv.Addr, "env", cfg.Env)
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("server listen and serve error", "error", err)
+			log.Error("listen and serve error", "error", err)
 		}
 	}()
 
-	// Wait for interrupt signal to gracefully shut down the server
+	// Graceful shutdown loop
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
-	log.Info("shutting down server...")
-	rootCancel() // Signal background tasks to stop
+	log.Info("initiating graceful shutdown...")
+	rootCancel()
 
-	// Inform the server it has 10 seconds to finish currently active requests
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -114,56 +156,6 @@ func run(cfg *config.Config, log *slog.Logger) error {
 		return fmt.Errorf("server forced to shutdown: %w", err)
 	}
 
-	log.Info("server exiting")
+	log.Info("engineering kernel server exited")
 	return nil
-}
-
-// startCleanupWorker runs a ticker to clean up temporary workspace dirs older than ageThreshold.
-func startCleanupWorker(workspaceRoot string, interval time.Duration, ageThreshold time.Duration, log *slog.Logger, ctx context.Context) {
-	ticker := time.NewTicker(interval)
-	go func() {
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				log.Info("running automatic workspace directory cleanup")
-				entries, err := os.ReadDir(workspaceRoot)
-				if err != nil {
-					log.Error("cleanup worker failed to read workspace root directory", "error", err)
-					continue
-				}
-
-				now := time.Now()
-				removedCount := 0
-
-				for _, entry := range entries {
-					if entry.IsDir() {
-						dirPath := filepath.Join(workspaceRoot, entry.Name())
-						info, err := os.Stat(dirPath)
-						if err != nil {
-							log.Error("cleanup worker failed to stat directory", "path", dirPath, "error", err)
-							continue
-						}
-
-						// If directory hasn't been modified in ageThreshold duration, clean it up
-						if now.Sub(info.ModTime()) > ageThreshold {
-							log.Info("cleaning up expired workspace", "path", dirPath, "last_modified", info.ModTime().Format(time.RFC3339))
-							if err := os.RemoveAll(dirPath); err != nil {
-								log.Error("cleanup worker failed to remove directory", "path", dirPath, "error", err)
-							} else {
-								removedCount++
-							}
-						}
-					}
-				}
-
-				if removedCount > 0 {
-					log.Info("workspace cleanup complete", "removed_directories", removedCount)
-				}
-			case <-ctx.Done():
-				log.Info("cleanup worker shutting down")
-				return
-			}
-		}
-	}()
 }

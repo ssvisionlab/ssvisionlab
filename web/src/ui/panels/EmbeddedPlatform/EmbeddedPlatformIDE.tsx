@@ -16,6 +16,7 @@ import { SerialMonitor } from './SerialMonitor';
 import { ConsolePanel } from './ConsolePanel';
 import { EmbeddedProject, EmbeddedConsoleLogEntry } from './types';
 import { EmbeddedToolchainAdapter } from '../../../core/tal/EmbeddedToolchainAdapter';
+import { EngineeringKernel } from '../../../core/kernel/EngineeringKernel';
 import { DEFAULT_DEVICES, DEFAULT_PROGRAMMERS, INITIAL_EMBEDDED_FILES } from './constants';
 
 interface EmbeddedPlatformIDEProps {
@@ -62,6 +63,54 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
   const [isProgrammed, setIsProgrammed] = useState(false);
   const [flashProgress, setFlashProgress] = useState(0);
   const [buildSizeInfo, setBuildSizeInfo] = useState<{ size: number; percent: number } | null>(null);
+  
+  const [isKernelConnected, setIsKernelConnected] = useState(false);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' | 'warning' } | null>(null);
+
+  const showToast = (message: string, type: 'success' | 'error' | 'info' | 'warning' = 'info') => {
+    setToast({ message, type });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    const kernel = EngineeringKernel.getInstance();
+    setIsKernelConnected(kernel.isConnected());
+
+    const onStatusChange = (data: any) => {
+      if (data && typeof data.connected === 'boolean') {
+        setIsKernelConnected(data.connected);
+      }
+    };
+
+    kernel.subscribe('statusChange', onStatusChange);
+    return () => {
+      kernel.unsubscribe('statusChange', onStatusChange);
+    };
+  }, []);
+
+  const handleReconnectKernel = async () => {
+    appendLog('toolchain', 'Attempting to reconnect to Engineering Kernel WebSocket...', 'info');
+    try {
+      await EngineeringKernel.getInstance().connect();
+      const connected = EngineeringKernel.getInstance().isConnected();
+      setIsKernelConnected(connected);
+      if (connected) {
+        appendLog('toolchain', 'Successfully connected to Engineering Kernel!', 'success');
+        showToast('Successfully connected to Engineering Kernel', 'success');
+      } else {
+        appendLog('toolchain', 'Could not establish connection to Engineering Kernel.', 'error');
+        showToast('Could not establish connection to Engineering Kernel', 'error');
+      }
+    } catch (err: any) {
+      appendLog('toolchain', `Reconnection attempt failed: ${err.message}`, 'error');
+      showToast(`Reconnection failed: ${err.message}`, 'error');
+    }
+  };
 
   const toolchain = React.useMemo(() => new EmbeddedToolchainAdapter(), []);
 
@@ -119,9 +168,9 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
     };
     setConsoleLogs(prev => {
       const updated = { ...prev };
-      updated[tabId] = [...(updated[tabId] || []), entry];
+      updated[tabId] = [...(updated[tabId] || []), entry].slice(-999);
       if (type === 'error' || type === 'warning') {
-        updated['error'] = [...(updated['error'] || []), entry];
+        updated['error'] = [...(updated['error'] || []), entry].slice(-999);
       }
       return updated;
     });
@@ -254,7 +303,7 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
         ...prev,
         files: {
           ...prev.files,
-          [path]: { ...file, content }
+          [path]: { ...file, content, isDirty: true }
         }
       };
       saveProjectToStorage(updated);
@@ -314,15 +363,28 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
 
       setIsBuilt(res.success);
       if (res.success) {
+        showToast('Firmware build completed successfully!', 'success');
+        setProject(prev => {
+          if (!prev) return prev;
+          const updatedFiles = { ...prev.files };
+          Object.keys(updatedFiles).forEach(k => {
+            updatedFiles[k] = { ...updatedFiles[k], isDirty: false };
+          });
+          const updated = { ...prev, files: updatedFiles };
+          saveProjectToStorage(updated);
+          return updated;
+        });
         setBuildSizeInfo({
           size: res.binarySize,
           percent: res.flashPercentage
         });
       } else {
         setBuildSizeInfo(null);
+        showToast('Firmware build failed. Check build logs for details.', 'error');
       }
     } catch (err: any) {
       appendLog('build', `Fatal build error: ${err.message}`, 'error');
+      showToast(err.message || 'Engineering Kernel Offline', 'error');
     } finally {
       setIsBuilding(false);
     }
@@ -354,10 +416,14 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
 
       setIsProgrammed(res.success);
       if (res.success) {
+        showToast('Device flashed successfully!', 'success');
         setRightPanelTab('serial'); // Auto swap to serial to see output
+      } else {
+        showToast('Flashing device failed. Check programming logs.', 'error');
       }
     } catch (err: any) {
       appendLog('programming', `Flash failed: ${err.message}`, 'error');
+      showToast(err.message || 'Engineering Kernel Offline', 'error');
     } finally {
       setIsFlashing(false);
     }
@@ -377,8 +443,14 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
         appendLog('programming', l.text, l.type);
       });
       setIsProgrammed(false);
+      if (res.success) {
+        showToast('Device flash memory erased successfully.', 'success');
+      } else {
+        showToast('Device erase failed.', 'error');
+      }
     } catch (err: any) {
       appendLog('programming', `Erase failed: ${err.message}`, 'error');
+      showToast(err.message || 'Engineering Kernel Offline', 'error');
     } finally {
       setIsErasing(false);
     }
@@ -397,8 +469,14 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
       res.logs.forEach(l => {
         appendLog('programming', l.text, l.type);
       });
+      if (res.success) {
+        showToast('Target device reset completed.', 'success');
+      } else {
+        showToast('Target device reset failed.', 'error');
+      }
     } catch (err: any) {
       appendLog('programming', `Reset failed: ${err.message}`, 'error');
+      showToast(err.message || 'Engineering Kernel Offline', 'error');
     } finally {
       setIsResetting(false);
     }
@@ -582,15 +660,34 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
           </div>
         )}
 
-        {/* Exit button */}
-        <button
-          onClick={onClose}
-          id="btn-close-embedded-ide"
-          className="p-1 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white transition-colors bg-transparent border-none cursor-pointer"
-          title="Return to schematic canvas"
-        >
-          <X size={16} />
-        </button>
+        <div className="flex items-center gap-2.5">
+          {/* Kernel Connection Status */}
+          <div className="flex items-center gap-2 px-2.5 py-1 rounded bg-[#0b0f19] border border-slate-800 shrink-0 select-none">
+            <div className={`w-2 h-2 rounded-full ${isKernelConnected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Kernel: {isKernelConnected ? 'Connected' : 'Offline'}
+            </span>
+            {!isKernelConnected && (
+              <button
+                onClick={handleReconnectKernel}
+                className="px-1.5 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 text-[9px] font-black uppercase border border-amber-400/20 cursor-pointer transition-all shrink-0"
+                title="Reconnect to remote compilation kernel"
+              >
+                Reconnect
+              </button>
+            )}
+          </div>
+
+          {/* Exit button */}
+          <button
+            onClick={onClose}
+            id="btn-close-embedded-ide"
+            className="p-1 rounded-full hover:bg-slate-800 text-slate-400 hover:text-white transition-colors bg-transparent border-none cursor-pointer"
+            title="Return to schematic canvas"
+          >
+            <X size={16} />
+          </button>
+        </div>
       </div>
 
       {/* 2. Main Workbench Content Area */}
@@ -883,6 +980,9 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
                     onAddLog={handleAddSerialLog}
                     serialLogs={serialLogs}
                     onClearSerialLogs={handleClearSerialLogs}
+                    onBaudChange={handleBaudChange}
+                    onPortChange={handlePortChange}
+                    supportedBaudRates={device.supportedBaudRates}
                   />
                 )}
 
@@ -895,6 +995,14 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
             logs={consoleLogs}
             onClearLogs={handleClearLogs}
           />
+        </div>
+      )}
+
+      {/* 4. Beautiful Interactive Floating Toast Alerts */}
+      {toast && (
+        <div className={`fixed bottom-4 right-4 z-[500] flex items-center gap-2.5 px-4 py-3 rounded-lg border shadow-2xl transition-all animate-bounce ${toast.type === 'success' ? 'bg-emerald-950/90 border-emerald-500 text-emerald-200' : toast.type === 'error' ? 'bg-rose-950/90 border-rose-500 text-rose-200' : toast.type === 'warning' ? 'bg-amber-950/90 border-amber-500 text-amber-200' : 'bg-slate-900/90 border-slate-700 text-slate-200'}`}>
+          <div className={`w-2 h-2 rounded-full ${toast.type === 'success' ? 'bg-emerald-400' : toast.type === 'error' ? 'bg-rose-400' : toast.type === 'warning' ? 'bg-amber-400' : 'bg-slate-400'}`} />
+          <span className="text-xs font-bold leading-none tracking-wide">{toast.message}</span>
         </div>
       )}
 

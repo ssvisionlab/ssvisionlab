@@ -4,13 +4,13 @@ import path from 'path';
 import fs from 'fs';
 import {defineConfig} from 'vite';
 
-// Custom plugin to serve /component-library from the root in dev, and copy to dist on build
-function serveComponentLibrary() {
+// Custom plugin to serve /component-library and /boards from the root in dev, and copy to dist on build
+function serveStaticAssets() {
   return {
-    name: 'serve-component-library',
+    name: 'serve-static-assets',
     configureServer(server: any) {
       server.middlewares.use((req: any, res: any, next: any) => {
-        if (req.url && req.url.startsWith('/component-library/')) {
+        if (req.url && (req.url.startsWith('/component-library/') || req.url.startsWith('/boards/'))) {
           res.setHeader('Access-Control-Allow-Origin', '*');
           res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
           res.setHeader('Access-Control-Allow-Headers', '*');
@@ -30,6 +30,7 @@ function serveComponentLibrary() {
             else if (ext === '.svg') contentType = 'image/svg+xml';
             else if (ext === '.js') contentType = 'application/javascript';
             else if (ext === '.md') contentType = 'text/markdown';
+            else if (ext === '.xdc') contentType = 'text/plain';
             
             res.setHeader('Content-Type', contentType);
             res.end(fs.readFileSync(filePath));
@@ -40,9 +41,6 @@ function serveComponentLibrary() {
       });
     },
     async writeBundle() {
-      const srcDir = path.join(__dirname, 'component-library');
-      const destDir = path.join(__dirname, 'dist/component-library');
-      
       const copyDir = (src: string, dest: string) => {
         if (!fs.existsSync(src)) return;
         fs.mkdirSync(dest, { recursive: true });
@@ -57,14 +55,18 @@ function serveComponentLibrary() {
           }
         }
       };
-      copyDir(srcDir, destDir);
+
+      // Copy component-library
+      copyDir(path.join(__dirname, 'component-library'), path.join(__dirname, 'dist/component-library'));
+      // Copy boards
+      copyDir(path.join(__dirname, 'boards'), path.join(__dirname, 'dist/boards'));
     }
   };
 }
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss(), serveComponentLibrary()],
+    plugins: [react(), tailwindcss(), serveStaticAssets()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
@@ -77,6 +79,19 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      proxy: {
+        '/api': {
+          target: 'https://ssvisionlab.onrender.com',
+          changeOrigin: true,
+          secure: false,
+        },
+        '/ws': {
+          target: 'https://ssvisionlab.onrender.com',
+          changeOrigin: true,
+          ws: true,
+          secure: false,
+        }
+      }
     },
   };
 });

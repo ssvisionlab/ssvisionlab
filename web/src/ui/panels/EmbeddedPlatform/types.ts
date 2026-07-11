@@ -3,6 +3,7 @@ export interface EmbeddedFile {
   path: string;
   content: string;
   language: 'c' | 'h' | 'cpp' | 'json' | 'ini' | 'log' | 'makefile';
+  isDirty?: boolean;
 }
 
 export interface EmbeddedProject {

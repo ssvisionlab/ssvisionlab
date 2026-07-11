@@ -19,6 +19,9 @@ interface SerialMonitorProps {
   onAddLog: (log: EmbeddedConsoleLogEntry) => void;
   serialLogs: EmbeddedConsoleLogEntry[];
   onClearSerialLogs: () => void;
+  onBaudChange?: (baud: number) => void;
+  onPortChange?: (port: string) => void;
+  supportedBaudRates?: number[];
 }
 
 export const SerialMonitor: React.FC<SerialMonitorProps> = ({
@@ -27,7 +30,10 @@ export const SerialMonitor: React.FC<SerialMonitorProps> = ({
   isProgrammed,
   onAddLog,
   serialLogs,
-  onClearSerialLogs
+  onClearSerialLogs,
+  onBaudChange,
+  onPortChange,
+  supportedBaudRates
 }) => {
   const [isConnected, setIsConnected] = useState(false);
   const [hexMode, setHexMode] = useState(false);
@@ -121,8 +127,8 @@ export const SerialMonitor: React.FC<SerialMonitorProps> = ({
     <div className="flex flex-col h-full bg-[#020408] border border-slate-800 rounded-lg overflow-hidden flex-1" id="serial-monitor-widget">
       {/* Menu / Toolbar */}
       <div className="h-9 bg-[#04060b] border-b border-slate-800 flex items-center justify-between px-3 shrink-0 select-none">
-        <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-1">
+        <div className="flex items-center gap-2.5 overflow-x-auto scrollbar-none max-w-[70%]">
+          <div className="flex items-center gap-1 shrink-0">
             {isConnected ? (
               <Wifi size={13} className="text-emerald-400 animate-pulse" />
             ) : (
@@ -131,12 +137,12 @@ export const SerialMonitor: React.FC<SerialMonitorProps> = ({
             <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">Serial Terminal ({port})</span>
           </div>
 
-          <div className="h-3 w-[1px] bg-slate-800"></div>
+          <div className="h-3 w-[1px] bg-slate-800 shrink-0"></div>
 
           <button
             onClick={() => setIsConnected(!isConnected)}
             id="btn-serial-connect"
-            className={`px-2.5 py-0.5 rounded text-[10px] font-extrabold uppercase border-none cursor-pointer flex items-center gap-1 transition-all ${isConnected ? 'bg-rose-600 hover:bg-rose-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}
+            className={`px-2.5 py-0.5 rounded text-[10px] font-extrabold uppercase border-none cursor-pointer flex items-center gap-1 transition-all shrink-0 ${isConnected ? 'bg-rose-600 hover:bg-rose-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}
           >
             {isConnected ? (
               <>
@@ -148,6 +154,38 @@ export const SerialMonitor: React.FC<SerialMonitorProps> = ({
               </>
             )}
           </button>
+
+          <div className="h-3 w-[1px] bg-slate-800 shrink-0"></div>
+
+          {/* Port Selector */}
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="text-[9px] text-slate-500 font-bold uppercase">Port:</span>
+            <select
+              value={port}
+              onChange={(e) => onPortChange && onPortChange(e.target.value)}
+              className="px-1 py-0.5 bg-slate-900 border border-slate-800 rounded text-[10px] text-slate-300 font-mono outline-none focus:border-amber-500 cursor-pointer"
+              id="serial-port-selector"
+            >
+              {['/dev/ttyUSB0', '/dev/ttyUSB1', '/dev/ttyACM0', 'COM1', 'COM2', 'COM3', 'COM4'].map(p => (
+                <option key={p} value={p}>{p}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Baud Selector */}
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="text-[9px] text-slate-500 font-bold uppercase">Baud:</span>
+            <select
+              value={baudRate}
+              onChange={(e) => onBaudChange && onBaudChange(Number(e.target.value))}
+              className="px-1 py-0.5 bg-slate-900 border border-slate-800 rounded text-[10px] text-slate-300 font-mono outline-none focus:border-amber-500 cursor-pointer"
+              id="serial-baud-selector"
+            >
+              {(supportedBaudRates || [9600, 19200, 38400, 57600, 115200]).map(b => (
+                <option key={b} value={b}>{b}</option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {/* Display modes */}

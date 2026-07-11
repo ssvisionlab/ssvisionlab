@@ -183,14 +183,14 @@ export class SimulationKernel {
     // Solve connections & propagate properties for backwards compatibility
     this.runSolver();
 
-    this.emit('TickCompleted', { tick });
-
     // Revert/restore state
     if (previousState === 'RUNNING') {
       this.state = 'RUNNING';
     } else {
       this.state = 'PAUSED';
     }
+
+    this.emit('TickCompleted', { tick });
   }
 
   /**

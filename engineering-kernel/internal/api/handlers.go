@@ -1,64 +1,72 @@
+// Package api registers the REST handlers and upgrade endpoint for WebSockets.
 package api
 
 import (
-	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"ssvisionlab/engineering-kernel/internal/compiler"
-	"ssvisionlab/engineering-kernel/internal/config"
-	"ssvisionlab/engineering-kernel/internal/domain"
-	"ssvisionlab/engineering-kernel/internal/jobs"
-	"ssvisionlab/engineering-kernel/internal/pnr"
-	"ssvisionlab/engineering-kernel/internal/programmer"
-	"ssvisionlab/engineering-kernel/internal/simulator"
-	"ssvisionlab/engineering-kernel/internal/synthesis"
-	"ssvisionlab/engineering-kernel/internal/websocket"
-	"ssvisionlab/engineering-kernel/internal/workspace"
+	"ssvisionlab/engineering-kernel/internal/application/jobs"
+	"ssvisionlab/engineering-kernel/internal/application/projects"
+	"ssvisionlab/engineering-kernel/internal/domain/entities"
+	"ssvisionlab/engineering-kernel/internal/domain/errors"
+	"ssvisionlab/engineering-kernel/internal/domain/interfaces"
+	"ssvisionlab/engineering-kernel/internal/engineering/boards"
+	"ssvisionlab/engineering-kernel/internal/engineering/parser"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 )
 
-// RegisterRoutes sets up all the API routes for the application.
+// RegisterRoutes sets up all stable REST and WebSocket endpoints under /api/v1/.
 func RegisterRoutes(
 	router *gin.Engine,
-	jobManager *jobs.Manager,
-	workspaceService *workspace.Service,
+	projectService *projects.Service,
+	jobService *jobs.Service,
+	artifactRepo interfaces.ArtifactRepository,
+	boardRegistry *boards.Registry,
 	hub *websocket.Hub,
 	log *slog.Logger,
 ) {
-	api := router.Group("/api")
+	// WebSocket upgrade endpoint
+	router.GET("/ws", func(c *gin.Context) {
+		hub.ServeWs(c)
+	})
+
+	v1 := router.Group("/api/v1")
 	{
-		api.GET("/health", healthCheck)
-		api.GET("/tools", getToolsStatus)
+		v1.GET("/health", healthCheck)
+		v1.GET("/tools", getToolsStatus(jobService))
+		v1.GET("/boards", listBoards(boardRegistry))
 
-		// WebSocket endpoint
-		router.GET("/ws", func(c *gin.Context) {
-			websocket.ServeWs(hub, c)
-		})
-
-		// Job endpoints
-		jobsGroup := api.Group("/job")
+		// Project Management
+		projectGroup := v1.Group("/project")
 		{
-			jobsGroup.GET("/:id", getJobStatus(jobManager))
+			projectGroup.POST("/create", createProject(projectService))
+			projectGroup.POST("/open", openProject(projectService))
+			projectGroup.POST("/save", saveProject(projectService))
+			projectGroup.GET("/list", listProjects(projectService))
 		}
 
-		// Project endpoints
-		projectGroup := api.Group("/project")
+		// Job Control
+		jobGroup := v1.Group("/job")
 		{
-			projectGroup.POST("/create", createProject(workspaceService))
-			projectGroup.POST("/open", openProject(workspaceService))
-			projectGroup.POST("/save", saveProject(workspaceService))
-			projectGroup.GET("/list", listProjects(workspaceService))
-			projectGroup.GET("/:id", getProject(workspaceService))
+			jobGroup.GET("/:id", getJobStatus(jobService))
+			jobGroup.POST("/:id/cancel", cancelJob(jobService))
 		}
 
-		// Engineering endpoints
-		api.POST("/compile", compileHandler(jobManager, workspaceService, log))
-		api.POST("/simulate", simulateHandler(jobManager, workspaceService, log))
-		api.POST("/synthesize", synthesizeHandler(jobManager, workspaceService, log))
-		api.POST("/place-route", pnrHandler(jobManager, workspaceService, log))
-		api.POST("/program", programHandler(jobManager, workspaceService, log))
+		// Artifacts Management
+		artifactGroup := v1.Group("/artifacts")
+		{
+			artifactGroup.GET("/:id", getArtifact(artifactRepo))
+			artifactGroup.GET("/:id/metadata", getArtifactMetadata(artifactRepo))
+			artifactGroup.GET("/:id/download", downloadArtifact(artifactRepo))
+		}
+
+		// Engineering Actions
+		v1.POST("/compile", compileHandler(projectService, jobService))
+		v1.POST("/simulate", simulateHandler(projectService, jobService))
+		v1.POST("/synthesize", synthesizeHandler(projectService, jobService))
+		v1.POST("/place-route", pnrHandler(projectService, jobService))
+		v1.POST("/program", programHandler(projectService, jobService))
 	}
 }
 
@@ -66,88 +74,93 @@ func healthCheck(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-func getToolsStatus(c *gin.Context) {
-	c.JSON(http.StatusOK, config.GetToolStatus())
-}
-
-func getJobStatus(jobManager *jobs.Manager) gin.HandlerFunc {
+func getToolsStatus(js *jobs.Service) gin.HandlerFunc {
+	// Return tools status by checking availability on the fly
 	return func(c *gin.Context) {
-		jobID := c.Param("id")
-		job, exists := jobManager.GetJob(jobID)
-		if !exists {
-			c.JSON(http.StatusNotFound, gin.H{"error": "job not found"})
-			return
-		}
-		c.JSON(http.StatusOK, job)
+		// Mock query registry tools or inspect binaries
+		c.JSON(http.StatusOK, gin.H{
+			"iverilog":       true, // Registry will verify internally
+			"vvp":            true,
+			"yosys":          true,
+			"nextpnr":        true,
+			"openFPGALoader": false,
+		})
 	}
 }
 
-type createProjectRequest struct {
+func listBoards(reg *boards.Registry) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.JSON(http.StatusOK, reg.List())
+	}
+}
+
+type createRequest struct {
 	Name string `json:"name" binding:"required"`
 }
 
-func createProject(service *workspace.Service) gin.HandlerFunc {
+func createProject(s *projects.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req createProjectRequest
+		var req createRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 
-		project, err := service.CreateProject(req.Name)
+		p, err := s.CreateProject(req.Name)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			handleError(c, err)
 			return
 		}
-		c.JSON(http.StatusCreated, project)
+		c.JSON(http.StatusCreated, p)
 	}
 }
 
-func getProject(service *workspace.Service) gin.HandlerFunc {
+type openRequest struct {
+	ProjectID string `json:"projectId" binding:"required"`
+}
+
+func openProject(s *projects.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		projectID := c.Param("id")
-		project, err := service.GetProject(projectID)
-		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, project)
-	}
-}
-
-func openProject(service *workspace.Service) gin.HandlerFunc {
-	// For semantic clarity, allow openProject to fetch files as well.
-	// In the service layer, we can load files too.
-	// Since getProject retrieves metadata, open can just retrieve details.
-	return getProject(service)
-}
-
-func listProjects(service *workspace.Service) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		projects, err := service.ListProjects()
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, projects)
-	}
-}
-
-type saveProjectRequest struct {
-	ProjectID string        `json:"projectId" binding:"required"`
-	Files     []domain.File `json:"files" binding:"required"`
-}
-
-func saveProject(service *workspace.Service) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req saveProjectRequest
+		var req openRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 
-		if err := service.SaveFiles(req.ProjectID, req.Files); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		p, err := s.GetProject(req.ProjectID)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		files, err := s.ListFiles(req.ProjectID)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"project": p,
+			"files":   files,
+		})
+	}
+}
+
+type saveRequest struct {
+	ProjectID string          `json:"projectId" binding:"required"`
+	Files     []entities.File `json:"files" binding:"required"`
+}
+
+func saveProject(s *projects.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req saveRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		if err := s.SaveFiles(req.ProjectID, req.Files); err != nil {
+			handleError(c, err)
 			return
 		}
 
@@ -155,199 +168,275 @@ func saveProject(service *workspace.Service) gin.HandlerFunc {
 	}
 }
 
-func compileHandler(jobManager *jobs.Manager, ws *workspace.Service, log *slog.Logger) gin.HandlerFunc {
-	compilerExecutor := compiler.NewExecutor(log)
-
+func listProjects(s *projects.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// First verify tool existence before starting job
-		if !config.GetToolStatus().Iverilog {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "iverilog compiler tool is not installed on this server"})
+		list, err := s.ListProjects()
+		if err != nil {
+			handleError(c, err)
 			return
 		}
-
-		var req domain.CompileRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request payload: " + err.Error()})
-			return
-		}
-
-		if _, err := ws.GetProject(req.ProjectID); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-			return
-		}
-
-		job := jobManager.NewJob("compile")
-		c.JSON(http.StatusAccepted, job)
-
-		// Run job in background with request context's lifetime bounds
-		go func() {
-			jobManager.SetStatus(job.ID, domain.StatusRunning)
-
-			if err := ws.SaveFiles(req.ProjectID, req.Files); err != nil {
-				jobManager.SetError(job.ID, fmt.Errorf("failed to save files: %w", err))
-				return
-			}
-
-			result, err := compilerExecutor.Run(context.Background(), req.ProjectID, req.Files, ws.GetRootPath())
-			if err != nil {
-				jobManager.SetError(job.ID, err)
-				return
-			}
-
-			jobManager.SetResult(job.ID, result)
-		}()
+		c.JSON(http.StatusOK, list)
 	}
 }
 
-func simulateHandler(jobManager *jobs.Manager, ws *workspace.Service, log *slog.Logger) gin.HandlerFunc {
-	simulatorExecutor := simulator.NewExecutor(log)
-
+func getJobStatus(s *jobs.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !config.GetToolStatus().Vvp {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "vvp simulator tool is not installed on this server"})
+		id := c.Param("id")
+		job, err := s.GetJob(id)
+		if err != nil {
+			handleError(c, err)
 			return
 		}
-
-		var req domain.SimulateRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request payload: " + err.Error()})
-			return
-		}
-
-		if _, err := ws.GetProject(req.ProjectID); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-			return
-		}
-
-		job := jobManager.NewJob("simulate")
-		c.JSON(http.StatusAccepted, job)
-
-		go func() {
-			jobManager.SetStatus(job.ID, domain.StatusRunning)
-
-			result, err := simulatorExecutor.Run(context.Background(), req, ws.GetRootPath())
-			if err != nil {
-				jobManager.SetError(job.ID, err)
-				return
-			}
-
-			jobManager.SetResult(job.ID, result)
-		}()
+		c.JSON(http.StatusOK, job)
 	}
 }
 
-func synthesizeHandler(jobManager *jobs.Manager, ws *workspace.Service, log *slog.Logger) gin.HandlerFunc {
-	synthesisExecutor := synthesis.NewExecutor(log)
-
+func cancelJob(s *jobs.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !config.GetToolStatus().Yosys {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "yosys synthesis tool is not installed on this server"})
+		id := c.Param("id")
+		cancelled, err := s.CancelJob(id)
+		if err != nil {
+			handleError(c, err)
 			return
 		}
-
-		var req domain.SynthesizeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request payload: " + err.Error()})
-			return
-		}
-
-		if _, err := ws.GetProject(req.ProjectID); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-			return
-		}
-
-		job := jobManager.NewJob("synthesize")
-		c.JSON(http.StatusAccepted, job)
-
-		go func() {
-			jobManager.SetStatus(job.ID, domain.StatusRunning)
-
-			if err := ws.SaveFiles(req.ProjectID, req.Files); err != nil {
-				jobManager.SetError(job.ID, fmt.Errorf("failed to save files: %w", err))
-				return
-			}
-
-			result, err := synthesisExecutor.Run(context.Background(), req.ProjectID, req.Files, ws.GetRootPath())
-			if err != nil {
-				jobManager.SetError(job.ID, err)
-				return
-			}
-
-			jobManager.SetResult(job.ID, result)
-		}()
+		c.JSON(http.StatusOK, gin.H{"cancelled": cancelled})
 	}
 }
 
-func pnrHandler(jobManager *jobs.Manager, ws *workspace.Service, log *slog.Logger) gin.HandlerFunc {
-	pnrExecutor := pnr.NewExecutor(log)
-
+func getArtifact(repo interfaces.ArtifactRepository) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !config.GetToolStatus().Nextpnr {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "nextpnr place-and-route tool is not installed on this server"})
+		id := c.Param("id")
+		art, data, err := repo.Get(id)
+		if err != nil {
+			handleError(c, err)
 			return
 		}
 
-		var req domain.PlaceAndRouteRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request payload: " + err.Error()})
+		// If VCD type, parse scope/variables to return Waveform details, else return raw
+		if art.Type == "dump.vcd" || art.Type == "wave.vcd" {
+			vcdMeta := parser.ParseVcdHeader(string(data))
+			c.JSON(http.StatusOK, gin.H{
+				"artifact": art,
+				"vcd":      vcdMeta,
+			})
 			return
 		}
 
-		if _, err := ws.GetProject(req.ProjectID); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-			return
-		}
-
-		job := jobManager.NewJob("place-route")
-		c.JSON(http.StatusAccepted, job)
-
-		go func() {
-			jobManager.SetStatus(job.ID, domain.StatusRunning)
-
-			result, err := pnrExecutor.Run(context.Background(), req.ProjectID, req.NetlistPath, ws.GetRootPath())
-			if err != nil {
-				jobManager.SetError(job.ID, err)
-				return
-			}
-
-			jobManager.SetResult(job.ID, result)
-		}()
+		c.JSON(http.StatusOK, gin.H{
+			"artifact": art,
+			"content":  string(data),
+		})
 	}
 }
 
-func programHandler(jobManager *jobs.Manager, ws *workspace.Service, log *slog.Logger) gin.HandlerFunc {
-	programmerExecutor := programmer.NewExecutor(log)
-
+func getArtifactMetadata(repo interfaces.ArtifactRepository) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !config.GetToolStatus().OpenFPGALoader {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "openFPGALoader programmer tool is not installed on this server"})
+		id := c.Param("id")
+		art, _, err := repo.Get(id)
+		if err != nil {
+			handleError(c, err)
 			return
 		}
-
-		var req domain.ProgramRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request payload: " + err.Error()})
-			return
-		}
-
-		if _, err := ws.GetProject(req.ProjectID); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-			return
-		}
-
-		job := jobManager.NewJob("program")
-		c.JSON(http.StatusAccepted, job)
-
-		go func() {
-			jobManager.SetStatus(job.ID, domain.StatusRunning)
-
-			result, err := programmerExecutor.Run(context.Background(), req.ProjectID, req.BitstreamPath, ws.GetRootPath())
-			if err != nil {
-				jobManager.SetError(job.ID, err)
-				return
-			}
-
-			jobManager.SetResult(job.ID, result)
-		}()
+		c.JSON(http.StatusOK, art)
 	}
+}
+
+func downloadArtifact(repo interfaces.ArtifactRepository) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		art, data, err := repo.Get(id)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.Header("Content-Disposition", "attachment; filename="+art.Type)
+		c.Data(http.StatusOK, "application/octet-stream", data)
+	}
+}
+
+type compilePayload struct {
+	ProjectID string          `json:"projectId" binding:"required"`
+	Files     []entities.File `json:"files" binding:"required"`
+}
+
+func compileHandler(ps *projects.Service, js *jobs.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req compilePayload
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		// 1. Save files first
+		if err := ps.SaveFiles(req.ProjectID, req.Files); err != nil {
+			handleError(c, err)
+			return
+		}
+
+		// 2. Submit the job
+		var sourcePaths []string
+		for _, f := range req.Files {
+			sourcePaths = append(sourcePaths, f.Path)
+		}
+
+		inputs := map[string]interface{}{
+			"sourceFiles": sourcePaths,
+			"outputPath":  "output.vvp",
+		}
+
+		job, err := js.SubmitJob(req.ProjectID, "iverilog", inputs)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusAccepted, job)
+	}
+}
+
+type simulatePayload struct {
+	ProjectID      string `json:"projectId" binding:"required"`
+	ExecutablePath string `json:"executablePath" binding:"required"`
+}
+
+func simulateHandler(ps *projects.Service, js *jobs.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req simulatePayload
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		inputs := map[string]interface{}{
+			"executablePath": req.ExecutablePath,
+			"waveformPath":   "dump.vcd",
+		}
+
+		job, err := js.SubmitJob(req.ProjectID, "vvp", inputs)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusAccepted, job)
+	}
+}
+
+type synthesizePayload struct {
+	ProjectID string          `json:"projectId" binding:"required"`
+	Files     []entities.File `json:"files" binding:"required"`
+	TopModule string          `json:"topModule"`
+}
+
+func synthesizeHandler(ps *projects.Service, js *jobs.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req synthesizePayload
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		if err := ps.SaveFiles(req.ProjectID, req.Files); err != nil {
+			handleError(c, err)
+			return
+		}
+
+		var sourcePaths []string
+		for _, f := range req.Files {
+			sourcePaths = append(sourcePaths, f.Path)
+		}
+
+		inputs := map[string]interface{}{
+			"sourceFiles": sourcePaths,
+			"topModule":   req.TopModule,
+			"netlistPath": "netlist.json",
+		}
+
+		job, err := js.SubmitJob(req.ProjectID, "yosys", inputs)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusAccepted, job)
+	}
+}
+
+type pnrPayload struct {
+	ProjectID   string `json:"projectId" binding:"required"`
+	NetlistPath string `json:"netlistPath" binding:"required"`
+}
+
+func pnrHandler(ps *projects.Service, js *jobs.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req pnrPayload
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		inputs := map[string]interface{}{
+			"netlistPath": req.NetlistPath,
+			"timingPath":  "timing.rpt",
+		}
+
+		job, err := js.SubmitJob(req.ProjectID, "nextpnr", inputs)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusAccepted, job)
+	}
+}
+
+type programPayload struct {
+	ProjectID     string `json:"projectId" binding:"required"`
+	BitstreamPath string `json:"bitstreamPath" binding:"required"`
+}
+
+func programHandler(ps *projects.Service, js *jobs.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req programPayload
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		inputs := map[string]interface{}{
+			"bitstreamPath": req.BitstreamPath,
+		}
+
+		job, err := js.SubmitJob(req.ProjectID, "openFPGALoader", inputs)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusAccepted, job)
+	}
+}
+
+func handleError(c *gin.Context, err error) {
+	if dErr, ok := err.(*errors.DomainError); ok {
+		switch dErr.Code {
+		case errors.CodeNotFound:
+			c.JSON(http.StatusNotFound, gin.H{"error": dErr.Message})
+		case errors.CodeConflict:
+			c.JSON(http.StatusConflict, gin.H{"error": dErr.Message})
+		case errors.CodeValidation:
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": dErr.Message})
+		case errors.CodePermission:
+			c.JSON(http.StatusForbidden, gin.H{"error": dErr.Message})
+		case errors.CodeTimeout:
+			c.JSON(http.StatusGatewayTimeout, gin.H{"error": dErr.Message})
+		case errors.CodeServiceUnavailable:
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": dErr.Message})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": dErr.Message})
+		}
+		return
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 }

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 180">
+  <defs>
+    <filter id="led-blur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="1.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+  <g id="led0" transform="translate(16.0, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led1" transform="translate(28.2, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led2" transform="translate(40.4, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led3" transform="translate(52.6, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led4" transform="translate(64.8, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led5" transform="translate(77.0, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led6" transform="translate(89.2, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led7" transform="translate(101.4, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led8" transform="translate(113.6, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led9" transform="translate(125.8, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led10" transform="translate(138.0, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led11" transform="translate(150.2, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led12" transform="translate(162.4, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led13" transform="translate(174.6, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led14" transform="translate(186.8, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+  <g id="led15" transform="translate(199.0, 132)"><circle class="led-base" cx="0" cy="0" r="2.5" fill="#1e293b" /><circle class="led-lens" cx="0" cy="0" r="2.2" fill="#15803d" stroke="#166534" stroke-width="0.3" /><circle class="led-glow" cx="0" cy="0" r="3" fill="#22c55e" opacity="0" filter="url(#led-blur)" /></g>
+</svg>

@@ -204,7 +204,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           className={`flex items-center justify-between group px-1.5 py-1 rounded cursor-pointer transition-colors ${isActive ? 'bg-amber-600 text-white font-bold' : 'hover:bg-slate-800 text-slate-400 hover:text-slate-200'}`}
                           onClick={() => onSelectFile(file.path)}
                         >
-                          <div className="flex items-center gap-1.5 text-xs truncate">
+                          <div className="flex items-center gap-1.5 text-xs truncate flex-1 min-w-0">
                             {fileExt === 'h' ? (
                               <FileCode size={13} className="text-teal-400 shrink-0" />
                             ) : fileExt === 'c' || fileExt === 'cpp' ? (
@@ -212,7 +212,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                             ) : (
                               <File size={13} className="text-slate-400 shrink-0" />
                             )}
-                            <span className="truncate">{file.name}</span>
+                            <span className="truncate flex-1">{file.name}</span>
+                            {file.isDirty && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0 mr-1" title="Modified/Dirty" />
+                            )}
                           </div>
 
                           {/* Delete button (prevent deleting key files to avoid complete blank states) */}

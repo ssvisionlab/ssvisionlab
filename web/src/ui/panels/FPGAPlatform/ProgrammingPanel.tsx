@@ -6,12 +6,10 @@ import {
   Trash2, 
   RotateCw, 
   Zap,
-  Sliders,
-  Sparkles,
   Info
 } from 'lucide-react';
-import { FPGABoard, FPGAProject } from './types';
-import { FPGAToolchainAdapter } from '../../../core/tal/FPGAToolchainAdapter';
+import { FPGABoard, FPGAProject, WaveformSignal } from './types';
+import { BoardRenderer } from '../../../board-engine/BoardRenderer';
 
 interface ProgrammingPanelProps {
   isProgramming: boolean;
@@ -20,6 +18,7 @@ interface ProgrammingPanelProps {
   logs: string[];
   workspace?: any;
   project?: FPGAProject;
+  vcdSignals?: WaveformSignal[];
 }
 
 const DEFAULT_BOARDS: FPGABoard[] = [
@@ -63,7 +62,8 @@ export const ProgrammingPanel: React.FC<ProgrammingPanelProps> = ({
   onProgramBoard,
   logs: _logs,
   workspace,
-  project
+  project,
+  vcdSignals
 }) => {
   const [boards, setBoards] = useState<FPGABoard[]>(DEFAULT_BOARDS);
   const [selectedBoardId, setSelectedBoardId] = useState('basys3');
@@ -71,10 +71,7 @@ export const ProgrammingPanel: React.FC<ProgrammingPanelProps> = ({
   const [detecting, setDetecting] = useState(false);
   const [flashProgress, setFlashProgress] = useState(0);
 
-  // Virtual Peripherals State for live board interaction
-  const [switches, setSwitches] = useState<boolean[]>([false, false, false, false]);
-  const [leds, setLeds] = useState<boolean[]>([false, false, false, false]);
-  const [sevenSegVal, setSevenSegVal] = useState<string>('0');
+
 
   const selectedBoard = boards.find(b => b.id === selectedBoardId) || boards[0];
 
@@ -109,42 +106,7 @@ export const ProgrammingPanel: React.FC<ProgrammingPanelProps> = ({
     return () => {};
   }, [isProgrammed]);
 
-  // Evaluate the compiled HDL Verilog logic on switch toggles and clock cycles
-  useEffect(() => {
-    let nextLeds: boolean[] = [false, false, false, false];
-    let nextSevenSeg: string = '8';
 
-    if (isProgrammed) {
-      if (project) {
-        const res = FPGAToolchainAdapter.evaluateHDL(switches, count, project);
-        nextLeds = res.leds;
-        nextSevenSeg = res.sevenSegVal;
-      } else {
-        // Fallback default mock logic if no project exists
-        const fallbackLeds = [false, false, false, false];
-        fallbackLeds[0] = switches[0];
-        fallbackLeds[1] = switches[1];
-        fallbackLeds[2] = switches[0] !== switches[1];
-        fallbackLeds[3] = switches[0] && switches[1];
-        nextLeds = fallbackLeds;
-        const binVal = (switches[3] ? 2 : 0) + (switches[2] ? 1 : 0);
-        nextSevenSeg = String(binVal);
-      }
-    } else {
-      nextLeds = [false, false, false, false];
-      nextSevenSeg = '8'; // unprogrammed/off state shows default 8 or nothing
-    }
-
-    setLeds(prev => {
-      const changed = prev.some((val, idx) => val !== nextLeds[idx]) || prev.length !== nextLeds.length;
-      return changed ? nextLeds : prev;
-    });
-    setSevenSegVal(prev => prev !== nextSevenSeg ? nextSevenSeg : prev);
-  }, [switches, count, isProgrammed, project]);
-
-  const handleToggleSwitch = (idx: number) => {
-    setSwitches(prev => prev.map((s, i) => i === idx ? !s : s));
-  };
 
   // Add / Remove Boards logic
   const handleAddBoard = () => {
@@ -256,78 +218,15 @@ export const ProgrammingPanel: React.FC<ProgrammingPanelProps> = ({
           </div>
 
           {/* VIRTUAL HARDWARE INTERACTIVE PANEL (Part 12) */}
-          <div className="bg-[#04060a]/40 p-4 border border-slate-850 rounded-lg flex flex-col gap-4">
-            <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Sliders size={13} className="text-amber-400" />
-                Onboard Peripheral Interactive Emulator
-              </h3>
-              <span className={`text-[10px] px-1.5 py-0.5 rounded font-extrabold border ${isProgrammed ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-slate-900 text-slate-500 border-slate-800'}`}>
-                {isProgrammed ? 'ACTIVE: RUNNING' : 'OFFLINE: FLASH PENDING'}
-              </span>
-            </div>
-
-            <div className="flex flex-col md:flex-row gap-6 p-4 bg-slate-950 rounded-lg border border-slate-900 justify-around items-center">
-              
-              {/* LED array */}
-              <div className="flex flex-col gap-2 items-center">
-                <span className="text-[10px] font-extrabold text-slate-500 tracking-wider">ONBOARD LEDS</span>
-                <div className="flex gap-4">
-                  {leds.map((val, idx) => (
-                    <div key={idx} className="flex flex-col gap-1 items-center">
-                      {/* LED Bulb */}
-                      <div className={`w-4 h-4 rounded-full transition-all duration-300 border ${val ? 'bg-emerald-400 border-emerald-300 shadow-[0_0_10px_#10b981]' : 'bg-emerald-950/60 border-emerald-900'}`} />
-                      <span className="text-[9px] font-mono font-bold text-slate-500">LED{idx}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* 7 Segment Display */}
-              <div className="flex flex-col gap-2 items-center">
-                <span className="text-[10px] font-extrabold text-slate-500 tracking-wider">HEX DISPLAY</span>
-                <div className="bg-black/95 p-2 rounded border border-slate-900 flex items-center justify-center w-14 h-16 relative">
-                  {/* Segment SVG drawing */}
-                  <span className={`font-mono text-3xl font-black transition-all ${isProgrammed ? 'text-rose-500 drop-shadow-[0_0_4px_#ef4444]' : 'text-rose-950/30'}`}>
-                    {sevenSegVal}
-                  </span>
-                </div>
-              </div>
-
-              {/* Switches array */}
-              <div className="flex flex-col gap-2 items-center">
-                <span className="text-[10px] font-extrabold text-slate-500 tracking-wider">INPUT SWITCHES</span>
-                <div className="flex gap-4">
-                  {switches.map((val, idx) => (
-                    <div key={idx} className="flex flex-col gap-1.5 items-center">
-                      {/* Interactive toggle switch body */}
-                      <div 
-                        onClick={() => isProgrammed && handleToggleSwitch(idx)}
-                        className={`w-6 h-10 rounded border p-0.5 cursor-pointer flex flex-col justify-between transition-all ${!isProgrammed ? 'opacity-40 cursor-not-allowed bg-slate-900 border-slate-800' : val ? 'bg-sky-950 border-sky-400' : 'bg-slate-900 border-slate-700'}`}
-                      >
-                        {/* Lever */}
-                        <div className={`w-full h-4 rounded-sm transition-all shadow ${val ? 'bg-sky-400 self-start' : 'bg-slate-600 self-end'}`} />
-                      </div>
-                      <span className="text-[9px] font-mono font-bold text-slate-500">SW{idx}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Simulated Logic guide box */}
-            {isProgrammed && (
-              <div className="p-3 bg-amber-500/5 rounded border border-amber-500/10 flex gap-2">
-                <Sparkles className="text-amber-400 shrink-0 mt-0.5 animate-pulse" size={13} />
-                <div className="flex flex-col gap-0.5 text-[11px] font-sans">
-                  <span className="font-extrabold text-slate-300">Program Logic active: 2-Bit Adder + Dec</span>
-                  <span className="text-slate-500 leading-relaxed">
-                    Toggle <code className="text-sky-400">SW0</code> and <code className="text-sky-400">SW1</code> to feed binary inputs. <code className="text-emerald-400">LED0..3</code> will display the logic adder output: Sum, Carry, and XOR states. Toggle <code className="text-sky-400">SW2..3</code> to decode binary inputs directly into decimal figures on the 7-segment hex display!
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
+          {project && (
+            <BoardRenderer
+              boardId={selectedBoardId}
+              isProgrammed={isProgrammed}
+              project={project}
+              clockCount={count}
+              vcdSignals={vcdSignals}
+            />
+          )}
 
         </div>
 

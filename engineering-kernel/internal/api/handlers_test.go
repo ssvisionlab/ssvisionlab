@@ -8,11 +8,19 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"ssvisionlab/engineering-kernel/internal/api"
-	"ssvisionlab/engineering-kernel/internal/config"
-	"ssvisionlab/engineering-kernel/internal/jobs"
+	"ssvisionlab/engineering-kernel/internal/engineering/boards"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/eventbus"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 	"ssvisionlab/engineering-kernel/internal/logger"
-	"ssvisionlab/engineering-kernel/internal/websocket"
-	"ssvisionlab/engineering-kernel/internal/workspace"
+
+	jobService "ssvisionlab/engineering-kernel/internal/application/jobs"
+	projectService "ssvisionlab/engineering-kernel/internal/application/projects"
+	artifactsStore "ssvisionlab/engineering-kernel/internal/storage/artifacts"
+	jobsStore "ssvisionlab/engineering-kernel/internal/storage/jobs"
+	projectsStore "ssvisionlab/engineering-kernel/internal/storage/projects"
 )
 
 func TestHealthCheckAndTools(t *testing.T) {
@@ -20,14 +28,32 @@ func TestHealthCheckAndTools(t *testing.T) {
 	router := gin.New()
 
 	log := logger.New("development")
-	hub := websocket.NewHub(log)
-	jobManager := jobs.NewManager(log, hub)
-	workspaceService := workspace.NewService("test_jobs", log)
+	eb := eventbus.New()
+	sb, err := filesystem.NewSandbox("test_jobs_sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = sb.Remove(".")
+	}()
 
-	api.RegisterRoutes(router, jobManager, workspaceService, hub, log)
+	projectRepo := projectsStore.New(sb)
+	jobRepo := jobsStore.New()
+	artifactRepo := artifactsStore.New(sb)
+
+	toolReg := toolchains.NewRegistry()
+	boardReg := boards.NewRegistry()
+
+	hub := websocket.NewHub(log)
+	sched := scheduler.New(4)
+
+	ps := projectService.NewService(projectRepo, eb)
+	js := jobService.NewService(jobRepo, artifactRepo, eb, sched, toolReg, sb)
+
+	api.RegisterRoutes(router, ps, js, artifactRepo, boardReg, hub, log)
 
 	// Test Health Endpoint
-	req, _ := http.NewRequest("GET", "/api/health", nil)
+	req, _ := http.NewRequest("GET", "/api/v1/health", nil)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
@@ -44,16 +70,11 @@ func TestHealthCheckAndTools(t *testing.T) {
 	}
 
 	// Test Tools Endpoint
-	req2, _ := http.NewRequest("GET", "/api/tools", nil)
+	req2, _ := http.NewRequest("GET", "/api/v1/tools", nil)
 	w2 := httptest.NewRecorder()
 	router.ServeHTTP(w2, req2)
 
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d", w2.Code)
-	}
-
-	var toolsResp config.ToolStatus
-	if err := json.Unmarshal(w2.Body.Bytes(), &toolsResp); err != nil {
-		t.Fatal(err)
 	}
 }

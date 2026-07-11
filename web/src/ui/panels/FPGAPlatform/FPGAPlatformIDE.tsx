@@ -328,12 +328,15 @@ export const FPGAPlatformIDE: React.FC<FPGAPlatformIDEProps> = ({
       language: ext as any,
       isTestbench
     };
-    setProject(prev => ({
-      ...prev,
-      files: { ...prev.files, [path]: file },
-      openFilePaths: [...prev.openFilePaths, path],
-      activeFilePath: path
-    }));
+    setProject(prev => {
+      const open = prev.openFilePaths.includes(path) ? prev.openFilePaths : [...prev.openFilePaths, path];
+      return {
+        ...prev,
+        files: { ...prev.files, [path]: file },
+        openFilePaths: open,
+        activeFilePath: path
+      };
+    });
     appendLog('compile', `File created successfully: ${path}`, 'success');
   };
 
@@ -555,6 +558,7 @@ export const FPGAPlatformIDE: React.FC<FPGAPlatformIDEProps> = ({
                 onProgramBoard={handleProgramBoard}
                 logs={consoleLogs.programming.map(l => l.text)}
                 project={project}
+                vcdSignals={vcdSignals}
               />
             )}
           </div>

@@ -19,7 +19,6 @@ import { GenericComponentDefinitionLoader } from '../../core/registry/GenericCom
 import { SimulationEngine } from '../../electronics/simulation/SimulationEngine';
 import { SimulationKernel } from '../../electronics/simulation/SimulationKernel';
 import { useWorkspaceManager } from '../../core/services/WorkspaceContext';
-import { applySimulationMode } from '../../electronics/simulation/simulationFlow';
 
 // Import workspace registration system (Part 4)
 import { WorkspaceRegistry } from '../../core/workspace/WorkspaceRegistry';
@@ -92,7 +91,16 @@ export const Simulator: React.FC = () => {
   } | null>(null);
 
   // Simulation states
-  const [isSimulating, setIsSimulating] = useState(false);
+  const [isSimulating, setIsSimulatingState] = useState(false);
+
+  const setIsSimulating = (simulating: boolean) => {
+    const simEngine = SimulationEngine.getInstance();
+    if (simulating) {
+      simEngine.run();
+    } else {
+      simEngine.stop();
+    }
+  };
 
   // Toast notifications state
   const [toasts, setToasts] = useState<Array<{
@@ -169,8 +177,14 @@ export const Simulator: React.FC = () => {
     const kernel = SimulationKernel.getInstance();
     
     const handleEvent = (_event: any) => {
+      const state = kernel.getState();
+      setIsSimulatingState(state === 'RUNNING' || state === 'PAUSED' || state === 'STEPPING');
       triggerUpdate();
     };
+
+    // Initialize state on mount/re-render
+    const initialState = kernel.getState();
+    setIsSimulatingState(initialState === 'RUNNING' || initialState === 'PAUSED' || initialState === 'STEPPING');
 
     const unsubStart = kernel.addListener('SimulationStarted', handleEvent);
     const unsubStop = kernel.addListener('SimulationStopped', handleEvent);
@@ -208,6 +222,7 @@ export const Simulator: React.FC = () => {
     scheduler.setComponents(components as any);
 
     const simEngine = SimulationEngine.getInstance();
+    simEngine.setContext(workspace);
 
     if (!isSimulating) {
       components.forEach(comp => {
@@ -216,9 +231,11 @@ export const Simulator: React.FC = () => {
         }
       });
       scheduler.reset();
+      simEngine.stop();
+    } else {
+      // While simulating, the background SimulationKernel ticker handles step execution asynchronously.
+      // We do not execute synchronous solver/step logic here to prevent React state-update infinite loops.
     }
-
-    applySimulationMode(simEngine, workspace, isSimulating);
 
     workspace.emit('stateRestore', { reason: 'simulation' });
   }, [

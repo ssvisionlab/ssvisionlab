@@ -1,0 +1,18 @@
+{
+  "id": "basys3",
+  "name": "Xilinx Basys 3 Development Board",
+  "version": "1.0.0",
+  "width": 220,
+  "height": 180,
+  "boardSvg": "/boards/basys3/board.svg",
+  "layers": {
+    "pcb": "/boards/basys3/layers/pcb.svg",
+    "silkscreen": "/boards/basys3/layers/silkscreen.svg",
+    "switches": "/boards/basys3/layers/switches.svg",
+    "leds": "/boards/basys3/layers/leds.svg",
+    "buttons": "/boards/basys3/layers/buttons.svg",
+    "displays": "/boards/basys3/layers/displays.svg",
+    "connectors": "/boards/basys3/layers/connectors.svg",
+    "decorations": "/boards/basys3/layers/decorations.svg"
+  }
+}

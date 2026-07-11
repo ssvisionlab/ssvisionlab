@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 180">
+  <!-- JA, JB, JC, JD Pmod connectors -->
+  <rect x="15" y="2" width="40" height="10" rx="1" fill="#1e293b" stroke="#0f172a" />
+  <rect x="165" y="2" width="40" height="10" rx="1" fill="#1e293b" stroke="#0f172a" />
+  <rect x="2" y="50" width="10" height="16" rx="1.5" fill="#475569" stroke="#334155" />
+  <rect x="2" y="54" width="6" height="8" fill="#0f172a" />
+</svg>

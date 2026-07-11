@@ -9,7 +9,8 @@ import { PlaceAndRoutePanel } from '../panels/FPGAPlatform/PlaceAndRoutePanel';
 import { ProgrammingPanel } from '../panels/FPGAPlatform/ProgrammingPanel';
 import { FPGAProject, ConsoleLogEntry, WaveformSignal, ResourceMetrics, HDLFile } from '../panels/FPGAPlatform/types';
 import { FPGAToolchainAdapter } from '../../core/tal/FPGAToolchainAdapter';
-import { FolderTree, Code, Sliders, BarChart2, Compass, Usb, RotateCw, Play } from 'lucide-react';
+import { EngineeringKernel } from '../../core/kernel/EngineeringKernel';
+import { FolderTree, Code, Sliders, BarChart2, Compass, Usb, RotateCw, Play, Edit2, Trash2, Plus, RefreshCw, Download, Upload } from 'lucide-react';
 
 const INITIAL_FILES: Record<string, HDLFile> = {
   'hdl/top.v': {
@@ -98,6 +99,14 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
   const [project, setProject] = useState<FPGAProject>(() => {
     const compId = canvasFPGA ? canvasFPGA.id : 'virtual_basys3';
     const compName = canvasFPGA ? canvasFPGA.name : 'Virtual Basys3 Board';
+    try {
+      const saved = localStorage.getItem(`ssvisionlab_fpga_project_${compId}`);
+      if (saved) {
+        return JSON.parse(saved);
+      }
+    } catch (e) {
+      console.warn('Storage read blocked:', e);
+    }
     return initialProjectState(compId, compName);
   });
 
@@ -106,10 +115,27 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
     if (canvasFPGA) {
       setProject(prev => {
         if (prev.componentId === canvasFPGA.id) return prev;
+        try {
+          const saved = localStorage.getItem(`ssvisionlab_fpga_project_${canvasFPGA.id}`);
+          if (saved) {
+            return JSON.parse(saved);
+          }
+        } catch (e) {
+          console.warn('Storage read blocked:', e);
+        }
         return initialProjectState(canvasFPGA.id, canvasFPGA.name);
       });
     }
   }, [canvasFPGA]);
+
+  // Persist project changes to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(`ssvisionlab_fpga_project_${project.componentId}`, JSON.stringify(project));
+    } catch (e) {
+      console.warn('Storage write blocked:', e);
+    }
+  }, [project]);
 
   const [currentTab, setCurrentTab] = useState<'editor' | 'wave' | 'synth' | 'pnr' | 'program'>('editor');
 
@@ -137,11 +163,7 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
 
   const toolchain = useMemo(() => new FPGAToolchainAdapter(), []);
 
-  // Set initial logs on mount
-  useEffect(() => {
-    appendLog('compile', 'FPGA Developer Workspace Loaded successfully.', 'success');
-    appendLog('compile', 'Double-click design files inside the Tree panel to edit or construct Verilog modules.', 'info');
-  }, []);
+  const [isKernelConnected, setIsKernelConnected] = useState(false);
 
   const appendLog = (tabId: string, text: string, type: 'info' | 'warning' | 'error' | 'success' = 'info') => {
     const entry: ConsoleLogEntry = {
@@ -159,6 +181,56 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
     });
   };
 
+  // Set initial logs on mount
+  useEffect(() => {
+    appendLog('compile', 'FPGA Developer Workspace Loaded successfully.', 'success');
+    appendLog('compile', 'Double-click design files inside the Tree panel to edit or construct Verilog modules.', 'info');
+  }, []);
+
+  // Subscribe to websocket kernel status & logging
+  useEffect(() => {
+    const kernel = EngineeringKernel.getInstance();
+    setIsKernelConnected(kernel.isConnected());
+
+    const onStatusChange = (data: any) => {
+      if (data && typeof data.connected === 'boolean') {
+        setIsKernelConnected(data.connected);
+      }
+    };
+
+    const onLog = (data: any) => {
+      if (data && typeof data.text === 'string') {
+        const tabId = data.tabId || 'toolchain';
+        const type = data.type || 'info';
+        appendLog(tabId, data.text, type);
+      }
+    };
+
+    const onProgress = (data: any) => {
+      if (data && typeof data.progress === 'number') {
+        appendLog('toolchain', `Progress: ${data.progress}%`, 'info');
+      }
+    };
+
+    const onError = (data: any) => {
+      if (data && typeof data.text === 'string') {
+        appendLog('error', data.text, 'error');
+      }
+    };
+
+    kernel.subscribe('statusChange', onStatusChange);
+    kernel.subscribe('log', onLog);
+    kernel.subscribe('progress', onProgress);
+    kernel.subscribe('error', onError);
+
+    return () => {
+      kernel.unsubscribe('statusChange', onStatusChange);
+      kernel.unsubscribe('log', onLog);
+      kernel.unsubscribe('progress', onProgress);
+      kernel.unsubscribe('error', onError);
+    };
+  }, []);
+
   // Compile Trigger
   const handleCompile = async () => {
     setIsCompiling(true);
@@ -170,7 +242,6 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
       // Feed log lists back to consoles
       res.logs.forEach(l => appendLog('compile', l.text, l.type));
       res.logs.forEach(l => appendLog('toolchain', `[iverilog] ${l.text}`, l.type));
-      res.errors.forEach(e => appendLog('compile', e.text, e.type));
 
       setIsCompiled(res.success);
     } catch (err: any) {
@@ -337,12 +408,15 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
       language: ext as any,
       isTestbench
     };
-    setProject(prev => ({
-      ...prev,
-      files: { ...prev.files, [path]: file },
-      openFilePaths: [...prev.openFilePaths, path],
-      activeFilePath: path
-    }));
+    setProject(prev => {
+      const open = prev.openFilePaths.includes(path) ? prev.openFilePaths : [...prev.openFilePaths, path];
+      return {
+        ...prev,
+        files: { ...prev.files, [path]: file },
+        openFilePaths: open,
+        activeFilePath: path
+      };
+    });
     appendLog('compile', `File created successfully: ${path}`, 'success');
   };
 
@@ -388,6 +462,95 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
     }
   };
 
+  // Rename Project (F02)
+  const handleRenameProject = () => {
+    const newName = prompt('Enter new project name:', project.name);
+    if (newName && newName.trim()) {
+      setProject(prev => ({ ...prev, name: newName.trim() }));
+      appendLog('compile', `Project renamed to: ${newName.trim()}`, 'info');
+    }
+  };
+
+  // Reload / Reset Project (F02)
+  const handleReloadProject = () => {
+    if (confirm('Are you sure you want to reload/reset this project? This will restore all default files and discard unsaved edits.')) {
+      const compId = canvasFPGA ? canvasFPGA.id : 'virtual_basys3';
+      const compName = canvasFPGA ? canvasFPGA.name : 'Virtual Basys3 Board';
+      const fresh = initialProjectState(compId, compName);
+      setProject(fresh);
+      appendLog('compile', 'Project reloaded to default template files.', 'warning');
+    }
+  };
+
+  // Create / New Project (F02)
+  const handleCreateProject = () => {
+    const name = prompt('Enter name for the new FPGA project:', 'New FPGA Project');
+    if (name && name.trim()) {
+      const compId = canvasFPGA ? canvasFPGA.id : 'virtual_basys3';
+      const fresh = initialProjectState(compId, name.trim());
+      setProject(fresh);
+      appendLog('compile', `Created new FPGA Project: ${name.trim()}`, 'success');
+    }
+  };
+
+  // Delete Project (F02)
+  const handleDeleteProject = () => {
+    if (confirm('Are you sure you want to delete this project? This will reset all files and clear saved project data.')) {
+      const compId = canvasFPGA ? canvasFPGA.id : 'virtual_basys3';
+      const compName = canvasFPGA ? canvasFPGA.name : 'Virtual Basys3 Board';
+      localStorage.removeItem(`ssvisionlab_fpga_project_${compId}`);
+      const fresh = initialProjectState(compId, compName);
+      setProject(fresh);
+      appendLog('compile', 'Project deleted and reset to initial state.', 'error');
+    }
+  };
+
+  // Export Workspace to JSON package (F15)
+  const handleExportWorkspace = () => {
+    try {
+      const jsonStr = JSON.stringify(project, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `fpga_workspace_${project.name.toLowerCase().replace(/\s+/g, '_')}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      appendLog('compile', 'Workspace project files exported successfully.', 'success');
+    } catch (e: any) {
+      appendLog('compile', `Export failed: ${e.message}`, 'error');
+    }
+  };
+
+  // Import Workspace from JSON package (F15)
+  const handleImportWorkspace = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const imported = JSON.parse(event.target?.result as string);
+        if (imported && imported.id && imported.files && imported.name) {
+          // Keep componentId matched to prevent canvas mismatch
+          const compId = canvasFPGA ? canvasFPGA.id : 'virtual_basys3';
+          imported.componentId = compId;
+          imported.id = `fpga_project_${compId}`;
+          setProject(imported);
+          appendLog('compile', `Workspace successfully imported: ${imported.name}`, 'success');
+        } else {
+          appendLog('compile', 'Invalid project schema: Missing required fields (id, name, files).', 'error');
+        }
+      } catch (err: any) {
+        appendLog('compile', `Import failed: ${err.message}`, 'error');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
   return (
     <div className="flex-1 flex flex-col overflow-hidden text-slate-100 bg-[#02050a]" id="fpga-workspace-root">
       
@@ -405,6 +568,55 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
               </span>
             </h1>
             <span className="text-[9px] text-slate-500 font-bold font-mono">Xilinx Artix-7 RTL Compiler Host</span>
+          </div>
+          
+          {/* Project Studio Management controls (F02, F15) */}
+          <div className="flex items-center gap-1 ml-2 border-l border-slate-800 pl-3">
+            <button 
+              onClick={handleRenameProject}
+              className="p-1 hover:bg-slate-800 text-slate-500 hover:text-sky-400 rounded border border-slate-800 bg-transparent cursor-pointer"
+              title="Rename Project"
+            >
+              <Edit2 size={10} />
+            </button>
+            <button 
+              onClick={handleCreateProject}
+              className="p-1 hover:bg-slate-800 text-slate-500 hover:text-emerald-400 rounded border border-slate-800 bg-transparent cursor-pointer"
+              title="Create New Project"
+            >
+              <Plus size={10} />
+            </button>
+            <button 
+              onClick={handleReloadProject}
+              className="p-1 hover:bg-slate-800 text-slate-500 hover:text-amber-400 rounded border border-slate-800 bg-transparent cursor-pointer"
+              title="Reload/Reset default files"
+            >
+              <RefreshCw size={10} />
+            </button>
+            <button 
+              onClick={handleDeleteProject}
+              className="p-1 hover:bg-slate-800 text-slate-500 hover:text-rose-400 rounded border border-slate-800 bg-transparent cursor-pointer"
+              title="Delete project state"
+            >
+              <Trash2 size={10} />
+            </button>
+            <div className="h-3 w-[1px] bg-slate-800 mx-1"></div>
+            <button 
+              onClick={handleExportWorkspace}
+              className="p-1 hover:bg-slate-800 text-slate-500 hover:text-sky-400 rounded border border-slate-800 bg-transparent cursor-pointer"
+              title="Export Workspace package to JSON"
+            >
+              <Download size={10} />
+            </button>
+            <label className="p-1 hover:bg-slate-800 text-slate-500 hover:text-emerald-400 rounded border border-slate-800 bg-transparent cursor-pointer flex items-center justify-center">
+              <Upload size={10} />
+              <input 
+                type="file" 
+                accept=".json" 
+                onChange={handleImportWorkspace} 
+                className="hidden" 
+              />
+            </label>
           </div>
         </div>
 
@@ -448,6 +660,35 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
         </div>
 
       </div>
+
+      {!isKernelConnected && (
+        <div className="bg-amber-950/40 border-b border-amber-900/60 px-4 py-2 flex items-center justify-between text-amber-400 text-xs font-bold font-sans">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+            <span>WebSocket Offline (REST API Fallback Active)</span>
+          </div>
+          <button
+            onClick={async () => {
+              appendLog('toolchain', 'Attempting to reconnect to Engineering Kernel WebSocket...', 'info');
+              try {
+                await EngineeringKernel.getInstance().connect();
+                const connected = EngineeringKernel.getInstance().isConnected();
+                setIsKernelConnected(connected);
+                if (connected) {
+                  appendLog('toolchain', 'Successfully connected to Engineering Kernel!', 'success');
+                } else {
+                  appendLog('toolchain', 'Could not establish connection to Engineering Kernel.', 'error');
+                }
+              } catch (err: any) {
+                appendLog('toolchain', `Reconnection attempt failed: ${err.message}`, 'error');
+              }
+            }}
+            className="px-2 py-0.5 rounded bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/20 text-rose-400 text-[10px] font-bold uppercase cursor-pointer transition-all"
+          >
+            Reconnect
+          </button>
+        </div>
+      )}
 
       {/* Main split work panes */}
       <div className="flex-1 flex overflow-hidden">
@@ -557,6 +798,7 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
                 logs={consoleLogs.programming.map(l => l.text)}
                 workspace={workspace}
                 project={project}
+                vcdSignals={vcdSignals}
               />
             )}
           </div>

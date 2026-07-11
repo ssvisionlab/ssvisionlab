@@ -1,0 +1,454 @@
+[
+  {
+    "id": "sw0",
+    "type": "Switch",
+    "label": "SW0",
+    "location": { "x": 12.0, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["V17"],
+    "activePolarity": "high",
+    "keyboardShortcut": "0"
+  },
+  {
+    "id": "sw1",
+    "type": "Switch",
+    "label": "SW1",
+    "location": { "x": 24.2, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["V16"],
+    "activePolarity": "high",
+    "keyboardShortcut": "1"
+  },
+  {
+    "id": "sw2",
+    "type": "Switch",
+    "label": "SW2",
+    "location": { "x": 36.4, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["W16"],
+    "activePolarity": "high",
+    "keyboardShortcut": "2"
+  },
+  {
+    "id": "sw3",
+    "type": "Switch",
+    "label": "SW3",
+    "location": { "x": 48.6, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["W17"],
+    "activePolarity": "high",
+    "keyboardShortcut": "3"
+  },
+  {
+    "id": "sw4",
+    "type": "Switch",
+    "label": "SW4",
+    "location": { "x": 60.8, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["W15"],
+    "activePolarity": "high",
+    "keyboardShortcut": "4"
+  },
+  {
+    "id": "sw5",
+    "type": "Switch",
+    "label": "SW5",
+    "location": { "x": 73.0, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["V15"],
+    "activePolarity": "high",
+    "keyboardShortcut": "5"
+  },
+  {
+    "id": "sw6",
+    "type": "Switch",
+    "label": "SW6",
+    "location": { "x": 85.2, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["W14"],
+    "activePolarity": "high",
+    "keyboardShortcut": "6"
+  },
+  {
+    "id": "sw7",
+    "type": "Switch",
+    "label": "SW7",
+    "location": { "x": 97.4, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["W13"],
+    "activePolarity": "high",
+    "keyboardShortcut": "7"
+  },
+  {
+    "id": "sw8",
+    "type": "Switch",
+    "label": "SW8",
+    "location": { "x": 109.6, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["V2"],
+    "activePolarity": "high",
+    "keyboardShortcut": "8"
+  },
+  {
+    "id": "sw9",
+    "type": "Switch",
+    "label": "SW9",
+    "location": { "x": 121.8, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["T3"],
+    "activePolarity": "high",
+    "keyboardShortcut": "9"
+  },
+  {
+    "id": "sw10",
+    "type": "Switch",
+    "label": "SW10",
+    "location": { "x": 134.0, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["T2"],
+    "activePolarity": "high",
+    "keyboardShortcut": "q"
+  },
+  {
+    "id": "sw11",
+    "type": "Switch",
+    "label": "SW11",
+    "location": { "x": 146.2, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["R3"],
+    "activePolarity": "high",
+    "keyboardShortcut": "w"
+  },
+  {
+    "id": "sw12",
+    "type": "Switch",
+    "label": "SW12",
+    "location": { "x": 158.4, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["W2"],
+    "activePolarity": "high",
+    "keyboardShortcut": "e"
+  },
+  {
+    "id": "sw13",
+    "type": "Switch",
+    "label": "SW13",
+    "location": { "x": 170.6, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["U1"],
+    "activePolarity": "high",
+    "keyboardShortcut": "r"
+  },
+  {
+    "id": "sw14",
+    "type": "Switch",
+    "label": "SW14",
+    "location": { "x": 182.8, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["T1"],
+    "activePolarity": "high",
+    "keyboardShortcut": "t"
+  },
+  {
+    "id": "sw15",
+    "type": "Switch",
+    "label": "SW15",
+    "location": { "x": 195.0, "y": 142, "width": 8, "height": 16, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 8, "height": 16 } },
+    "pins": ["R2"],
+    "activePolarity": "high",
+    "keyboardShortcut": "y"
+  },
+
+  {
+    "id": "led0",
+    "type": "LED",
+    "label": "LD0",
+    "location": { "x": 16.0, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["U16"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led1",
+    "type": "LED",
+    "label": "LD1",
+    "location": { "x": 28.2, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["E19"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led2",
+    "type": "LED",
+    "label": "LD2",
+    "location": { "x": 40.4, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["U19"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led3",
+    "type": "LED",
+    "label": "LD3",
+    "location": { "x": 52.6, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["V19"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led4",
+    "type": "LED",
+    "label": "LD4",
+    "location": { "x": 64.8, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["W18"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led5",
+    "type": "LED",
+    "label": "LD5",
+    "location": { "x": 77.0, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["U15"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led6",
+    "type": "LED",
+    "label": "LD6",
+    "location": { "x": 89.2, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["U14"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led7",
+    "type": "LED",
+    "label": "LD7",
+    "location": { "x": 101.4, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["V14"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led8",
+    "type": "LED",
+    "label": "LD8",
+    "location": { "x": 113.6, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["V13"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led9",
+    "type": "LED",
+    "label": "LD9",
+    "location": { "x": 125.8, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["V3"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led10",
+    "type": "LED",
+    "label": "LD10",
+    "location": { "x": 138.0, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["W3"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led11",
+    "type": "LED",
+    "label": "LD11",
+    "location": { "x": 150.2, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["U3"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led12",
+    "type": "LED",
+    "label": "LD12",
+    "location": { "x": 162.4, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["P3"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led13",
+    "type": "LED",
+    "label": "LD13",
+    "location": { "x": 174.6, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["N3"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led14",
+    "type": "LED",
+    "label": "LD14",
+    "location": { "x": 186.8, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["P1"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+  {
+    "id": "led15",
+    "type": "LED",
+    "label": "LD15",
+    "location": { "x": 199.0, "y": 132.0, "width": 5, "height": 5, "radius": 2.5 },
+    "pins": ["L1"],
+    "activePolarity": "high",
+    "color": "green"
+  },
+
+  {
+    "id": "btn_u",
+    "type": "PushButton",
+    "label": "BTNU",
+    "location": { "x": 180, "y": 60, "width": 10, "height": 10, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 10, "height": 10 } },
+    "pins": ["T18"],
+    "activePolarity": "high",
+    "keyboardKey": "ArrowUp"
+  },
+  {
+    "id": "btn_l",
+    "type": "PushButton",
+    "label": "BTNL",
+    "location": { "x": 165, "y": 75, "width": 10, "height": 10, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 10, "height": 10 } },
+    "pins": ["W19"],
+    "activePolarity": "high",
+    "keyboardKey": "ArrowLeft"
+  },
+  {
+    "id": "btn_c",
+    "type": "PushButton",
+    "label": "BTNC",
+    "location": { "x": 180, "y": 75, "width": 10, "height": 10, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 10, "height": 10 } },
+    "pins": ["U18"],
+    "activePolarity": "high",
+    "keyboardKey": "Enter"
+  },
+  {
+    "id": "btn_r",
+    "type": "PushButton",
+    "label": "BTNR",
+    "location": { "x": 195, "y": 75, "width": 10, "height": 10, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 10, "height": 10 } },
+    "pins": ["T17"],
+    "activePolarity": "high",
+    "keyboardKey": "ArrowRight"
+  },
+  {
+    "id": "btn_d",
+    "type": "PushButton",
+    "label": "BTND",
+    "location": { "x": 180, "y": 90, "width": 10, "height": 10, "rotation": 0, "hotspot": { "x": 0, "y": 0, "width": 10, "height": 10 } },
+    "pins": ["U17"],
+    "activePolarity": "high",
+    "keyboardKey": "ArrowDown"
+  },
+
+  {
+    "id": "seg_digit0",
+    "type": "SevenSegment",
+    "label": "DISP0",
+    "location": { "x": 128, "y": 20, "width": 12, "height": 18 },
+    "pins": ["U2", "W7", "W6", "U8", "V8", "U5", "V5", "U7", "V7"],
+    "index": 0,
+    "anodePin": "U2",
+    "cathodePins": {
+      "a": "W7",
+      "b": "W6",
+      "c": "U8",
+      "d": "V8",
+      "e": "U5",
+      "f": "V5",
+      "g": "U7",
+      "dp": "V7"
+    },
+    "segmentLayout": {
+      "a": { "x": 2, "y": 2, "width": 8, "height": 1.8 },
+      "b": { "x": 9, "y": 3.5, "width": 1.8, "height": 5 },
+      "c": { "x": 9, "y": 9.5, "width": 1.8, "height": 5 },
+      "d": { "x": 2, "y": 14, "width": 8, "height": 1.8 },
+      "e": { "x": 1, "y": 9.5, "width": 1.8, "height": 5 },
+      "f": { "x": 1, "y": 3.5, "width": 1.8, "height": 5 },
+      "g": { "x": 2, "y": 8, "width": 8, "height": 1.8 },
+      "dp": { "x": 11.2, "y": 14.8, "r": 0.75 }
+    }
+  },
+  {
+    "id": "seg_digit1",
+    "type": "SevenSegment",
+    "label": "DISP1",
+    "location": { "x": 112, "y": 20, "width": 12, "height": 18 },
+    "pins": ["U4", "W7", "W6", "U8", "V8", "U5", "V5", "U7", "V7"],
+    "index": 1,
+    "anodePin": "U4",
+    "cathodePins": {
+      "a": "W7",
+      "b": "W6",
+      "c": "U8",
+      "d": "V8",
+      "e": "U5",
+      "f": "V5",
+      "g": "U7",
+      "dp": "V7"
+    },
+    "segmentLayout": {
+      "a": { "x": 2, "y": 2, "width": 8, "height": 1.8 },
+      "b": { "x": 9, "y": 3.5, "width": 1.8, "height": 5 },
+      "c": { "x": 9, "y": 9.5, "width": 1.8, "height": 5 },
+      "d": { "x": 2, "y": 14, "width": 8, "height": 1.8 },
+      "e": { "x": 1, "y": 9.5, "width": 1.8, "height": 5 },
+      "f": { "x": 1, "y": 3.5, "width": 1.8, "height": 5 },
+      "g": { "x": 2, "y": 8, "width": 8, "height": 1.8 },
+      "dp": { "x": 11.2, "y": 14.8, "r": 0.75 }
+    }
+  },
+  {
+    "id": "seg_digit2",
+    "type": "SevenSegment",
+    "label": "DISP2",
+    "location": { "x": 96, "y": 20, "width": 12, "height": 18 },
+    "pins": ["V4", "W7", "W6", "U8", "V8", "U5", "V5", "U7", "V7"],
+    "index": 2,
+    "anodePin": "V4",
+    "cathodePins": {
+      "a": "W7",
+      "b": "W6",
+      "c": "U8",
+      "d": "V8",
+      "e": "U5",
+      "f": "V5",
+      "g": "U7",
+      "dp": "V7"
+    },
+    "segmentLayout": {
+      "a": { "x": 2, "y": 2, "width": 8, "height": 1.8 },
+      "b": { "x": 9, "y": 3.5, "width": 1.8, "height": 5 },
+      "c": { "x": 9, "y": 9.5, "width": 1.8, "height": 5 },
+      "d": { "x": 2, "y": 14, "width": 8, "height": 1.8 },
+      "e": { "x": 1, "y": 9.5, "width": 1.8, "height": 5 },
+      "f": { "x": 1, "y": 3.5, "width": 1.8, "height": 5 },
+      "g": { "x": 2, "y": 8, "width": 8, "height": 1.8 },
+      "dp": { "x": 11.2, "y": 14.8, "r": 0.75 }
+    }
+  },
+  {
+    "id": "seg_digit3",
+    "type": "SevenSegment",
+    "label": "DISP3",
+    "location": { "x": 80, "y": 20, "width": 12, "height": 18 },
+    "pins": ["W4", "W7", "W6", "U8", "V8", "U5", "V5", "U7", "V7"],
+    "index": 3,
+    "anodePin": "W4",
+    "cathodePins": {
+      "a": "W7",
+      "b": "W6",
+      "c": "U8",
+      "d": "V8",
+      "e": "U5",
+      "f": "V5",
+      "g": "U7",
+      "dp": "V7"
+    },
+    "segmentLayout": {
+      "a": { "x": 2, "y": 2, "width": 8, "height": 1.8 },
+      "b": { "x": 9, "y": 3.5, "width": 1.8, "height": 5 },
+      "c": { "x": 9, "y": 9.5, "width": 1.8, "height": 5 },
+      "d": { "x": 2, "y": 14, "width": 8, "height": 1.8 },
+      "e": { "x": 1, "y": 9.5, "width": 1.8, "height": 5 },
+      "f": { "x": 1, "y": 3.5, "width": 1.8, "height": 5 },
+      "g": { "x": 2, "y": 8, "width": 8, "height": 1.8 },
+      "dp": { "x": 11.2, "y": 14.8, "r": 0.75 }
+    }
+  }
+]
