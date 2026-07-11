@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"ssvisionlab/engineering-kernel/internal/api"
+	"ssvisionlab/engineering-kernel/internal/domain/entities"
 	"ssvisionlab/engineering-kernel/internal/engineering/boards"
 	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/eventbus"
@@ -114,10 +117,16 @@ func TestProjectHandlers(t *testing.T) {
 		assert.Equal(t, http.StatusCreated, w.Code)
 		assert.Contains(t, w.Body.String(), "Test Project")
 
-		var createResp map[string]interface{}
+		var createResp entities.Project
 		err := json.Unmarshal(w.Body.Bytes(), &createResp)
 		assert.NoError(t, err)
-		projectID = createResp["id"].(string)
+		projectID = createResp.ID
+
+		// Manually create the workspace directory for the test project
+		sb, _ := filesystem.NewSandbox("test_jobs_sandbox")
+		projectPath, _ := sb.ResolvePath(filepath.Join("projects", projectID, "workspace"))
+		err = os.MkdirAll(projectPath, 0755)
+		assert.NoError(t, err)
 	})
 
 	// 2. Test List Projects

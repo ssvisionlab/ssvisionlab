@@ -63,7 +63,7 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	}
 
 	// 3. Initialize Repositories (Storage Layer)
-	projectRepo := projectsStore.New(sb)
+	projectRepo := projectsStore.NewWithLogger(sb, log)
 	jobRepo := jobsStore.New()
 	artifactRepo := artifactsStore.New(sb)
 

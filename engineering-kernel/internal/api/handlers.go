@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,10 +11,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
-	"ssvisionlab/engineering-kernel/internal/application/jobs"
-	"ssvisionlab/engineering-kernel/internal/application/projects"
 	"ssvisionlab/engineering-kernel/internal/domain/entities"
 	"ssvisionlab/engineering-kernel/internal/domain/errors"
 	"ssvisionlab/engineering-kernel/internal/domain/interfaces"
@@ -25,8 +25,8 @@ import (
 // RegisterRoutes sets up all stable REST and WebSocket endpoints under /api/v1/.
 func RegisterRoutes(
 	router *gin.Engine,
-	projectService *projects.Service,
-	jobService *jobs.Service,
+	projectService ProjectService,
+	jobService JobService,
 	artifactRepo interfaces.ArtifactRepository,
 	boardRegistry *boards.Registry,
 	hub *websocket.Hub,
@@ -81,7 +81,7 @@ func healthCheck(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-func getToolsStatus(js *jobs.Service) gin.HandlerFunc {
+func getToolsStatus(js JobService) gin.HandlerFunc {
 	// Return tools status by checking availability on the fly
 	return func(c *gin.Context) {
 		// Mock query registry tools or inspect binaries
@@ -105,7 +105,7 @@ type createRequest struct {
 	Name string `json:"name" binding:"required"`
 }
 
-func createProject(s *projects.Service) gin.HandlerFunc {
+func createProject(s ProjectService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req createRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -126,7 +126,7 @@ type openRequest struct {
 	ProjectID string `json:"projectId" binding:"required"`
 }
 
-func openProject(s *projects.Service) gin.HandlerFunc {
+func openProject(s ProjectService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req openRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -158,7 +158,7 @@ type saveRequest struct {
 	Files     []entities.File `json:"files" binding:"required"`
 }
 
-func saveProject(s *projects.Service) gin.HandlerFunc {
+func saveProject(s ProjectService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req saveRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -175,18 +175,29 @@ func saveProject(s *projects.Service) gin.HandlerFunc {
 	}
 }
 
-func listProjects(s *projects.Service) gin.HandlerFunc {
+func listProjects(s ProjectService) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		log := slog.Default()
+		log.Info("handler.listProjects: received request")
+
+		// Apply a 10-second deadline so the handler never blocks indefinitely.
+		_, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+		defer cancel()
+
+		log.Info("handler.listProjects: calling service.ListProjects")
 		list, err := s.ListProjects()
 		if err != nil {
+			log.Error("handler.listProjects: service.ListProjects returned error", "error", err)
 			handleError(c, err)
 			return
 		}
+
+		log.Info("handler.listProjects: writing 200 response", "count", len(list))
 		c.JSON(http.StatusOK, list)
 	}
 }
 
-func getJobStatus(s *jobs.Service) gin.HandlerFunc {
+func getJobStatus(s JobService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
 		job, err := s.GetJob(id)
@@ -198,7 +209,7 @@ func getJobStatus(s *jobs.Service) gin.HandlerFunc {
 	}
 }
 
-func cancelJob(s *jobs.Service) gin.HandlerFunc {
+func cancelJob(s JobService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
 		cancelled, err := s.CancelJob(id)
@@ -267,7 +278,7 @@ type compilePayload struct {
 	Files     []entities.File `json:"files" binding:"required"`
 }
 
-func compileHandler(ps *projects.Service, js *jobs.Service) gin.HandlerFunc {
+func compileHandler(ps ProjectService, js JobService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req compilePayload
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -307,7 +318,7 @@ type simulatePayload struct {
 	ExecutablePath string `json:"executablePath" binding:"required"`
 }
 
-func simulateHandler(ps *projects.Service, js *jobs.Service) gin.HandlerFunc {
+func simulateHandler(ps ProjectService, js JobService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req simulatePayload
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -336,7 +347,7 @@ type synthesizePayload struct {
 	TopModule string          `json:"topModule"`
 }
 
-func synthesizeHandler(ps *projects.Service, js *jobs.Service) gin.HandlerFunc {
+func synthesizeHandler(ps ProjectService, js JobService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req synthesizePayload
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -375,7 +386,7 @@ type pnrPayload struct {
 	NetlistPath string `json:"netlistPath" binding:"required"`
 }
 
-func pnrHandler(ps *projects.Service, js *jobs.Service) gin.HandlerFunc {
+func pnrHandler(ps ProjectService, js JobService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req pnrPayload
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -403,7 +414,7 @@ type programPayload struct {
 	BitstreamPath string `json:"bitstreamPath" binding:"required"`
 }
 
-func programHandler(ps *projects.Service, js *jobs.Service) gin.HandlerFunc {
+func programHandler(ps ProjectService, js JobService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req programPayload
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -453,7 +464,7 @@ type simulationInputPayload struct {
 	Signals   map[string]interface{} `json:"signals" binding:"required"`
 }
 
-func simulationInputHandler(ps *projects.Service) gin.HandlerFunc {
+func simulationInputHandler(ps ProjectService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req simulationInputPayload
 		if err := c.ShouldBindJSON(&req); err != nil {
