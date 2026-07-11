@@ -20,10 +20,9 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     iverilog \
-    vvp \
     yosys \
     nextpnr-ice40 \
-    nextpnr-ecp5 \
+    nextpnr-generic \
     openfpgaloader \
     && rm -rf /var/lib/apt/lists/*
 
