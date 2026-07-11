@@ -10,8 +10,10 @@ export interface SimulateRTLRequest {
 }
 
 export interface RunLogicRequest {
+  projectId: string;
   components: any[];
   wires: any[];
+  signals?: Record<string, any>;
 }
 
 export interface ProgramBoardRequest {

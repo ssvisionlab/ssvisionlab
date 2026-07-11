@@ -10,7 +10,7 @@ import { ProgrammingPanel } from '../panels/FPGAPlatform/ProgrammingPanel';
 import { FPGAProject, ConsoleLogEntry, WaveformSignal, ResourceMetrics, HDLFile } from '../panels/FPGAPlatform/types';
 import { FPGAToolchainAdapter } from '../../core/tal/FPGAToolchainAdapter';
 import { EngineeringKernel } from '../../core/kernel/EngineeringKernel';
-import { FolderTree, Code, Sliders, BarChart2, Compass, Usb, RotateCw, Play, Edit2, Trash2, Plus, RefreshCw, Download, Upload } from 'lucide-react';
+import { FolderTree, Code, Sliders, BarChart2, Compass, Usb, RotateCw, Play, Edit2, Trash2, Plus, RefreshCw, Download, Upload, Save } from 'lucide-react';
 
 const INITIAL_FILES: Record<string, HDLFile> = {
   'hdl/top.v': {
@@ -60,12 +60,6 @@ set_property -dict { PACKAGE_PIN V16  IOSTANDARD LVCMOS33 } [get_ports {sw[1]}]
 set_property -dict { PACKAGE_PIN U16  IOSTANDARD LVCMOS33 } [get_ports {led[0]}]
 set_property -dict { PACKAGE_PIN E19  IOSTANDARD LVCMOS33 } [get_ports {led[1]}]
 `
-  },
-  'waveforms/top_behavioral.vcd': {
-    name: 'top_behavioral.vcd',
-    path: 'waveforms/top_behavioral.vcd',
-    language: 'vcd',
-    content: '$date Jul 10, 2026 $end\n$version vvp $end\n$timescale 1ns $end\n$scope module top_tb $end\n$var wire 1 ! clk $end\n$var wire 1 " rst $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n1"\n#5\n1!\n'
   }
 };
 
@@ -89,6 +83,16 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
   workspace,
   triggerUpdate
 }) => {
+  const [toasts, setToasts] = useState<Array<{ id: string, message: string, type: 'info' | 'warning' | 'error' | 'success' }>>([]);
+  const [cursorPosition, setCursorPosition] = useState({ line: 1, column: 1 });
+
+  const showToast = (message: string, type: 'info' | 'warning' | 'error' | 'success' = 'info') => {
+    const id = Math.random().toString(36).substring(2, 9);
+    setToasts(prev => [...prev, { id, message, type }]);
+    setTimeout(() => {
+      setToasts(prev => prev.filter(t => t.id !== id));
+    }, 3000);
+  };
   // Try to find any active Basys3 board or FPGA component on the canvas
   const canvasFPGA = useMemo(() => {
     return workspace.componentManager.getAllComponents().find(
@@ -99,43 +103,154 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
   const [project, setProject] = useState<FPGAProject>(() => {
     const compId = canvasFPGA ? canvasFPGA.id : 'virtual_basys3';
     const compName = canvasFPGA ? canvasFPGA.name : 'Virtual Basys3 Board';
-    try {
-      const saved = localStorage.getItem(`ssvisionlab_fpga_project_${compId}`);
-      if (saved) {
-        return JSON.parse(saved);
-      }
-    } catch (e) {
-      console.warn('Storage read blocked:', e);
-    }
     return initialProjectState(compId, compName);
   });
 
-  // Keep project synced if a board is selected on canvas
+  const [diagnostics, setDiagnostics] = useState<any[]>([]);
+
+  // Load project from backend on mount or when canvasFPGA changes
   useEffect(() => {
-    if (canvasFPGA) {
-      setProject(prev => {
-        if (prev.componentId === canvasFPGA.id) return prev;
-        try {
-          const saved = localStorage.getItem(`ssvisionlab_fpga_project_${canvasFPGA.id}`);
-          if (saved) {
-            return JSON.parse(saved);
-          }
-        } catch (e) {
-          console.warn('Storage read blocked:', e);
+    const loadProjectFromBackend = async () => {
+      const compId = canvasFPGA ? canvasFPGA.id : 'virtual_basys3';
+      const compName = canvasFPGA ? canvasFPGA.name : 'Virtual Basys3 Board';
+      const kernel = EngineeringKernel.getInstance();
+
+      appendLog('toolchain', 'Contacting Engineering Kernel for project context...', 'info');
+
+      try {
+        const list = await kernel.api.listProjects();
+        let targetProj = list.find((p: any) => p.name === compName || p.id === compId);
+
+        if (!targetProj && list.length > 0) {
+          targetProj = list[0];
         }
-        return initialProjectState(canvasFPGA.id, canvasFPGA.name);
-      });
-    }
+
+        if (!targetProj) {
+          appendLog('toolchain', `No existing project found. Creating new project "${compName}" on backend...`, 'info');
+          targetProj = await kernel.api.createProject(compName);
+          
+          const defaultProject = initialProjectState(targetProj.id, targetProj.name);
+          await kernel.projectService.saveProject({ project: defaultProject });
+          setProject(defaultProject);
+          appendLog('toolchain', `Project "${compName}" created and initialized on backend.`, 'success');
+        } else {
+          appendLog('toolchain', `Found project "${targetProj.name}" on backend. Opening...`, 'info');
+          const res = await kernel.projectService.loadProject({ projectId: targetProj.id });
+          
+          const loadedFiles: Record<string, HDLFile> = {};
+          (res.files || []).forEach((f: any) => {
+            const ext = f.path.split('.').pop() || 'v';
+            loadedFiles[f.path] = {
+              name: f.path.split('/').pop() || f.path,
+              path: f.path,
+              content: f.content,
+              language: ext as any
+            };
+          });
+
+          const finalFiles = Object.keys(loadedFiles).length > 0 ? loadedFiles : { ...INITIAL_FILES };
+
+          setProject({
+            id: res.project.id,
+            name: res.project.name,
+            boardId: 'basys3',
+            componentId: compId,
+            files: finalFiles,
+            activeFilePath: Object.keys(finalFiles).includes('hdl/top.v') ? 'hdl/top.v' : Object.keys(finalFiles)[0] || null,
+            openFilePaths: Object.keys(finalFiles).slice(0, 2),
+            settings: {
+              optimization: 'balanced',
+              timescale: '1ns/1ps',
+              maxDurationNs: 1000,
+              frequencyHz: 100000000
+            }
+          });
+          appendLog('toolchain', `Project "${targetProj.name}" loaded successfully from backend.`, 'success');
+        }
+      } catch (err: any) {
+        appendLog('toolchain', `Failed to coordinate project with backend: ${err.message}. Using offline fallback.`, 'error');
+      }
+    };
+
+    loadProjectFromBackend();
   }, [canvasFPGA]);
 
-  // Persist project changes to localStorage
-  useEffect(() => {
+  const handleSaveProject = async () => {
+    const kernel = EngineeringKernel.getInstance();
+    appendLog('toolchain', 'Saving project workspace to backend...', 'info');
+    showToast('Saving project to backend...', 'info');
     try {
-      localStorage.setItem(`ssvisionlab_fpga_project_${project.componentId}`, JSON.stringify(project));
-    } catch (e) {
-      console.warn('Storage write blocked:', e);
+      await kernel.projectService.saveProject({ project });
+      setProject(prev => {
+        const updatedFiles = { ...prev.files };
+        Object.keys(updatedFiles).forEach(k => {
+          updatedFiles[k] = { ...updatedFiles[k], isDirty: false };
+        });
+        return { ...prev, files: updatedFiles };
+      });
+      appendLog('toolchain', 'Project saved successfully to backend.', 'success');
+      showToast('Project saved successfully', 'success');
+    } catch (err: any) {
+      appendLog('toolchain', `Failed to save project: ${err.message}`, 'error');
+      showToast('Failed to save project: ' + err.message, 'error');
     }
+  };
+
+  // Keyboard shortcut Ctrl+S
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        e.preventDefault();
+        handleSaveProject();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [project]);
+
+  const [showArtifacts, setShowArtifacts] = useState(false);
+
+  const syncWorkspaceFiles = async () => {
+    const kernel = EngineeringKernel.getInstance();
+    try {
+      const res = await kernel.projectService.loadProject({ projectId: project.id });
+      const loadedFiles: Record<string, HDLFile> = {};
+      (res.files || []).forEach((f: any) => {
+        const ext = f.path.split('.').pop() || 'v';
+        loadedFiles[f.path] = {
+          name: f.path.split('/').pop() || f.path,
+          path: f.path,
+          content: f.content,
+          language: ext as any
+        };
+      });
+
+      setProject(prev => ({
+        ...prev,
+        files: { ...prev.files, ...loadedFiles }
+      }));
+    } catch (e) {
+      console.warn('Failed to sync files from backend:', e);
+    }
+  };
+
+  const downloadFile = (path: string, defaultName: string) => {
+    const file = project.files[path];
+    if (!file || !file.content) {
+      appendLog('toolchain', `Artifact "${defaultName}" is not available yet. Run the corresponding toolchain stage first.`, 'warning');
+      return;
+    }
+    const blob = new Blob([file.content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = defaultName;
+    link.click();
+    URL.revokeObjectURL(url);
+    appendLog('toolchain', `Downloaded ${defaultName} from backend workspace.`, 'success');
+  };
 
   const [currentTab, setCurrentTab] = useState<'editor' | 'wave' | 'synth' | 'pnr' | 'program'>('editor');
 
@@ -234,7 +349,9 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
   // Compile Trigger
   const handleCompile = async () => {
     setIsCompiling(true);
+    setDiagnostics([]);
     appendLog('compile', 'Initiating RTL design compilation...', 'info');
+    showToast('Initiating RTL compilation...', 'info');
     
     try {
       const res = await toolchain.compile(project);
@@ -243,9 +360,20 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
       res.logs.forEach(l => appendLog('compile', l.text, l.type));
       res.logs.forEach(l => appendLog('toolchain', `[iverilog] ${l.text}`, l.type));
 
+      if (res.diagnostics && res.diagnostics.length > 0) {
+        setDiagnostics(res.diagnostics);
+        appendLog('compile', `Compilation failed with ${res.diagnostics.length} diagnostic error(s).`, 'error');
+        showToast('Compilation failed with diagnostic errors.', 'error');
+      } else if (res.success) {
+        appendLog('compile', 'RTL compilation successful. Design unit compiled.', 'success');
+        showToast('RTL compilation successful', 'success');
+      }
+
       setIsCompiled(res.success);
+      await syncWorkspaceFiles();
     } catch (err: any) {
       appendLog('compile', `Compilation threw critical exception: ${err.message}`, 'error');
+      showToast('Compilation crashed: ' + err.message, 'error');
     } finally {
       setIsCompiling(false);
     }
@@ -253,19 +381,8 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
 
   // Simulation Trigger
   const handleSimulation = async () => {
-    if (!isCompiled) {
-      setIsCompiling(true);
-      const compileRes = await toolchain.compile(project);
-      compileRes.logs.forEach(l => appendLog('compile', l.text, l.type));
-      setIsCompiled(compileRes.success);
-      setIsCompiling(false);
-      if (!compileRes.success) {
-        appendLog('simulation', 'Simulation aborted: Compilation errors present.', 'error');
-        return;
-      }
-    }
-
     appendLog('simulation', 'Spawning VCD logic simulation testbench...', 'info');
+    showToast('Spawning VCD simulation testbench...', 'info');
     setCurrentTab('wave'); // auto switch to waveform viewer!
     
     try {
@@ -276,9 +393,15 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
       if (res.success) {
         setVcdSignals(res.signals);
         appendLog('simulation', 'Waveform simulation trace parsed successfully. Visualizer loaded.', 'success');
+        showToast('Simulation completed successfully', 'success');
+      } else {
+        appendLog('simulation', 'Simulation execution failed.', 'error');
+        showToast('Simulation execution failed.', 'error');
       }
+      await syncWorkspaceFiles();
     } catch (err: any) {
       appendLog('simulation', `Simulation crashed: ${err.message}`, 'error');
+      showToast('Simulation crashed: ' + err.message, 'error');
     }
   };
 
@@ -287,6 +410,7 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
     setIsSynthesizing(true);
     setCurrentTab('synth');
     appendLog('compile', 'Initiating technology logic synthesis...', 'info');
+    showToast('Initiating technology logic synthesis...', 'info');
 
     try {
       const res = await toolchain.synthesize(project);
@@ -296,9 +420,14 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
       if (res.success) {
         setResourceMetrics(res.metrics);
         setIsSynthesized(true);
+        showToast('Yosys synthesis completed successfully', 'success');
+      } else {
+        showToast('Yosys synthesis failed.', 'error');
       }
+      await syncWorkspaceFiles();
     } catch (err: any) {
       appendLog('compile', `Yosys synthesis failed: ${err.message}`, 'error');
+      showToast('Yosys synthesis failed: ' + err.message, 'error');
     } finally {
       setIsSynthesizing(false);
     }
@@ -308,6 +437,7 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
   const handlePNR = async () => {
     if (!isSynthesized) {
       appendLog('compile', 'Error: Synthesis must run before Place & Route layout solver.', 'error');
+      showToast('Error: Run Synthesis first!', 'error');
       setCurrentTab('synth');
       return;
     }
@@ -315,6 +445,7 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
     setIsRouting(true);
     setCurrentTab('pnr');
     appendLog('compile', 'Initiating nextpnr layout router solver...', 'info');
+    showToast('Initiating nextpnr layout routing...', 'info');
 
     try {
       const res = await toolchain.placeAndRoute(project);
@@ -323,9 +454,14 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
 
       if (res.success) {
         setIsRouted(true);
+        showToast('nextpnr routing completed successfully', 'success');
+      } else {
+        showToast('nextpnr routing failed.', 'error');
       }
+      await syncWorkspaceFiles();
     } catch (err: any) {
       appendLog('compile', `Place & Route aborted: ${err.message}`, 'error');
+      showToast('Place & Route aborted: ' + err.message, 'error');
     } finally {
       setIsRouting(false);
     }
@@ -335,18 +471,14 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
   const handleProgramBoard = async (progressCallback: (p: number) => void) => {
     if (!isRouted) {
       appendLog('programming', 'Programming aborted: Layout routed design bitstream top.bit not found.', 'error');
-      if (workspace && typeof workspace.emit === 'function') {
-        workspace.emit('showToast' as any, {
-          message: 'Compile, Synthesize, and Place & Route the design first to produce top.bit!',
-          type: 'error'
-        });
-      }
+      showToast('Error: Synthesize and Route the design first!', 'error');
       return;
     }
 
     setIsProgramming(true);
     setIsProgrammed(false);
     appendLog('programming', 'Connecting JTAG USB programmer...', 'info');
+    showToast('Connecting JTAG USB programmer...', 'info');
 
     try {
       const res = await toolchain.program(project, progressCallback);
@@ -354,8 +486,15 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
       res.logs.forEach(l => appendLog('toolchain', `[openFPGALoader] ${l.text}`, l.type));
 
       setIsProgrammed(res.success);
+      if (res.success) {
+        showToast('Programming completed successfully. Twin running.', 'success');
+      } else {
+        showToast('Programming failed.', 'error');
+      }
+      await syncWorkspaceFiles();
     } catch (err: any) {
       appendLog('programming', `Programming flash failed: ${err.message}`, 'error');
+      showToast('Programming failed: ' + err.message, 'error');
     } finally {
       setIsProgramming(false);
     }
@@ -602,13 +741,22 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
             </button>
             <div className="h-3 w-[1px] bg-slate-800 mx-1"></div>
             <button 
+              onClick={handleSaveProject}
+              className="p-1 hover:bg-slate-800 text-slate-500 hover:text-emerald-400 rounded border border-slate-850 bg-[#10b981]/15 text-emerald-400 cursor-pointer flex items-center gap-1 px-2 shrink-0"
+              title="Save Project to Backend (Ctrl+S)"
+            >
+              <Save size={11} />
+              <span className="text-[9px] uppercase font-black tracking-wider">Save</span>
+            </button>
+            <div className="h-3 w-[1px] bg-slate-800 mx-1"></div>
+            <button 
               onClick={handleExportWorkspace}
               className="p-1 hover:bg-slate-800 text-slate-500 hover:text-sky-400 rounded border border-slate-800 bg-transparent cursor-pointer"
               title="Export Workspace package to JSON"
             >
               <Download size={10} />
             </button>
-            <label className="p-1 hover:bg-slate-800 text-slate-500 hover:text-emerald-400 rounded border border-slate-800 bg-transparent cursor-pointer flex items-center justify-center">
+            <label className="p-1 hover:bg-slate-800 text-slate-500 hover:text-emerald-400 rounded border border-slate-800 bg-transparent cursor-pointer flex items-center justify-center mr-1">
               <Upload size={10} />
               <input 
                 type="file" 
@@ -617,6 +765,71 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
                 className="hidden" 
               />
             </label>
+            <div className="h-3 w-[1px] bg-slate-800 mx-1"></div>
+            <div className="relative">
+              <button 
+                onClick={() => setShowArtifacts(!showArtifacts)}
+                className={`p-1 rounded border border-slate-800 cursor-pointer flex items-center gap-1 px-2 shrink-0 transition-all ${showArtifacts ? 'bg-sky-500/10 text-sky-400 border-sky-500/20' : 'bg-transparent text-slate-500 hover:bg-slate-800 hover:text-sky-400'}`}
+                title="Download compilation and toolchain artifacts"
+              >
+                <Download size={11} />
+                <span className="text-[9px] uppercase font-black tracking-wider">Artifacts</span>
+              </button>
+              
+              {showArtifacts && (
+                <div className="absolute right-0 top-full mt-1.5 w-48 bg-[#050912] border border-slate-800 rounded-md shadow-2xl p-1 z-55 flex flex-col gap-0.5">
+                  <div className="text-[8px] uppercase tracking-wider text-slate-500 font-black px-2 py-1 border-b border-slate-850 mb-1 font-sans">Available Outputs</div>
+                  
+                  <button 
+                    onClick={() => { downloadFile('compile.log', 'compile.log'); setShowArtifacts(false); }}
+                    className="w-full text-left px-2 py-1.5 hover:bg-slate-800/60 rounded text-[10px] font-mono text-slate-350 hover:text-white flex justify-between items-center bg-transparent border-none cursor-pointer"
+                  >
+                    <span>compile.log</span>
+                    <span className="text-[8px] px-1 bg-slate-800 text-slate-500 rounded">Log</span>
+                  </button>
+
+                  <button 
+                    onClick={() => { downloadFile('dump.vcd', 'dump.vcd'); setShowArtifacts(false); }}
+                    className="w-full text-left px-2 py-1.5 hover:bg-slate-800/60 rounded text-[10px] font-mono text-slate-350 hover:text-white flex justify-between items-center bg-transparent border-none cursor-pointer"
+                  >
+                    <span>dump.vcd</span>
+                    <span className="text-[8px] px-1 bg-amber-500/10 text-amber-400 rounded border border-amber-500/20">VCD</span>
+                  </button>
+
+                  <button 
+                    onClick={() => { downloadFile('yosys.log', 'yosys.log'); setShowArtifacts(false); }}
+                    className="w-full text-left px-2 py-1.5 hover:bg-slate-800/60 rounded text-[10px] font-mono text-slate-350 hover:text-white flex justify-between items-center bg-transparent border-none cursor-pointer"
+                  >
+                    <span>yosys.log</span>
+                    <span className="text-[8px] px-1 bg-slate-800 text-slate-500 rounded">Log</span>
+                  </button>
+
+                  <button 
+                    onClick={() => { downloadFile('netlist.json', 'netlist.json'); setShowArtifacts(false); }}
+                    className="w-full text-left px-2 py-1.5 hover:bg-slate-800/60 rounded text-[10px] font-mono text-slate-350 hover:text-white flex justify-between items-center bg-transparent border-none cursor-pointer"
+                  >
+                    <span>netlist.json</span>
+                    <span className="text-[8px] px-1 bg-purple-500/10 text-purple-400 rounded border border-purple-500/20">JSON</span>
+                  </button>
+
+                  <button 
+                    onClick={() => { downloadFile('nextpnr.log', 'nextpnr.log'); setShowArtifacts(false); }}
+                    className="w-full text-left px-2 py-1.5 hover:bg-slate-800/60 rounded text-[10px] font-mono text-slate-350 hover:text-white flex justify-between items-center bg-transparent border-none cursor-pointer"
+                  >
+                    <span>nextpnr.log</span>
+                    <span className="text-[8px] px-1 bg-slate-800 text-slate-500 rounded">Log</span>
+                  </button>
+
+                  <button 
+                    onClick={() => { downloadFile('pnr.asc', 'top.asc'); setShowArtifacts(false); }}
+                    className="w-full text-left px-2 py-1.5 hover:bg-slate-800/60 rounded text-[10px] font-mono text-slate-350 hover:text-white flex justify-between items-center bg-transparent border-none cursor-pointer"
+                  >
+                    <span>top.asc</span>
+                    <span className="text-[8px] px-1 bg-teal-500/10 text-teal-400 rounded border border-teal-500/20">ASC</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -633,7 +846,8 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
 
           <button
             onClick={handleSimulation}
-            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-[10px] uppercase font-black tracking-wider transition-all flex items-center gap-1.5 cursor-pointer border-none"
+            disabled={!isCompiled}
+            className={`px-3 py-1.5 rounded text-[10px] uppercase font-black tracking-wider transition-all flex items-center gap-1.5 border-none ${!isCompiled ? 'bg-slate-800/40 text-slate-550 cursor-not-allowed border border-slate-800' : 'bg-amber-600 hover:bg-amber-500 text-white cursor-pointer'}`}
             title="Launch behavioral logic testbench simulation and load waveforms"
           >
             <Play size={11} />
@@ -642,8 +856,8 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
 
           <button
             onClick={handleSynthesis}
-            disabled={isSynthesizing}
-            className={`px-3 py-1.5 rounded text-[10px] uppercase font-black tracking-wider transition-all flex items-center gap-1.5 cursor-pointer border-none ${isSynthesized ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20' : 'bg-sky-600 hover:bg-sky-500 text-white'}`}
+            disabled={!isCompiled || isSynthesizing}
+            className={`px-3 py-1.5 rounded text-[10px] uppercase font-black tracking-wider transition-all flex items-center gap-1.5 border-none ${!isCompiled ? 'bg-slate-800/40 text-slate-550 cursor-not-allowed border border-slate-800' : isSynthesized ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20 cursor-pointer' : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'}`}
           >
             <BarChart2 size={11} className={isSynthesizing ? 'animate-spin' : ''} />
             {isSynthesizing ? 'Synthesizing...' : isSynthesized ? 'Synthesized' : 'Synthesize'}
@@ -651,8 +865,8 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
 
           <button
             onClick={handlePNR}
-            disabled={isRouting}
-            className={`px-3 py-1.5 rounded text-[10px] uppercase font-black tracking-wider transition-all flex items-center gap-1.5 cursor-pointer border-none ${isRouted ? 'bg-teal-500/10 text-teal-400 border border-teal-500/20' : 'bg-[#7c3aed] hover:bg-[#6d28d9] text-white'}`}
+            disabled={!isCompiled || !isSynthesized || isRouting}
+            className={`px-3 py-1.5 rounded text-[10px] uppercase font-black tracking-wider transition-all flex items-center gap-1.5 border-none ${(!isCompiled || !isSynthesized) ? 'bg-slate-800/40 text-slate-550 cursor-not-allowed border border-slate-800' : isRouted ? 'bg-teal-500/10 text-teal-400 border border-teal-500/20 cursor-pointer' : 'bg-[#7c3aed] hover:bg-[#6d28d9] text-white cursor-pointer'}`}
           >
             <Compass size={11} className={isRouting ? 'animate-spin' : ''} />
             {isRouting ? 'Routing CLBs...' : isRouted ? 'Routed Layout' : 'Place & Route'}
@@ -717,32 +931,36 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
               </button>
 
               <button
-                onClick={() => setCurrentTab('wave')}
-                className={`h-full px-2 text-[11px] font-bold border-none bg-transparent transition-all cursor-pointer flex items-center gap-1.5 ${currentTab === 'wave' ? 'text-sky-400 border-b-2 border-b-sky-500' : 'text-slate-500 hover:text-slate-300'}`}
+                onClick={() => isCompiled && setCurrentTab('wave')}
+                disabled={!isCompiled}
+                className={`h-full px-2 text-[11px] font-bold border-none bg-transparent transition-all flex items-center gap-1.5 ${!isCompiled ? 'text-slate-700 cursor-not-allowed' : 'cursor-pointer'} ${currentTab === 'wave' ? 'text-sky-400 border-b-2 border-b-sky-500' : 'text-slate-500 hover:text-slate-300'}`}
               >
                 <Sliders size={12} />
                 <span>Simulation Waveforms</span>
               </button>
 
               <button
-                onClick={() => setCurrentTab('synth')}
-                className={`h-full px-2 text-[11px] font-bold border-none bg-transparent transition-all cursor-pointer flex items-center gap-1.5 ${currentTab === 'synth' ? 'text-sky-400 border-b-2 border-b-sky-500' : 'text-slate-500 hover:text-slate-300'}`}
+                onClick={() => isCompiled && setCurrentTab('synth')}
+                disabled={!isCompiled}
+                className={`h-full px-2 text-[11px] font-bold border-none bg-transparent transition-all flex items-center gap-1.5 ${!isCompiled ? 'text-slate-700 cursor-not-allowed' : 'cursor-pointer'} ${currentTab === 'synth' ? 'text-sky-400 border-b-2 border-b-sky-500' : 'text-slate-500 hover:text-slate-300'}`}
               >
                 <BarChart2 size={12} />
                 <span>Yosys Synthesis</span>
               </button>
 
               <button
-                onClick={() => setCurrentTab('pnr')}
-                className={`h-full px-2 text-[11px] font-bold border-none bg-transparent transition-all cursor-pointer flex items-center gap-1.5 ${currentTab === 'pnr' ? 'text-sky-400 border-b-2 border-b-sky-500' : 'text-slate-500 hover:text-slate-300'}`}
+                onClick={() => isCompiled && isSynthesized && setCurrentTab('pnr')}
+                disabled={!isCompiled || !isSynthesized}
+                className={`h-full px-2 text-[11px] font-bold border-none bg-transparent transition-all flex items-center gap-1.5 ${(!isCompiled || !isSynthesized) ? 'text-slate-700 cursor-not-allowed' : 'cursor-pointer'} ${currentTab === 'pnr' ? 'text-sky-400 border-b-2 border-b-sky-500' : 'text-slate-500 hover:text-slate-300'}`}
               >
                 <Compass size={12} />
                 <span>nextpnr Place &amp; Route</span>
               </button>
 
               <button
-                onClick={() => setCurrentTab('program')}
-                className={`h-full px-2 text-[11px] font-bold border-none bg-transparent transition-all cursor-pointer flex items-center gap-1.5 ${currentTab === 'program' ? 'text-sky-400 border-b-2 border-b-sky-500' : 'text-slate-500 hover:text-slate-300'}`}
+                onClick={() => isCompiled && isSynthesized && isRouted && setCurrentTab('program')}
+                disabled={!isCompiled || !isSynthesized || !isRouted}
+                className={`h-full px-2 text-[11px] font-bold border-none bg-transparent transition-all flex items-center gap-1.5 ${(!isCompiled || !isSynthesized || !isRouted) ? 'text-slate-700 cursor-not-allowed' : 'cursor-pointer'} ${currentTab === 'program' ? 'text-sky-400 border-b-2 border-b-sky-500' : 'text-slate-500 hover:text-slate-300'}`}
               >
                 <Usb size={12} />
                 <span>Hardware Board Programmer</span>
@@ -756,10 +974,12 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
             {currentTab === 'editor' && (
               <HDLEditor
                 project={project}
+                diagnostics={diagnostics}
                 onUpdateFile={handleUpdateFile}
                 onCloseFile={handleCloseFile}
                 onSelectFile={handleSelectFile}
                 onCreateFile={handleCreateFile}
+                onCursorPositionChange={(line, column) => setCursorPosition({ line, column })}
               />
             )}
 
@@ -799,6 +1019,7 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
                 workspace={workspace}
                 project={project}
                 vcdSignals={vcdSignals}
+                onVcdUpdate={setVcdSignals}
               />
             )}
           </div>
@@ -808,6 +1029,52 @@ export const FPGAWorkspace: React.FC<WorkspaceContextData> = ({
             logs={consoleLogs}
             onClearLogs={handleClearLogs}
           />
+
+          {/* Sleek bottom status bar (F81) */}
+          <div className="h-6 bg-[#03060a] border-t border-slate-900 flex items-center justify-between px-3 text-[10px] text-slate-500 font-mono select-none shrink-0 font-bold">
+            <div className="flex items-center gap-3">
+              <span className="flex items-center gap-1.5">
+                <span className={`w-1.5 h-1.5 rounded-full ${isKernelConnected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                KERNEL: {isKernelConnected ? 'CONNECTED' : 'DISCONNECTED'}
+              </span>
+              <span>|</span>
+              <span>BOARD: {project.boardId.toUpperCase()}</span>
+              <span>|</span>
+              <span>TOOLCHAIN: iverilog + yosys + nextpnr</span>
+            </div>
+            
+            <div className="flex items-center gap-3">
+              {project.activeFilePath && (
+                <>
+                  <span className="text-sky-400">FILE: {project.activeFilePath}</span>
+                  <span>|</span>
+                  <span className="text-amber-400">LN {cursorPosition.line}, COL {cursorPosition.column}</span>
+                  <span>|</span>
+                </>
+              )}
+              <span>ENCODING: UTF-8</span>
+              <span>|</span>
+              <span>LF</span>
+            </div>
+          </div>
+
+          {/* Toast notifications float list (F82) */}
+          <div className="absolute top-12 right-6 flex flex-col gap-2 z-50 pointer-events-none">
+            {toasts.map(t => (
+              <div
+                key={t.id}
+                className={`px-4 py-2.5 rounded-lg shadow-2xl border text-xs font-semibold flex items-center gap-2 pointer-events-auto animate-slide-in transition-all ${
+                  t.type === 'success' ? 'bg-emerald-950/90 text-emerald-400 border-emerald-800' :
+                  t.type === 'error' ? 'bg-rose-955/90 text-rose-450 border-rose-800' :
+                  t.type === 'warning' ? 'bg-amber-955/90 text-amber-450 border-amber-800' :
+                  'bg-slate-900/90 text-sky-400 border-slate-800'
+                }`}
+              >
+                <span>{t.message}</span>
+              </div>
+            ))}
+          </div>
+
         </div>
       </div>
     </div>

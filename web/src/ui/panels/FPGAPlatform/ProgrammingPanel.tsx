@@ -19,6 +19,7 @@ interface ProgrammingPanelProps {
   workspace?: any;
   project?: FPGAProject;
   vcdSignals?: WaveformSignal[];
+  onVcdUpdate?: (signals: WaveformSignal[]) => void;
 }
 
 const DEFAULT_BOARDS: FPGABoard[] = [
@@ -63,7 +64,8 @@ export const ProgrammingPanel: React.FC<ProgrammingPanelProps> = ({
   logs: _logs,
   workspace,
   project,
-  vcdSignals
+  vcdSignals,
+  onVcdUpdate
 }) => {
   const [boards, setBoards] = useState<FPGABoard[]>(DEFAULT_BOARDS);
   const [selectedBoardId, setSelectedBoardId] = useState('basys3');
@@ -225,6 +227,7 @@ export const ProgrammingPanel: React.FC<ProgrammingPanelProps> = ({
               project={project}
               clockCount={count}
               vcdSignals={vcdSignals}
+              onVcdUpdate={onVcdUpdate}
             />
           )}
 

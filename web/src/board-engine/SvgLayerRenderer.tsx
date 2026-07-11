@@ -20,7 +20,6 @@ export const SvgLayerRenderer: React.FC<SvgLayerRendererProps> = ({
   getSevenSegmentState,
   isProgrammed
 }) => {
-  // Generate highly-optimized dynamic style declarations to bind state directly to SVG nodes
   const dynamicStyles = useMemo(() => {
     let styles = '';
 
@@ -28,7 +27,6 @@ export const SvgLayerRenderer: React.FC<SvgLayerRendererProps> = ({
       // 1. Switch slider lever animation
       if (p.type === 'Switch') {
         const isActive = !!switchStates[p.id];
-        // Translate switch levers upwards (y=-7px) when active
         styles += `
           #${p.id} .switch-lever {
             transform: translateY(${isActive ? -7 : 0}px);
@@ -41,13 +39,13 @@ export const SvgLayerRenderer: React.FC<SvgLayerRendererProps> = ({
         `;
       }
 
-      // 2. Button depression animations
+      // 2. Button plunger 3D depression animation (F72)
       if (p.type === 'PushButton') {
         const isPressed = !!buttonStates[p.id];
         styles += `
           #${p.id} .button-plunger {
-            transform: scale(${isPressed ? 0.8 : 1.0});
-            transform-origin: 5px 5px;
+            transform: scale(${isPressed ? 0.9 : 1.0}) translateY(${isPressed ? 1 : 0}px);
+            transform-origin: center;
             fill: ${isPressed ? '#94a3b8' : '#cbd5e1'};
             transition: transform 0.08s ease-out;
           }
@@ -58,13 +56,14 @@ export const SvgLayerRenderer: React.FC<SvgLayerRendererProps> = ({
         `;
       }
 
-      // 3. LED emission and lens glows
+      // 3. LED emission lens radial glow bloom (F73)
       if (p.type === 'LED') {
         const pin = p.pins[0].toUpperCase();
         const isActive = isProgrammed && !!physicalOutputs[pin];
         styles += `
           #${p.id} .led-glow {
-            opacity: ${isActive ? 0.9 : 0};
+            opacity: ${isActive ? 0.95 : 0};
+            filter: drop-shadow(0 0 3px #4ade80) drop-shadow(0 0 6px #22c55e);
             transition: opacity 0.1s ease-out;
           }
           #${p.id} .led-lens {
@@ -78,7 +77,7 @@ export const SvgLayerRenderer: React.FC<SvgLayerRendererProps> = ({
         `;
       }
 
-      // 4. Multiplexed Seven Segment segment lighting styles
+      // 4. Multiplexed Seven Segment segment display glow (F74)
       if (p.type === 'SevenSegment') {
         const comp = p as SevenSegmentPeripheral;
         const segmentStates = getSevenSegmentState(comp);
@@ -88,7 +87,7 @@ export const SvgLayerRenderer: React.FC<SvgLayerRendererProps> = ({
           styles += `
             #${comp.id}_${seg} {
               fill: ${active ? '#f87171' : '#180505'};
-              filter: ${active ? 'drop-shadow(0 0 1px #ef4444)' : 'none'};
+              filter: ${active ? 'drop-shadow(0 0 2px #ef4444) drop-shadow(0 0 4px #f87171)' : 'none'};
               transition: fill 0.05s ease-out;
             }
           `;
@@ -96,7 +95,6 @@ export const SvgLayerRenderer: React.FC<SvgLayerRendererProps> = ({
       }
     });
 
-    // Hover highlighted stroke overlay
     if (hoveredId) {
       styles += `
         #${hoveredId} {
@@ -116,42 +114,34 @@ export const SvgLayerRenderer: React.FC<SvgLayerRendererProps> = ({
     <g id="dynamic-vector-board-layers">
       <style>{dynamicStyles}</style>
 
-      {/* Layer 1: PCB Base */}
       {board.layers.pcb && (
         <g id="layer-pcb" dangerouslySetInnerHTML={{ __html: board.layers.pcb }} />
       )}
 
-      {/* Layer 2: Connectors & Interfaces */}
       {board.layers.connectors && (
         <g id="layer-connectors" dangerouslySetInnerHTML={{ __html: board.layers.connectors }} />
       )}
 
-      {/* Layer 3: SilkScreen / Labels / Markings */}
       {board.layers.silkscreen && (
         <g id="layer-silkscreen" dangerouslySetInnerHTML={{ __html: board.layers.silkscreen }} />
       )}
 
-      {/* Layer 4: Board Decorations (chip module, branding) */}
       {board.layers.decorations && (
         <g id="layer-decorations" dangerouslySetInnerHTML={{ __html: board.layers.decorations }} />
       )}
 
-      {/* Layer 5: Seven Segment Displays */}
       {board.layers.displays && (
         <g id="layer-displays" dangerouslySetInnerHTML={{ __html: board.layers.displays }} />
       )}
 
-      {/* Layer 6: LED Rings and Housing */}
       {board.layers.leds && (
         <g id="layer-leds" dangerouslySetInnerHTML={{ __html: board.layers.leds }} />
       )}
 
-      {/* Layer 7: Pushbutton modules */}
       {board.layers.buttons && (
         <g id="layer-buttons" dangerouslySetInnerHTML={{ __html: board.layers.buttons }} />
       )}
 
-      {/* Layer 8: Slider switches */}
       {board.layers.switches && (
         <g id="layer-switches" dangerouslySetInnerHTML={{ __html: board.layers.switches }} />
       )}

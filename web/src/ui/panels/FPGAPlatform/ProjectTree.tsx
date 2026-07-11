@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
   Folder, 
   FolderOpen, 
@@ -8,7 +8,12 @@ import {
   Trash2, 
   ChevronDown, 
   ChevronRight,
-  Sparkles
+  Sparkles,
+  Copy,
+  Edit,
+  FolderPlus,
+  CheckCircle,
+  XCircle
 } from 'lucide-react';
 import { FPGAProject, HDLFile } from './types';
 
@@ -19,7 +24,7 @@ interface ProjectTreeProps {
   onDeleteFile: (path: string) => void;
 }
 
-const STANDARDIZED_FOLDERS = [
+const DEFAULT_FOLDERS = [
   'hdl',
   'testbench',
   'constraints',
@@ -38,6 +43,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   onCreateFile,
   onDeleteFile
 }) => {
+  const [folders, setFolders] = useState<string[]>(DEFAULT_FOLDERS);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({
     'hdl': true,
     'testbench': true,
@@ -45,18 +51,31 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     'waveforms': true,
     'logs': true
   });
+  
   const [showAddModal, setShowAddModal] = useState<string | null>(null); // folder name
+  const [showFolderModal, setShowFolderModal] = useState(false);
   const [newFileName, setNewFileName] = useState('');
+  const [newFolderName, setNewFolderName] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('blank');
+  
+  const [renameFilePath, setRenameFilePath] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
 
   const toggleFolder = (folder: string) => {
     setExpandedFolders(prev => ({ ...prev, [folder]: !prev[folder] }));
   };
 
-  // Group files into standardized folders
-  const filesByFolder = React.useMemo(() => {
+  // Compile status evaluation from logs
+  const compileStatus = useMemo(() => {
+    const logFile = project.files['logs/compile.log'];
+    if (!logFile || !logFile.content.trim()) return 'idle';
+    return logFile.content.toLowerCase().includes('error') ? 'failed' : 'success';
+  }, [project.files]);
+
+  // Group files into folders
+  const filesByFolder = useMemo(() => {
     const groups: Record<string, HDLFile[]> = {};
-    STANDARDIZED_FOLDERS.forEach(f => { groups[f] = []; });
+    folders.forEach(f => { groups[f] = []; });
 
     Object.entries(project.files).forEach(([path, file]) => {
       const parts = path.split('/');
@@ -64,14 +83,14 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       if (groups[folder]) {
         groups[folder].push(file);
       } else {
-        // Fallback for root files or unrecognized folders
+        // Fallback for root files or custom folders
         if (!groups['hdl']) groups['hdl'] = [];
         groups['hdl'].push(file);
       }
     });
 
     return groups;
-  }, [project.files]);
+  }, [project.files, folders]);
 
   const handleCreateFile = (folder: string) => {
     if (!newFileName.trim()) return;
@@ -122,19 +141,97 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     setShowAddModal(null);
   };
 
+  const handleCreateFolder = () => {
+    if (!newFolderName.trim()) return;
+    const cleanFolder = newFolderName.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (cleanFolder && !folders.includes(cleanFolder)) {
+      setFolders(prev => [...prev, cleanFolder]);
+      setExpandedFolders(prev => ({ ...prev, [cleanFolder]: true }));
+    }
+    setNewFolderName('');
+    setShowFolderModal(false);
+  };
+
+  const handleDuplicate = (file: HDLFile) => {
+    const extIdx = file.path.lastIndexOf('.');
+    const pathNoExt = extIdx !== -1 ? file.path.substring(0, extIdx) : file.path;
+    const ext = extIdx !== -1 ? file.path.substring(extIdx) : '';
+    const newPath = `${pathNoExt}_copy${ext}`;
+    onCreateFile(newPath, file.content, file.isTestbench);
+  };
+
+  const handleRenameSubmit = (file: HDLFile) => {
+    if (!renameValue.trim()) return;
+    const parts = file.path.split('/');
+    parts[parts.length - 1] = renameValue.trim();
+    const newPath = parts.join('/');
+    if (newPath !== file.path) {
+      onCreateFile(newPath, file.content, file.isTestbench);
+      onDeleteFile(file.path);
+    }
+    setRenameFilePath(null);
+    setRenameValue('');
+  };
+
   return (
     <div className="flex flex-col h-full bg-[#0b0f19] border-r border-slate-800 text-slate-300 w-60 select-none">
-      <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800 bg-[#070b13] shrink-0">
+      
+      {/* Explorer Header */}
+      <div className="flex items-center justify-between px-3 py-2.5 border-b border-slate-800 bg-[#070b13] shrink-0">
         <div className="flex items-center gap-1.5">
-          <Sparkles size={14} className="text-amber-400" />
-          <span className="font-extrabold text-[10px] uppercase tracking-wider text-slate-200">FPGA Workspace</span>
+          <Sparkles size={14} className="text-sky-400" />
+          <span className="font-extrabold text-[10px] uppercase tracking-wider text-slate-200">FPGA Explorer</span>
         </div>
-        <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 font-bold border border-sky-400/20">{project.boardId.toUpperCase()}</span>
+        
+        {/* Header Controls (F11) */}
+        <div className="flex items-center gap-1">
+          <button 
+            onClick={() => setShowFolderModal(true)} 
+            className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white border-none bg-transparent cursor-pointer"
+            title="Create Custom Folder"
+          >
+            <FolderPlus size={12} />
+          </button>
+          <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 font-bold border border-sky-400/20">{project.boardId.toUpperCase()}</span>
+        </div>
       </div>
+
+      {/* New Folder Modal */}
+      {showFolderModal && (
+        <div className="p-2.5 m-2 rounded bg-[#0f172a] border border-slate-800 flex flex-col gap-2">
+          <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400">New Folder Name</span>
+          <input
+            type="text"
+            value={newFolderName}
+            onChange={(e) => setNewFolderName(e.target.value)}
+            placeholder="e.g. constraints"
+            className="w-full px-2 py-1 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100 outline-none focus:border-sky-500"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleCreateFolder();
+              if (e.key === 'Escape') setShowFolderModal(false);
+            }}
+            autoFocus
+          />
+          <div className="flex justify-end gap-1.5">
+            <button 
+              onClick={() => setShowFolderModal(false)}
+              className="px-2.5 py-1 text-[10px] rounded hover:bg-slate-800 text-slate-400 bg-transparent border-none cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button 
+              onClick={handleCreateFolder}
+              className="px-2.5 py-1 text-[10px] rounded bg-sky-600 hover:bg-sky-500 text-white font-bold border-none cursor-pointer"
+            >
+              Create
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Directory List */}
       <div className="flex-1 overflow-y-auto py-2 px-1 space-y-1 scrollbar-thin">
-        {STANDARDIZED_FOLDERS.map(folder => {
+        {folders.map(folder => {
           const isExpanded = expandedFolders[folder];
           const files = filesByFolder[folder] || [];
 
@@ -146,26 +243,27 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                 onClick={() => toggleFolder(folder)}
               >
                 <div className="flex items-center gap-1.5 text-xs text-slate-300">
-                  {isExpanded ? <ChevronDown size={14} className="text-slate-500" /> : <ChevronRight size={14} className="text-slate-500" />}
+                  {isExpanded ? <ChevronDown size={13} className="text-slate-500" /> : <ChevronRight size={13} className="text-slate-500" />}
                   {isExpanded ? (
-                    <FolderOpen size={14} className="text-sky-400 fill-sky-400/10" />
+                    <FolderOpen size={13} className="text-sky-400 fill-sky-400/10" />
                   ) : (
-                    <Folder size={14} className="text-sky-400 fill-sky-400/5" />
+                    <Folder size={13} className="text-sky-400 fill-sky-400/5" />
                   )}
-                  <span className="font-semibold">{folder}/</span>
-                  <span className="text-[10px] text-slate-500">({files.length})</span>
+                  <span className="font-semibold text-[11px]">{folder}/</span>
+                  <span className="text-[9px] text-slate-500">({files.length})</span>
                 </div>
 
                 {/* Add file button on hover */}
-                {['hdl', 'testbench', 'constraints'].includes(folder) && (
+                {DEFAULT_FOLDERS.includes(folder) && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       setShowAddModal(folder);
                     }}
                     className="p-0.5 hover:bg-slate-700 hover:text-white rounded text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity bg-transparent border-none cursor-pointer"
+                    title="Add File"
                   >
-                    <Plus size={12} />
+                    <Plus size={11} />
                   </button>
                 )}
               </div>
@@ -173,7 +271,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
               {/* Add file modal/inline dialog */}
               {showAddModal === folder && (
                 <div className="p-2 m-1 rounded bg-[#0f172a] border border-slate-800 flex flex-col gap-1.5">
-                  <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400">Add to {folder}/</span>
+                  <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400">Add to {folder}/</span>
                   <input
                     type="text"
                     value={newFileName}
@@ -187,7 +285,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                     autoFocus
                   />
                   
-                  {/* Verilog templates selector (F04) */}
+                  {/* Verilog templates selector */}
                   {folder === 'hdl' && (
                     <div className="flex flex-col gap-0.5">
                       <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wide">Select Template:</span>
@@ -207,13 +305,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                   <div className="flex justify-end gap-1.5 mt-1">
                     <button 
                       onClick={() => setShowAddModal(null)}
-                      className="px-2 py-0.5 text-[10px] rounded hover:bg-slate-800 text-slate-400 bg-transparent border-none cursor-pointer"
+                      className="px-2 py-0.5 text-[9px] rounded hover:bg-slate-800 text-slate-400 bg-transparent border-none cursor-pointer"
                     >
                       Cancel
                     </button>
                     <button 
                       onClick={() => handleCreateFile(folder)}
-                      className="px-2 py-0.5 text-[10px] rounded bg-sky-600 hover:bg-sky-500 text-white font-bold border-none cursor-pointer"
+                      className="px-2 py-0.5 text-[9px] rounded bg-sky-600 hover:bg-sky-500 text-white font-bold border-none cursor-pointer"
                     >
                       Create
                     </button>
@@ -225,11 +323,15 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
               {isExpanded && (
                 <div className="pl-4 flex flex-col gap-0.5 mt-0.5">
                   {files.length === 0 ? (
-                    <span className="text-[10px] text-slate-600 italic py-0.5 pl-5">Empty folder</span>
+                    <span className="text-[9px] text-slate-650 italic py-0.5 pl-5">Empty folder</span>
                   ) : (
                     files.map(file => {
                       const isActive = project.activeFilePath === file.path;
                       const fileExt = file.name.split('.').pop();
+                      const isRenameMode = renameFilePath === file.path;
+                      
+                      // Evaluate compilation status for Verilog files
+                      const isVerilog = file.name.endsWith('.v');
                       
                       return (
                         <div
@@ -237,31 +339,90 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           className={`flex items-center justify-between group px-1.5 py-1 rounded cursor-pointer transition-colors ${isActive ? 'bg-sky-600 text-white font-bold' : 'hover:bg-slate-850 text-slate-400 hover:text-slate-200'}`}
                           onClick={() => onSelectFile(file.path)}
                         >
-                          <div className="flex items-center gap-1.5 text-xs truncate">
-                            {file.isTestbench ? (
-                              <FileCode size={13} className="text-amber-400 shrink-0" />
-                            ) : fileExt === 'xdc' || fileExt === 'pcf' ? (
-                              <FileCode size={13} className="text-purple-400 shrink-0" />
-                            ) : (
-                              <File size={13} className="text-emerald-400 shrink-0" />
-                            )}
-                            <span className="truncate">{file.name}</span>
-                          </div>
-
-                          {/* Delete button (only allow deleting user-created files, keep top level system files safe) */}
-                          {file.name !== 'top.v' && file.name !== 'basys3.xdc' && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (confirm(`Are you sure you want to delete ${file.name}?`)) {
-                                  onDeleteFile(file.path);
-                                }
+                          {isRenameMode ? (
+                            <input
+                              type="text"
+                              value={renameValue}
+                              onChange={(e) => setRenameValue(e.target.value)}
+                              className="w-full px-1 py-0.5 text-[10px] bg-slate-900 border border-slate-700 rounded text-slate-100 outline-none"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleRenameSubmit(file);
+                                if (e.key === 'Escape') setRenameFilePath(null);
                               }}
-                              className={`p-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity bg-transparent border-none cursor-pointer ${isActive ? 'hover:bg-sky-700 text-white' : 'hover:bg-slate-800 text-rose-400'}`}
-                            >
-                              <Trash2 size={11} />
-                            </button>
+                              onClick={(e) => e.stopPropagation()}
+                              autoFocus
+                            />
+                          ) : (
+                            <div className="flex items-center gap-1.5 text-xs truncate max-w-[70%]">
+                              {file.isTestbench ? (
+                                <FileCode size={12} className="text-amber-400 shrink-0" />
+                              ) : fileExt === 'xdc' || fileExt === 'pcf' ? (
+                                <FileCode size={12} className="text-purple-400 shrink-0" />
+                              ) : (
+                                <File size={12} className="text-emerald-400 shrink-0" />
+                              )}
+                              <span className="truncate text-[11px]">{file.name}</span>
+                              
+                              {/* Dirty dot indicator */}
+                              {file.isDirty && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-450 shrink-0 animate-pulse" title="Unsaved edits" />
+                              )}
+
+                              {/* Compilation status badges next to Verilog files */}
+                              {isVerilog && compileStatus === 'success' && (
+                                <span title="RTL Compiled Success" className="shrink-0 flex items-center">
+                                  <CheckCircle size={10} className="text-emerald-400" />
+                                </span>
+                              )}
+                              {isVerilog && compileStatus === 'failed' && (
+                                <span title="RTL Compile Failed" className="shrink-0 flex items-center">
+                                  <XCircle size={10} className="text-rose-400" />
+                                </span>
+                              )}
+                            </div>
                           )}
+
+                          {/* Hover action operations (F12) */}
+                          {!isRenameMode && (
+                            <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenameFilePath(file.path);
+                                  setRenameValue(file.name);
+                                }}
+                                className={`p-0.5 rounded bg-transparent border-none cursor-pointer ${isActive ? 'text-white hover:bg-sky-700' : 'text-slate-500 hover:text-sky-400 hover:bg-slate-800'}`}
+                                title="Rename File"
+                              >
+                                <Edit size={10} />
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDuplicate(file);
+                                }}
+                                className={`p-0.5 rounded bg-transparent border-none cursor-pointer ${isActive ? 'text-white hover:bg-sky-700' : 'text-slate-500 hover:text-amber-400 hover:bg-slate-800'}`}
+                                title="Duplicate File"
+                              >
+                                <Copy size={10} />
+                              </button>
+                              {file.name !== 'top.v' && file.name !== 'basys3.xdc' && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (confirm(`Are you sure you want to delete ${file.name}?`)) {
+                                      onDeleteFile(file.path);
+                                    }
+                                  }}
+                                  className={`p-0.5 rounded bg-transparent border-none cursor-pointer ${isActive ? 'text-white hover:bg-sky-700' : 'text-slate-500 hover:text-rose-400 hover:bg-slate-800'}`}
+                                  title="Delete File"
+                                >
+                                  <Trash2 size={10} />
+                                </button>
+                              )}
+                            </div>
+                          )}
+
                         </div>
                       );
                     })

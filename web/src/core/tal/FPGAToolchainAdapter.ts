@@ -5,6 +5,7 @@ export interface CompilationResult {
   success: boolean;
   logs: ConsoleLogEntry[];
   errors: ConsoleLogEntry[];
+  diagnostics?: any[];
 }
 
 export interface SimulationResult {
@@ -331,7 +332,8 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
       return {
         success,
         logs: logs.length > 0 ? logs : (res.result?.logs || []),
-        errors
+        errors,
+        diagnostics: res.result?.diagnostics || []
       };
     } catch (err: any) {
       return {

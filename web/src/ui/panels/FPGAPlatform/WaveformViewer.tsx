@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   ZoomIn, 
   ZoomOut, 
@@ -10,7 +10,10 @@ import {
   ChevronUp,
   RotateCcw,
   Sparkles,
-  Info
+  Info,
+  Maximize,
+  Search,
+  Hash
 } from 'lucide-react';
 import { WaveformSignal } from './types';
 
@@ -26,6 +29,8 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
   const [cursorA, setCursorA] = useState<number | null>(100); // ns
   const [cursorB, setCursorB] = useState<number | null>(250); // ns
   const [activeCursor, setActiveCursor] = useState<'A' | 'B'>('A');
+  const [searchSignalQuery, setSearchSignalQuery] = useState('');
+  const [valueFormat, setValueFormat] = useState<'hex' | 'bin' | 'dec' | 'ascii'>('hex');
 
   const timelineRef = useRef<HTMLDivElement>(null);
   const isDragging = useRef(false);
@@ -36,9 +41,18 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
     setSignals(initialSignals);
   }, [initialSignals]);
 
-  const handleZoomIn = () => setZoom(z => Math.min(z * 1.5, 10));
-  const handleZoomOut = () => setZoom(z => Math.max(z / 1.5, 0.2));
+  const handleZoomIn = () => setZoom(z => Math.min(z * 1.5, 20));
+  const handleZoomOut = () => setZoom(z => Math.max(z / 1.5, 0.1));
   const handleResetZoom = () => setZoom(1.5);
+  
+  // Fit waveform to width of view (F42)
+  const handleFitZoom = () => {
+    if (timelineRef.current) {
+      const viewWidth = timelineRef.current.clientWidth - 10;
+      setZoom(Math.max(0.1, viewWidth / durationNs));
+      setScrollOffset(0);
+    }
+  };
 
   const moveSignal = (idx: number, direction: 'up' | 'down') => {
     setSignals(prev => {
@@ -59,15 +73,13 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
   const handleScrollLeft = () => setScrollOffset(s => Math.max(0, s - 100));
   const handleScrollRight = () => setScrollOffset(s => s + 100);
 
-  // Timeline mouse handlers for scrolling and cursor selection
+  // Timeline mouse click/drag handlers
   const handleMouseDown = (e: React.MouseEvent) => {
     if (e.button === 1 || e.shiftKey) {
-      // Middle click or shift click for drag scrolling
       isDragging.current = true;
       startDragX.current = e.clientX;
       startScrollOffset.current = scrollOffset;
     } else {
-      // Regular click to set cursor
       updateCursorFromClick(e);
     }
   };
@@ -105,7 +117,7 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
     }));
   };
 
-  // Helper to determine active value of a signal at a given time point
+  // Helper to retrieve active raw signal value
   const getValueAtTime = (sig: WaveformSignal, time: number) => {
     const values = sig.values;
     if (values.length === 0) return 'Z';
@@ -121,7 +133,39 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
     return activeVal;
   };
 
-  // Render digital wave segments
+  // Formatter for bus values (F41)
+  const formatBusValue = (val: string | number, format: 'hex' | 'bin' | 'dec' | 'ascii') => {
+    if (typeof val === 'number') {
+      if (format === 'bin') return `b${val.toString(2)}`;
+      if (format === 'hex') return `h${val.toString(16)}`;
+      if (format === 'dec') return val.toString(10);
+      if (format === 'ascii') return String.fromCharCode(val) || '?';
+    }
+    
+    const strVal = String(val);
+    if (strVal.startsWith('b') || strVal.startsWith('B')) {
+      const binaryStr = strVal.substring(1);
+      const intVal = parseInt(binaryStr, 2);
+      if (isNaN(intVal)) return strVal;
+      if (format === 'bin') return `b${binaryStr}`;
+      if (format === 'hex') return `h${intVal.toString(16)}`;
+      if (format === 'dec') return intVal.toString(10);
+      if (format === 'ascii') return String.fromCharCode(intVal) || '?';
+    }
+    if (strVal.includes("'h") || strVal.includes("'H")) {
+      const parts = strVal.split("'h");
+      const hexStr = parts[1];
+      const intVal = parseInt(hexStr, 16);
+      if (isNaN(intVal)) return strVal;
+      if (format === 'bin') return `b${intVal.toString(2)}`;
+      if (format === 'hex') return `h${hexStr}`;
+      if (format === 'dec') return intVal.toString(10);
+      if (format === 'ascii') return String.fromCharCode(intVal) || '?';
+    }
+    return strVal;
+  };
+
+  // Format and render digital waves
   const renderWaveformPath = (sig: WaveformSignal) => {
     const pts = sig.values;
     if (pts.length === 0) return null;
@@ -141,18 +185,19 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
       const isHigh = pt.val === '1' || pt.val === 1 || String(pt.val).startsWith('4\'h') && pt.val !== '4\'h0';
       const yVal = isHigh ? 2 : height + 2;
 
-      if (typeof pt.val === 'string' && pt.val.startsWith('4\'h')) {
-        // Multi-bit bus: render hexagon crossover shape
+      // Detect if multi-bit bus
+      const isBus = String(pt.val).startsWith('b') || String(pt.val).startsWith('B') || String(pt.val).includes("'h");
+
+      if (isBus) {
+        // Multi-bit bus hexagon draw
         paths.push(
           <g key={i}>
-            {/* Hexagon outline */}
             <polygon 
-              points={`${xStart},${height/2 + yOffset} ${xStart + 4},2 ${xEnd - 4},2 ${xEnd},${height/2 + yOffset} ${xEnd - 4},${height+2} ${xStart + 4},${height+2}`}
+              points={`${xStart},${height/2 + yOffset} ${xStart + 3},2 ${xEnd - 3},2 ${xEnd},${height/2 + yOffset} ${xEnd - 3},${height+2} ${xStart + 3},${height+2}`}
               fill="rgba(56, 189, 248, 0.08)"
               stroke="#38bdf8"
               strokeWidth="1.2"
             />
-            {/* Hex value text */}
             {xEnd - xStart > 30 && (
               <text 
                 x={(xStart + xEnd) / 2} 
@@ -162,16 +207,15 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
                 textAnchor="middle" 
                 className="font-mono"
               >
-                {pt.val}
+                {formatBusValue(pt.val, valueFormat)}
               </text>
             )}
           </g>
         );
       } else {
-        // Single bit high/low: standard digital square wave
+        // Single bit high/low standard wave
         paths.push(
           <g key={i}>
-            {/* Transition line */}
             {xStart > 0 && (
               <line 
                 x1={xStart} 
@@ -182,7 +226,6 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
                 strokeWidth="1.5" 
               />
             )}
-            {/* Horizontal state line */}
             <line 
               x1={xStart} 
               y1={yVal + yOffset} 
@@ -201,27 +244,60 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
     return paths;
   };
 
-  // Delta calculation
+  // Filter signals list based on search query (F43)
+  const filteredSignals = useMemo(() => {
+    if (!searchSignalQuery.trim()) return signals;
+    const q = searchSignalQuery.toLowerCase();
+    return signals.filter(s => s.name.toLowerCase().includes(q));
+  }, [signals, searchSignalQuery]);
+
   const deltaT = cursorA !== null && cursorB !== null ? Math.abs(cursorB - cursorA) : null;
   const deltaFreq = deltaT ? (1000 / deltaT).toFixed(2) : null; // in MHz
 
   return (
-    <div className="flex-1 flex flex-col bg-[#070a13] text-slate-300 h-full overflow-hidden select-none">
+    <div className="flex-1 flex flex-col bg-[#070a13] text-slate-300 h-full overflow-hidden select-none border border-slate-800 rounded-lg">
+      
       {/* Top Toolbar */}
       <div className="h-9 bg-[#04060a] border-b border-slate-800 flex items-center justify-between px-3 shrink-0">
         <div className="flex items-center gap-2">
           <SlidersHorizontal size={14} className="text-sky-400" />
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-200">Behavioral Simulation Waveform Viewer</span>
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-200">Simulation Waveform Visualizer</span>
         </div>
 
-        {/* Cursor Info Display */}
+        {/* Search signal input */}
+        <div className="flex items-center bg-slate-900 border border-slate-800 rounded px-2 py-0.5 ml-2">
+          <Search size={11} className="text-slate-500 mr-1" />
+          <input
+            type="text"
+            value={searchSignalQuery}
+            onChange={(e) => setSearchSignalQuery(e.target.value)}
+            placeholder="Search signals..."
+            className="bg-transparent border-none outline-none text-[10px] text-slate-350 w-28 font-sans"
+          />
+        </div>
+
+        {/* Signal Bus Radix select (F41) */}
+        <div className="flex items-center bg-slate-900 border border-slate-800 rounded p-0.5 text-[9px] font-bold">
+          <span className="text-slate-500 px-1 flex items-center"><Hash size={10} className="mr-0.5" /> RADIX:</span>
+          {(['hex', 'bin', 'dec', 'ascii'] as const).map(f => (
+            <button
+              key={f}
+              onClick={() => setValueFormat(f)}
+              className={`px-1.5 py-0.5 rounded-sm border-none cursor-pointer uppercase ${valueFormat === f ? 'bg-slate-800 text-sky-400' : 'bg-transparent text-slate-500 hover:text-slate-300'}`}
+            >
+              {f}
+            </button>
+          ))}
+        </div>
+
+        {/* Cursor Delta Markers info display */}
         <div className="flex items-center gap-4 text-[10px]">
           <div className="flex items-center gap-1.5">
             <span className={`px-1.5 py-0.5 rounded cursor-pointer border ${activeCursor === 'A' ? 'bg-amber-500/20 text-amber-300 border-amber-400' : 'bg-slate-900 text-slate-400 border-slate-800'}`} onClick={() => setActiveCursor('A')}>
-              Marker A: <b className="font-mono">{cursorA !== null ? `${cursorA} ns` : 'None'}</b>
+              Mkr A: <b className="font-mono">{cursorA !== null ? `${cursorA} ns` : 'None'}</b>
             </span>
             <span className={`px-1.5 py-0.5 rounded cursor-pointer border ${activeCursor === 'B' ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-800'}`} onClick={() => setActiveCursor('B')}>
-              Marker B: <b className="font-mono">{cursorB !== null ? `${cursorB} ns` : 'None'}</b>
+              Mkr B: <b className="font-mono">{cursorB !== null ? `${cursorB} ns` : 'None'}</b>
             </span>
           </div>
 
@@ -234,12 +310,13 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
 
         {/* View Controls */}
         <div className="flex items-center gap-1.5">
-          <button onClick={handleZoomOut} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Zoom Out"><ZoomOut size={14} /></button>
-          <button onClick={handleZoomIn} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Zoom In"><ZoomIn size={14} /></button>
-          <button onClick={handleResetZoom} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Reset Zoom to 1.5x"><RotateCcw size={13} /></button>
+          <button onClick={handleZoomOut} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Zoom Out"><ZoomOut size={13} /></button>
+          <button onClick={handleZoomIn} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Zoom In"><ZoomIn size={13} /></button>
+          <button onClick={handleResetZoom} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Reset Zoom"><RotateCcw size={12} /></button>
+          <button onClick={handleFitZoom} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Fit Zoom to Width"><Maximize size={12} /></button>
           <div className="h-3.5 w-[1px] bg-slate-800 mx-1"></div>
-          <button onClick={handleScrollLeft} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Scroll Left"><MoveLeft size={14} /></button>
-          <button onClick={handleScrollRight} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Scroll Right"><MoveRight size={14} /></button>
+          <button onClick={handleScrollLeft} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Scroll Left"><MoveLeft size={13} /></button>
+          <button onClick={handleScrollRight} className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded border-none bg-transparent cursor-pointer" title="Scroll Right"><MoveRight size={13} /></button>
         </div>
       </div>
 
@@ -253,14 +330,14 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
             <span>VAL (A)</span>
           </div>
           {/* List items */}
-          <div className="flex-1 flex flex-col divide-y divide-slate-900/50">
-            {signals.map((sig, idx) => {
+          <div className="flex-1 flex flex-col divide-y divide-slate-900/50 overflow-y-auto">
+            {filteredSignals.map((sig, idx) => {
               const valA = cursorA !== null ? getValueAtTime(sig, cursorA) : '-';
-              const isBus = sig.name.includes('[') || sig.name.includes(':');
+              const isBus = sig.name.includes('[') || sig.name.includes(':') || String(valA).startsWith('b') || String(valA).includes("'h");
 
               return (
-                <div key={idx} className="h-10 px-2.5 flex items-center justify-between hover:bg-slate-850/50 text-xs group relative">
-                  <div className="flex items-center gap-1.5 font-mono font-medium truncate text-slate-300">
+                <div key={idx} className="h-10 px-2.5 flex items-center justify-between hover:bg-slate-850/50 text-xs group relative shrink-0">
+                  <div className="flex items-center gap-1.5 font-mono font-medium truncate text-slate-350">
                     {isBus ? (
                       <button 
                         onClick={() => toggleSignalExpand(idx)}
@@ -275,7 +352,7 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
                             <button 
                               onClick={() => moveSignal(idx, 'up')}
                               className="p-0 text-slate-500 hover:text-sky-400 bg-transparent border-none cursor-pointer leading-none flex items-center justify-center"
-                              title="Move Signal Up"
+                              title="Move Up"
                             >
                               <ChevronUp size={9} />
                             </button>
@@ -284,7 +361,7 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
                             <button 
                               onClick={() => moveSignal(idx, 'down')}
                               className="p-0 text-slate-500 hover:text-sky-400 bg-transparent border-none cursor-pointer leading-none flex items-center justify-center"
-                              title="Move Signal Down"
+                              title="Move Down"
                             >
                               <ChevronDown size={9} />
                             </button>
@@ -294,8 +371,10 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
                     )}
                     <span className="truncate" title={sig.hierarchy + '.' + sig.name}>{sig.name}</span>
                   </div>
+                  
+                  {/* Formatted logic values representation */}
                   <span className={`font-mono text-[10px] font-bold ${valA === '1' || valA === 1 ? 'text-emerald-400' : valA === '0' || valA === 0 ? 'text-slate-500' : 'text-sky-400'}`}>
-                    {valA}
+                    {isBus ? formatBusValue(valA, valueFormat) : valA}
                   </span>
                 </div>
               );
@@ -317,14 +396,13 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
             className="h-8 border-b border-slate-800 bg-[#030509]/80 relative shrink-0"
             style={{ width: durationNs * zoom, transform: `translateX(${-scrollOffset}px)` }}
           >
-            {/* Division Ticks */}
             {Array.from({ length: Math.ceil(durationNs / 50) + 1 }).map((_, i) => {
               const tickTime = i * 50;
               const tickX = tickTime * zoom;
               if (tickX > durationNs * zoom) return null;
 
               return (
-                <div key={i} className="absolute top-0 bottom-0 border-l border-slate-800/60 font-mono text-[9px] text-slate-500 font-bold pt-1.5 pl-1 select-none">
+                <div key={i} className="absolute top-0 bottom-0 border-l border-slate-850/60 font-mono text-[9px] text-slate-500 font-bold pt-1.5 pl-1 select-none">
                   {tickTime} ns
                 </div>
               );
@@ -336,13 +414,12 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
             className="relative"
             style={{ width: durationNs * zoom, transform: `translateX(${-scrollOffset}px)` }}
           >
-            {signals.map((sig, idx) => (
+            {filteredSignals.map((sig, idx) => (
               <div 
                 key={idx} 
                 className="h-10 border-b border-slate-900 relative"
                 style={{ width: durationNs * zoom }}
               >
-                {/* Visual horizontal guide lines */}
                 <div className="absolute inset-x-0 top-1/2 border-t border-slate-800/10 pointer-events-none"></div>
 
                 <svg 
@@ -386,7 +463,7 @@ export const WaveformViewer: React.FC<WaveformViewerProps> = ({ signals: initial
           <Info size={10} className="text-slate-500" />
           <span>Click to place active Marker ({activeCursor}). Middle-click/Shift-click and drag to scroll.</span>
         </div>
-        <div className="flex items-center gap-1 text-slate-600">
+        <div className="flex items-center gap-1 text-slate-650">
           <Sparkles size={10} />
           <span>VCD Logic Trace Kernel v1.2</span>
         </div>

@@ -16,6 +16,7 @@ export interface CompileRTLResult {
   success: boolean;
   logs: ConsoleLogEntry[];
   errors: ConsoleLogEntry[];
+  diagnostics?: any[];
 }
 
 export interface SimulateRTLResult {

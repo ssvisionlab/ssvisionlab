@@ -81,12 +81,12 @@ export default defineConfig(() => {
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
       proxy: {
         '/api': {
-          target: 'https://ssvisionlab.onrender.com',
+          target: 'http://localhost:8080',
           changeOrigin: true,
           secure: false,
         },
         '/ws': {
-          target: 'https://ssvisionlab.onrender.com',
+          target: 'http://localhost:8080',
           changeOrigin: true,
           ws: true,
           secure: false,

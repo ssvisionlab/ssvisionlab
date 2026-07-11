@@ -35,7 +35,7 @@ export class EngineeringKernel {
     simulateRTL: async (req: SimulateRTLRequest): Promise<EngineeringJobResponse<SimulateRTLResult>> => {
       return this.api.simulateRTL(req);
     },
-    runLogic: async (req: RunLogicRequest): Promise<EngineeringJobResponse<any>> => {
+    runLogic: async (req: RunLogicRequest): Promise<any> => {
       return this.api.runLogic(req);
     },
     requestWaveform: async (req: RequestWaveformRequest): Promise<any> => {
@@ -60,10 +60,47 @@ export class EngineeringKernel {
       return this.api.simulateRTL(req);
     },
     synthesize: async (project: any): Promise<EngineeringJobResponse<SynthesisResult>> => {
-      return this.api.request<any, EngineeringJobResponse<SynthesisResult>>('/api/synthesize', 'POST', { project });
+      const projectFiles = Object.values(project.files).map((f: any) => ({
+        path: f.path || f.name,
+        content: f.content
+      }));
+      const payload = {
+        projectId: project.id,
+        files: projectFiles,
+        topModule: 'top'
+      };
+      const res = await this.api.request<any, any>('/api/v1/synthesize', 'POST', payload);
+      // Map status
+      if (res && res.status) {
+        const map: Record<string, string> = {
+          'queued': 'Queued',
+          'running': 'Running',
+          'completed': 'Completed',
+          'failed': 'Failed',
+          'cancelled': 'Cancelled'
+        };
+        res.status = map[res.status.toLowerCase()] || res.status;
+      }
+      return res;
     },
     placeAndRoute: async (project: any): Promise<EngineeringJobResponse<PNRResult>> => {
-      return this.api.request<any, EngineeringJobResponse<PNRResult>>('/api/place-route', 'POST', { project });
+      const payload = {
+        projectId: project.id,
+        netlistPath: 'netlist.json'
+      };
+      const res = await this.api.request<any, any>('/api/v1/place-route', 'POST', payload);
+      // Map status
+      if (res && res.status) {
+        const map: Record<string, string> = {
+          'queued': 'Queued',
+          'running': 'Running',
+          'completed': 'Completed',
+          'failed': 'Failed',
+          'cancelled': 'Cancelled'
+        };
+        res.status = map[res.status.toLowerCase()] || res.status;
+      }
+      return res;
     },
     programBoard: async (req: ProgramBoardRequest): Promise<EngineeringJobResponse<ProgrammingResult>> => {
       return this.api.programBoard(req);
