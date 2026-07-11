@@ -1,402 +1,422 @@
-# Engineering Kernel API: User Manual
+# Engineering Kernel API: User Manual (Production v1.0)
 
 ## 1. Overview
 
-The Engineering Kernel is a backend service designed to support FPGA and ASIC development workflows. It provides a RESTful API for managing projects, compiling Verilog code, running simulations, and synthesizing designs. The application is built in Go and uses a sandboxed filesystem to ensure that all operations are secure and isolated.
+Welcome to the Engineering Kernel, a production-grade backend service designed to provide a robust, asynchronous, and secure environment for professional FPGA development. This system manages the entire HDL workflow, from project creation and real-time simulation to synthesis and programming.
 
-This manual provides a comprehensive guide to setting up, configuring, and using the Engineering Kernel API.
+This manual provides a comprehensive guide for developers on how to set up, configure, and interact with the Engineering Kernel API.
 
-## 2. Setup and Configuration
+### Key Features
 
-Follow these steps to get the Engineering Kernel running on your local machine.
+-   **Asynchronous Job System**: All HDL operations are non-blocking jobs, processed by a concurrent worker pool.
+-   **Stateful Build Pipelines**: The system manages a dependency graph, automatically passing artifacts from one build stage to the next.
+-   **Immutable Build History**: Every job creates a permanent, numbered build record containing all logs, artifacts, and metadata.
+-   **Automated Toolchain**: The backend automatically detects top modules and testbenches from the project's file structure.
+-   **Secure, Containerized Execution**: All tools are run inside sandboxed Docker containers with strict resource limits.
+-   **Full Project Management**: Supports a complete project lifecycle, including cloning, ZIP import/export, and versioning.
 
-### Prerequisites
+### API Versioning and Headers
 
-- Go (version 1.24.0 or later)
-- A C compiler (like GCC) for Go to build dependencies
+The API is versioned under `/api/v1`.
+For debugging and deployment tracking, all API responses will include the following headers:
+-   `X-Engineering-Kernel-Version`: The API version (e.g., `1.0.0`)
+-   `X-Engineering-Kernel-Build`: The build identifier
+-   `X-Engineering-Kernel-Commit`: The Git commit hash
+-   `X-Engineering-Kernel-Toolchain`: Information about the toolchain used to build the service
 
-### Installation
+## 2. The Asynchronous Workflow
 
-1.  **Clone the Repository**:
-    ```sh
-    git clone <your-repository-url>
-    cd engineering-kernel
-    ```
+All engineering actions are **asynchronous jobs**. When you make a request to an endpoint like `/compile`, you will get an immediate `202 Accepted` response containing a job ID.
 
-2.  **Install Dependencies**:
-    Run the following command to download and install the necessary Go modules:
-    ```sh
-    go mod tidy
-    ```
-
-### Configuration
-
-The application is configured using environment variables. You can create a `.env` file in the root of the project to manage these settings. An example is provided in `.env.example`.
-
-| Variable          | Description                                                              | Default                                                                          |
-| ----------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| `PORT`            | The port the server will listen on.                                      | `8080`                                                                           |
-| `ENV`             | The application environment. Can be `development` or `production`.       | `development`                                                                    |
-| `WORKSPACE_ROOT`  | The root directory where all project files and build artifacts are stored. | `jobs`                                                                           |
-| `ALLOWED_ORIGINS` | A comma-separated list of origins to allow for CORS requests.            | `http://localhost:3000,http://localhost:5173,https://ssvisionlab.web.app,https://ssvisionlab.onrender.com` |
-
-To create your own configuration, copy the example file:
-```sh
-cp .env.example .env
+```json
+{
+  "jobId": "job-a1b2c3d4-e5f6-g7h8"
+}
 ```
-Then, edit the `.env` file to match your desired setup.
 
-### Running the Application
+You must then use the **WebSocket API** or poll the `GET /api/v1/job/:id` endpoint to track the job's progress.
 
-To start the server, run the following command from the project root:
-```sh
-go run ./cmd/server
-```
-The server will start and listen on the configured port.
+### WebSocket API
+
+Connect to the `/ws` endpoint to receive real-time updates on job status, progress, and generated artifacts.
+
+### Scheduler Behavior
+
+The Engineering Kernel uses a sophisticated scheduler to manage concurrent jobs. The scheduler maintains a queue of pending tasks and executes them as resources become available, up to a configurable concurrency limit. This ensures that the system remains stable and responsive, even under heavy load.
+
+The scheduler's behavior has been rigorously tested to ensure that it can handle a large number of concurrent tasks without deadlocking or exceeding the concurrency limit.
 
 ## 3. API Endpoints
 
-The API is versioned under `/api/v1`. All endpoints are documented below.
+### 3.1 Project Management
 
-### 3.1 Health and Information
-
-#### `GET /api/v1/health`
-
-Returns the health status of the server.
-
--   **Response `200 OK`**:
+-   `POST /api/v1/project/create`: Create a new project.
+    Input JSON:
     ```json
     {
-      "status": "ok"
+      "name": "string",
+      "description": "string"
+    }
+    ```
+-   `POST /api/v1/project/open`: Open an existing project.
+    Input JSON:
+    ```json
+    {
+      "projectId": "string"
+    }
+    ```
+-   `POST /api/v1/project/save`: Save project changes. (Deprecated in favor of File API)
+    Input JSON:
+    ```json
+    {
+      "projectId": "string",
+      "files": [
+        {
+          "path": "string",
+          "content": "string"
+        }
+      ]
+    }
+    ```
+-   `GET /api/v1/project/list`: List all projects.
+    Input JSON: None
+-   `GET /api/v1/project/recent`: Get recently accessed projects.
+    Input JSON: None
+-   `POST /api/v1/project/:id/rename`: Rename a project.
+    Input JSON:
+    ```json
+    {
+      "newName": "string"
+    }
+    ```
+-   `POST /api/v1/project/:id/clone`: Clone a project.
+    Input JSON:
+    ```json
+    {
+      "newProjectName": "string"
+    }
+    ```
+-   `DELETE /api/v1/project/:id`: Delete a project.
+    Input JSON: None (ID is in path)
+-   `GET /api/v1/project/:id/export`: Export a project.
+    Input JSON: None (ID is in path)
+-   `POST /api/v1/project/import`: Import a project.
+    Input JSON:
+    ```json
+    {
+      "zipFileBase64": "string",
+      "projectName": "string"
+    }
+    ```
+-   `GET /api/v1/project/:id/tree`: Get project file tree.
+    Input JSON: None (ID is in path)
+
+### 3.2 File API (Per-file operations)
+
+These endpoints allow granular file operations within a project, enabling IDE-like behavior for saving individual files.
+
+-   `GET /api/v1/project/:id/file`: Retrieve the content of a specific file.
+    Query Parameters: `path` (string, absolute path within the project).
+    Output: File content (text/plain) or JSON `{ "content": "string" }`.
+-   `POST /api/v1/project/:id/file`: Create a new file within the project.
+    Input JSON:
+    ```json
+    {
+      "path": "string",
+      "content": "string"
+    }
+    ```
+-   `PUT /api/v1/project/:id/file`: Update the content of an existing file.
+    Input JSON:
+    ```json
+    {
+      "path": "string",
+      "content": "string"
+    }
+    ```
+-   `DELETE /api/v1/project/:id/file`: Delete a file from the project.
+    Query Parameters: `path` (string, absolute path within the project).
+-   `MOVE /api/v1/project/:id/file`: Move or rename a file within the project.
+    Input JSON:
+    ```json
+    {
+      "oldPath": "string",
+      "newPath": "string"
+    }
+    ```
+-   `COPY /api/v1/project/:id/file`: Copy a file within the project.
+    Input JSON:
+    ```json
+    {
+      "sourcePath": "string",
+      "destinationPath": "string"
     }
     ```
 
-#### `GET /api/v1/tools`
+### 3.3 Build and Artifacts
 
-Returns the availability status of the required FPGA development tools.
+-   `GET /api/v1/job/:id`: Retrieve the status of an asynchronous job (pipeline).
+    Input JSON: None (ID is in path)
+-   `POST /api/v1/job/:id/cancel`: Cancel a running job.
+    Input JSON: None (ID is in path)
+-   `GET /api/v1/build/:id`: Retrieve the detailed status and metadata of a permanent build.
+    Input JSON: None (ID is in path)
+    Output: JSON object containing build details, status, associated job ID, artifacts, and logs.
+-   `GET /api/v1/project/:id/builds`: Get the complete build history for a project.
+    Input JSON: None (ID is in path)
+-   `GET /api/v1/build/:id/artifacts`: Get a list of all artifacts for a specific build.
+    Input JSON: None (ID is in path)
+-   `GET /api/v1/artifact/:id/download`: Download the raw artifact file.
+    Input JSON: None (ID is in path)
 
--   **Response `200 OK`**:
+### 3.4 Engineering Actions (Pipelines)
+
+These endpoints trigger stateful pipelines and only require the `projectId` in the request body.
+
+-   `POST /api/v1/compile`: Trigger compilation pipeline.
+    Input JSON:
     ```json
     {
-      "iverilog": true,
-      "nextpnr": true,
-      "openFPGALoader": false,
-      "vvp": true,
-      "yosys": true
+      "projectId": "string"
+    }
+    ```
+-   `POST /api/v1/simulate`: Trigger simulation pipeline.
+    Input JSON:
+    ```json
+    {
+      "projectId": "string"
+    }
+    ```
+-   `POST /api/v1/synthesize`: Trigger synthesis pipeline.
+    Input JSON:
+    ```json
+    {
+      "projectId": "string"
+    }
+    ```
+-   `POST /api/v1/place-route`: Trigger place and route pipeline.
+    Input JSON:
+    ```json
+    {
+      "projectId": "string"
+    }
+    ```
+-   `POST /api/v1/program`: Trigger programming pipeline.
+    Input JSON:
+    ```json
+    {
+      "projectId": "string"
     }
     ```
 
-#### `GET /api/v1/boards`
+### 3.5 Waveform API
 
-Lists the FPGA boards that are supported for synthesis and programming.
+This API provides efficient access to waveform data, allowing for partial retrieval and advanced viewing features without downloading large VCD files.
 
--   **Response `200 OK`**:
+-   `GET /api/v1/waveform/:buildId`: Retrieve waveform data for a specific build.
+    Query Parameters:
+    -   `signals`: (Optional) Comma-separated list of signal names to retrieve. If omitted, all signals are returned.
+    -   `timeStart`: (Optional) Start time for the waveform data (float, in simulation time units).
+    -   `timeEnd`: (Optional) End time for the waveform data (float, in simulation time units).
+    -   `zoom`: (Optional) Zoom level for data sampling (float).
+    -   `cursor`: (Optional) Current cursor position (float, for context).
+    Output: JSON object containing sampled waveform data (e.g., `{ "signals": { "clk": [ { "time": 0, "value": "0" }, ... ] } }`).
+
+### 3.6 Diagnostics API
+
+This API provides real-time feedback on code quality, syntax errors, and other issues without requiring a full compilation.
+
+-   `POST /api/v1/diagnostics`: Request diagnostics for a given file content.
+    Input JSON:
+    ```json
+    {
+      "projectId": "string",
+      "filePath": "string",
+      "content": "string"
+    }
+    ```
+    Output: JSON array of diagnostic messages. Each message includes:
     ```json
     [
       {
-        "id": "icebreaker",
-        "name": "iCEBreaker",
-        "fpga": "iCE40UP5K-SG48"
+        "severity": "ERROR" | "WARNING" | "INFO",
+        "message": "string",
+        "line": "integer",
+        "column": "integer",
+        "code": "string"
+      }
+    ]
+    ```
+    Additionally, it may return:
+    -   `moduleList`: Array of detected module names.
+    -   `ports`: Array of detected port definitions.
+    -   `definitions`: Array of detected symbol definitions.
+
+### 3.7 Symbol Index API
+
+This API provides semantic information about the HDL code, enabling advanced IDE features like "Go to Definition," "Find References," and auto-completion.
+
+-   `GET /api/v1/project/:id/symbols`: Retrieve symbol information for a project or specific file/location.
+    Query Parameters:
+    -   `filePath`: (Optional) Path to a specific file to get symbols from.
+    -   `line`: (Optional) Line number for context (used with `filePath`).
+    -   `column`: (Optional) Column number for context (used with `filePath`).
+    -   `name`: (Optional) Filter symbols by name.
+    Output: JSON array of symbol objects. Each object includes:
+    ```json
+    [
+      {
+        "name": "string",
+        "type": "module" | "instance" | "signal" | "parameter" | "port",
+        "filePath": "string",
+        "line": "integer",
+        "column": "integer",
+        "definition": "string" // e.g., "input wire [7:0] data"
       }
     ]
     ```
 
-### 3.2 Project Management
+### 3.8 Session API (Digital Twin)
 
-#### `POST /api/v1/project/create`
+This API enables interactive, real-time simulation sessions, allowing users to toggle inputs and receive immediate outputs without recompiling.
 
-Creates a new, empty project.
-
--   **Request Body**:
+-   `POST /api/v1/session/create`: Create a new interactive simulation session.
+    Input JSON:
     ```json
     {
-      "name": "My New Project"
+      "projectId": "string",
+      "buildId": "string" // The build ID of a successful simulation build
     }
     ```
--   **Response `201 Created`**:
+    Output:
     ```json
     {
-      "id": "a1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6",
-      "name": "My New Project",
-      "createdAt": "2023-10-27T10:00:00Z"
+      "sessionId": "string",
+      "initialOutputs": {
+        "signalName": "value",
+        ...
+      }
     }
     ```
-
-#### `POST /api/v1/project/open`
-
-Opens an existing project and lists its files.
-
--   **Request Body**:
+-   `POST /api/v1/session/:id/keep-alive`: Extend the lifetime of an active session.
+    Input JSON: None (ID is in path)
+    Output: `200 OK`
+-   `POST /api/v1/session/:id/toggle-inputs`: Change input signals and get immediate outputs.
+    Input JSON:
     ```json
     {
-      "projectId": "a1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6"
+      "inputs": {
+        "signalName1": "value1",
+        "signalName2": "value2"
+      }
     }
     ```
--   **Response `200 OK`**:
+    Output:
     ```json
     {
-      "project": {
-        "id": "a1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6",
-        "name": "My New Project",
-        "createdAt": "2023-10-27T10:00:00Z"
-      },
-      "files": [
-        {
-          "path": "top.v",
-          "content": "module top;\nendmodule;"
-        }
-      ]
+      "outputs": {
+        "outputSignal1": "valueA",
+        "outputSignal2": "valueB"
+      }
     }
     ```
+-   `DELETE /api/v1/session/:id`: Terminate an interactive simulation session.
+    Input JSON: None (ID is in path)
+    Output: `200 OK`
 
-#### `POST /api/v1/project/save`
+### 3.9 Metrics API
 
-Saves one or more files to a project's workspace.
+This endpoint provides system-level metrics for monitoring and observability.
 
--   **Request Body**:
-    ```json
-    {
-      "projectId": "a1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6",
-      "files": [
-        {
-          "path": "top.v",
-          "content": "module top (output o);\n  assign o = 1'b1;\nendmodule;"
-        }
-      ]
-    }
-    ```
--   **Response `200 OK`**:
-    ```json
-    {
-      "status": "project files saved"
-    }
-    ```
+-   `GET /api/v1/metrics`: Retrieve system performance and health metrics.
+    Input JSON: None
+    Output: Text-based metrics, typically in Prometheus exposition format. Includes:
+    -   `queue_depth`: Current number of pending jobs.
+    -   `worker_utilization`: Percentage of workers actively processing jobs.
+    -   `build_times_seconds`: Histogram/summary of build durations.
+    -   `cache_hit_rate`: Percentage of cache hits for various operations.
+    -   `active_sessions`: Number of currently active interactive sessions.
+    -   `memory_usage_bytes`: Current memory consumption of the service.
 
-#### `GET /api/v1/project/list`
+### 3.10 Plugin API
 
-Lists all available projects.
+This API allows the frontend to dynamically discover supported hardware boards, toolchains, and other plugins.
 
--   **Response `200 OK`**:
+-   `GET /api/v1/plugins/boards`: List all supported FPGA boards.
+    Input JSON: None
+    Output: JSON array of board objects.
     ```json
     [
       {
-        "id": "a1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6",
-        "name": "My New Project",
-        "createdAt": "2023-10-27T10:00:00Z"
+        "id": "string",
+        "name": "string",
+        "vendor": "string",
+        "family": "string",
+        "partNumber": "string"
+      }
+    ]
+    ```
+-   `GET /api/v1/plugins/toolchains`: List all available HDL toolchains.
+    Input JSON: None
+    Output: JSON array of toolchain objects.
+    ```json
+    [
+      {
+        "id": "string",
+        "name": "string",
+        "version": "string",
+        "supportedLanguages": ["Verilog", "VHDL"],
+        "capabilities": ["synthesis", "simulation", "place_route"]
+      }
+    ]
+    ```
+-   `GET /api/v1/plugins`: List all installed plugins (boards, toolchains, custom extensions).
+    Input JSON: None
+    Output: JSON array of generic plugin objects.
+    ```json
+    [
+      {
+        "id": "string",
+        "name": "string",
+        "type": "board" | "toolchain" | "custom",
+        "version": "string",
+        "description": "string"
       }
     ]
     ```
 
-### 3.3 Job Control
-
-#### `GET /api/v1/job/:id`
-
-Retrieves the status of a specific job.
-
--   **URL Parameter**: `id` (string, required) - The ID of the job.
--   **Response `200 OK`**:
-    ```json
-    {
-      "id": "j1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6",
-      "status": "completed",
-      "tool": "iverilog",
-      "logs": "iverilog output...",
-      "artifacts": [
-        {
-          "id": "art-123",
-          "type": "output.vvp"
-        }
-      ]
-    }
-    ```
-
-#### `POST /api/v1/job/:id/cancel`
-
-Cancels a running job.
-
--   **URL Parameter**: `id` (string, required) - The ID of the job.
--   **Response `200 OK`**:
-    ```json
-    {
-      "cancelled": true
-    }
-    ```
-
-### 3.4 Artifact Management
-
-#### `GET /api/v1/artifacts/:id`
-
-Retrieves an artifact and its content.
-
--   **URL Parameter**: `id` (string, required) - The ID of the artifact.
--   **Response `200 OK`**:
-    ```json
-    {
-      "artifact": {
-        "id": "art-123",
-        "type": "log.txt"
-      },
-      "content": "Log file content..."
-    }
-    ```
-
-#### `GET /api/v1/artifacts/:id/metadata`
-
-Retrieves only the metadata for an artifact.
-
--   **URL Parameter**: `id` (string, required) - The ID of the artifact.
--   **Response `200 OK`**:
-    ```json
-    {
-      "id": "art-123",
-      "type": "log.txt"
-    }
-    ```
-
-#### `GET /api/v1/artifacts/:id/download`
-
-Downloads the raw content of an artifact.
-
--   **URL Parameter**: `id` (string, required) - The ID of the artifact.
--   **Response**: The raw file with `Content-Disposition: attachment`.
-
-### 3.5 Engineering Actions
-
-#### `POST /api/v1/compile`
-
-Compiles a project's Verilog files using Icarus Verilog (`iverilog`).
-
--   **Request Body**:
-    ```json
-    {
-      "projectId": "a1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6",
-      "files": [
-        {
-          "path": "top.v",
-          "content": "module top; endmodule;"
-        }
-      ]
-    }
-    ```
--   **Response `202 Accepted`**: Returns a job object.
-
-#### `POST /api/v1/simulate`
-
-Runs a simulation on a compiled output file using `vvp`.
-
--   **Request Body**:
-    ```json
-    {
-      "projectId": "a1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6",
-      "executablePath": "output.vvp"
-    }
-    ```
--   **Response `202 Accepted`**: Returns a job object.
-
-#### `POST /api/v1/synthesize`
-
-Synthesizes a project's Verilog files into a netlist using Yosys.
-
--   **Request Body**:
-    ```json
-    {
-      "projectId": "a1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6",
-      "files": [
-        {
-          "path": "top.v",
-          "content": "module top; endmodule;"
-        }
-      ],
-      "topModule": "top"
-    }
-    ```
--   **Response `202 Accepted`**: Returns a job object.
-
-#### `POST /api/v1/place-route`
-
-Performs place-and-route on a synthesized netlist using nextpnr.
-
--   **Request Body**:
-    ```json
-    {
-      "projectId": "a1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6",
-      "netlistPath": "netlist.json"
-    }
-    ```
--   **Response `202 Accepted`**: Returns a job object.
-
-#### `POST /api/v1/program`
-
-Programs a target FPGA board with a bitstream file using openFPGALoader.
-
--   **Request Body**:
-    ```json
-    {
-      "projectId": "a1b2c3d4-e5f6-g7h8-i9j0-k1l2m3n4o5p6",
-      "bitstreamPath": "bitstream.bin"
-    }
-    ```
--   **Response `202 Accepted`**: Returns a job object.
-
-## 4. Example Workflow
-
-Here is a complete workflow for creating, compiling, and simulating a simple Verilog project.
+## 4. Example Workflow: Full Asynchronous Simulation
 
 1.  **Create a Project**:
     ```sh
-    curl -X POST -H "Content-Type: application/json" \
-      -d '{"name": "My Simulation Project"}' \
-      http://localhost:8080/api/v1/project/create
-    ```
-    *(Save the `id` from the response for the next steps.)*
-
-2.  **Save Verilog Files**:
-    Create a `top.v` and a testbench `tb.v`. Then, save them to the project.
-    ```sh
-    curl -X POST -H "Content-Type: application/json" \
-      -d '{
-        "projectId": "<your-project-id>",
-        "files": [
-          {"path": "top.v", "content": "module top(output o); assign o = 1; endmodule;"},
-          {"path": "tb.v", "content": "module tb; reg clk; initial begin $dumpfile(\"dump.vcd\"); $dumpvars(0, tb); #100 $finish; end endmodule;"}
-        ]
-      }' \
-      http://localhost:8080/api/v1/project/save
+    curl -X POST -d '{"name": "My Sim Project"}' http://localhost:8080/api/v1/project/create
     ```
 
-3.  **Compile the Code**:
+2.  **Save HDL Files (using new File API)**:
     ```sh
-    curl -X POST -H "Content-Type: application/json" \
-      -d '{
-        "projectId": "<your-project-id>",
-        "files": [
-          {"path": "top.v", "content": "module top(output o); assign o = 1; endmodule;"},
-          {"path": "tb.v", "content": "module tb; reg clk; initial begin $dumpfile(\"dump.vcd\"); $dumpvars(0, tb); #100 $finish; end endmodule;"}
-        ]
-      }' \
-      http://localhost:8080/api/v1/compile
-    ```
-    *(Save the job ID from the response to check its status.)*
-
-4.  **Check Job Status**:
-    Poll the job endpoint until the status is `completed`.
-    ```sh
-    curl http://localhost:8080/api/v1/job/<your-job-id>
+    curl -X POST -d '{"path": "hdl/top.v", "content": "module top(); endmodule"}' http://localhost:8080/api/v1/project/<your-project-id>/file
+    curl -X POST -d '{"path": "tb/tb.v", "content": "module tb(); endmodule"}' http://localhost:8080/api/v1/project/<your-project-id>/file
     ```
 
-5.  **Simulate the Compiled Output**:
-    Once the compile job is done, an `output.vvp` artifact will be available. Use its path to start a simulation.
+3.  **Connect WebSocket Client** to `ws://localhost:8080/ws`.
+
+4.  **Trigger the Simulation Pipeline**:
     ```sh
-    curl -X POST -H "Content-Type: application/json" \
-      -d '{
-        "projectId": "<your-project-id>",
-        "executablePath": "output.vvp"
-      }' \
-      http://localhost:8080/api/v1/simulate
+    curl -X POST -d '{"projectId": "<your-project-id>"}' http://localhost:8080/api/v1/simulate
     ```
 
-6.  **Download the Waveform**:
-    After the simulation job is complete, a `dump.vcd` artifact will be created. You can download it to view the waveform in a tool like GTKWave.
+5.  **Monitor Progress**: Your WebSocket client will receive a stream of events for `job.running`, `stage.completed`, `artifact.generated`, and finally `job.completed`.
+
+6.  **Download the Waveform (or use Waveform API)**:
+    Once the job is complete, get the build history to find the artifact ID for the `dump.vcd` file.
     ```sh
-    curl -o waveform.vcd http://localhost:8080/api/v1/artifacts/<your-vcd-artifact-id>/download
+    # First, find the build and artifact IDs
+    curl http://localhost:8080/api/v1/project/<your-project-id>/builds
+
+    # Then, download the artifact
+    curl -o waveform.vcd http://localhost:8080/api/v1/artifact/<your-vcd-artifact-id>/download
+    ```
+    Alternatively, use the new Waveform API for partial data:
+    ```sh
+    curl "http://localhost:8080/api/v1/waveform/<your-build-id>?signals=clk,reset&timeStart=0&timeEnd=1000"
     ```

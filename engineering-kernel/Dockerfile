@@ -1,46 +1,32 @@
-# Stage 1: Build the Go application
-FROM golang:1.24-bookworm AS builder
+# Stage 1: Builder
+FROM golang:1.21-alpine AS builder
 
 WORKDIR /app
 
-# Copy dependency files and download
+# Copy go.mod and go.sum files
 COPY go.mod go.sum ./
+
+# Download all dependencies.
+# Dependencies will be cached if the go.mod and go.sum files are not changed
 RUN go mod download
 
-# Copy the source code
+# Copy the source code into the container
 COPY . .
 
-# Build the binary
-RUN CGO_ENABLED=0 GOOS=linux go build -o /app/server ./cmd/server/main.go
+# Build the Go app
+# CGO_ENABLED=0 is important for a static binary
+# -ldflags="-w -s" strips debug information to reduce binary size
+RUN CGO_ENABLED=0 GOOS=linux go build -a -ldflags="-w -s" -o /engineering-kernel ./cmd/server
 
-# Stage 2: Create the production runtime image
-FROM debian:bookworm-slim
+# Stage 2: Final Production Image
+# Use a minimal, non-root, distroless image for security
+FROM gcr.io/distroless/static-debian11
 
-# Install system dependencies and the complete FPGA/HDL toolchain
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    iverilog \
-    yosys \
-    nextpnr-ice40 \
-    nextpnr-generic \
-    openfpgaloader \
-    && rm -rf /var/lib/apt/lists/*
+# Copy the static binary from the builder stage
+COPY --from=builder /engineering-kernel /engineering-kernel
 
-WORKDIR /app
+# Copy the .env.example file for reference (optional)
+COPY .env.example /
 
-# Copy the built Go binary from Stage 1
-COPY --from=builder /app/server /app/server
-
-# Create jobs, temp, uploads, and outputs directories
-RUN mkdir -p jobs temp uploads outputs && chmod 755 jobs temp uploads outputs
-
-# Define environment variables
-ENV PORT=8080
-ENV ENV=production
-ENV WORKSPACE_ROOT=/app/jobs
-
-# Expose server port
-EXPOSE 8080
-
-# Run the binary
-ENTRYPOINT ["/app/server"]
+# Set the entrypoint for the container
+ENTRYPOINT ["/engineering-kernel"]

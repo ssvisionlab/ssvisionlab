@@ -1,0 +1,56 @@
+package repositories
+
+import (
+	"os"
+	"path/filepath"
+	"ssvisionlab/engineering-kernel/internal/application/repositories"
+	"ssvisionlab/engineering-kernel/internal/domain"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
+)
+
+type filesystemWorkspaceRepository struct {
+	sandbox *filesystem.Sandbox
+}
+
+func NewFilesystemWorkspaceRepository(sandbox *filesystem.Sandbox) repositories.WorkspaceRepository {
+	return &filesystemWorkspaceRepository{sandbox: sandbox}
+}
+
+func (r *filesystemWorkspaceRepository) GetWorkspace(projectID string) (*domain.Workspace, error) {
+	workspacePath, err := r.sandbox.ResolvePath(filepath.Join("projects", projectID, "workspace"))
+	if err != nil {
+		return nil, err
+	}
+
+	var files []domain.File
+	err = filepath.Walk(workspacePath, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			relPath, _ := filepath.Rel(workspacePath, path)
+			files = append(files, domain.File{Path: relPath, Content: content})
+		}
+		return nil
+	})
+
+	if err != nil {
+		return nil, err
+	}
+
+	return &domain.Workspace{ProjectID: projectID, Files: files}, nil
+}
+
+func (r *filesystemWorkspaceRepository) SaveWorkspace(workspace *domain.Workspace) error {
+	for _, file := range workspace.Files {
+		path := filepath.Join("projects", workspace.ProjectID, "workspace", file.Path)
+		if err := r.sandbox.WriteFile(path, file.Content); err != nil {
+			return err
+		}
+	}
+	return nil
+}

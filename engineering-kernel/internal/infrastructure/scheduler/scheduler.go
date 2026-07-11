@@ -69,6 +69,30 @@ func (s *Scheduler) Cancel(jobID string) bool {
 	return true
 }
 
+// GetStatus returns the current status of a job.
+func (s *Scheduler) GetStatus(jobID string) (entities.JobStatus, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	task, exists := s.activeTasks[jobID]
+	if !exists {
+		return "", false
+	}
+	return task.Job.Status, true
+}
+
+// List returns a snapshot of all jobs, both running and queued.
+func (s *Scheduler) List() []*entities.Job {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var jobs []*entities.Job
+	for _, task := range s.activeTasks {
+		jobs = append(jobs, task.Job)
+	}
+	return jobs
+}
+
 func (s *Scheduler) processQueue() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -92,6 +116,17 @@ func (s *Scheduler) processQueue() {
 			s.processQueue()
 		}()
 
-		_ = t.Run(t.Ctx)
+		err := t.Run(t.Ctx)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		// Check if the task still exists before updating status
+		if _, ok := s.activeTasks[t.Job.ID]; ok {
+			if err != nil {
+				t.Job.Status = entities.StatusFailed
+			} else {
+				t.Job.Status = entities.StatusCompleted
+			}
+		}
 	}(task)
 }

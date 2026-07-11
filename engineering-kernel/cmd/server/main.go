@@ -13,32 +13,19 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"ssvisionlab/engineering-kernel/internal/api"
+	"ssvisionlab/engineering-kernel/internal/application/services"
 	"ssvisionlab/engineering-kernel/internal/config"
-	"ssvisionlab/engineering-kernel/internal/domain/events"
-	"ssvisionlab/engineering-kernel/internal/engineering/boards"
-	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
-	"ssvisionlab/engineering-kernel/internal/engineering/toolchains/iverilog"
-	"ssvisionlab/engineering-kernel/internal/engineering/toolchains/nextpnr"
-	"ssvisionlab/engineering-kernel/internal/engineering/toolchains/openfpgaloader"
-	"ssvisionlab/engineering-kernel/internal/engineering/toolchains/vvp"
-	"ssvisionlab/engineering-kernel/internal/engineering/toolchains/yosys"
-	"ssvisionlab/engineering-kernel/internal/infrastructure/cleanup"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/eventbus"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/repositories"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 	"ssvisionlab/engineering-kernel/internal/logger"
 	"ssvisionlab/engineering-kernel/internal/middleware"
-
-	projectService "ssvisionlab/engineering-kernel/internal/application/projects"
-	jobService "ssvisionlab/engineering-kernel/internal/application/jobs"
-	projectsStore "ssvisionlab/engineering-kernel/internal/storage/projects"
-	jobsStore "ssvisionlab/engineering-kernel/internal/storage/jobs"
-	artifactsStore "ssvisionlab/engineering-kernel/internal/storage/artifacts"
 )
 
 func main() {
-	// Initialize Config and Logger
 	cfg := config.New()
 	log := logger.New(cfg.Env)
 
@@ -49,91 +36,69 @@ func main() {
 }
 
 func run(cfg *config.Config, log *slog.Logger) error {
-	// Create cancelable application context
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	defer rootCancel()
 
-	// 1. Initialize Event Bus
-	eb := eventbus.New()
-
-	// 2. Initialize filesystem Sandbox
+	// 1. Core Infrastructure
 	sb, err := filesystem.NewSandbox(cfg.WorkspaceRoot)
 	if err != nil {
 		return fmt.Errorf("failed to initialize sandbox directory: %w", err)
 	}
-
-	// 3. Initialize Repositories (Storage Layer)
-	projectRepo := projectsStore.NewWithLogger(sb, log)
-	jobRepo := jobsStore.New()
-	artifactRepo := artifactsStore.New(sb)
-
-	// 4. Initialize Toolchain Registry & Plugins
-	toolReg := toolchains.NewRegistry()
-	toolReg.Register(iverilog.New())
-	toolReg.Register(vvp.New())
-	toolReg.Register(yosys.New())
-	toolReg.Register(nextpnr.New())
-	toolReg.Register(openfpgaloader.New())
-
-	// 5. Initialize Board specification registry
-	boardReg := boards.NewRegistry()
-
-	// 6. Initialize WebSocket Hub
 	hub := websocket.NewHub(log)
 	go hub.Run()
+	bus := eventbus.New()
 
-	// Subscribe WebSockets to Event Bus JobUpdated events
-	eb.Subscribe(events.EventJobUpdated, func(payload interface{}) {
-		hub.Broadcast("JobUpdated", payload)
-	})
+	// 2. Repositories
+	projectRepo := repositories.NewFilesystemProjectRepository(sb)
+	buildRepo := repositories.NewFilesystemBuildRepository(sb)
+	artifactRepo := repositories.NewFilesystemArtifactRepository(sb)
+	workspaceRepo := repositories.NewFilesystemWorkspaceRepository(sb)
 
-	// 7. Initialize scheduler (Limit concurrency to 4 jobs)
-	sched := scheduler.New(4)
-
-	// 8. Initialize Application Services
-	ps := projectService.NewService(projectRepo, eb)
-	js := jobService.NewService(jobRepo, artifactRepo, eb, sched, toolReg, sb)
-
-	// 9. Startup checks
-	log.Info("fpga toolchains registered successfully",
-		"iverilog", iverilog.New().CheckAvailability(),
-		"vvp", vvp.New().CheckAvailability(),
-		"yosys", yosys.New().CheckAvailability(),
-		"nextpnr", nextpnr.New().CheckAvailability(),
-		"openFPGALoader", openfpgaloader.New().CheckAvailability(),
-	)
-
-	// 10. Start cleanups worker (Checks hourly for workspaces older than 24h)
-	cleanup.StartWorker(cfg.WorkspaceRoot, 1*time.Hour, 24*time.Hour, log, rootCtx)
-
-	// 11. Configure Gin engine
-	if cfg.Env == "production" {
-		gin.SetMode(gin.ReleaseMode)
+	// 3. Toolchain Plugins & Registry
+	toolchainRegistry := toolchains.NewRegistry()
+	dockerToolchain, err := toolchains.NewDockerToolchain()
+	if err != nil {
+		log.Warn("Docker toolchain not available, falling back to local", "error", err)
+		toolchainRegistry.Register(toolchains.NewLocalToolchain())
 	} else {
-		gin.SetMode(gin.DebugMode)
+		toolchainRegistry.Register(dockerToolchain)
 	}
-	router := gin.New()
 
-	// Setup middleware stack
+	// 4. Core Application Services
+	hdlParser := services.NewHDLParserService()
+	pipelineService := services.NewPipelineService()
+	projectService := services.NewProjectService(projectRepo)
+	buildService := services.NewBuildService(buildRepo)
+	artifactService := services.NewArtifactService(artifactRepo, sb)
+
+	// 5. Asynchronous Job System
+	jobQueue := scheduler.NewInMemoryJobQueue(100)
+	workerPool := scheduler.NewWorkerPool(cfg.WorkerConcurrency, log, bus, toolchainRegistry, buildService, artifactService, workspaceRepo, sb)
+	jobScheduler := scheduler.New(jobQueue, bus, workerPool)
+
+	jobService := services.NewJobService(jobQueue, jobScheduler)
+
+	// 6. Start background services
+	go jobScheduler.Run(rootCtx)
+	go workerPool.Run(rootCtx)
+
+	// 7. Configure Gin engine
+	router := gin.New()
 	router.Use(middleware.RequestID())
 	router.Use(middleware.StructuredLogger(log))
 	router.Use(middleware.Recovery(log))
 	router.Use(middleware.CORS(cfg.AllowedOrigins))
-	router.Use(middleware.Timeout(2 * time.Minute))
 
-	// Register REST API routers
-	api.RegisterRoutes(router, ps, js, artifactRepo, boardReg, hub, log)
+	// 8. Register REST API routers
+	api.RegisterRoutes(router, projectService, jobService, buildService, artifactService, hub, log)
 
-	// 12. Create HTTP Server
+	// 9. Create HTTP Server
 	srv := &http.Server{
-		Addr:         ":" + cfg.Port,
-		Handler:      router,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 120 * time.Second,
-		IdleTimeout:  120 * time.Second,
+		Addr:    ":" + cfg.Port,
+		Handler: router,
 	}
 
-	// Boot Server
+	// 10. Boot Server
 	log.Info("starting engineering kernel server", "addr", srv.Addr, "env", cfg.Env)
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -141,7 +106,7 @@ func run(cfg *config.Config, log *slog.Logger) error {
 		}
 	}()
 
-	// Graceful shutdown loop
+	// 11. Graceful shutdown
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit

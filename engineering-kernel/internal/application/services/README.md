@@ -1,0 +1,1 @@
+This directory contains the interfaces for the application's business logic (services).

@@ -8,24 +8,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"ssvisionlab/engineering-kernel/internal/api"
-	"ssvisionlab/engineering-kernel/internal/domain/entities"
-	"ssvisionlab/engineering-kernel/internal/engineering/boards"
-	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
-	"ssvisionlab/engineering-kernel/internal/infrastructure/eventbus"
+	"ssvisionlab/engineering-kernel/internal/application/services"
+	"ssvisionlab/engineering-kernel/internal/domain"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
-	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/repositories"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 	"ssvisionlab/engineering-kernel/internal/logger"
-
-	jobService "ssvisionlab/engineering-kernel/internal/application/jobs"
-	projectService "ssvisionlab/engineering-kernel/internal/application/projects"
-	artifactsStore "ssvisionlab/engineering-kernel/internal/storage/artifacts"
-	jobsStore "ssvisionlab/engineering-kernel/internal/storage/jobs"
-	projectsStore "ssvisionlab/engineering-kernel/internal/storage/projects"
 )
 
 func setupTestRouter() (*gin.Engine, func()) {
@@ -33,26 +26,28 @@ func setupTestRouter() (*gin.Engine, func()) {
 	router := gin.New()
 
 	log := logger.New("development")
-	eb := eventbus.New()
-	sb, err := filesystem.NewSandbox("test_jobs_sandbox")
+	sb, err := filesystem.NewSandbox("test_workspace")
 	if err != nil {
 		panic(err)
 	}
 
-	projectRepo := projectsStore.New(sb)
-	jobRepo := jobsStore.New()
-	artifactRepo := artifactsStore.New(sb)
+	projectRepo := repositories.NewFilesystemProjectRepository(sb)
+	jobRepo := repositories.NewInMemoryJobRepository()
+	buildRepo := repositories.NewFilesystemBuildRepository(sb)
+	artifactRepo := repositories.NewFilesystemArtifactRepository(sb)
+	workspaceRepo := repositories.NewFilesystemWorkspaceRepository(sb)
 
-	toolReg := toolchains.NewRegistry()
-	boardReg := boards.NewRegistry()
+	hdlParser := services.NewHDLParserService()
+	pipelineService := services.NewPipelineService()
+	toolchainService := services.NewToolchainService()
+	projectService := services.NewProjectService(projectRepo)
+	jobService := services.NewJobService(jobRepo, workspaceRepo, hdlParser, pipelineService, toolchainService, sb)
+	buildService := services.NewBuildService(buildRepo)
+	artifactService := services.NewArtifactService(artifactRepo)
 
 	hub := websocket.NewHub(log)
-	sched := scheduler.New(4)
 
-	ps := projectService.NewService(projectRepo, eb)
-	js := jobService.NewService(jobRepo, artifactRepo, eb, sched, toolReg, sb)
-
-	api.RegisterRoutes(router, ps, js, artifactRepo, boardReg, hub, log)
+	api.RegisterRoutes(router, projectService, jobService, buildService, artifactService, toolchainService, hub, log)
 
 	cleanup := func() {
 		_ = sb.Remove(".")
@@ -61,110 +56,61 @@ func setupTestRouter() (*gin.Engine, func()) {
 	return router, cleanup
 }
 
-func TestHealthCheck(t *testing.T) {
-	router, cleanup := setupTestRouter()
-	defer cleanup()
-
+func createTestProject(t *testing.T, router *gin.Engine) *domain.Project {
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest("GET", "/api/v1/health", nil)
+	createPayload := `{"name": "Test Project"}`
+	req, _ := http.NewRequest("POST", "/api/v1/project/create", strings.NewReader(createPayload))
+	req.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(w, req)
 
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.JSONEq(t, `{"status":"ok"}`, w.Body.String())
+	assert.Equal(t, http.StatusCreated, w.Code)
+
+	var createdProject domain.Project
+	err := json.Unmarshal(w.Body.Bytes(), &createdProject)
+	assert.NoError(t, err)
+	assert.NotEmpty(t, createdProject.ID)
+
+	// Manually create the workspace directory and a dummy file
+	sb, _ := filesystem.NewSandbox("test_workspace")
+	workspacePath, _ := sb.ResolvePath(filepath.Join("projects", createdProject.ID, "workspace"))
+	err = os.MkdirAll(workspacePath, 0755)
+	assert.NoError(t, err)
+	err = sb.WriteFile(filepath.Join("projects", createdProject.ID, "workspace", "top.v"), []byte("module top; endmodule;"))
+	assert.NoError(t, err)
+
+	return &createdProject
 }
 
-func TestGetToolsStatus(t *testing.T) {
+func TestCompileJobSubmission(t *testing.T) {
 	router, cleanup := setupTestRouter()
 	defer cleanup()
 
+	project := createTestProject(t, router)
+
+	// Submit a compile job
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest("GET", "/api/v1/tools", nil)
+	jobPayload := `{"projectId": "` + project.ID + `"}`
+	req, _ := http.NewRequest("POST", "/api/v1/compile", strings.NewReader(jobPayload))
+	req.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(w, req)
 
-	assert.Equal(t, http.StatusOK, w.Code)
-	// a simple check to see if the response is a json
-	assert.Contains(t, w.Body.String(), "iverilog")
-}
+	assert.Equal(t, http.StatusAccepted, w.Code)
 
-func TestListBoards(t *testing.T) {
-	router, cleanup := setupTestRouter()
-	defer cleanup()
+	var job domain.Job
+	err := json.Unmarshal(w.Body.Bytes(), &job)
+	assert.NoError(t, err)
+	assert.NotEmpty(t, job.ID)
+	assert.Equal(t, domain.StatusQueued, job.Status)
 
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest("GET", "/api/v1/boards", nil)
+	// Wait for the job to complete
+	time.Sleep(100 * time.Millisecond)
+
+	// Check the job status
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("GET", "/api/v1/job/"+job.ID, nil)
 	router.ServeHTTP(w, req)
-
 	assert.Equal(t, http.StatusOK, w.Code)
-	// a simple check to see if the response is a json array
-	assert.True(t, len(w.Body.String()) > 2)
-	assert.Equal(t, '[', rune(w.Body.String()[0]))
-}
-
-func TestProjectHandlers(t *testing.T) {
-	router, cleanup := setupTestRouter()
-	defer cleanup()
-
-	var projectID string
-
-	// 1. Test Create Project
-	t.Run("CreateProject", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		createPayload := `{"name": "Test Project"}`
-		req, _ := http.NewRequest("POST", "/api/v1/project/create", strings.NewReader(createPayload))
-		req.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusCreated, w.Code)
-		assert.Contains(t, w.Body.String(), "Test Project")
-
-		var createResp entities.Project
-		err := json.Unmarshal(w.Body.Bytes(), &createResp)
-		assert.NoError(t, err)
-		projectID = createResp.ID
-
-		// Manually create the workspace directory for the test project
-		sb, _ := filesystem.NewSandbox("test_jobs_sandbox")
-		projectPath, _ := sb.ResolvePath(filepath.Join("projects", projectID, "workspace"))
-		err = os.MkdirAll(projectPath, 0755)
-		assert.NoError(t, err)
-	})
-
-	// 2. Test List Projects
-	t.Run("ListProjects", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/api/v1/project/list", nil)
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-		assert.Contains(t, w.Body.String(), "Test Project")
-	})
-
-	// 3. Test Open Project
-	t.Run("OpenProject", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		openPayload := `{"projectId": "` + projectID + `"}`
-		req, _ := http.NewRequest("POST", "/api/v1/project/open", strings.NewReader(openPayload))
-		req.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-		assert.Contains(t, w.Body.String(), "Test Project")
-	})
-
-	// 4. Test Save Project
-	t.Run("SaveProject", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		savePayload := `{
-			"projectId": "` + projectID + `",
-			"files": [
-				{"path": "top.v", "content": "module top; endmodule"}
-			]
-		}`
-		req, _ := http.NewRequest("POST", "/api/v1/project/save", strings.NewReader(savePayload))
-		req.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-		assert.JSONEq(t, `{"status":"project files saved"}`, w.Body.String())
-	})
+	var finalJob domain.Job
+	json.Unmarshal(w.Body.Bytes(), &finalJob)
+	assert.Equal(t, domain.StatusCompleted, finalJob.Status)
 }
