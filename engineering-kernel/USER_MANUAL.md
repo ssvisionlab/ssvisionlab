@@ -420,3 +420,31 @@ This API allows the frontend to dynamically discover supported hardware boards, 
     ```sh
     curl "http://localhost:8080/api/v1/waveform/<your-build-id>?signals=clk,reset&timeStart=0&timeEnd=1000"
     ```
+
+## 5. Development and Testing Setup
+
+### 5.1 Running Integration Tests
+
+Some tests (such as scheduler integration tests) are tagged with the `integration` build constraint. To run these tests from the command line, use the `-tags=integration` flag:
+
+```sh
+go test -tags=integration ./...
+```
+
+### 5.2 IDE and Language Server Setup
+
+If your IDE or Go Language Server (`gopls`) displays errors like `No packages found for open file` or fails to recognize autocomplete/types inside files starting with `//go:build integration`, you must configure your editor to include the integration build tag.
+
+For VS Code, this has been configured automatically at the workspace level in `.vscode/settings.json`:
+
+```json
+{
+  "gopls": {
+    "build.buildFlags": [
+      "-tags=integration"
+    ]
+  }
+}
+```
+
+If your IDE does not pick this up automatically, try restarting the Go Language Server (in VS Code: command palette -> `Go: Restart Language Server`).

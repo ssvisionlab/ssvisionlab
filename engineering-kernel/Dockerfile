@@ -46,8 +46,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 # Create a non-root user for security best practices.
 RUN useradd --create-home --shell /bin/bash appuser
-USER appuser
+
+# Create the /app directory and set ownership to appuser
 WORKDIR /app
+RUN chown -R appuser:appuser /app
+
+USER appuser
 
 # Copy the compiled binary from the builder stage to a standard location.
 COPY --from=builder /engineering-kernel /usr/local/bin/engineering-kernel
