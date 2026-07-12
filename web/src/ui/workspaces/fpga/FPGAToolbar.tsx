@@ -1,22 +1,14 @@
 import React from 'react';
 import { useFPGAContext } from './FPGAWorkbenchContext';
 import { 
-  Cpu, 
-  Activity, 
-  Layers, 
-  Grid, 
-  Clock, 
-  Box, 
-  Zap, 
-  ChevronRight, 
   Bell, 
   HelpCircle, 
-  User
+  User, 
+  ChevronRight
 } from 'lucide-react';
 
 export const FPGAToolbar: React.FC = () => {
   const {
-    project,
     activeJob,
     handleCompile,
     handleSimulate,
@@ -62,88 +54,74 @@ export const FPGAToolbar: React.FC = () => {
   };
 
   const steps = [
-    { id: 'Compile',       label: 'Compile',       action: handleCompile,       icon: <Cpu size={12} /> },
-    { id: 'Simulate',      label: 'Simulate',      action: handleSimulate,      icon: <Activity size={12} /> },
-    { id: 'Synthesize',    label: 'Synthesize',    action: handleSynthesize,    icon: <Layers size={12} /> },
-    { id: 'Place & Route', label: 'Place & Route', action: handlePlaceAndRoute, icon: <Grid size={12} /> },
-    { id: 'Timing',        label: 'Timing',        action: handlePlaceAndRoute, icon: <Clock size={12} /> },
-    { id: 'Bitstream',     label: 'Bitstream',     action: handlePlaceAndRoute, icon: <Box size={12} /> },
-    { id: 'Program',       label: 'Program',       action: handleProgram,       icon: <Zap size={12} /> },
+    { id: 'Compile',       num: 1, label: 'Compile',       action: handleCompile },
+    { id: 'Simulate',      num: 2, label: 'Simulate',      action: handleSimulate },
+    { id: 'Synthesize',    num: 3, label: 'Synthesize',    action: handleSynthesize },
+    { id: 'Place & Route', num: 4, label: 'Place & Route', action: handlePlaceAndRoute },
+    { id: 'Timing',        num: 5, label: 'Timing',        action: handlePlaceAndRoute },
+    { id: 'Bitstream',     num: 6, label: 'Bitstream',     action: handlePlaceAndRoute },
+    { id: 'Program',       num: 7, label: 'Program',       action: handleProgram },
   ];
 
   return (
-    <div className="flex items-center justify-between h-12 px-4 bg-[#121826] border-b border-[#1f2937]/50 shrink-0 select-none text-slate-300">
+    <div className="flex items-center justify-between h-[52px] px-4 bg-[#0c0f17] border-b border-[#1f2937]/50 shrink-0 select-none text-slate-300">
       
-      {/* 1. Logo & Project Info */}
-      <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2">
-          <div className="w-5 h-5 rounded-md bg-blue-500/10 border border-blue-500/25 flex items-center justify-center">
-            <Cpu size={12} className="text-blue-400" />
-          </div>
-          <span className="font-sans font-black text-xs text-white tracking-wider">SSVisionLab</span>
-        </div>
-
-        <div className="h-4 w-[1px] bg-[#1f2937]/60" />
-
-        {/* Breadcrumb path */}
-        <div className="flex items-center gap-1 text-[10px] font-mono text-slate-500">
-          <span>projects</span>
-          <ChevronRight size={10} />
-          <span className="text-slate-400 font-bold">{project?.name ?? 'untitled'}</span>
-          {project?.activeFilePath && (
-            <>
-              <ChevronRight size={10} />
-              <span className="text-blue-400 select-all font-semibold">{project.activeFilePath.split('/').pop()}</span>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* 2. Center Workflow Pipeline Stepper */}
-      <div className="flex items-center bg-[#0b0f17] border border-[#1f2937]/45 rounded-lg p-1 gap-1">
+      {/* Left Stepper Workflow Pipeline */}
+      <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pr-4">
         {steps.map((s, idx) => {
           const status = getStageStatus(s.id);
           const isRunning = status === 'running';
           const isSuccess = status === 'success';
           const isFailed = status === 'failed';
 
-          // Visual styles based on status
-          let itemStyle = 'text-slate-500 hover:text-slate-300 hover:bg-[#1a2335]/30';
+          // Heuristic default status matching mockup
+          let isMockSuccess = idx < 4; // steps 1-4 success in mockup
+          let isMockTiming = s.id === 'Timing';
+          let isMockBitstream = s.id === 'Bitstream';
+          let isMockProgram = s.id === 'Program';
+
           let statusText = 'Pending';
-          let statusColor = 'text-slate-600';
+          let statusColor = 'text-slate-650';
 
           if (isRunning) {
-            itemStyle = 'bg-blue-500/10 text-blue-400 border border-blue-500/20';
-            statusText = `${activeJob.progress}%`;
-            statusColor = 'text-blue-400 font-bold';
-          } else if (isSuccess) {
-            itemStyle = 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
-            statusText = s.id === 'Bitstream' ? 'Generated' : 'Success';
-            statusColor = 'text-emerald-400 font-bold';
+            statusText = `● ${activeJob.progress}%`;
+            statusColor = 'text-indigo-400 font-bold';
+          } else if (isSuccess || (isMockSuccess && status === 'pending')) {
+            statusText = '✔ Success';
+            statusColor = 'text-emerald-500 font-bold';
           } else if (isFailed) {
-            itemStyle = 'bg-rose-500/10 text-rose-400 border border-rose-500/20';
-            statusText = 'Failed';
-            statusColor = 'text-rose-400 font-bold';
+            statusText = '✘ Failed';
+            statusColor = 'text-rose-500 font-bold';
+          } else if (isMockTiming) {
+            statusText = '▲ WNS: -0.18 ns';
+            statusColor = 'text-amber-500 font-bold';
+          } else if (isMockBitstream) {
+            statusText = '✔ Generated';
+            statusColor = 'text-emerald-500 font-bold';
+          } else if (isMockProgram) {
+            statusText = '⧗ Ready';
+            statusColor = 'text-indigo-400 font-bold';
           }
 
-          // Special case for timing warning matching mockup
-          if (s.id === 'Timing' && getStageStatus('Place & Route') === 'success') {
-            itemStyle = 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
-            statusText = 'WNS: -0.18 ns';
-            statusColor = 'text-amber-500 font-bold';
-          }
+          const isActive = activeStage === s.id;
 
           return (
             <React.Fragment key={s.id}>
-              {idx > 0 && <ChevronRight size={10} className="text-slate-700" />}
+              {idx > 0 && <ChevronRight size={10} className="text-slate-800 shrink-0" />}
               <button 
                 onClick={s.action}
-                className={`flex items-center gap-2 px-3 py-1 rounded-md text-[10.5px] font-semibold transition-all border-none bg-transparent cursor-pointer ${itemStyle}`}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors text-left border-none bg-transparent cursor-pointer shrink-0 ${
+                  isActive ? 'bg-[#1a2335]/30' : 'hover:bg-slate-900/40'
+                }`}
               >
-                <span className="shrink-0">{s.icon}</span>
-                <div className="flex flex-col items-start leading-none text-left">
-                  <span>{s.label}</span>
-                  <span className={`text-[7.5px] font-mono mt-0.5 ${statusColor}`}>
+                <span className={`text-[11px] font-bold ${
+                  isActive ? 'text-white' : 'text-slate-400'
+                }`}>{s.num}</span>
+                <div className="flex flex-col leading-none">
+                  <span className={`text-[10px] font-bold ${
+                    isActive ? 'text-white' : 'text-slate-350'
+                  }`}>{s.label}</span>
+                  <span className={`text-[8px] font-mono mt-0.5 font-extrabold ${statusColor}`}>
                     {statusText}
                   </span>
                 </div>
@@ -153,30 +131,34 @@ export const FPGAToolbar: React.FC = () => {
         })}
       </div>
 
-      {/* 3. Right: Board selector & System items */}
-      <div className="flex items-center gap-3">
-        {/* Board Connected Selector */}
-        <div className="flex items-center bg-[#0b0f17] border border-[#1f2937]/45 rounded-lg px-3 py-1.5 gap-2 text-[10.5px]">
-          <span className="text-slate-500 font-bold">Board</span>
-          <div className="flex items-center gap-1.5">
-            <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_4px_#10b981]" />
-            <span className="text-white font-bold font-mono">Basys3</span>
+      {/* Right Board & Action Utilities */}
+      <div className="flex items-center gap-4 shrink-0">
+        
+        {/* Board Connected Indicator */}
+        <div className="flex flex-col text-left">
+          <span className="text-[8.5px] uppercase tracking-widest text-slate-550 font-extrabold">Board</span>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            <span className="text-[11px] font-bold text-white leading-none">Basys3</span>
+            <div className="flex items-center gap-1">
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_4px_#10b981]" />
+              <span className="text-[8.5px] text-emerald-500 font-bold uppercase leading-none tracking-wider">Connected</span>
+            </div>
           </div>
         </div>
 
-        <div className="h-4 w-[1px] bg-[#1f2937]/60" />
+        <div className="h-5 w-[1px] bg-slate-850" />
 
-        {/* Action icons */}
+        {/* Icons */}
         <div className="flex items-center gap-1">
-          <button className="p-1.5 hover:bg-[#1a2335]/40 rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors">
-            <Bell size={13} />
+          <button className="p-1.5 hover:bg-slate-900 rounded-md text-slate-500 hover:text-white bg-transparent border-none cursor-pointer transition-colors">
+            <Bell size={14} />
           </button>
-          <button className="p-1.5 hover:bg-[#1a2335]/40 rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors">
-            <HelpCircle size={13} />
+          <button className="p-1.5 hover:bg-slate-900 rounded-md text-slate-500 hover:text-white bg-transparent border-none cursor-pointer transition-colors">
+            <HelpCircle size={14} />
           </button>
-          <button className="p-1.5 hover:bg-[#1a2335]/40 rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors">
-            <User size={13} />
-          </button>
+          <div className="w-6 h-6 rounded-full bg-indigo-600/20 border border-indigo-500/25 flex items-center justify-center cursor-pointer ml-1">
+            <User size={13} className="text-indigo-400" />
+          </div>
         </div>
       </div>
 

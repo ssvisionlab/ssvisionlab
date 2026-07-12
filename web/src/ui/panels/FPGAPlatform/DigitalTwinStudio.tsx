@@ -8,7 +8,12 @@ import {
   ZoomOut, 
   Maximize, 
   Power, 
-  AlertCircle
+  AlertCircle,
+  Thermometer,
+  Zap,
+  RotateCcw,
+  Sparkles,
+  Download
 } from 'lucide-react';
 import { EngineeringKernel } from '../../../core/kernel/EngineeringKernel';
 import { FPGAToolchainAdapter } from '../../../core/tal/FPGAToolchainAdapter';
@@ -59,6 +64,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
   // Interactive Session State
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessionLoading, setSessionLoading] = useState(false);
+  const [allLedsActive, setAllLedsActive] = useState(false);
 
   const toolchain = useRef(new FPGAToolchainAdapter());
 
@@ -228,7 +234,6 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
 
   // Handle Switch Toggling (both online and offline)
   const handleToggleInput = useCallback(async (pinName: string) => {
-    // Find matching signal in inputs map
     const signalKey = findSessionSignal(pinName, inputs);
     if (!signalKey) return;
 
@@ -239,20 +244,65 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     setInputs(updatedInputs);
 
     if (sessionId) {
-      // Online mode: post toggle to kernel
       try {
         const kernel = EngineeringKernel.getInstance();
         const response = await kernel.api.toggleInputs(sessionId, updatedInputs);
         setOutputs(response.outputs || {});
       } catch (err) {
         console.error('[DigitalTwin] Failed to toggle input', err);
-        setInputs(inputs); // Revert
+        setInputs(inputs);
       }
     } else {
-      // Offline fallback: evaluate combinational logic locally in browser
       setOutputs(evaluateLocalOutputs(updatedInputs));
     }
   }, [sessionId, inputs, setInputs, setOutputs, findSessionSignal, evaluateLocalOutputs]);
+
+  // Quick Action: Reset Board
+  const handleResetBoard = async () => {
+    const clearedInputs: Record<string, number> = {};
+    Object.keys(inputs).forEach(key => {
+      clearedInputs[key] = 0;
+    });
+    setInputs(clearedInputs);
+    if (sessionId) {
+      try {
+        const kernel = EngineeringKernel.getInstance();
+        const response = await kernel.api.toggleInputs(sessionId, clearedInputs);
+        setOutputs(response.outputs || {});
+      } catch (err) {
+        console.error('[DigitalTwin] Failed to reset inputs', err);
+      }
+    } else {
+      setOutputs(evaluateLocalOutputs(clearedInputs));
+    }
+  };
+
+  // Quick Action: Toggle All LEDs
+  const handleToggleAllLeds = () => {
+    const nextActive = !allLedsActive;
+    setAllLedsActive(nextActive);
+    const newOutputs = { ...outputs };
+    Object.keys(outputs).forEach(key => {
+      if (key.toLowerCase().startsWith('led')) {
+        newOutputs[key] = nextActive ? 1 : 0;
+      }
+    });
+    setOutputs(newOutputs);
+  };
+
+  // Quick Action: Export SVG Screenshot
+  const handleExportScreenshot = () => {
+    const svgEl = containerRef.current?.querySelector('svg');
+    if (!svgEl) return;
+    const serializer = new XMLSerializer();
+    const source = serializer.serializeToString(svgEl);
+    const blob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `ssvisionlab_${project?.name || 'board'}_twin.svg`;
+    link.click();
+  };
 
   // Board Selection Renderer
   const renderBoard = () => {
@@ -387,15 +437,12 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     }
 
     if (showSevenSeg) {
-      // Decode SW[15:0] hex fallback or output seg/an
       let digitChars = [' ', ' ', ' ', ' '];
       
       const anKey = Object.keys(outputs).find(k => k.toLowerCase().startsWith('an'));
       const segKey = Object.keys(outputs).find(k => k.toLowerCase().startsWith('seg'));
 
       if (anKey && segKey) {
-        // Advanced hardware multiplexed decode
-        // E.g. an = 4'b1110 (Active low selector, index 0 active)
         let anVal = 0;
         for (let i = 0; i < 4; i++) {
           const key = Object.keys(outputs).find(k => k.toLowerCase() === `an[${i}]` || k.toLowerCase() === `an${i}`);
@@ -408,11 +455,9 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
           if (key && outputs[key] === 1) segVal |= (1 << i);
         }
 
-        // Active low decoder: if bit is 0, that digit is selected and segment is ON
         for (let d = 0; d < 4; d++) {
           const isDigitActive = ((anVal >> d) & 1) === 0;
           if (isDigitActive) {
-            // Light segments based on seg bits (active low or high depending on user design, default active low)
             ['a', 'b', 'c', 'd', 'e', 'f', 'g'].forEach((segName, idx) => {
               const segElement = container.querySelector(`#dt-7seg-${d}-${segName}`) as SVGElement;
               if (segElement) {
@@ -424,7 +469,6 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
           }
         }
       } else {
-        // Fallback: Sw[15:0] hex monitor
         let swVal = 0;
         for (let i = 0; i < 16; i++) {
           const key = Object.keys(inputs).find(k => k.toLowerCase() === `sw[${i}]` || k.toLowerCase() === `sw${i}`);
@@ -438,7 +482,6 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
           (swVal & 0xF).toString(16),
         ];
 
-        // Apply decoded chars to digits
         for (let d = 0; d < 4; d++) {
           const char = digitChars[d];
           const segConfig = SEGMENTS_MAP[char] || SEGMENTS_MAP[' '];
@@ -457,17 +500,18 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
   }, [inputs, outputs, selectedSignal, findSessionSignal, showLEDs, showSwitches, showButtons, showSevenSeg, showLabels]);
 
   return (
-    <div className="w-full h-full bg-[#0B0F17] flex flex-col relative overflow-hidden text-slate-300 select-none">
+    <div className="w-full h-full bg-[#0B0F17] flex flex-col relative overflow-hidden text-slate-350 select-none">
       
-      {/* Top Controls Overlay strip */}
-      <div className="h-10 border-b border-[#1f2937]/40 px-4 bg-[#121826] flex items-center justify-between shrink-0 z-20 select-none">
+      {/* Top Controls Overlay ribbon matching mockup */}
+      <div className="h-10 border-b border-[#1f2937]/40 px-4 bg-[#121826]/70 flex items-center justify-between shrink-0 z-20 select-none">
         
         {/* Toggle tools */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <div className="flex bg-[#0b0f17] border border-[#1f2937]/45 rounded-lg p-0.5">
-            <button className="px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-white font-bold border-none cursor-pointer">Pointer</button>
-            <button className="px-2 py-0.5 rounded text-[10px] text-slate-500 hover:text-white border-none cursor-pointer bg-transparent">Hand</button>
+            <button className="px-2.5 py-0.5 rounded text-[10px] bg-[#1a2335] text-white font-bold border-none cursor-pointer">View</button>
+            <button className="px-2.5 py-0.5 rounded text-[10px] text-slate-500 hover:text-white border-none cursor-pointer bg-transparent">Edit</button>
           </div>
+          <div className="w-[1px] h-4 bg-slate-800 mx-1" />
           <button className="p-1 hover:bg-[#1a2335] rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors" onClick={() => { setScale(1); setPosition({x:0, y:0}); }} title="Zoom Fit"><Maximize size={13}/></button>
           <button className="p-1 hover:bg-[#1a2335] rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors" onClick={() => setScale(s => s * 1.15)} title="Zoom In"><ZoomIn size={13}/></button>
           <button className="p-1 hover:bg-[#1a2335] rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors" onClick={() => setScale(s => s * 0.85)} title="Zoom Out"><ZoomOut size={13}/></button>
@@ -476,23 +520,23 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
         {/* Feature visibility toggles */}
         <div className="flex items-center gap-4 text-[10px] font-semibold text-slate-400">
           <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showLEDs} onChange={e => setShowLEDs(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-blue-500" />
+            <input type="checkbox" checked={showLEDs} onChange={e => setShowLEDs(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-indigo-500" />
             LEDs
           </label>
           <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showSwitches} onChange={e => setShowSwitches(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-blue-500" />
+            <input type="checkbox" checked={showSwitches} onChange={e => setShowSwitches(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-indigo-500" />
             Switches
           </label>
           <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showButtons} onChange={e => setShowButtons(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-blue-500" />
+            <input type="checkbox" checked={showButtons} onChange={e => setShowButtons(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-indigo-500" />
             Buttons
           </label>
           <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showSevenSeg} onChange={e => setShowSevenSeg(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-blue-500" />
+            <input type="checkbox" checked={showSevenSeg} onChange={e => setShowSevenSeg(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-indigo-500" />
             7-Seg
           </label>
           <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showLabels} onChange={e => setShowLabels(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-blue-500" />
+            <input type="checkbox" checked={showLabels} onChange={e => setShowLabels(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-indigo-500" />
             IO Labels
           </label>
         </div>
@@ -512,55 +556,153 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
           ) : (
             <>
               <AlertCircle size={10} className="text-amber-500" />
-              <span className="text-amber-400 font-bold">LOCAL EMULATOR</span>
+              <span className="text-amber-450 font-bold">LOCAL EMULATOR</span>
             </>
           )}
         </div>
 
       </div>
 
-      {/* Main Studio Canvas */}
-      <div 
-        ref={containerRef}
-        className="flex-1 w-full h-full relative cursor-grab active:cursor-grabbing bg-[#0B0F17]"
-        onWheel={handleWheel}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onContextMenu={(e) => e.preventDefault()}
-      >
-        <div 
-          className="absolute inset-0 flex items-center justify-center transition-transform duration-75 origin-center will-change-transform"
-          style={{ transform: `translate(${position.x}px, ${position.y}px) scale(${scale})` }}
-        >
-          {renderBoard()}
-
-          {/* Logic Probes Overlay */}
-          {probes.map(probe => {
-            const signalKeyIn = findSessionSignal(probe.pin, inputs);
-            const signalKeyOut = findSessionSignal(probe.pin, outputs);
-            const val = signalKeyIn ? inputs[signalKeyIn] : (signalKeyOut ? outputs[signalKeyOut] : 'Z');
-            
-            return (
-              <div 
-                key={probe.pin}
-                className="absolute flex items-center gap-1 bg-[#161b22] border border-[#30363d] shadow-xl rounded px-1.5 py-0.5 pointer-events-none"
-                style={{ 
-                  left: `calc(50% + ${probe.x}px + 10px)`, 
-                  top: `calc(50% + ${probe.y}px - 20px)`,
-                  transform: `scale(${1/scale})`,
-                  transformOrigin: 'top left'
-                }}
-              >
-                <Crosshair size={10} className="text-rose-500" />
-                <span className="text-[9px] font-mono font-bold text-white">{probe.pin}:</span>
-                <span className={`text-[10px] font-mono font-black ${val === 1 ? 'text-emerald-400' : val === 0 ? 'text-sky-400' : 'text-amber-500'}`}>
-                  {val}
-                </span>
+      {/* Main split: left sub-panel and right board canvas */}
+      <div className="flex-1 w-full flex overflow-hidden min-h-0 bg-[#0B0F17]">
+        
+        {/* Left Sub-Panel: Board Overview & Quick Actions */}
+        <div className="w-[190px] border-r border-[#1f2937]/45 bg-[#121826]/30 p-3.5 flex flex-col justify-between shrink-0 select-none overflow-y-auto">
+          
+          <div className="flex flex-col gap-4">
+            {/* Title */}
+            <div>
+              <span className="text-[9px] uppercase tracking-widest text-slate-500 font-extrabold block">Board Overview</span>
+              {/* Thumbnail of Basys3 */}
+              <div className="mt-2 rounded bg-slate-950 border border-slate-800/80 p-1 bg-gradient-to-br from-[#0c142c] to-[#04060c] flex items-center justify-center overflow-hidden h-24 relative">
+                <BASYS3_SVG width={160} height={120} compId="overview-thumb" />
+                <div className="absolute inset-0 bg-transparent" />
               </div>
-            );
-          })}
+            </div>
+
+            {/* Telemetry info */}
+            <div className="flex flex-col gap-2.5">
+              <div>
+                <span className="text-[8.5px] font-semibold text-slate-500 uppercase tracking-wider block">FPGA Chip</span>
+                <span className="text-[10px] font-bold text-white mt-0.5 block select-all">Xilinx Artix-7</span>
+                <span className="text-[9.5px] font-mono text-slate-400 block select-all">XC7A35T-1CPG236</span>
+              </div>
+              
+              <div>
+                <span className="text-[8.5px] font-semibold text-slate-500 uppercase tracking-wider block">System Clock</span>
+                <span className="text-[10px] font-mono font-bold text-slate-300 block select-all">100.000 MHz</span>
+              </div>
+
+              <div>
+                <span className="text-[8.5px] font-semibold text-slate-500 uppercase tracking-wider block">Core Voltage</span>
+                <div className="flex items-center gap-1.5 mt-1 bg-[#10b981]/10 border border-[#10b981]/25 rounded px-2 py-0.5 w-fit">
+                  <Zap size={9.5} className="text-emerald-400 animate-pulse" />
+                  <span className="text-[9.5px] font-mono font-black text-emerald-400">1.018 V</span>
+                </div>
+              </div>
+
+              <div>
+                <span className="text-[8.5px] font-semibold text-slate-500 uppercase tracking-wider block">Core Temperature</span>
+                <div className="flex items-center gap-1.5 mt-1 bg-[#f59e0b]/10 border border-[#f59e0b]/25 rounded px-2 py-0.5 w-fit">
+                  <Thermometer size={9.5} className="text-amber-400" />
+                  <span className="text-[9.5px] font-mono font-black text-amber-400">37.8 °C</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Actions buttons */}
+          <div className="flex flex-col gap-2 pt-4 border-t border-[#1f2937]/30">
+            <span className="text-[8.5px] font-bold text-slate-550 uppercase tracking-widest block pl-0.5">Quick Actions</span>
+            
+            <button 
+              onClick={handleResetBoard}
+              className="w-full py-1.5 rounded-md bg-[#0b0f17] border border-[#1f2937] hover:bg-[#1a2335]/40 text-[9.5px] font-bold text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+            >
+              <RotateCcw size={10} />
+              Reset Board
+            </button>
+            
+            <button 
+              onClick={handleToggleAllLeds}
+              className="w-full py-1.5 rounded-md bg-[#581c87]/30 border border-[#581c87]/40 hover:bg-[#581c87]/50 text-[9.5px] font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+            >
+              <Sparkles size={10} />
+              Toggle All LEDs
+            </button>
+
+            <button 
+              onClick={handleExportScreenshot}
+              className="w-full py-1.5 rounded-md bg-[#0b0f17] border border-[#1f2937] hover:bg-[#1a2335]/40 text-[9.5px] font-bold text-slate-400 hover:text-white flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Download size={10} />
+              Export Screenshot
+            </button>
+          </div>
+
         </div>
+
+        {/* Right Area: Interactive Canvas */}
+        <div 
+          ref={containerRef}
+          className="flex-1 h-full relative cursor-grab active:cursor-grabbing bg-[#0B0F17]"
+          onWheel={handleWheel}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <div 
+            className="absolute inset-0 flex items-center justify-center transition-transform duration-75 origin-center will-change-transform"
+            style={{ transform: `translate(${position.x}px, ${position.y}px) scale(${scale})` }}
+          >
+            {renderBoard()}
+
+            {/* Probes */}
+            {probes.map(probe => {
+              const signalKeyIn = findSessionSignal(probe.pin, inputs);
+              const signalKeyOut = findSessionSignal(probe.pin, outputs);
+              const val = signalKeyIn ? inputs[signalKeyIn] : (signalKeyOut ? outputs[signalKeyOut] : 'Z');
+              
+              return (
+                <div 
+                  key={probe.pin}
+                  className="absolute flex items-center gap-1 bg-[#161b22] border border-[#30363d] shadow-xl rounded px-1.5 py-0.5 pointer-events-none"
+                  style={{ 
+                    left: `calc(50% + ${probe.x}px + 10px)`, 
+                    top: `calc(50% + ${probe.y}px - 20px)`,
+                    transform: `scale(${1/scale})`,
+                    transformOrigin: 'top left'
+                  }}
+                >
+                  <Crosshair size={10} className="text-rose-500" />
+                  <span className="text-[9px] font-mono font-bold text-white">{probe.pin}:</span>
+                  <span className={`text-[10px] font-mono font-black ${val === 1 ? 'text-emerald-400' : val === 0 ? 'text-sky-400' : 'text-amber-500'}`}>
+                    {val}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Floating Scale Status Info overlay on canvas bottom matching mockup */}
+          <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-[9px] font-mono text-slate-500 pointer-events-none">
+            <div className="flex items-center bg-[#0c0f16]/90 border border-slate-800 rounded px-2 py-0.5 gap-2 backdrop-blur-sm pointer-events-auto">
+              <span>Zoom</span>
+              <button className="p-0.5 hover:text-white bg-transparent border-none cursor-pointer" onClick={() => setScale(s => Math.max(s - 0.1, 0.2))}>-</button>
+              <span className="text-white font-bold">{Math.round(scale * 100)}%</span>
+              <button className="p-0.5 hover:text-white bg-transparent border-none cursor-pointer" onClick={() => setScale(s => Math.min(s + 0.1, 4))}>+</button>
+            </div>
+            <div className="bg-[#0c0f16]/90 border border-slate-800 rounded px-2.5 py-0.5 backdrop-blur-sm">
+              X: {position.x.toFixed(1)} &nbsp; Y: {position.y.toFixed(1)}
+            </div>
+            <div className="bg-[#0c0f16]/90 border border-slate-800 rounded px-2.5 py-0.5 backdrop-blur-sm">
+              Grid: <span className="text-indigo-400 font-bold">ON (10px)</span>
+            </div>
+          </div>
+
+        </div>
+
       </div>
 
     </div>

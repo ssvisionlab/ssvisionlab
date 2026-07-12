@@ -24,7 +24,7 @@ interface BGAPin {
 }
 
 export const PinPlanner: React.FC = () => {
-  const { project, selectedSignal, setSelectedSignal } = useFPGAContext();
+  const { project, setProject, selectedSignal, setSelectedSignal } = useFPGAContext();
   
   // Interactive view states
   const [scale, setScale] = useState(1.0);
@@ -169,20 +169,49 @@ export const PinPlanner: React.FC = () => {
     };
   }, [selectedPinName, bgaPins, localConstraints]);
 
+  const serializeConstraints = (constrs: any[]) => {
+    return constrs.map(c => {
+      let out = '';
+      if (c.packagePin) {
+        out += `set_property PACKAGE_PIN ${c.packagePin} [get_ports {${c.portName}}]\n`;
+      }
+      if (c.ioStandard) {
+        out += `set_property IOSTANDARD ${c.ioStandard} [get_ports {${c.portName}}]\n`;
+      }
+      return out;
+    }).filter(Boolean).join('\n');
+  };
+
   // Handle Edit/Save Constraint
   const handleSaveConstraint = () => {
-    if (!selectedPinName || !editingPort.trim()) return;
+    if (!selectedPinName || !editingPort.trim() || !project) return;
 
-    setLocalConstraints(prev => {
-      // Remove any existing mapping for this port or pin
-      const next = prev.filter(c => c.portName !== editingPort && c.packagePin !== selectedPinName);
-      next.push({
+    const next = [
+      ...localConstraints.filter(c => c.portName !== editingPort && c.packagePin !== selectedPinName),
+      {
         portName: editingPort,
         packagePin: selectedPinName,
         ioStandard: editingStd,
         isClock: editingPort.toLowerCase().includes('clk')
-      });
-      return next;
+      }
+    ];
+
+    setLocalConstraints(next);
+
+    // Save to project files
+    const xdcContent = serializeConstraints(next);
+    const xdcPath = Object.keys(project.files).find(p => p.endsWith('.xdc')) || 'constraints/top.xdc';
+    
+    setProject({
+      ...project,
+      files: {
+        ...project.files,
+        [xdcPath]: {
+          ...project.files[xdcPath],
+          content: xdcContent,
+          isDirty: true
+        }
+      }
     });
 
     // Notify context of selected signal
@@ -190,9 +219,26 @@ export const PinPlanner: React.FC = () => {
   };
 
   const handleClearConstraint = () => {
-    if (!selectedPinName) return;
-    setLocalConstraints(prev => prev.filter(c => c.packagePin !== selectedPinName));
+    if (!selectedPinName || !project) return;
+    const next = localConstraints.filter(c => c.packagePin !== selectedPinName);
+    setLocalConstraints(next);
     setEditingPort('');
+
+    // Save to project files
+    const xdcContent = serializeConstraints(next);
+    const xdcPath = Object.keys(project.files).find(p => p.endsWith('.xdc')) || 'constraints/top.xdc';
+
+    setProject({
+      ...project,
+      files: {
+        ...project.files,
+        [xdcPath]: {
+          ...project.files[xdcPath],
+          content: xdcContent,
+          isDirty: true
+        }
+      }
+    });
   };
 
   // 4. Package Canvas Interaction
