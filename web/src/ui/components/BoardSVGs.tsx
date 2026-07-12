@@ -501,28 +501,43 @@ export function BASYS3_SVG({ width, height, compId }: { width: number; height: n
         <text x="50" y="-8" fontSize="6" fontFamily="sans-serif" fill="#64748b" fontWeight="bold" textAnchor="middle">BUTTONS</text>
         
         {/* Up Button (BTNU) */}
-        <circle cx="50" cy="18" r="9" fill="#18181b" />
-        <rect x="47" y="15" width="6" height="6" fill="#71717a" rx="0.5" />
+        <g id={`${compId}-btn-BTNU`} className="twin-button cursor-pointer pointer-events-auto">
+          <circle cx="50" cy="18" r="9" fill="#18181b" />
+          <rect id={`${compId}-btn-handle-BTNU`} x="47" y="15" width="6" height="6" fill="#71717a" rx="0.5" className="transition-all duration-75" />
+          <rect id={`${compId}-pin-BTNU`} className="twin-hitbox" x="41" y="9" width="18" height="18" fill="transparent" />
+        </g>
         <text x="50" y="7" fontSize="5" fontFamily="monospace" fill="#a1a1aa" textAnchor="middle">BTNU</text>
 
         {/* Left Button (BTNL) */}
-        <circle cx="26" cy="38" r="9" fill="#18181b" />
-        <rect x="23" y="35" width="6" height="6" fill="#71717a" rx="0.5" />
+        <g id={`${compId}-btn-BTNL`} className="twin-button cursor-pointer pointer-events-auto">
+          <circle cx="26" cy="38" r="9" fill="#18181b" />
+          <rect id={`${compId}-btn-handle-BTNL`} x="23" y="35" width="6" height="6" fill="#71717a" rx="0.5" className="transition-all duration-75" />
+          <rect id={`${compId}-pin-BTNL`} className="twin-hitbox" x="17" y="29" width="18" height="18" fill="transparent" />
+        </g>
         <text x="26" y="27" fontSize="5" fontFamily="monospace" fill="#a1a1aa" textAnchor="middle">BTNL</text>
 
         {/* Center Button (BTNC) */}
-        <circle cx="50" cy="38" r="9" fill="#18181b" />
-        <rect x="47" y="35" width="6" height="6" fill="#71717a" rx="0.5" />
+        <g id={`${compId}-btn-BTNC`} className="twin-button cursor-pointer pointer-events-auto">
+          <circle cx="50" cy="38" r="9" fill="#18181b" />
+          <rect id={`${compId}-btn-handle-BTNC`} x="47" y="35" width="6" height="6" fill="#71717a" rx="0.5" className="transition-all duration-75" />
+          <rect id={`${compId}-pin-BTNC`} className="twin-hitbox" x="41" y="29" width="18" height="18" fill="transparent" />
+        </g>
         <text x="50" y="49.5" fontSize="5" fontFamily="monospace" fill="#a1a1aa" textAnchor="middle">BTNC</text>
 
         {/* Right Button (BTNR) */}
-        <circle cx="74" cy="38" r="9" fill="#18181b" />
-        <rect x="71" y="35" width="6" height="6" fill="#71717a" rx="0.5" />
+        <g id={`${compId}-btn-BTNR`} className="twin-button cursor-pointer pointer-events-auto">
+          <circle cx="74" cy="38" r="9" fill="#18181b" />
+          <rect id={`${compId}-btn-handle-BTNR`} x="71" y="35" width="6" height="6" fill="#71717a" rx="0.5" className="transition-all duration-75" />
+          <rect id={`${compId}-pin-BTNR`} className="twin-hitbox" x="65" y="29" width="18" height="18" fill="transparent" />
+        </g>
         <text x="74" y="27" fontSize="5" fontFamily="monospace" fill="#a1a1aa" textAnchor="middle">BTNR</text>
 
         {/* Down Button (BTND) */}
-        <circle cx="50" cy="58" r="9" fill="#18181b" />
-        <rect x="47" y="55" width="6" height="6" fill="#71717a" rx="0.5" />
+        <g id={`${compId}-btn-BTND`} className="twin-button cursor-pointer pointer-events-auto">
+          <circle cx="50" cy="58" r="9" fill="#18181b" />
+          <rect id={`${compId}-btn-handle-BTND`} x="47" y="55" width="6" height="6" fill="#71717a" rx="0.5" className="transition-all duration-75" />
+          <rect id={`${compId}-pin-BTND`} className="twin-hitbox" x="41" y="49" width="18" height="18" fill="transparent" />
+        </g>
         <text x="50" y="71" fontSize="5" fontFamily="monospace" fill="#a1a1aa" textAnchor="middle">BTND</text>
       </g>
 

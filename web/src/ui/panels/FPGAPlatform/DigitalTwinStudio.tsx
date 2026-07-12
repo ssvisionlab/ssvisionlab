@@ -8,12 +8,7 @@ import {
   ZoomOut, 
   Maximize, 
   Power, 
-  AlertCircle,
-  Thermometer,
-  Zap,
-  RotateCcw,
-  Sparkles,
-  Download
+  AlertCircle
 } from 'lucide-react';
 import { EngineeringKernel } from '../../../core/kernel/EngineeringKernel';
 import { FPGAToolchainAdapter } from '../../../core/tal/FPGAToolchainAdapter';
@@ -114,50 +109,60 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
 
   // Client-Side Fallback Combinator Evaluator
   const evaluateLocalOutputs = useCallback((currInputs: Record<string, number>) => {
-    if (!activeModule) return {};
     const currOutputs: Record<string, number> = {};
 
-    activeModule.gates.forEach((gate: any) => {
-      const getVal = (sig: string) => {
-        if (sig in currInputs) return currInputs[sig];
-        if (sig in currOutputs) return currOutputs[sig];
-        
-        // Match bus element
-        const match = sig.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\[(\d+)\]$/);
-        if (match) {
-          const busName = match[1];
-          const idx = parseInt(match[2]);
-          const key = Object.keys(currInputs).find(k => k.toLowerCase() === `${busName}[${idx}]`);
-          if (key) return currInputs[key];
-        }
-        return 0;
-      };
+    // Standard fallback mapping: led[i] = sw[i]
+    for (let i = 0; i < 16; i++) {
+      currOutputs[`led[${i}]`] = currInputs[`sw[${i}]`] ?? 0;
+    }
 
-      let result = 0;
-      if (gate.type === 'BUF') {
-        result = getVal(gate.inputs[0]);
-      } else if (gate.type === 'NOT') {
-        result = getVal(gate.inputs[0]) === 1 ? 0 : 1;
-      } else if (gate.type === 'AND') {
-        result = gate.inputs.every((ip: string) => getVal(ip) === 1) ? 1 : 0;
-      } else if (gate.type === 'OR') {
-        result = gate.inputs.some((ip: string) => getVal(ip) === 1) ? 1 : 0;
-      } else if (gate.type === 'XOR') {
-        result = gate.inputs.reduce((acc: number, ip: string) => acc ^ getVal(ip), 0);
-      }
+    if (!activeModule) return currOutputs;
 
-      const outSig = gate.output;
-      const port = activeModule.ports.find((p: any) => p.name === outSig);
-      if (port && port.size > 1) {
-        for (let i = 0; i < port.size; i++) {
-          const srcKey = gate.inputs[0];
-          const srcBitVal = getVal(`${srcKey}[${i}]`) || getVal(`${srcKey}${i}`);
-          currOutputs[`${outSig}[${i}]`] = srcBitVal;
+    try {
+      activeModule.gates.forEach((gate: any) => {
+        const getVal = (sig: string) => {
+          if (sig in currInputs) return currInputs[sig];
+          if (sig in currOutputs) return currOutputs[sig];
+          
+          // Match bus element
+          const match = sig.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\[(\d+)\]$/);
+          if (match) {
+            const busName = match[1];
+            const idx = parseInt(match[2]);
+            const key = Object.keys(currInputs).find(k => k.toLowerCase() === `${busName}[${idx}]`);
+            if (key) return currInputs[key];
+          }
+          return 0;
+        };
+
+        let result = 0;
+        if (gate.type === 'BUF') {
+          result = getVal(gate.inputs[0]);
+        } else if (gate.type === 'NOT') {
+          result = getVal(gate.inputs[0]) === 1 ? 0 : 1;
+        } else if (gate.type === 'AND') {
+          result = gate.inputs.every((ip: string) => getVal(ip) === 1) ? 1 : 0;
+        } else if (gate.type === 'OR') {
+          result = gate.inputs.some((ip: string) => getVal(ip) === 1) ? 1 : 0;
+        } else if (gate.type === 'XOR') {
+          result = gate.inputs.reduce((acc: number, ip: string) => acc ^ getVal(ip), 0);
         }
-      } else {
-        currOutputs[outSig] = result;
-      }
-    });
+
+        const outSig = gate.output;
+        const port = activeModule.ports.find((p: any) => p.name === outSig);
+        if (port && port.size > 1) {
+          for (let i = 0; i < port.size; i++) {
+            const srcKey = gate.inputs[0];
+            const srcBitVal = getVal(`${srcKey}[${i}]`) || getVal(`${srcKey}${i}`);
+            currOutputs[`${outSig}[${i}]`] = srcBitVal;
+          }
+        } else {
+          currOutputs[outSig] = result;
+        }
+      });
+    } catch (e) {
+      console.warn('[DigitalTwin] local evaluator gates traversal failed', e);
+    }
 
     return currOutputs;
   }, [activeModule]);
@@ -186,7 +191,17 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
 
         setSessionId(session.sessionId);
         currentSessionId = session.sessionId;
-        setInputs(session.inputs || {});
+        
+        // Ensure default fallbacks are present in case session inputs are empty
+        const mergedInputs = { ...session.inputs };
+        for (let i = 0; i < 16; i++) {
+          if (mergedInputs[`sw[${i}]`] === undefined) mergedInputs[`sw[${i}]`] = 0;
+        }
+        ['btnu', 'btnd', 'btnl', 'btnr', 'btnc'].forEach(btn => {
+          if (mergedInputs[btn] === undefined) mergedInputs[btn] = 0;
+        });
+
+        setInputs(mergedInputs);
         setOutputs(session.outputs || {});
 
         keepAliveInterval = setInterval(async () => {
@@ -202,6 +217,13 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
         
         // Initialize offline states based on ports
         const defaultInputs: Record<string, number> = {};
+        for (let i = 0; i < 16; i++) {
+          defaultInputs[`sw[${i}]`] = 0;
+        }
+        ['btnu', 'btnd', 'btnl', 'btnr', 'btnc'].forEach(btn => {
+          defaultInputs[btn] = 0;
+        });
+
         if (activeModule) {
           activeModule.ports.filter(p => p.direction === 'input').forEach(p => {
             if (p.size > 1) {
@@ -230,9 +252,9 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
         });
       }
     };
-  }, [project, setInputs, setOutputs, evaluateLocalOutputs]);
+  }, [project, setInputs, setOutputs, evaluateLocalOutputs, activeModule]);
 
-  // Handle Switch Toggling (both online and offline)
+  // Handle Switch/Button Toggling (both online and offline)
   const handleToggleInput = useCallback(async (pinName: string) => {
     const signalKey = findSessionSignal(pinName, inputs);
     if (!signalKey) return;
@@ -342,7 +364,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
         }
       } else {
         setSelectedSignal(pinName);
-        if (pinName.startsWith('SW')) {
+        if (pinName.startsWith('SW') || pinName.startsWith('BTN')) {
           handleToggleInput(pinName);
         }
       }
@@ -369,7 +391,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     (e.target as Element).releasePointerCapture(e.pointerId);
   };
 
-  // Real-time DOM Style Updates (LED states, Switches, 7-Segments)
+  // Real-time DOM Style Updates (LED states, Switches, 7-Segments, Buttons)
   useEffect(() => {
     if (!containerRef.current) return;
     const container = containerRef.current;
@@ -430,7 +452,23 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
       }
     });
 
-    // 4. Process 7-Segment Display values
+    // 4. Process Push Buttons Press Handle states
+    ['BTNU', 'BTND', 'BTNL', 'BTNR', 'BTNC'].forEach(btnName => {
+      const signalKey = findSessionSignal(btnName, inputs);
+      const isActive = signalKey ? inputs[signalKey] === 1 : false;
+      const btnHandle = container.querySelector(`#dt-btn-handle-${btnName}`) as SVGElement;
+      if (btnHandle) {
+        if (isActive) {
+          btnHandle.style.fill = '#818cf8'; // Glowing Indigo Pressed button
+          btnHandle.style.filter = 'url(#glow)';
+        } else {
+          btnHandle.style.fill = '#71717a';
+          btnHandle.style.filter = '';
+        }
+      }
+    });
+
+    // 5. Process 7-Segment Display values
     const segmentGroup = (container.querySelector('#dt-7seg-digit-0')?.parentElement as any) as SVGElement;
     if (segmentGroup) {
       segmentGroup.style.display = showSevenSeg ? 'block' : 'none';
@@ -502,7 +540,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
   return (
     <div className="w-full h-full bg-[#0B0F17] flex flex-col relative overflow-hidden text-slate-350 select-none">
       
-      {/* Top Controls Overlay ribbon matching mockup */}
+      {/* Top Controls Ribbon */}
       <div className="h-10 border-b border-[#1f2937]/40 px-4 bg-[#121826]/70 flex items-center justify-between shrink-0 z-20 select-none">
         
         {/* Toggle tools */}
@@ -541,166 +579,111 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
           </label>
         </div>
 
-        {/* Connection status overlay */}
-        <div className="flex items-center gap-1.5 bg-[#0b0f17] border border-[#1f2937]/45 rounded-lg px-2 py-0.5 text-[9.5px] font-mono select-none">
-          {sessionLoading ? (
-            <>
-              <div className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-              <span className="text-amber-400 font-bold">Initializing...</span>
-            </>
-          ) : sessionId ? (
-            <>
-              <Power size={10} className="text-emerald-500 animate-pulse" />
-              <span className="text-emerald-400 font-bold">ONLINE</span>
-            </>
-          ) : (
-            <>
-              <AlertCircle size={10} className="text-amber-500" />
-              <span className="text-amber-450 font-bold">LOCAL EMULATOR</span>
-            </>
-          )}
+        {/* Quick actions merged directly into the top bar */}
+        <div className="flex items-center gap-1.5">
+          <button 
+            onClick={handleResetBoard}
+            className="px-2.5 h-[24px] rounded bg-[#0b0f17] border border-[#1f2937] hover:bg-[#1a2335]/40 text-[9.5px] font-bold text-slate-200 flex items-center gap-1 cursor-pointer transition-colors"
+          >
+            Reset
+          </button>
+          
+          <button 
+            onClick={handleToggleAllLeds}
+            className="px-2.5 h-[24px] rounded bg-[#581c87]/30 border border-[#581c87]/40 hover:bg-[#581c87]/50 text-[9.5px] font-bold text-white flex items-center gap-1 cursor-pointer transition-colors"
+          >
+            Toggle LEDs
+          </button>
+
+          <button 
+            onClick={handleExportScreenshot}
+            className="px-2.5 h-[24px] rounded bg-[#0b0f17] border border-[#1f2937] hover:bg-[#1a2335]/40 text-[9.5px] font-bold text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
+          >
+            Export
+          </button>
+
+          <div className="w-[1px] h-4 bg-slate-800 mx-1" />
+
+          {/* Connection status */}
+          <div className="flex items-center gap-1.5 bg-[#0b0f17] border border-[#1f2937]/45 rounded-lg px-2 py-0.5 text-[9.5px] font-mono select-none">
+            {sessionLoading ? (
+              <>
+                <div className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                <span className="text-amber-400 font-bold">Initializing...</span>
+              </>
+            ) : sessionId ? (
+              <>
+                <Power size={10} className="text-emerald-500 animate-pulse" />
+                <span className="text-emerald-400 font-bold">ONLINE</span>
+              </>
+            ) : (
+              <>
+                <AlertCircle size={10} className="text-amber-500" />
+                <span className="text-amber-450 font-bold">LOCAL EMULATOR</span>
+              </>
+            )}
+          </div>
         </div>
 
       </div>
 
-      {/* Main split: left sub-panel and right board canvas */}
-      <div className="flex-1 w-full flex overflow-hidden min-h-0 bg-[#0B0F17]">
-        
-        {/* Left Sub-Panel: Board Overview & Quick Actions */}
-        <div className="w-[190px] border-r border-[#1f2937]/45 bg-[#121826]/30 p-3.5 flex flex-col justify-between shrink-0 select-none overflow-y-auto">
-          
-          <div className="flex flex-col gap-4">
-            {/* Title */}
-            <div>
-              <span className="text-[9px] uppercase tracking-widest text-slate-500 font-extrabold block">Board Overview</span>
-              {/* Thumbnail of Basys3 */}
-              <div className="mt-2 rounded bg-slate-950 border border-slate-800/80 p-1 bg-gradient-to-br from-[#0c142c] to-[#04060c] flex items-center justify-center overflow-hidden h-24 relative">
-                <BASYS3_SVG width={160} height={120} compId="overview-thumb" />
-                <div className="absolute inset-0 bg-transparent" />
-              </div>
-            </div>
+      {/* Main Canvas view (Telemetry sub-panel removed completely for clean board canvas focus) */}
+      <div 
+        ref={containerRef}
+        className="flex-1 w-full h-full relative cursor-grab active:cursor-grabbing bg-[#0B0F17]"
+        onWheel={handleWheel}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <div 
+          className="absolute inset-0 flex items-center justify-center transition-transform duration-75 origin-center will-change-transform"
+          style={{ transform: `translate(${position.x}px, ${position.y}px) scale(${scale})` }}
+        >
+          {renderBoard()}
 
-            {/* Telemetry info */}
-            <div className="flex flex-col gap-2.5">
-              <div>
-                <span className="text-[8.5px] font-semibold text-slate-500 uppercase tracking-wider block">FPGA Chip</span>
-                <span className="text-[10px] font-bold text-white mt-0.5 block select-all">Xilinx Artix-7</span>
-                <span className="text-[9.5px] font-mono text-slate-400 block select-all">XC7A35T-1CPG236</span>
-              </div>
-              
-              <div>
-                <span className="text-[8.5px] font-semibold text-slate-500 uppercase tracking-wider block">System Clock</span>
-                <span className="text-[10px] font-mono font-bold text-slate-300 block select-all">100.000 MHz</span>
-              </div>
-
-              <div>
-                <span className="text-[8.5px] font-semibold text-slate-500 uppercase tracking-wider block">Core Voltage</span>
-                <div className="flex items-center gap-1.5 mt-1 bg-[#10b981]/10 border border-[#10b981]/25 rounded px-2 py-0.5 w-fit">
-                  <Zap size={9.5} className="text-emerald-400 animate-pulse" />
-                  <span className="text-[9.5px] font-mono font-black text-emerald-400">1.018 V</span>
-                </div>
-              </div>
-
-              <div>
-                <span className="text-[8.5px] font-semibold text-slate-500 uppercase tracking-wider block">Core Temperature</span>
-                <div className="flex items-center gap-1.5 mt-1 bg-[#f59e0b]/10 border border-[#f59e0b]/25 rounded px-2 py-0.5 w-fit">
-                  <Thermometer size={9.5} className="text-amber-400" />
-                  <span className="text-[9.5px] font-mono font-black text-amber-400">37.8 °C</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Actions buttons */}
-          <div className="flex flex-col gap-2 pt-4 border-t border-[#1f2937]/30">
-            <span className="text-[8.5px] font-bold text-slate-550 uppercase tracking-widest block pl-0.5">Quick Actions</span>
+          {/* Probes */}
+          {probes.map(probe => {
+            const signalKeyIn = findSessionSignal(probe.pin, inputs);
+            const signalKeyOut = findSessionSignal(probe.pin, outputs);
+            const val = signalKeyIn ? inputs[signalKeyIn] : (signalKeyOut ? outputs[signalKeyOut] : 'Z');
             
-            <button 
-              onClick={handleResetBoard}
-              className="w-full py-1.5 rounded-md bg-[#0b0f17] border border-[#1f2937] hover:bg-[#1a2335]/40 text-[9.5px] font-bold text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-sm"
-            >
-              <RotateCcw size={10} />
-              Reset Board
-            </button>
-            
-            <button 
-              onClick={handleToggleAllLeds}
-              className="w-full py-1.5 rounded-md bg-[#581c87]/30 border border-[#581c87]/40 hover:bg-[#581c87]/50 text-[9.5px] font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-sm"
-            >
-              <Sparkles size={10} />
-              Toggle All LEDs
-            </button>
-
-            <button 
-              onClick={handleExportScreenshot}
-              className="w-full py-1.5 rounded-md bg-[#0b0f17] border border-[#1f2937] hover:bg-[#1a2335]/40 text-[9.5px] font-bold text-slate-400 hover:text-white flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Download size={10} />
-              Export Screenshot
-            </button>
-          </div>
-
+            return (
+              <div 
+                key={probe.pin}
+                className="absolute flex items-center gap-1 bg-[#161b22] border border-[#30363d] shadow-xl rounded px-1.5 py-0.5 pointer-events-none"
+                style={{ 
+                  left: `calc(50% + ${probe.x}px + 10px)`, 
+                  top: `calc(50% + ${probe.y}px - 20px)`,
+                  transform: `scale(${1/scale})`,
+                  transformOrigin: 'top left'
+                }}
+              >
+                <Crosshair size={10} className="text-rose-500" />
+                <span className="text-[9px] font-mono font-bold text-white">{probe.pin}:</span>
+                <span className={`text-[10px] font-mono font-black ${val === 1 ? 'text-emerald-400' : val === 0 ? 'text-sky-400' : 'text-amber-500'}`}>
+                  {val}
+                </span>
+              </div>
+            );
+          })}
         </div>
 
-        {/* Right Area: Interactive Canvas */}
-        <div 
-          ref={containerRef}
-          className="flex-1 h-full relative cursor-grab active:cursor-grabbing bg-[#0B0F17]"
-          onWheel={handleWheel}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          <div 
-            className="absolute inset-0 flex items-center justify-center transition-transform duration-75 origin-center will-change-transform"
-            style={{ transform: `translate(${position.x}px, ${position.y}px) scale(${scale})` }}
-          >
-            {renderBoard()}
-
-            {/* Probes */}
-            {probes.map(probe => {
-              const signalKeyIn = findSessionSignal(probe.pin, inputs);
-              const signalKeyOut = findSessionSignal(probe.pin, outputs);
-              const val = signalKeyIn ? inputs[signalKeyIn] : (signalKeyOut ? outputs[signalKeyOut] : 'Z');
-              
-              return (
-                <div 
-                  key={probe.pin}
-                  className="absolute flex items-center gap-1 bg-[#161b22] border border-[#30363d] shadow-xl rounded px-1.5 py-0.5 pointer-events-none"
-                  style={{ 
-                    left: `calc(50% + ${probe.x}px + 10px)`, 
-                    top: `calc(50% + ${probe.y}px - 20px)`,
-                    transform: `scale(${1/scale})`,
-                    transformOrigin: 'top left'
-                  }}
-                >
-                  <Crosshair size={10} className="text-rose-500" />
-                  <span className="text-[9px] font-mono font-bold text-white">{probe.pin}:</span>
-                  <span className={`text-[10px] font-mono font-black ${val === 1 ? 'text-emerald-400' : val === 0 ? 'text-sky-400' : 'text-amber-500'}`}>
-                    {val}
-                  </span>
-                </div>
-              );
-            })}
+        {/* Floating Scale Status Info overlay on canvas bottom */}
+        <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-[9px] font-mono text-slate-500 pointer-events-none">
+          <div className="flex items-center bg-[#0c0f16]/90 border border-slate-800 rounded px-2 py-0.5 gap-2 backdrop-blur-sm pointer-events-auto">
+            <span>Zoom</span>
+            <button className="p-0.5 hover:text-white bg-transparent border-none cursor-pointer" onClick={() => setScale(s => Math.max(s - 0.1, 0.2))}>-</button>
+            <span className="text-white font-bold">{Math.round(scale * 100)}%</span>
+            <button className="p-0.5 hover:text-white bg-transparent border-none cursor-pointer" onClick={() => setScale(s => Math.min(s + 0.1, 4))}>+</button>
           </div>
-
-          {/* Floating Scale Status Info overlay on canvas bottom matching mockup */}
-          <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-[9px] font-mono text-slate-500 pointer-events-none">
-            <div className="flex items-center bg-[#0c0f16]/90 border border-slate-800 rounded px-2 py-0.5 gap-2 backdrop-blur-sm pointer-events-auto">
-              <span>Zoom</span>
-              <button className="p-0.5 hover:text-white bg-transparent border-none cursor-pointer" onClick={() => setScale(s => Math.max(s - 0.1, 0.2))}>-</button>
-              <span className="text-white font-bold">{Math.round(scale * 100)}%</span>
-              <button className="p-0.5 hover:text-white bg-transparent border-none cursor-pointer" onClick={() => setScale(s => Math.min(s + 0.1, 4))}>+</button>
-            </div>
-            <div className="bg-[#0c0f16]/90 border border-slate-800 rounded px-2.5 py-0.5 backdrop-blur-sm">
-              X: {position.x.toFixed(1)} &nbsp; Y: {position.y.toFixed(1)}
-            </div>
-            <div className="bg-[#0c0f16]/90 border border-slate-800 rounded px-2.5 py-0.5 backdrop-blur-sm">
-              Grid: <span className="text-indigo-400 font-bold">ON (10px)</span>
-            </div>
+          <div className="bg-[#0c0f16]/90 border border-slate-800 rounded px-2.5 py-0.5 backdrop-blur-sm">
+            X: {position.x.toFixed(1)} &nbsp; Y: {position.y.toFixed(1)}
           </div>
-
+          <div className="bg-[#0c0f16]/90 border border-slate-800 rounded px-2.5 py-0.5 backdrop-blur-sm">
+            Grid: <span className="text-indigo-400 font-bold">ON (10px)</span>
+          </div>
         </div>
 
       </div>
