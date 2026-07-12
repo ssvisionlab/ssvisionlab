@@ -18,7 +18,7 @@ import (
 	"ssvisionlab/engineering-kernel/internal/infrastructure/eventbus"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
-	"ssvisionlab/engineering-kernel/internal/infrastructure/toolchains"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 	"ssvisionlab/engineering-kernel/internal/logger"
 	"ssvisionlab/engineering-kernel/internal/middleware"

@@ -1,46 +1,55 @@
 # Stage 1: Builder
+# Use the official Golang image as a base.
+# The 'alpine' variant is a lightweight version.
 FROM golang:1.24-alpine AS builder
 
+# Set the working directory inside the container.
 WORKDIR /app
 
-# Copy go.mod and go.sum files
+# Copy go.mod and go.sum files to leverage Docker's layer caching.
+# This step will only be re-run if these files change.
 COPY go.mod go.sum ./
 
-# Download all dependencies.
-# Dependencies will be cached if the go.mod and go.sum files are not changed
+# Download all dependencies into the module cache.
 RUN go mod download
 
-# Copy the source code into the container
+# Copy the entire source code into the container.
 COPY . .
 
-# Create a vendor directory with all dependencies
+# Create the vendor directory.
+# This ensures all dependencies are available in a self-contained directory,
+# which is the most reliable way to build in Docker.
+RUN go mod vendor
 
-# Download dependencies (this caches them in the Docker layer)
-RUN go mod download
+# Build the Go application.
+# - CGO_ENABLED=0 creates a static binary with no C dependencies.
+# - -mod=vendor tells the compiler to use the 'vendor' directory.
+# - -ldflags="-w -s" strips debug information, reducing the binary size.
+# We use the full package path for the main package to ensure the compiler
+# correctly identifies the module.
+RUN CGO_ENABLED=0 GOOS=linux go build -mod=vendor -a -ldflags="-w -s" -o /engineering-kernel ssvisionlab/engineering-kernel/cmd/server
 
-# Copy the source code into the container
-COPY . .
-
-# Build the Go app (Removed the vendor commands)
-RUN CGO_ENABLED=0 GOOS=linux go build -a -ldflags="-w -s" -o /engineering-kernel ./cmd/server
-
-# ... (rest of the file) ...
 # Stage 2: Final Production Image
 # Use a slim Debian image which allows us to install toolchains.
 FROM debian:bookworm-slim
 
-# Install required open-source EDA toolchains
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    iverilog \
-    yosys \
+# Install required open-source EDA toolchains (e.g., iverilog, yosys).
+# --no-install-recommends avoids installing unnecessary packages.
+# We clean up the apt cache to keep the image small.
+RUN apt-get update && apt-get install -y --no-install-recommends 
+    iverilog 
+    yosys 
+    graphviz 
     && rm -rf /var/lib/apt/lists/*
 
-# Create a non-root user for security
-RUN useradd -ms /bin/bash appuser
+# Create a non-root user for security best practices.
+RUN useradd --create-home --shell /bin/bash appuser
 USER appuser
+WORKDIR /app
 
-# Copy the static binary from the builder stage
+# Copy the compiled binary from the builder stage to a standard location.
 COPY --from=builder /engineering-kernel /usr/local/bin/engineering-kernel
 
-# Set the entrypoint for the container
+# Set the entrypoint for the container.
+# The application will run as the 'appuser'.
 ENTRYPOINT ["engineering-kernel"]
