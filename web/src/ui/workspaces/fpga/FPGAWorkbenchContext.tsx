@@ -179,7 +179,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     setProjectName(newName.trim());
   }, [setProjectName]);
 
-  const { setActiveCanvasView } = usePerspectiveStore();
+  const { setActivePerspective, setActiveCanvasView } = usePerspectiveStore();
 
   const syncWorkspaceFiles = useCallback(async () => {
     if (!project) return;
@@ -260,27 +260,33 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
   const toolchain = new FPGAToolchainAdapter();
 
   const handleCompile = useCallback(() => executeJob('Compile', async () => {
+    setActivePerspective('hdl');
     return await toolchain.compile(project!);
-  }), [project, executeJob]);
+  }), [project, executeJob, setActivePerspective]);
 
   const handleSimulate = useCallback(() => executeJob('Simulation', async () => {
-    setActiveCanvasView('waveform');
+    setActivePerspective('simulation');
     return await toolchain.simulate(project!);
-  }), [project, executeJob, setActiveCanvasView]);
+  }), [project, executeJob, setActivePerspective]);
 
   const handleSynthesize = useCallback(() => executeJob('Synthesis', async () => {
+    setActivePerspective('timing');
+    setActiveCanvasView('rtl_viewer');
     return await toolchain.synthesize(project!);
-  }), [project, executeJob]);
+  }), [project, executeJob, setActivePerspective, setActiveCanvasView]);
 
   const handlePlaceAndRoute = useCallback(() => executeJob('Place & Route', async () => {
+    setActivePerspective('programming');
+    setActiveCanvasView('pin_planner');
     return await toolchain.placeAndRoute(project!);
-  }), [project, executeJob]);
+  }), [project, executeJob, setActivePerspective, setActiveCanvasView]);
 
   const handleProgram = useCallback(() => executeJob('Programming', async () => {
+    setActivePerspective('board');
     return await toolchain.program(project!, (p) => {
       setActiveJob(prev => ({ ...prev, progress: p }));
     });
-  }), [project, executeJob]);
+  }), [project, executeJob, setActivePerspective]);
 
   const value: FPGAWorkbenchState = {
     project,
