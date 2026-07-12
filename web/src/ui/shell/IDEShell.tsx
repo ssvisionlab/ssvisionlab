@@ -20,29 +20,41 @@ export const IDEShell: React.FC = () => {
   const WorkspaceComponent = WorkspaceConfig?.component;
   
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#0d1117] text-[#c9d1d9] overflow-hidden select-none font-sans">
+    <div className="flex flex-col h-screen w-screen bg-[#0B0F17] text-[#c9d1d9] overflow-hidden select-none font-sans">
       
       <div className="flex flex-1 overflow-hidden">
-        {/* Leftmost Activity Bar */}
-        {layout.activityBarVisible && <ActivityBar />}
-        
-        {/* Resizable Sidebar (Project Explorer, Search, etc.) */}
-        {layout.sidebarVisible && <SideBar />}
-        
-        {/* Main Workspace Area (The Docking Frame) */}
-        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden relative">
-          
-          {WorkspaceComponent ? (
+        {activeWorkspaceId === 'fpga' ? (
+          WorkspaceComponent ? (
             <WorkspaceComponent />
           ) : (
             <div className="flex-1 flex items-center justify-center text-slate-500 font-mono text-xs">
               No active engineering workspace registered.
             </div>
-          )}
-          
-          {/* Bottom dock for terminal/logs */}
-          {layout.bottomPanelVisible && <BottomPanel />}
-        </div>
+          )
+        ) : (
+          <>
+            {/* Leftmost Activity Bar */}
+            {layout.activityBarVisible && <ActivityBar />}
+            
+            {/* Resizable Sidebar (Project Explorer, Search, etc.) */}
+            {layout.sidebarVisible && <SideBar />}
+            
+            {/* Main Workspace Area (The Docking Frame) */}
+            <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden relative">
+              
+              {WorkspaceComponent ? (
+                <WorkspaceComponent />
+              ) : (
+                <div className="flex-1 flex items-center justify-center text-slate-500 font-mono text-xs">
+                  No active engineering workspace registered.
+                </div>
+              )}
+              
+              {/* Bottom dock for terminal/logs */}
+              {layout.bottomPanelVisible && <BottomPanel />}
+            </div>
+          </>
+        )}
       </div>
       
       {/* Bottom Status Bar */}

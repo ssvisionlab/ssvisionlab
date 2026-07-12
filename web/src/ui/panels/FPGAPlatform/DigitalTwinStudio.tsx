@@ -1,12 +1,43 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
+import { useSimulationStore } from '../../../core/state/useSimulationStore';
 import { BASYS3_SVG, STM32_SVG, ESP32_SVG, UNO_SVG } from '../../components/BoardSVGs';
-import { Crosshair, ZoomIn, ZoomOut, Maximize, Power, AlertCircle } from 'lucide-react';
+import { 
+  Crosshair, 
+  ZoomIn, 
+  ZoomOut, 
+  Maximize, 
+  Power, 
+  AlertCircle
+} from 'lucide-react';
 import { EngineeringKernel } from '../../../core/kernel/EngineeringKernel';
 import { FPGAToolchainAdapter } from '../../../core/tal/FPGAToolchainAdapter';
+import { RTLParser } from '../../../core/tal/rtlParser';
+
+// Segment mappings for hex display
+const SEGMENTS_MAP: Record<string, number[]> = {
+  '0': [1, 1, 1, 1, 1, 1, 0],
+  '1': [0, 1, 1, 0, 0, 0, 0],
+  '2': [1, 1, 0, 1, 1, 0, 1],
+  '3': [1, 1, 1, 1, 0, 0, 1],
+  '4': [0, 1, 1, 0, 0, 1, 1],
+  '5': [1, 0, 1, 1, 0, 1, 1],
+  '6': [1, 0, 1, 1, 1, 1, 1],
+  '7': [1, 1, 1, 0, 0, 0, 0],
+  '8': [1, 1, 1, 1, 1, 1, 1],
+  '9': [1, 1, 1, 1, 0, 1, 1],
+  'a': [1, 1, 1, 0, 1, 1, 1],
+  'b': [0, 0, 1, 1, 1, 1, 1],
+  'c': [1, 0, 0, 1, 1, 1, 0],
+  'd': [0, 1, 1, 1, 1, 0, 1],
+  'e': [1, 0, 0, 1, 1, 1, 1],
+  'f': [1, 0, 0, 0, 1, 1, 1],
+  ' ': [0, 0, 0, 0, 0, 0, 0],
+};
 
 export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }) => {
   const { selectedSignal, setSelectedSignal, project } = useFPGAContext();
+  const { inputs, setInputs, outputs, setOutputs } = useSimulationStore();
   const containerRef = useRef<HTMLDivElement>(null);
   
   // Transform State (Zoom / Pan)
@@ -18,17 +49,33 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
   // Probes System
   const [probes, setProbes] = useState<{ pin: string; x: number; y: number }[]>([]);
 
+  // Toggles matching mockup
+  const [showLEDs, setShowLEDs] = useState(true);
+  const [showSwitches, setShowSwitches] = useState(true);
+  const [showButtons, setShowButtons] = useState(true);
+  const [showSevenSeg, setShowSevenSeg] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
+
   // Interactive Session State
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [inputs, setInputs] = useState<Record<string, number>>({});
-  const [outputs, setOutputs] = useState<Record<string, number>>({});
   const [sessionLoading, setSessionLoading] = useState(false);
-  const [sessionError, setSessionError] = useState<string | null>(null);
 
   const toolchain = useRef(new FPGAToolchainAdapter());
 
-  // 1. Map physical board pin to session signals (case-insensitive, supporting bus notation)
-  // E.g. "SW3" -> "sw[3]" or "sw3" or "SW3"
+  // Parse active module to support offline local evaluation
+  const activeModule = useMemo(() => {
+    if (!project) return null;
+    const topFile = Object.values(project.files).find(f => f.path.endsWith('top.v') || f.name === 'top.v');
+    if (!topFile) return null;
+    try {
+      const parsed = RTLParser.parse(topFile.content);
+      return parsed ? parsed[0] : null;
+    } catch {
+      return null;
+    }
+  }, [project]);
+
+  // Map physical board pin to session signals (case-insensitive, supporting bus notation)
   const findSessionSignal = useCallback((pinName: string, signalsMap: Record<string, number>) => {
     const lowerPin = pinName.toLowerCase();
     
@@ -37,7 +84,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
       return Object.keys(signalsMap).find(k => k.toLowerCase() === lowerPin);
     }
 
-    // Check bus pattern (e.g. SW3 -> sw[3] or sw3)
+    // Check bus pattern (e.g. SW3 -> sw[3])
     const match = lowerPin.match(/^([a-z]+)(\d+)$/);
     if (match) {
       const prefix = match[1]; // e.g. "sw" or "ld"
@@ -45,7 +92,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
       
       const normalizedPrefix = prefix === 'ld' ? 'led' : prefix; // handle LD -> led mapping
 
-      // Look for bus notation like normalizedPrefix[index] or prefix[index]
+      // Look for bus notation like normalizedPrefix[index]
       const keys = Object.keys(signalsMap);
       const foundKey = keys.find(k => {
         const lk = k.toLowerCase();
@@ -59,7 +106,57 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     return null;
   }, []);
 
-  // 2. Initialize Interactive Simulation Session
+  // Client-Side Fallback Combinator Evaluator
+  const evaluateLocalOutputs = useCallback((currInputs: Record<string, number>) => {
+    if (!activeModule) return {};
+    const currOutputs: Record<string, number> = {};
+
+    activeModule.gates.forEach((gate: any) => {
+      const getVal = (sig: string) => {
+        if (sig in currInputs) return currInputs[sig];
+        if (sig in currOutputs) return currOutputs[sig];
+        
+        // Match bus element
+        const match = sig.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\[(\d+)\]$/);
+        if (match) {
+          const busName = match[1];
+          const idx = parseInt(match[2]);
+          const key = Object.keys(currInputs).find(k => k.toLowerCase() === `${busName}[${idx}]`);
+          if (key) return currInputs[key];
+        }
+        return 0;
+      };
+
+      let result = 0;
+      if (gate.type === 'BUF') {
+        result = getVal(gate.inputs[0]);
+      } else if (gate.type === 'NOT') {
+        result = getVal(gate.inputs[0]) === 1 ? 0 : 1;
+      } else if (gate.type === 'AND') {
+        result = gate.inputs.every((ip: string) => getVal(ip) === 1) ? 1 : 0;
+      } else if (gate.type === 'OR') {
+        result = gate.inputs.some((ip: string) => getVal(ip) === 1) ? 1 : 0;
+      } else if (gate.type === 'XOR') {
+        result = gate.inputs.reduce((acc: number, ip: string) => acc ^ getVal(ip), 0);
+      }
+
+      const outSig = gate.output;
+      const port = activeModule.ports.find((p: any) => p.name === outSig);
+      if (port && port.size > 1) {
+        for (let i = 0; i < port.size; i++) {
+          const srcKey = gate.inputs[0];
+          const srcBitVal = getVal(`${srcKey}[${i}]`) || getVal(`${srcKey}${i}`);
+          currOutputs[`${outSig}[${i}]`] = srcBitVal;
+        }
+      } else {
+        currOutputs[outSig] = result;
+      }
+    });
+
+    return currOutputs;
+  }, [activeModule]);
+
+  // Initialize Interactive Simulation Session
   useEffect(() => {
     if (!project) return;
     let active = true;
@@ -68,20 +165,15 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
 
     const startSession = async () => {
       setSessionLoading(true);
-      setSessionError(null);
       try {
         const kernel = EngineeringKernel.getInstance();
-        
-        // Ensure project has server ID and files are synchronized
         const serverId = await toolchain.current.ensureProject(project);
         await toolchain.current.syncFilesToBackend({ ...project, id: serverId });
 
         if (!active) return;
 
-        // Create interactive session
         const session = await kernel.api.createSession(serverId);
         if (!active) {
-          // If unmounted during API call, destroy it
           await kernel.api.destroySession(session.sessionId);
           return;
         }
@@ -91,7 +183,6 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
         setInputs(session.inputs || {});
         setOutputs(session.outputs || {});
 
-        // Setup keep alive
         keepAliveInterval = setInterval(async () => {
           try {
             await kernel.api.keepAlive(session.sessionId);
@@ -101,8 +192,21 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
         }, 10000);
 
       } catch (err: any) {
-        console.error('[DigitalTwin] Failed to initialize session', err);
-        setSessionError(err.message || 'Failed to initialize session');
+        console.warn('[DigitalTwin] Offline mode active. Utilizing local combinational evaluator.', err);
+        
+        // Initialize offline states based on ports
+        const defaultInputs: Record<string, number> = {};
+        if (activeModule) {
+          activeModule.ports.filter(p => p.direction === 'input').forEach(p => {
+            if (p.size > 1) {
+              for (let i = 0; i < p.size; i++) defaultInputs[`${p.name}[${i}]`] = 0;
+            } else {
+              defaultInputs[p.name] = 0;
+            }
+          });
+        }
+        setInputs(defaultInputs);
+        setOutputs(evaluateLocalOutputs(defaultInputs));
       } finally {
         if (active) setSessionLoading(false);
       }
@@ -120,38 +224,37 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
         });
       }
     };
-  }, [project]);
+  }, [project, setInputs, setOutputs, evaluateLocalOutputs]);
 
-  // 3. Handle Switch Toggling
+  // Handle Switch Toggling (both online and offline)
   const handleToggleInput = useCallback(async (pinName: string) => {
-    if (!sessionId) return;
-    
-    // Find matching signal in session inputs
+    // Find matching signal in inputs map
     const signalKey = findSessionSignal(pinName, inputs);
-    if (!signalKey) {
-      console.warn(`[DigitalTwin] No matching input signal found for pin ${pinName}`);
-      return;
-    }
+    if (!signalKey) return;
 
     const currentVal = inputs[signalKey];
     const newVal = currentVal === 1 ? 0 : 1;
     const updatedInputs = { ...inputs, [signalKey]: newVal };
 
-    // Optimistic UI update
     setInputs(updatedInputs);
 
-    try {
-      const kernel = EngineeringKernel.getInstance();
-      const response = await kernel.api.toggleInputs(sessionId, updatedInputs);
-      setOutputs(response.outputs || {});
-    } catch (err) {
-      console.error('[DigitalTwin] Failed to toggle input', err);
-      // Revert on error
-      setInputs(inputs);
+    if (sessionId) {
+      // Online mode: post toggle to kernel
+      try {
+        const kernel = EngineeringKernel.getInstance();
+        const response = await kernel.api.toggleInputs(sessionId, updatedInputs);
+        setOutputs(response.outputs || {});
+      } catch (err) {
+        console.error('[DigitalTwin] Failed to toggle input', err);
+        setInputs(inputs); // Revert
+      }
+    } else {
+      // Offline fallback: evaluate combinational logic locally in browser
+      setOutputs(evaluateLocalOutputs(updatedInputs));
     }
-  }, [sessionId, inputs, findSessionSignal]);
+  }, [sessionId, inputs, setInputs, setOutputs, findSessionSignal, evaluateLocalOutputs]);
 
-  // 4. Board Selection
+  // Board Selection Renderer
   const renderBoard = () => {
     const pid = projectId || '';
     if (pid.includes('stm32') || pid.includes('f103') || pid.includes('f401') || pid.includes('f446')) {
@@ -165,7 +268,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     }
   };
 
-  // 5. Hardware Accelerated Pan & Zoom
+  // Zoom / Pan mouse wheel handler
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
     const zoomSensitivity = 0.001;
@@ -174,11 +277,9 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
-    // If clicking on a hitbox, handle interactions instead of panning
     if ((e.target as Element).classList?.contains('twin-hitbox')) {
       const pinName = (e.target as Element).id.replace('dt-pin-', '');
       if (e.button === 2) {
-        // Right click: Add logic probe
         e.preventDefault();
         const rect = (e.target as Element).getBoundingClientRect();
         const containerRect = containerRef.current?.getBoundingClientRect();
@@ -190,7 +291,6 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
           }]);
         }
       } else {
-        // Left click: Select signal (Cross-Probing) or toggle input
         setSelectedSignal(pinName);
         if (pinName.startsWith('SW')) {
           handleToggleInput(pinName);
@@ -199,7 +299,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
       return;
     }
 
-    if (e.button === 0 || e.button === 1) { // Left or Middle click
+    if (e.button === 0 || e.button === 1) {
       isDragging.current = true;
       lastMousePos.current = { x: e.clientX, y: e.clientY };
       (e.target as Element).setPointerCapture(e.pointerId);
@@ -219,27 +319,28 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     (e.target as Element).releasePointerCapture(e.pointerId);
   };
 
-  // 6. Signal state and style updater
+  // Real-time DOM Style Updates (LED states, Switches, 7-Segments)
   useEffect(() => {
     if (!containerRef.current) return;
     const container = containerRef.current;
 
-    // Reset all highlights
+    // 1. Process Labels visibility
     container.querySelectorAll('.twin-label').forEach(el => {
+      (el as SVGElement).style.display = showLabels ? 'block' : 'none';
       (el as SVGElement).style.fill = '';
       (el as SVGElement).style.filter = '';
     });
 
-    // Cross-probing: Highlight selected signal
-    if (selectedSignal) {
+    // Cross-probing selected signal highlight
+    if (selectedSignal && showLabels) {
       const label = container.querySelector(`#dt-label-${selectedSignal}`) as SVGElement;
       if (label) {
-        label.style.fill = '#0ea5e9'; // Cyan highlight
-        label.style.filter = 'drop-shadow(0 0 2px #0ea5e9)';
+        label.style.fill = '#38bdf8';
+        label.style.filter = 'drop-shadow(0 0 2.5px #0ea5e9)';
       }
     }
 
-    // Process LEDs based on interactive outputs
+    // 2. Process LEDs visibility & Active states
     const ledElements = container.querySelectorAll('.twin-led');
     ledElements.forEach(el => {
       const pinName = el.id.replace('dt-led-', '');
@@ -247,78 +348,181 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
       const isActive = signalKey ? outputs[signalKey] === 1 : false;
 
       const led = el as SVGElement;
-      if (isActive) {
-        led.style.fill = '#22c55e'; // Green LED ON
+      led.style.display = showLEDs ? 'block' : 'none';
+      if (isActive && showLEDs) {
+        led.style.fill = '#ef4444'; // Glowing Red LED
         led.style.filter = 'url(#glow)';
       } else {
-        led.style.fill = '#1f2937'; // LED OFF
+        led.style.fill = '#1c1917'; // LED OFF
         led.style.filter = '';
       }
     });
 
-    // Process Switch Handles based on interactive inputs
+    // 3. Process Switch Handles
     const switchElements = container.querySelectorAll('.twin-switch');
     switchElements.forEach(el => {
       const pinName = el.id.replace('dt-switch-', '');
       const signalKey = findSessionSignal(pinName, inputs);
       const isActive = signalKey ? inputs[signalKey] === 1 : false;
 
+      const switchGroup = el as SVGElement;
+      switchGroup.style.display = showSwitches ? 'block' : 'none';
+
       const switchHandle = container.querySelector(`#dt-switch-handle-${pinName}`) as SVGElement;
       if (switchHandle) {
         if (isActive) {
           switchHandle.style.transform = 'translateY(-4px)';
-          switchHandle.style.fill = '#f4f4f5';
+          switchHandle.style.fill = '#e4e4e7';
         } else {
           switchHandle.style.transform = 'translateY(0)';
-          switchHandle.style.fill = '#9ca3af';
+          switchHandle.style.fill = '#52525b';
         }
       }
     });
 
-  }, [inputs, outputs, selectedSignal, findSessionSignal]);
+    // 4. Process 7-Segment Display values
+    const segmentGroup = (container.querySelector('#dt-7seg-digit-0')?.parentElement as any) as SVGElement;
+    if (segmentGroup) {
+      segmentGroup.style.display = showSevenSeg ? 'block' : 'none';
+    }
+
+    if (showSevenSeg) {
+      // Decode SW[15:0] hex fallback or output seg/an
+      let digitChars = [' ', ' ', ' ', ' '];
+      
+      const anKey = Object.keys(outputs).find(k => k.toLowerCase().startsWith('an'));
+      const segKey = Object.keys(outputs).find(k => k.toLowerCase().startsWith('seg'));
+
+      if (anKey && segKey) {
+        // Advanced hardware multiplexed decode
+        // E.g. an = 4'b1110 (Active low selector, index 0 active)
+        let anVal = 0;
+        for (let i = 0; i < 4; i++) {
+          const key = Object.keys(outputs).find(k => k.toLowerCase() === `an[${i}]` || k.toLowerCase() === `an${i}`);
+          if (key && outputs[key] === 1) anVal |= (1 << i);
+        }
+
+        let segVal = 0;
+        for (let i = 0; i < 7; i++) {
+          const key = Object.keys(outputs).find(k => k.toLowerCase() === `seg[${i}]` || k.toLowerCase() === `seg${i}`);
+          if (key && outputs[key] === 1) segVal |= (1 << i);
+        }
+
+        // Active low decoder: if bit is 0, that digit is selected and segment is ON
+        for (let d = 0; d < 4; d++) {
+          const isDigitActive = ((anVal >> d) & 1) === 0;
+          if (isDigitActive) {
+            // Light segments based on seg bits (active low or high depending on user design, default active low)
+            ['a', 'b', 'c', 'd', 'e', 'f', 'g'].forEach((segName, idx) => {
+              const segElement = container.querySelector(`#dt-7seg-${d}-${segName}`) as SVGElement;
+              if (segElement) {
+                const isSegOn = ((segVal >> idx) & 1) === 0;
+                segElement.style.fill = isSegOn ? '#ef4444' : '#1c1917';
+                segElement.style.filter = isSegOn ? 'url(#glow)' : '';
+              }
+            });
+          }
+        }
+      } else {
+        // Fallback: Sw[15:0] hex monitor
+        let swVal = 0;
+        for (let i = 0; i < 16; i++) {
+          const key = Object.keys(inputs).find(k => k.toLowerCase() === `sw[${i}]` || k.toLowerCase() === `sw${i}`);
+          if (key && inputs[key] === 1) swVal |= (1 << i);
+        }
+
+        digitChars = [
+          ((swVal >> 12) & 0xF).toString(16),
+          ((swVal >> 8) & 0xF).toString(16),
+          ((swVal >> 4) & 0xF).toString(16),
+          (swVal & 0xF).toString(16),
+        ];
+
+        // Apply decoded chars to digits
+        for (let d = 0; d < 4; d++) {
+          const char = digitChars[d];
+          const segConfig = SEGMENTS_MAP[char] || SEGMENTS_MAP[' '];
+          ['a', 'b', 'c', 'd', 'e', 'f', 'g'].forEach((segName, idx) => {
+            const segElement = container.querySelector(`#dt-7seg-${d}-${segName}`) as SVGElement;
+            if (segElement) {
+              const isSegOn = segConfig[idx] === 1;
+              segElement.style.fill = isSegOn ? '#ef4444' : '#1c1917';
+              segElement.style.filter = isSegOn ? 'url(#glow)' : '';
+            }
+          });
+        }
+      }
+    }
+
+  }, [inputs, outputs, selectedSignal, findSessionSignal, showLEDs, showSwitches, showButtons, showSevenSeg, showLabels]);
 
   return (
-    <div className="w-full h-full bg-[#010409] flex flex-col relative overflow-hidden">
+    <div className="w-full h-full bg-[#0B0F17] flex flex-col relative overflow-hidden text-slate-300 select-none">
       
-      {/* Simulation status bar overlay */}
-      <div className="absolute top-4 left-4 flex items-center gap-2 bg-[#0d1117]/95 border border-[#30363d] rounded-md px-3 py-1.5 z-20 text-[10px] font-mono shadow-xl">
-        {sessionLoading ? (
-          <>
-            <div className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-            <span className="text-amber-400 font-bold">Initializing Interactive Simulation...</span>
-          </>
-        ) : sessionError ? (
-          <>
-            <AlertCircle size={12} className="text-rose-500" />
-            <span className="text-rose-400 font-bold">Offline Fallback Mode ({sessionError})</span>
-          </>
-        ) : sessionId ? (
-          <>
-            <Power size={12} className="text-emerald-500 animate-pulse" />
-            <span className="text-emerald-400 font-bold">Simulation Session Active</span>
-            <span className="text-slate-500">|</span>
-            <span className="text-slate-400">ID: {sessionId.substring(0, 8)}...</span>
-          </>
-        ) : (
-          <>
-            <AlertCircle size={12} className="text-slate-500" />
-            <span className="text-slate-500 font-bold">Inactive Session</span>
-          </>
-        )}
-      </div>
+      {/* Top Controls Overlay strip */}
+      <div className="h-10 border-b border-[#1f2937]/40 px-4 bg-[#121826] flex items-center justify-between shrink-0 z-20 select-none">
+        
+        {/* Toggle tools */}
+        <div className="flex items-center gap-1">
+          <div className="flex bg-[#0b0f17] border border-[#1f2937]/45 rounded-lg p-0.5">
+            <button className="px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-white font-bold border-none cursor-pointer">Pointer</button>
+            <button className="px-2 py-0.5 rounded text-[10px] text-slate-500 hover:text-white border-none cursor-pointer bg-transparent">Hand</button>
+          </div>
+          <button className="p-1 hover:bg-[#1a2335] rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors" onClick={() => { setScale(1); setPosition({x:0, y:0}); }} title="Zoom Fit"><Maximize size={13}/></button>
+          <button className="p-1 hover:bg-[#1a2335] rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors" onClick={() => setScale(s => s * 1.15)} title="Zoom In"><ZoomIn size={13}/></button>
+          <button className="p-1 hover:bg-[#1a2335] rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors" onClick={() => setScale(s => s * 0.85)} title="Zoom Out"><ZoomOut size={13}/></button>
+        </div>
 
-      {/* Overlay Toolbar */}
-      <div className="absolute top-4 right-4 flex bg-[#0d1117] border border-[#30363d] rounded-md shadow-lg z-20">
-        <button className="p-2 text-[#8b949e] hover:text-white" onClick={() => setScale(s => s * 1.2)} title="Zoom In"><ZoomIn size={16}/></button>
-        <button className="p-2 text-[#8b949e] hover:text-white" onClick={() => setScale(s => s * 0.8)} title="Zoom Out"><ZoomOut size={16}/></button>
-        <div className="w-[1px] bg-[#30363d] mx-1"></div>
-        <button className="p-2 text-[#8b949e] hover:text-white" onClick={() => { setScale(1); setPosition({x:0, y:0}); }} title="Fit to Screen"><Maximize size={16}/></button>
+        {/* Feature visibility toggles */}
+        <div className="flex items-center gap-4 text-[10px] font-semibold text-slate-400">
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={showLEDs} onChange={e => setShowLEDs(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-blue-500" />
+            LEDs
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={showSwitches} onChange={e => setShowSwitches(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-blue-500" />
+            Switches
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={showButtons} onChange={e => setShowButtons(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-blue-500" />
+            Buttons
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={showSevenSeg} onChange={e => setShowSevenSeg(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-blue-500" />
+            7-Seg
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={showLabels} onChange={e => setShowLabels(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-blue-500" />
+            IO Labels
+          </label>
+        </div>
+
+        {/* Connection status overlay */}
+        <div className="flex items-center gap-1.5 bg-[#0b0f17] border border-[#1f2937]/45 rounded-lg px-2 py-0.5 text-[9.5px] font-mono select-none">
+          {sessionLoading ? (
+            <>
+              <div className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+              <span className="text-amber-400 font-bold">Initializing...</span>
+            </>
+          ) : sessionId ? (
+            <>
+              <Power size={10} className="text-emerald-500 animate-pulse" />
+              <span className="text-emerald-400 font-bold">ONLINE</span>
+            </>
+          ) : (
+            <>
+              <AlertCircle size={10} className="text-amber-500" />
+              <span className="text-amber-400 font-bold">LOCAL EMULATOR</span>
+            </>
+          )}
+        </div>
+
       </div>
 
       {/* Main Studio Canvas */}
       <div 
         ref={containerRef}
-        className="flex-1 w-full h-full relative cursor-grab active:cursor-grabbing"
+        className="flex-1 w-full h-full relative cursor-grab active:cursor-grabbing bg-[#0B0F17]"
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -333,7 +537,6 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
 
           {/* Logic Probes Overlay */}
           {probes.map(probe => {
-            // Check session inputs or outputs first
             const signalKeyIn = findSessionSignal(probe.pin, inputs);
             const signalKeyOut = findSessionSignal(probe.pin, outputs);
             const val = signalKeyIn ? inputs[signalKeyIn] : (signalKeyOut ? outputs[signalKeyOut] : 'Z');
@@ -363,3 +566,4 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     </div>
   );
 };
+export default DigitalTwinStudio;

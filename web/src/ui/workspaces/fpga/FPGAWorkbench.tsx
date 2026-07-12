@@ -1,45 +1,39 @@
 import React from 'react';
-import ReactDOM from 'react-dom';
 import { FPGAToolbar } from './FPGAToolbar';
+import { FPGAWorkspaceSidebar } from '../../panels/FPGAPlatform/FPGAWorkspaceSidebar';
+import { FPGASignalInspector } from '../../panels/FPGAPlatform/FPGASignalInspector';
 import { EngineeringCanvas } from '../../shell/EngineeringCanvas';
 import { WorkspaceRegistry } from '../../../core/registry/WorkspaceRegistry';
 import { FPGAWorkbenchProvider } from './FPGAWorkbenchContext';
 import { JobMonitor } from './JobMonitor';
-import { FPGAExplorer } from '../../panels/FPGAExplorer';
-import { useWorkbenchStore } from '../../../core/state/useWorkbenchStore';
-
-const FPGAExplorerPortal: React.FC = () => {
-  const [target, setTarget] = React.useState<HTMLElement | null>(null);
-  const activePanel = useWorkbenchStore(state => state.layout.activeSidebarPanel);
-
-  React.useEffect(() => {
-    setTarget(document.getElementById('sidebar-explorer-portal'));
-  }, [activePanel]);
-
-  if (!target) return null;
-  return ReactDOM.createPortal(<FPGAExplorer />, target);
-};
 
 export const FPGAWorkbench: React.FC = () => {
   return (
     <FPGAWorkbenchProvider>
-      <div className="flex-1 flex flex-col h-full w-full overflow-hidden bg-[#0d1117] relative">
-        {/* Top domain-specific toolbar (Build pipeline & Perspectives) */}
+      <div className="flex-1 flex flex-col h-full w-full overflow-hidden bg-[#0B0F17] relative select-none font-sans">
+        
+        {/* 1. TOP Region: Smart Engineering Toolbar */}
         <FPGAToolbar />
 
-        {/* Main content row: Engineering Canvas */}
-        <div className="flex-1 flex overflow-hidden relative">
-          {/* Center – Engineering Canvas (all perspectives) */}
-          <div className="flex-1 flex flex-col overflow-hidden">
+        {/* Middle row containing Left Sidebar, Center Canvas, Right Inspector */}
+        <div className="flex-1 flex overflow-hidden relative min-h-0">
+          
+          {/* 2. LEFT Region: Project Explorer & Studios list */}
+          <FPGAWorkspaceSidebar />
+
+          {/* 3. CENTER Region: Engineering Workspace Canvas */}
+          <div className="flex-1 flex flex-col overflow-hidden min-w-0 bg-[#0B0F17]">
             <EngineeringCanvas />
           </div>
+
+          {/* 4. RIGHT Region: Signal Inspector */}
+          <FPGASignalInspector />
+
         </div>
 
-        {/* Bottom Job Monitor */}
+        {/* 5. BOTTOM Region: Console & Current Job Pane */}
         <JobMonitor />
 
-        {/* Project the Explorer into the shell sidebar target */}
-        <FPGAExplorerPortal />
       </div>
     </FPGAWorkbenchProvider>
   );

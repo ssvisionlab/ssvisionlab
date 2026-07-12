@@ -72,8 +72,8 @@ export class RTLParser {
       if (!line) continue;
 
       // 2. Parse input/output ports
-      // e.g. input clk; or input [3:0] sw;
-      const portMatch = line.match(/\b(input|output|inout)\b\s*(\[[0-9]+:[0-9]+\])?\s*([a-zA-Z_][a-zA-Z0-9_]*)/);
+      // e.g. input clk; or input wire [3:0] sw;
+      const portMatch = line.match(/\b(input|output|inout)\b\s+(?:wire|reg|logic)?\s*(\[[0-9]+:[0-9]+\])?\s*([a-zA-Z_][a-zA-Z0-9_]*)/);
       if (portMatch) {
         const direction = portMatch[1] as 'input' | 'output' | 'inout';
         const range = portMatch[2];
