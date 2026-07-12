@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState } from 'react';
 import { Workspace } from '../../editor/workspace/Workspace';
+import { useWorkbenchStore, WorkspaceLayoutState } from '../state/useWorkbenchStore';
 
 export type WorkspaceType = 'schematic' | 'logic_simulation' | 'fpga_development';
 
@@ -21,40 +22,11 @@ interface WorkspaceContextProps {
   getWorkspaceLabel: (type: WorkspaceType) => string;
 }
 
-const defaultLayouts: Record<WorkspaceType, WorkspaceLayout> = {
-  schematic: {
-    propertyPanelWidth: 280,
-    sidebarWidth: 285,
-    isBottomOpen: false,
-    bottomPanelHeight: 180,
-    zoom: 1.0,
-    offsetX: 0,
-    offsetY: 0,
-  },
-  logic_simulation: {
-    propertyPanelWidth: 300,
-    sidebarWidth: 310,
-    isBottomOpen: true,
-    bottomPanelHeight: 200,
-    zoom: 1.2,
-    offsetX: 50,
-    offsetY: 50,
-  },
-  fpga_development: {
-    propertyPanelWidth: 290,
-    sidebarWidth: 320,
-    isBottomOpen: true,
-    bottomPanelHeight: 220,
-    zoom: 0.95,
-    offsetX: -40,
-    offsetY: -20,
-  },
-};
-
 const WorkspaceContext = createContext<WorkspaceContextProps | undefined>(undefined);
 
 export const WorkspaceProvider: React.FC<{ readonly children: React.ReactNode }> = ({ children }) => {
-  const [activeWorkspace, setActiveWorkspaceInternal] = useState<WorkspaceType>(() => {
+  const activeWorkspace = useWorkbenchStore((state) => state.activeView === 'playground' ? 'fpga_development' : 'schematic');
+  const [activeWorkspaceInternal, setActiveWorkspaceInternal] = useState<WorkspaceType>(() => {
     try {
       const saved = typeof window !== 'undefined' ? localStorage.getItem('ssvisionlab_active_workspace') : null;
       return (saved as WorkspaceType) || 'schematic';
@@ -63,33 +35,13 @@ export const WorkspaceProvider: React.FC<{ readonly children: React.ReactNode }>
     }
   });
 
-  const [layouts, setLayouts] = useState<Record<WorkspaceType, WorkspaceLayout>>(() => {
-    try {
-      const saved = typeof window !== 'undefined' ? localStorage.getItem('ssvisionlab_workspace_layouts') : null;
-      return saved ? JSON.parse(saved) : defaultLayouts;
-    } catch {
-      return defaultLayouts;
-    }
-  });
+  const storeLayouts = useWorkbenchStore((state) => state.layouts);
+  const updateStoreLayout = useWorkbenchStore((state) => state.updateLayout);
+
+  const layouts = storeLayouts as unknown as Record<WorkspaceType, WorkspaceLayout>;
 
   const updateLayout = (type: WorkspaceType, layout: Partial<WorkspaceLayout>) => {
-    setLayouts(prev => {
-      const updated = {
-        ...prev,
-        [type]: {
-          ...prev[type],
-          ...layout,
-        },
-      };
-      try {
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('ssvisionlab_workspace_layouts', JSON.stringify(updated));
-        }
-      } catch (e) {
-        console.warn('Storage layout save blocked:', e);
-      }
-      return updated;
-    });
+    updateStoreLayout(type, layout as Partial<WorkspaceLayoutState>);
   };
 
   const setWorkspace = (type: WorkspaceType, workspaceInstance?: Workspace) => {
@@ -100,14 +52,16 @@ export const WorkspaceProvider: React.FC<{ readonly children: React.ReactNode }>
         offsetX: workspaceInstance.camera.offset.x,
         offsetY: workspaceInstance.camera.offset.y,
       };
-      updateLayout(activeWorkspace, currentLayout);
+      updateLayout(activeWorkspaceInternal, currentLayout);
 
       // 2. Load target workspace's layout state and apply to camera
       const targetLayout = layouts[type];
-      workspaceInstance.camera.setZoom(targetLayout.zoom);
-      const cameraOffset = workspaceInstance.camera.offset as any;
-      cameraOffset.x = targetLayout.offsetX;
-      cameraOffset.y = targetLayout.offsetY;
+      if (targetLayout) {
+        workspaceInstance.camera.setZoom(targetLayout.zoom);
+        const cameraOffset = workspaceInstance.camera.offset as any;
+        cameraOffset.x = targetLayout.offsetX;
+        cameraOffset.y = targetLayout.offsetY;
+      }
 
       // Force render update
       workspaceInstance.emit('stateRestore', { reason: 'workspace_switch' });
@@ -137,7 +91,7 @@ export const WorkspaceProvider: React.FC<{ readonly children: React.ReactNode }>
   };
 
   return (
-    <WorkspaceContext.Provider value={{ activeWorkspace, setWorkspace, layouts, updateLayout, getWorkspaceLabel }}>
+    <WorkspaceContext.Provider value={{ activeWorkspace: activeWorkspaceInternal, setWorkspace, layouts, updateLayout, getWorkspaceLabel }}>
       {children}
     </WorkspaceContext.Provider>
   );
