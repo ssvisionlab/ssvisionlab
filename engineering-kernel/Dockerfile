@@ -36,12 +36,14 @@ FROM debian:bookworm-slim
 # Install required open-source EDA toolchains (e.g., iverilog, yosys).
 # --no-install-recommends avoids installing unnecessary packages.
 # We clean up the apt cache to keep the image small.
-RUN apt-get update && apt-get install -y --no-install-recommends 
-    iverilog 
-    yosys 
-    graphviz 
+# Install required open-source EDA toolchains (e.g., iverilog, yosys).
+# --no-install-recommends avoids installing unnecessary packages.
+# We clean up the apt cache to keep the image small.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    iverilog \
+    yosys \
+    graphviz \
     && rm -rf /var/lib/apt/lists/*
-
 # Create a non-root user for security best practices.
 RUN useradd --create-home --shell /bin/bash appuser
 USER appuser
