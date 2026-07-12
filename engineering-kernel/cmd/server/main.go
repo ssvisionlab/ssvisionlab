@@ -11,18 +11,22 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"ssvisionlab/engineering-kernel/internal/api"
 	"ssvisionlab/engineering-kernel/internal/application/services"
 	"ssvisionlab/engineering-kernel/internal/config"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/cleanup"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/eventbus"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
-	"ssvisionlab/engineering-kernel/internal/infrastructure/repositories"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 	"ssvisionlab/engineering-kernel/internal/logger"
 	"ssvisionlab/engineering-kernel/internal/middleware"
+	"ssvisionlab/engineering-kernel/internal/storage/artifacts"
+	"ssvisionlab/engineering-kernel/internal/storage/builds"
+	"ssvisionlab/engineering-kernel/internal/storage/projects"
+
+	"github.com/gin-gonic/gin"
 )
 
 func main() {
@@ -49,38 +53,31 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	bus := eventbus.New()
 
 	// 2. Repositories
-	projectRepo := repositories.NewFilesystemProjectRepository(sb)
-	buildRepo := repositories.NewFilesystemBuildRepository(sb)
-	artifactRepo := repositories.NewFilesystemArtifactRepository(sb)
-	workspaceRepo := repositories.NewFilesystemWorkspaceRepository(sb)
+	projectRepo := projects.NewFileRepository(sb)
+	buildRepo := builds.NewFileRepository(sb)
+	artifactRepo := artifacts.NewFileRepository(sb)
+	workspaceRepo := projects.NewFileRepository(sb) // Assuming workspace logic is in projects repo
 
 	// 3. Toolchain Plugins & Registry
 	toolchainRegistry := toolchains.NewRegistry()
-	dockerToolchain, err := toolchains.NewDockerToolchain()
-	if err != nil {
-		log.Warn("Docker toolchain not available, falling back to local", "error", err)
-		toolchainRegistry.Register(toolchains.NewLocalToolchain())
-	} else {
-		toolchainRegistry.Register(dockerToolchain)
+	if err := toolchainRegistry.Discover(log); err != nil {
+		return fmt.Errorf("failed to discover toolchains: %w", err)
 	}
 
 	// 4. Core Application Services
 	hdlParser := services.NewHDLParserService()
 	pipelineService := services.NewPipelineService()
 	projectService := services.NewProjectService(projectRepo)
-	buildService := services.NewBuildService(buildRepo)
+	buildService := services.NewBuildService(buildRepo, bus)
 	artifactService := services.NewArtifactService(artifactRepo, sb)
 
 	// 5. Asynchronous Job System
-	jobQueue := scheduler.NewInMemoryJobQueue(100)
-	workerPool := scheduler.NewWorkerPool(cfg.WorkerConcurrency, log, bus, toolchainRegistry, buildService, artifactService, workspaceRepo, sb)
-	jobScheduler := scheduler.New(jobQueue, bus, workerPool)
-
-	jobService := services.NewJobService(jobQueue, jobScheduler)
+	jobScheduler := scheduler.New(cfg.WorkerConcurrency, log, bus, toolchainRegistry, buildService, artifactService, workspaceRepo, sb)
+	jobService := services.NewJobService(jobScheduler)
 
 	// 6. Start background services
-	go jobScheduler.Run(rootCtx)
-	go workerPool.Run(rootCtx)
+	go jobScheduler.Start(rootCtx)
+	cleanup.StartWorker(sb.GetWorkspaceRoot(), 1*time.Hour, 72*time.Hour, log, rootCtx)
 
 	// 7. Configure Gin engine
 	router := gin.New()

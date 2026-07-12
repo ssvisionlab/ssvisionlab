@@ -26,14 +26,21 @@ RUN CGO_ENABLED=0 GOOS=linux go build -a -ldflags="-w -s" -o /engineering-kernel
 
 # ... (rest of the file) ...
 # Stage 2: Final Production Image
-# Use a minimal, non-root, distroless image for security
-FROM gcr.io/distroless/static-debian11
+# Use a slim Debian image which allows us to install toolchains.
+FROM debian:bookworm-slim
+
+# Install required open-source EDA toolchains
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    iverilog \
+    yosys \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create a non-root user for security
+RUN useradd -ms /bin/bash appuser
+USER appuser
 
 # Copy the static binary from the builder stage
-COPY --from=builder /engineering-kernel /engineering-kernel
-
-# Copy the .env.example file for reference (optional)
-COPY .env.example /
+COPY --from=builder /engineering-kernel /usr/local/bin/engineering-kernel
 
 # Set the entrypoint for the container
-ENTRYPOINT ["/engineering-kernel"]
+ENTRYPOINT ["engineering-kernel"]
