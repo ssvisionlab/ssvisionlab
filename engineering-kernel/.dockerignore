@@ -1,0 +1,12 @@
+# Git
+.git
+.github
+.gitignore
+
+# Local development
+.idea
+.vscode
+
+# Build artifacts and dependencies
+build/
+vendor/
