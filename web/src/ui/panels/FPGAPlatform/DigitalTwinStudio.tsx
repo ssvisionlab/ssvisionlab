@@ -419,6 +419,18 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
       const signalKey = findSessionSignal(pinName, outputs);
       const isActive = signalKey ? outputs[signalKey] === 1 : false;
 
+      // Dynamically update label to show mapped port name
+      const label = container.querySelector(`#dt-label-${pinName}`) as SVGElement;
+      if (label) {
+        if (signalKey) {
+          label.textContent = signalKey;
+          label.style.fill = '#ef4444'; // Glowing red for mapped LED outputs
+        } else {
+          label.textContent = pinName;
+          label.style.fill = '#64748b';
+        }
+      }
+
       const led = el as SVGElement;
       led.style.display = showLEDs ? 'block' : 'none';
       if (isActive && showLEDs) {
@@ -436,6 +448,18 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
       const pinName = el.id.replace('dt-switch-', '');
       const signalKey = findSessionSignal(pinName, inputs);
       const isActive = signalKey ? inputs[signalKey] === 1 : false;
+
+      // Dynamically update label to show mapped port name
+      const label = container.querySelector(`#dt-label-${pinName}`) as SVGElement;
+      if (label) {
+        if (signalKey) {
+          label.textContent = signalKey;
+          label.style.fill = '#818cf8'; // Glowing indigo for mapped switch inputs
+        } else {
+          label.textContent = pinName;
+          label.style.fill = '#64748b';
+        }
+      }
 
       const switchGroup = el as SVGElement;
       switchGroup.style.display = showSwitches ? 'block' : 'none';
