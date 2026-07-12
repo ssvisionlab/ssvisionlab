@@ -14,13 +14,17 @@ RUN go mod download
 COPY . .
 
 # Create a vendor directory with all dependencies
-RUN go mod vendor
 
-# Build the Go app
-# CGO_ENABLED=0 is important for a static binary
-# -ldflags="-w -s" strips debug information to reduce binary size
-RUN CGO_ENABLED=0 GOOS=linux go build -mod=vendor -a -ldflags="-w -s" -o /engineering-kernel ./cmd/server
+# Download dependencies (this caches them in the Docker layer)
+RUN go mod download
 
+# Copy the source code into the container
+COPY . .
+
+# Build the Go app (Removed the vendor commands)
+RUN CGO_ENABLED=0 GOOS=linux go build -a -ldflags="-w -s" -o /engineering-kernel ./cmd/server
+
+# ... (rest of the file) ...
 # Stage 2: Final Production Image
 # Use a minimal, non-root, distroless image for security
 FROM gcr.io/distroless/static-debian11
