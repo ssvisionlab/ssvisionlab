@@ -220,13 +220,22 @@ export const PinPlanner: React.FC = () => {
     if (!project) return;
     const xdcContent = serializeConstraints(nextList);
     const xdcPath = Object.keys(project.files).find(p => p.endsWith('.xdc')) || 'constraints/top.xdc';
+    const xdcFileName = xdcPath.split('/').pop() || 'top.xdc';
+
+    const existingFile = project.files[xdcPath] || {
+      path: xdcPath,
+      name: xdcFileName,
+      content: '',
+      language: 'xdc',
+      isDirty: false
+    };
 
     setProject({
       ...project,
       files: {
         ...project.files,
         [xdcPath]: {
-          ...project.files[xdcPath],
+          ...existingFile,
           content: xdcContent,
           isDirty: true
         }
