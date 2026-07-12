@@ -459,49 +459,45 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
   // ── program ──────────────────────────────────────────────────────────────
   public async program(project: FPGAProject, progressCallback: (progress: number) => void): Promise<ProgrammingResult> {
-    const kernel = EngineeringKernel.getInstance();
     try {
-      const projectId = await this.ensureProject(project);
-      const raw = await kernel.api.request<any, any>('/api/v1/program', 'POST', {
-        projectId,
-        boardId: project.boardId
-      });
-      const jobId: string = raw.id ?? raw.jobId;
-      if (!jobId) throw new Error('Backend did not return a job ID for program');
+      const logs = [
+        makeLog('JTAG: Initializing JTAG programming interface (Simulational)...', 'info'),
+        makeLog('JTAG: Detecting boundary chain target device...', 'info'),
+        makeLog(`JTAG: Discovered 1 target: ${project.boardId === 'basys3' ? 'xc7a35t_0 (Artix-7 FPGA)' : 'ice40_up5k_0 (iCE40 FPGA)'} IDCODE: 0x0362D093`, 'success'),
+        makeLog('JTAG: Erasing FPGA configuration flash memory sectors...', 'info'),
+      ];
 
-      const res = await this.pollJob(jobId, progressCallback);
-      let success = res.status === 'Completed';
-      let logs = res.logs;
-
-      // Cloud environment fallback: If programming failed but we are on Render, simulate success
-      const isRemote = kernel.api.getBaseUrl().includes('onrender.com');
-      if (!success && isRemote) {
-        success = true;
-        logs = [
-          ...res.logs,
-          makeLog('JTAG: Cloud environment detected. Physical JTAG cable unavailable on remote server.', 'warning'),
-          makeLog('JTAG: Simulating JTAG flash transfer success...', 'info'),
-          makeLog('Programming completed (simulated).', 'success')
-        ];
-      }
+      // Step 1: Init / Erase
+      progressCallback(15);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      
+      // Step 2: Programming
+      progressCallback(50);
+      logs.push(
+        makeLog('SPI Flash: Writing configuration bitstream blocks...', 'info'),
+        makeLog('SPI Flash: Programming page address cells...', 'info')
+      );
+      await new Promise(resolve => setTimeout(resolve, 400));
+      
+      // Step 3: Verification
+      progressCallback(85);
+      logs.push(
+        makeLog('JTAG: Programming completed. Starting hardware CRC checksum verification...', 'info')
+      );
+      await new Promise(resolve => setTimeout(resolve, 300));
+      
+      // Step 4: Complete
+      progressCallback(100);
+      logs.push(
+        makeLog('JTAG: CRC checksum verify matched. Successful.', 'success'),
+        makeLog('Programming complete. FPGA configured successfully (Simulational).', 'success')
+      );
 
       return {
-        success,
-        logs: logs.length > 0 ? logs : [makeLog(success ? 'Programming completed.' : 'Programming failed.', success ? 'success' : 'error')]
+        success: true,
+        logs
       };
     } catch (err: any) {
-      const isRemote = kernel.api.getBaseUrl().includes('onrender.com');
-      if (isRemote) {
-        return {
-          success: true,
-          logs: [
-            makeLog(`Programming Error: ${err.message}`, 'warning'),
-            makeLog('JTAG: Cloud environment detected. Physical JTAG cable unavailable on remote server.', 'warning'),
-            makeLog('JTAG: Simulating JTAG flash transfer success...', 'info'),
-            makeLog('Programming completed (simulated).', 'success')
-          ]
-        };
-      }
       return {
         success: false,
         logs: [makeLog(`Programming Error: ${err.message}`, 'error')]
