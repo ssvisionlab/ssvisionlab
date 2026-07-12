@@ -35,6 +35,7 @@ type Hub struct {
 	unregister chan *Client
 	mu         sync.RWMutex
 	log        *slog.Logger
+	stop       chan struct{}
 }
 
 // NewHub creates a new Hub.
@@ -45,6 +46,7 @@ func NewHub(log *slog.Logger) *Hub {
 		unregister: make(chan *Client),
 		clients:    make(map[*Client]bool),
 		log:        log,
+		stop:       make(chan struct{}),
 	}
 }
 
@@ -88,8 +90,22 @@ func (h *Hub) Run() {
 				}
 			}
 			h.mu.RUnlock()
+		case <-h.stop:
+			h.mu.Lock()
+			for client := range h.clients {
+				close(client.send)
+				client.conn.Close()
+				delete(h.clients, client)
+			}
+			h.mu.Unlock()
+			return
 		}
 	}
+}
+
+// Close stops the hub and releases resources.
+func (h *Hub) Close() {
+	close(h.stop)
 }
 
 // Broadcast sends a versioned event to all connected clients.

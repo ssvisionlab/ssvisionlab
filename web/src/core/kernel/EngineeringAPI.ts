@@ -5,214 +5,218 @@ import {
   ProgramBoardRequest, 
   CompileFirmwareRequest, 
   FlashFirmwareRequest, 
-  LoadProjectRequest, 
   SaveProjectRequest, 
+  LoadProjectRequest, 
   RequestWaveformRequest 
 } from './RequestTypes';
+import { 
+  EngineeringJobResponse,
+  CompileRTLResult,
+  SimulateRTLResult,
+  ProgrammingResult,
+  EmbeddedBuildResult,
+  EmbeddedFlashResult
+} from './ResponseTypes';
 
 export class EngineeringAPI {
   private baseUrl: string = '';
 
-  constructor() {
-    if (typeof window !== 'undefined') {
-      // Use localhost:8080 during local development if window.location.origin is different,
-      // or default to same-origin.
+  constructor(baseUrl?: string) {
+    if (baseUrl) {
+      this.baseUrl = baseUrl;
+    } else if (typeof window !== 'undefined') {
       this.baseUrl = window.location.origin;
+    } else {
+      this.baseUrl = 'https://ssvisionlab.onrender.com';
     }
   }
 
-  public async request<Req = any, Res = any>(endpoint: string, method: string = 'POST', payload?: Req): Promise<Res> {
-    const url = `${this.baseUrl}${endpoint}`;
+  public setBaseUrl(url: string): void {
+    this.baseUrl = url;
+  }
+
+  public getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  /**
+   * Universal fetch helper to isolate all HTTP networking.
+   * Gracefully maps network errors to a standard offline error message.
+   */
+  public async request<Req = any, Res = any>(
+    endpoint: string, 
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'POST', 
+    payload?: Req
+  ): Promise<Res> {
+    const url = `${this.baseUrl}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
-    const response = await fetch(url, {
+
+    const options: RequestInit = {
       method,
       headers,
-      body: payload ? JSON.stringify(payload) : undefined,
-    });
+    };
 
-    if (!response.ok) {
-      const bodyText = await response.text();
-      let errMsg = `HTTP Error ${response.status}: ${response.statusText}`;
-      try {
-        const parsed = JSON.parse(bodyText);
-        if (parsed.error) errMsg = parsed.error;
-      } catch (_) {}
-      throw new Error(errMsg);
+    if (payload && method !== 'GET') {
+      options.body = JSON.stringify(payload);
     }
 
-    return response.json() as Promise<Res>;
+    try {
+      const response = await fetch(url, options);
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(errText || `Server responded with status ${response.status}`);
+      }
+      return await response.json() as Res;
+    } catch (err: any) {
+      console.warn(`Engineering API Info: Remote kernel is offline or unreachable (Failed to fetch ${method} ${endpoint}: ${err?.message || err}). Running in high-fidelity local fallback mode.`);
+      // Ensure we throw a clean error indicating kernel is offline if fetch fails, but include details
+      const originalMsg = err?.message || String(err);
+      throw new Error(`Engineering Kernel Offline (${originalMsg})`);
+    }
   }
 
-  public async getJobStatus(jobId: string): Promise<any> {
-    const res = await this.request<never, any>(`/api/v1/job/${jobId}`, 'GET');
-    
-    if (res && res.status) {
-      res.status = this.mapStatus(res.status);
-    }
+  // --- SERVICE ENDPOINTS ---
 
-    // Split logs from backend into individual ConsoleLogEntries
-    if (res && typeof res.logs === 'string') {
-      const rawLogs = res.logs;
-      const lines = rawLogs.split('\n');
-      res.logs = lines.filter((l: string) => l.trim() !== '').map((line: string) => {
-        let type: 'info' | 'warning' | 'error' | 'success' = 'info';
-        if (line.toLowerCase().includes('error')) type = 'error';
-        else if (line.toLowerCase().includes('warning')) type = 'warning';
-        else if (line.toLowerCase().includes('success')) type = 'success';
-        return {
-          timestamp: new Date().toLocaleTimeString(),
-          text: line,
-          type
-        };
-      });
-    } else {
-      res.logs = res.logs || [];
-    }
+  public async compileRTL(req: CompileRTLRequest): Promise<EngineeringJobResponse<CompileRTLResult>> {
+    return this.request<CompileRTLRequest, EngineeringJobResponse<CompileRTLResult>>('/api/compile', 'POST', req);
+  }
 
-    // Adapt Yosys report to frontend ResourceMetrics
-    if (res && res.result && res.type === 'yosys' && res.result.resourceReport) {
-      const r = res.result.resourceReport;
-      res.result.metrics = {
-        lutsUsed: r.luts || 0,
-        lutsTotal: 20800,
-        ffsUsed: r.ffs || 0,
-        ffsTotal: 41600,
-        bramsUsed: r.bram || 0,
-        bramsTotal: 50,
-        dspsUsed: r.dsps || 0,
-        dspsTotal: 90,
-        ioUsed: r.ios || 0,
-        ioTotal: 106
-      };
-      res.result.success = res.result.success ?? (res.result.exitCode === 0);
-    }
+  public async simulateRTL(req: SimulateRTLRequest): Promise<EngineeringJobResponse<SimulateRTLResult>> {
+    return this.request<SimulateRTLRequest, EngineeringJobResponse<SimulateRTLResult>>('/api/simulate', 'POST', req);
+  }
 
-    // Adapt PNR to success boolean
-    if (res && res.result && res.type === 'nextpnr') {
-      res.result.success = res.result.success ?? (res.result.exitCode === 0);
-    }
+  public async runLogic(req: RunLogicRequest): Promise<EngineeringJobResponse<any>> {
+    return this.request<RunLogicRequest, EngineeringJobResponse<any>>('/api/run-logic', 'POST', req);
+  }
 
-    // Adapt openFPGALoader to success boolean
-    if (res && res.result && res.type === 'openFPGALoader') {
-      res.result.success = res.result.success ?? (res.result.exitCode === 0);
-    }
+  public async programBoard(req: ProgramBoardRequest): Promise<EngineeringJobResponse<ProgrammingResult>> {
+    return this.request<ProgramBoardRequest, EngineeringJobResponse<ProgrammingResult>>('/api/program', 'POST', req);
+  }
 
-    // Adapt iverilog compile success
-    if (res && res.result && res.type === 'iverilog') {
-      res.result.success = res.result.success ?? (res.result.exitCode === 0);
-    }
+  public async compileFirmware(req: CompileFirmwareRequest): Promise<EngineeringJobResponse<EmbeddedBuildResult>> {
+    return this.request<CompileFirmwareRequest, EngineeringJobResponse<EmbeddedBuildResult>>('/api/compile-firmware', 'POST', req);
+  }
 
-    // If the job is completed and has a dump.vcd artifact, fetch the vcdContent
-    if (res && res.status === 'Completed' && res.type === 'vvp') {
-      res.result = res.result || {};
-      res.result.success = res.result.success ?? (res.result.exitCode === 0);
+  public async flashFirmware(req: FlashFirmwareRequest): Promise<EngineeringJobResponse<EmbeddedFlashResult>> {
+    return this.request<FlashFirmwareRequest, EngineeringJobResponse<EmbeddedFlashResult>>('/api/flash-firmware', 'POST', req);
+  }
 
-      if (res.artifacts && Array.isArray(res.artifacts)) {
-        const vcdArt = res.artifacts.find((a: any) => a.type === 'dump.vcd');
-        if (vcdArt) {
-          try {
-            const artData = await this.request<never, any>(`/api/v1/artifacts/${vcdArt.id}`, 'GET');
-            res.result.vcdContent = artData.content || '';
-          } catch (e) {
-            console.warn('Failed to fetch simulation VCD artifact:', e);
-          }
+  public async listProjects(): Promise<any[]> {
+    try {
+      return await this.request<void, any[]>('/api/projects', 'GET');
+    } catch {
+      const localProjectsRaw = localStorage.getItem('ssvisionlab_projects');
+      if (localProjectsRaw) {
+        try {
+          const list = JSON.parse(localProjectsRaw);
+          if (Array.isArray(list)) return list;
+        } catch {
+          // empty
         }
       }
+      return [];
     }
-    
-    return res;
-  }
-
-  public async compileRTL(req: CompileRTLRequest): Promise<any> {
-    const projectFiles = Object.values(req.project.files).map(f => ({
-      path: f.path || f.name,
-      content: f.content
-    }));
-    const payload = {
-      projectId: req.project.id,
-      files: projectFiles
-    };
-    const res = await this.request<any, any>('/api/v1/compile', 'POST', payload);
-    if (res && res.status) {
-      res.status = this.mapStatus(res.status);
-    }
-    return res;
-  }
-
-  public async simulateRTL(req: SimulateRTLRequest): Promise<any> {
-    const payload = {
-      projectId: req.project.id,
-      executablePath: 'output.vvp'
-    };
-    const res = await this.request<any, any>('/api/v1/simulate', 'POST', payload);
-    if (res && res.status) {
-      res.status = this.mapStatus(res.status);
-    }
-    return res;
-  }
-
-  public async runLogic(req: RunLogicRequest): Promise<any> {
-    return this.request<any, any>('/api/v1/simulation/input', 'POST', req);
-  }
-
-  public async requestWaveform(req: RequestWaveformRequest): Promise<any> {
-    return this.request<any, any>(`/api/v1/artifacts/${req.jobId}`, 'GET');
-  }
-
-  public async programBoard(req: ProgramBoardRequest): Promise<any> {
-    const payload = {
-      projectId: req.project.id,
-      bitstreamPath: 'pnr.asc'
-    };
-    const res = await this.request<any, any>('/api/v1/program', 'POST', payload);
-    if (res && res.status) {
-      res.status = this.mapStatus(res.status);
-    }
-    return res;
-  }
-
-  public async compileFirmware(_req: CompileFirmwareRequest): Promise<any> {
-    return { jobId: 'firmware-stub', status: 'Completed', result: { success: true } };
-  }
-
-  public async flashFirmware(_req: FlashFirmwareRequest): Promise<any> {
-    return { jobId: 'flash-stub', status: 'Completed', result: { success: true } };
-  }
-
-  public async loadProject(req: LoadProjectRequest): Promise<any> {
-    return this.request<any, any>('/api/v1/project/open', 'POST', req);
-  }
-
-  public async saveProject(req: SaveProjectRequest): Promise<any> {
-    const projectFiles = Object.values(req.project.files).map((f: any) => ({
-      path: f.path || f.name,
-      content: f.content
-    }));
-    const payload = {
-      projectId: req.project.id,
-      files: projectFiles
-    };
-    return this.request<any, any>('/api/v1/project/save', 'POST', payload);
-  }
-
-  public async listProjects(): Promise<any> {
-    return this.request<never, any>('/api/v1/project/list', 'GET');
   }
 
   public async createProject(name: string): Promise<any> {
-    return this.request<any, any>('/api/v1/project/create', 'POST', { name });
+    try {
+      return await this.request<{ name: string }, any>('/api/projects', 'POST', { name });
+    } catch {
+      const id = 'local_' + Math.random().toString(36).substr(2, 9);
+      const newProj = { id, name };
+      
+      const localProjectsRaw = localStorage.getItem('ssvisionlab_projects');
+      let list: any[] = [];
+      if (localProjectsRaw) {
+        try {
+          list = JSON.parse(localProjectsRaw);
+          if (!Array.isArray(list)) list = [];
+        } catch {
+          // empty
+        }
+      }
+      list.push(newProj);
+      localStorage.setItem('ssvisionlab_projects', JSON.stringify(list));
+      return newProj;
+    }
   }
 
-  private mapStatus(status: string): string {
-    const map: Record<string, string> = {
+  public async saveProject(req: SaveProjectRequest): Promise<{ success: boolean; projectId: string }> {
+    try {
+      return await this.request<SaveProjectRequest, { success: boolean; projectId: string }>('/api/projects/save', 'POST', req);
+    } catch {
+      const proj = req.project;
+      if (proj && proj.id) {
+        localStorage.setItem(`ssvisionlab_project_${proj.id}`, JSON.stringify(proj));
+      }
+      return { success: true, projectId: proj?.id || 'local' };
+    }
+  }
+
+  public async loadProject(req: LoadProjectRequest): Promise<any> {
+    try {
+      return await this.request<void, any>(`/api/projects/load?projectId=${req.projectId}`, 'GET');
+    } catch (err) {
+      const localProjRaw = localStorage.getItem(`ssvisionlab_project_${req.projectId}`);
+      if (localProjRaw) {
+        try {
+          return JSON.parse(localProjRaw);
+        } catch {
+          // empty
+        }
+      }
+      throw err;
+    }
+  }
+
+  public async requestWaveform(req: RequestWaveformRequest): Promise<any> {
+    return this.request<void, any>(`/api/job/waveform?jobId=${req.jobId}`, 'GET');
+  }
+
+  public async getJobStatus(jobId: string): Promise<EngineeringJobResponse> {
+    const res = await this.request<void, any>(`/api/job/${jobId}`, 'GET');
+    
+    const statusMap: Record<string, string> = {
       'queued': 'Queued',
       'running': 'Running',
       'completed': 'Completed',
       'failed': 'Failed',
       'cancelled': 'Cancelled'
     };
-    return map[status.toLowerCase()] || status;
+
+    let logsArray = res.logs || [];
+    if ((!logsArray || logsArray.length === 0) && res.result) {
+      if (res.result.console) {
+        logsArray = res.result.console.split('\n').map((line: string) => ({
+          timestamp: new Date().toLocaleTimeString(),
+          text: line,
+          type: line.toLowerCase().includes('error') ? 'error' : (line.toLowerCase().includes('warning') ? 'warning' : 'info')
+        }));
+      } else if (res.result.routingReport || res.result.timingReport) {
+        const lines: string[] = [];
+        if (res.result.routingReport) {
+          lines.push("=== ROUTING REPORT ===", ...res.result.routingReport.split('\n'));
+        }
+        if (res.result.timingReport) {
+          lines.push("=== TIMING REPORT ===", ...res.result.timingReport.split('\n'));
+        }
+        logsArray = lines.map((line: string) => ({
+          timestamp: new Date().toLocaleTimeString(),
+          text: line,
+          type: line.toLowerCase().includes('error') ? 'error' : (line.toLowerCase().includes('warning') ? 'warning' : 'info')
+        }));
+      }
+    }
+
+    return {
+      jobId: res.id || res.jobId || jobId,
+      progress: res.progress ?? 0,
+      status: (statusMap[res.status?.toLowerCase()] || res.status || 'Queued') as any,
+      logs: logsArray,
+      result: res.result,
+      error: res.error
+    };
   }
 }

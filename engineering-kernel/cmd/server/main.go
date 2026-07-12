@@ -79,7 +79,19 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	}
 	jobScheduler := scheduler.New(concurrencyVal)
 	jobRepo := repositories.NewInMemoryJobRepository()
-	jobService := services.NewJobService(jobRepo, workspaceRepo, hdlParserService, pipelineService, toolchainService, sb, jobScheduler)
+	jobService := services.NewJobService(
+		jobRepo,
+		workspaceRepo,
+		hdlParserService,
+		pipelineService,
+		toolchainService,
+		sb,
+		jobScheduler,
+		toolchainRegistry,
+		buildService,
+		artifactService,
+		hub,
+	)
 
 	// 6. Start background services
 	cleanup.StartWorker(sb.GetRootPath(), 1*time.Hour, 72*time.Hour, log, rootCtx)
@@ -93,7 +105,20 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	router.Use(middleware.VersionHeader("1.0.0", "release-build-1", "a1b2c3d4", "iverilog-11.0"))
 
 	// 8. Register REST API routers
-	api.RegisterRoutes(router, projectService, jobService, buildService, artifactService, toolchainService, hdlParserService, sessionService, sb, hub, log)
+	api.RegisterRoutes(
+		router,
+		projectService,
+		jobService,
+		buildService,
+		artifactService,
+		toolchainService,
+		hdlParserService,
+		sessionService,
+		sb,
+		hub,
+		log,
+		toolchainRegistry,
+	)
 
 	// 9. Create HTTP Server
 	srv := &http.Server{

@@ -72,7 +72,10 @@ func findBuildByID(sandbox *filesystem.Sandbox, buildID string) (*domain.Build, 
 func (r *filesystemBuildRepository) FindByProject(projectID string) ([]*domain.Build, error) {
 	r.mutex.RLock()
 	defer r.mutex.RUnlock()
+	return r.findByProjectLocked(projectID)
+}
 
+func (r *filesystemBuildRepository) findByProjectLocked(projectID string) ([]*domain.Build, error) {
 	buildsDir, err := r.sandbox.ResolvePath(filepath.Join("projects", projectID, "builds"))
 	if err != nil {
 		return nil, err
@@ -104,7 +107,7 @@ func (r *filesystemBuildRepository) GetNextBuildNumber(projectID string) (int, e
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 
-	builds, err := r.FindByProject(projectID)
+	builds, err := r.findByProjectLocked(projectID)
 	if err != nil {
 		return 1, nil // No builds yet
 	}
@@ -118,17 +121,14 @@ func (r *filesystemBuildRepository) Save(build *domain.Build) error {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 
-	path, err := r.sandbox.ResolvePath(filepath.Join("projects", build.ProjectID, "builds", strconv.Itoa(build.BuildNumber), "metadata.json"))
-	if err != nil {
-		return err
-	}
+	subPath := filepath.Join("projects", build.ProjectID, "builds", strconv.Itoa(build.BuildNumber), "metadata.json")
 
 	data, err := json.MarshalIndent(build, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	return r.sandbox.WriteFile(path, data)
+	return r.sandbox.WriteFile(subPath, data)
 }
 
 func (r *filesystemBuildRepository) readBuildMetadata(projectID, buildNumber string) (*domain.Build, error) {

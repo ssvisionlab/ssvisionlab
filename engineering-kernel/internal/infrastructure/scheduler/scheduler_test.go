@@ -160,7 +160,14 @@ func TestScheduler(t *testing.T) {
 
 		s.Submit(task1)
 		wg.Wait()
-		time.Sleep(50 * time.Millisecond) // wait for scheduler to update status and run defer
+		// Poll until the task is no longer active (meaning the goroutine's defer has run)
+		for {
+			_, active := s.GetStatus("1")
+			if !active {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 
 		assert.Equal(t, domain.StatusFailed, task1.Job.Status)
 	})

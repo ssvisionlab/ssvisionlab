@@ -25,16 +25,19 @@ type SessionService interface {
 	ToggleInputs(id string, inputs map[string]int, projectService ProjectService) (*Session, error)
 	DestroySession(id string) error
 	ListSessions() []*Session
+	Close()
 }
 
 type sessionService struct {
 	sessions map[string]*Session
 	mutex    sync.RWMutex
+	stopChan chan struct{}
 }
 
 func NewSessionService() SessionService {
 	s := &sessionService{
 		sessions: make(map[string]*Session),
+		stopChan: make(chan struct{}),
 	}
 	go s.startCleaner(1*time.Minute, 5*time.Minute)
 	return s
@@ -248,16 +251,26 @@ func (s *sessionService) ListSessions() []*Session {
 	return list
 }
 
+func (s *sessionService) Close() {
+	close(s.stopChan)
+}
+
 func (s *sessionService) startCleaner(interval, timeout time.Duration) {
 	ticker := time.NewTicker(interval)
-	for range ticker.C {
-		s.mutex.Lock()
-		now := time.Now()
-		for id, sess := range s.sessions {
-			if now.Sub(sess.LastSeen) > timeout {
-				delete(s.sessions, id)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			s.mutex.Lock()
+			now := time.Now()
+			for id, sess := range s.sessions {
+				if now.Sub(sess.LastSeen) > timeout {
+					delete(s.sessions, id)
+				}
 			}
+			s.mutex.Unlock()
+		case <-s.stopChan:
+			return
 		}
-		s.mutex.Unlock()
 	}
 }

@@ -164,7 +164,7 @@ export const HDLEditor: React.FC<HDLEditorProps> = ({
           return null;
         }
       });
-    } catch (e) {
+    } catch {
       // Ignore provider duplicate registration errors
     }
 

@@ -28,6 +28,18 @@ func NewPipelineService() PipelineService {
 					{Name: "simulate", Tool: "vvp"},
 				},
 			},
+			"synthesize": {
+				ID:     "synthesize",
+				Stages: []domain.Stage{{Name: "synthesize", Tool: "yosys"}},
+			},
+			"place-route": {
+				ID:     "place-route",
+				Stages: []domain.Stage{{Name: "place-route", Tool: "nextpnr"}},
+			},
+			"program": {
+				ID:     "program",
+				Stages: []domain.Stage{{Name: "program", Tool: "openFPGALoader"}},
+			},
 		},
 	}
 }

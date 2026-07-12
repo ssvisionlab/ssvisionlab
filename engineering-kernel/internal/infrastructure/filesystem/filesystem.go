@@ -36,7 +36,7 @@ func (s *Sandbox) GetRootPath() string {
 // ResolvePath checks for path traversal and returns the absolute, checked path.
 func (s *Sandbox) ResolvePath(subPath string) (string, error) {
 	if filepath.IsAbs(subPath) || strings.HasPrefix(subPath, "/") {
-		return "", errors.NewValidation("absolute paths are not allowed in sandbox", nil)
+		return "", errors.NewValidation(fmt.Sprintf("absolute paths are not allowed in sandbox: %q", subPath), nil)
 	}
 	cleaned := filepath.Clean(subPath)
 

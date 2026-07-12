@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"ssvisionlab/engineering-kernel/internal/application/services"
 	"ssvisionlab/engineering-kernel/internal/domain"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 )
@@ -74,6 +75,7 @@ func (m *MockSessionService) KeepAlive(id string) error { args := m.Called(id); 
 func (m *MockSessionService) ToggleInputs(id string, inputs map[string]int, ps services.ProjectService) (*services.Session, error) { args := m.Called(id, inputs, ps); return args.Get(0).(*services.Session), args.Error(1) }
 func (m *MockSessionService) DestroySession(id string) error { args := m.Called(id); return args.Error(0) }
 func (m *MockSessionService) ListSessions() []*services.Session { args := m.Called(); return args.Get(0).([]*services.Session) }
+func (m *MockSessionService) Close() {}
 
 func setupTestRouter() (*gin.Engine, *MockProjectService, *MockJobService, *MockBuildService, *MockArtifactService, *MockToolchainService) {
 	gin.SetMode(gin.TestMode)
@@ -88,8 +90,10 @@ func setupTestRouter() (*gin.Engine, *MockProjectService, *MockJobService, *Mock
 	sess := new(MockSessionService)
 	hub := websocket.NewHub(slog.New(slog.NewTextHandler(os.Stdout, nil)))
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	registry := toolchains.NewRegistry()
+	_ = registry.Discover(log)
 
-	RegisterRoutes(router, ps, js, bs, as, ts, hdl, sess, nil, hub, log)
+	RegisterRoutes(router, ps, js, bs, as, ts, hdl, sess, nil, hub, log, registry)
 
 	return router, ps, js, bs, as, ts
 }

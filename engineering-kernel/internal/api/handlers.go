@@ -14,6 +14,7 @@ import (
 	"ssvisionlab/engineering-kernel/internal/domain"
 	"ssvisionlab/engineering-kernel/internal/domain/errors"
 	"ssvisionlab/engineering-kernel/internal/engineering/parser"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 )
@@ -31,6 +32,7 @@ func RegisterRoutes(
 	sandbox *filesystem.Sandbox,
 	hub *websocket.Hub,
 	log *slog.Logger,
+	toolchainRegistry *toolchains.Registry,
 ) {
 	// WebSocket upgrade endpoint
 	router.GET("/ws", func(c *gin.Context) {
@@ -40,7 +42,7 @@ func RegisterRoutes(
 	v1 := router.Group("/api/v1")
 	{
 		v1.GET("/health", healthCheck)
-		v1.GET("/tools", getToolsStatus(toolchainService))
+		v1.GET("/tools", getToolsStatus(toolchainRegistry))
 
 		// Project Management
 		projectGroup := v1.Group("/project")
@@ -141,15 +143,17 @@ func healthCheck(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-func getToolsStatus(ts services.ToolchainService) gin.HandlerFunc {
+func getToolsStatus(registry *toolchains.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"iverilog":       true,
-			"vvp":            true,
-			"yosys":          true,
-			"nextpnr":        true,
-			"openFPGALoader": false,
-		})
+		status := make(map[string]bool)
+		for _, name := range []string{"iverilog", "vvp", "yosys", "nextpnr", "openFPGALoader"} {
+			if plugin, ok := registry.Get(name); ok {
+				status[name] = plugin.CheckAvailability()
+			} else {
+				status[name] = false
+			}
+		}
+		c.JSON(http.StatusOK, status)
 	}
 }
 
@@ -209,6 +213,12 @@ func saveProject(s services.ProjectService) gin.HandlerFunc {
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
+		}
+		for _, f := range req.Files {
+			if err := s.WriteFile(req.ProjectID, f.Path, f.Content); err != nil {
+				handleError(c, err)
+				return
+			}
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "project files saved"})
 	}

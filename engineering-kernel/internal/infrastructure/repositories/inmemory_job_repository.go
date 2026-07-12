@@ -27,13 +27,15 @@ func (r *inMemoryJobRepository) FindByID(id string) (*domain.Job, error) {
 	if !ok {
 		return nil, fmt.Errorf("job with ID %s not found", id)
 	}
-	return job, nil
+	jobCopy := *job
+	return &jobCopy, nil
 }
 
 func (r *inMemoryJobRepository) Save(job *domain.Job) error {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 
-	r.jobs[job.ID] = job
+	jobCopy := *job
+	r.jobs[job.ID] = &jobCopy
 	return nil
 }
