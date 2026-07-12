@@ -8,10 +8,13 @@ COPY go.mod go.sum ./
 
 # Download all dependencies.
 # Dependencies will be cached if the go.mod and go.sum files are not changed
-RUN go mod download && go mod vendor
+RUN go mod download
 
 # Copy the source code into the container
 COPY . .
+
+# Create a vendor directory with all dependencies
+RUN go mod vendor
 
 # Build the Go app
 # CGO_ENABLED=0 is important for a static binary
