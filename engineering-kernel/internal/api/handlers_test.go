@@ -17,6 +17,7 @@ import (
 	"ssvisionlab/engineering-kernel/internal/domain"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/repositories"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 	"ssvisionlab/engineering-kernel/internal/logger"
 )
@@ -40,14 +41,16 @@ func setupTestRouter() (*gin.Engine, func()) {
 	hdlParser := services.NewHDLParserService()
 	pipelineService := services.NewPipelineService()
 	toolchainService := services.NewToolchainService()
-	projectService := services.NewProjectService(projectRepo)
-	jobService := services.NewJobService(jobRepo, workspaceRepo, hdlParser, pipelineService, toolchainService, sb)
+	projectService := services.NewProjectService(projectRepo, workspaceRepo)
+	sched := scheduler.New(1)
+	jobService := services.NewJobService(jobRepo, workspaceRepo, hdlParser, pipelineService, toolchainService, sb, sched)
 	buildService := services.NewBuildService(buildRepo)
 	artifactService := services.NewArtifactService(artifactRepo)
 
+	sessionService := services.NewSessionService()
 	hub := websocket.NewHub(log)
 
-	api.RegisterRoutes(router, projectService, jobService, buildService, artifactService, toolchainService, hub, log)
+	api.RegisterRoutes(router, projectService, jobService, buildService, artifactService, toolchainService, hdlParser, sessionService, sb, hub, log)
 
 	cleanup := func() {
 		_ = sb.Remove(".")

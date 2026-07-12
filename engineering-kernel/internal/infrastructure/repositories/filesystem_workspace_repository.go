@@ -54,3 +54,52 @@ func (r *filesystemWorkspaceRepository) SaveWorkspace(workspace *domain.Workspac
 	}
 	return nil
 }
+
+func (r *filesystemWorkspaceRepository) ReadFile(projectID, path string) ([]byte, error) {
+	subPath := filepath.Join("projects", projectID, "workspace", path)
+	return r.sandbox.ReadFile(subPath)
+}
+
+func (r *filesystemWorkspaceRepository) WriteFile(projectID, path string, content []byte) error {
+	subPath := filepath.Join("projects", projectID, "workspace", path)
+	return r.sandbox.WriteFile(subPath, content)
+}
+
+func (r *filesystemWorkspaceRepository) DeleteFile(projectID, path string) error {
+	subPath := filepath.Join("projects", projectID, "workspace", path)
+	return r.sandbox.Remove(subPath)
+}
+
+func (r *filesystemWorkspaceRepository) MoveFile(projectID, oldPath, newPath string) error {
+	absOld, err := r.sandbox.ResolvePath(filepath.Join("projects", projectID, "workspace", oldPath))
+	if err != nil {
+		return err
+	}
+	absNew, err := r.sandbox.ResolvePath(filepath.Join("projects", projectID, "workspace", newPath))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(absNew), 0755); err != nil {
+		return err
+	}
+	return os.Rename(absOld, absNew)
+}
+
+func (r *filesystemWorkspaceRepository) CopyFile(projectID, srcPath, destPath string) error {
+	absSrc, err := r.sandbox.ResolvePath(filepath.Join("projects", projectID, "workspace", srcPath))
+	if err != nil {
+		return err
+	}
+	absDest, err := r.sandbox.ResolvePath(filepath.Join("projects", projectID, "workspace", destPath))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(absDest), 0755); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(absSrc)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(absDest, data, 0644)
+}

@@ -6,5 +6,6 @@ import "ssvisionlab/engineering-kernel/internal/domain"
 type ArtifactRepository interface {
 	FindByID(id string) (*domain.Artifact, error)
 	FindByBuild(buildID string) ([]*domain.Artifact, error)
-	Save(artifact *domain.Artifact) error
+	Save(artifact *domain.Artifact, content []byte) error
+	GetContent(artifact *domain.Artifact) ([]byte, error)
 }

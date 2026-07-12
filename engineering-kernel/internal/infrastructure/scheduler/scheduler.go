@@ -5,12 +5,12 @@ import (
 	"context"
 	"sync"
 
-	"ssvisionlab/engineering-kernel/internal/domain/entities"
+	"ssvisionlab/engineering-kernel/internal/domain"
 )
 
 // Task represents a runnable unit of work wrapped in a job context.
 type Task struct {
-	Job    *entities.Job
+	Job    *domain.Job
 	Ctx    context.Context
 	Cancel context.CancelFunc
 	Run    func(ctx context.Context) error
@@ -33,10 +33,17 @@ func New(maxConcurrency int) *Scheduler {
 	}
 }
 
+// GetQueueMetrics returns the number of active (running) and queued tasks.
+func (s *Scheduler) GetQueueMetrics() (active int, queued int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.runningCount, len(s.queue)
+}
+
 // Submit enqueues a task for asynchronous execution.
 func (s *Scheduler) Submit(task *Task) {
 	s.mu.Lock()
-	task.Job.Status = entities.StatusQueued
+	task.Job.Status = domain.StatusQueued
 	s.queue = append(s.queue, task)
 	s.activeTasks[task.Job.ID] = task
 	s.mu.Unlock()
@@ -55,7 +62,7 @@ func (s *Scheduler) Cancel(jobID string) bool {
 	}
 
 	task.Cancel()
-	task.Job.Status = entities.StatusCancelled
+	task.Job.Status = domain.StatusCancelled
 
 	// Remove from queue if it hasn't started running yet
 	for i, qTask := range s.queue {
@@ -70,7 +77,7 @@ func (s *Scheduler) Cancel(jobID string) bool {
 }
 
 // GetStatus returns the current status of a job.
-func (s *Scheduler) GetStatus(jobID string) (entities.JobStatus, bool) {
+func (s *Scheduler) GetStatus(jobID string) (domain.JobStatus, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -82,11 +89,11 @@ func (s *Scheduler) GetStatus(jobID string) (entities.JobStatus, bool) {
 }
 
 // List returns a snapshot of all jobs, both running and queued.
-func (s *Scheduler) List() []*entities.Job {
+func (s *Scheduler) List() []*domain.Job {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	var jobs []*entities.Job
+	var jobs []*domain.Job
 	for _, task := range s.activeTasks {
 		jobs = append(jobs, task.Job)
 	}
@@ -105,7 +112,7 @@ func (s *Scheduler) processQueue() {
 	task := s.queue[0]
 	s.queue = s.queue[1:]
 	s.runningCount++
-	task.Job.Status = entities.StatusRunning
+	task.Job.Status = domain.StatusRunning
 
 	go func(t *Task) {
 		defer func() {
@@ -123,9 +130,9 @@ func (s *Scheduler) processQueue() {
 		// Check if the task still exists before updating status
 		if _, ok := s.activeTasks[t.Job.ID]; ok {
 			if err != nil {
-				t.Job.Status = entities.StatusFailed
+				t.Job.Status = domain.StatusFailed
 			} else {
-				t.Job.Status = entities.StatusCompleted
+				t.Job.Status = domain.StatusCompleted
 			}
 		}
 	}(task)

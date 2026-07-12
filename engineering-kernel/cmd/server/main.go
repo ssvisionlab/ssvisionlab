@@ -8,23 +8,21 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"ssvisionlab/engineering-kernel/internal/api"
 	"ssvisionlab/engineering-kernel/internal/application/services"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/config"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/cleanup"
-	"ssvisionlab/engineering-kernel/internal/infrastructure/eventbus"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
-	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 	"ssvisionlab/engineering-kernel/internal/logger"
 	"ssvisionlab/engineering-kernel/internal/middleware"
-	"ssvisionlab/engineering-kernel/internal/storage/artifacts"
-	"ssvisionlab/engineering-kernel/internal/storage/builds"
-	"ssvisionlab/engineering-kernel/internal/storage/projects"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/repositories"
 
 	"github.com/gin-gonic/gin"
 )
@@ -50,13 +48,12 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	}
 	hub := websocket.NewHub(log)
 	go hub.Run()
-	bus := eventbus.New()
 
 	// 2. Repositories
-	projectRepo := projects.NewFileRepository(sb)
-	buildRepo := builds.NewFileRepository(sb)
-	artifactRepo := artifacts.NewFileRepository(sb)
-	workspaceRepo := projects.NewFileRepository(sb) // Assuming workspace logic is in projects repo
+	projectRepo := repositories.NewFilesystemProjectRepository(sb)
+	buildRepo := repositories.NewFilesystemBuildRepository(sb)
+	artifactRepo := repositories.NewFilesystemArtifactRepository(sb)
+	workspaceRepo := repositories.NewFilesystemWorkspaceRepository(sb)
 
 	// 3. Toolchain Plugins & Registry
 	toolchainRegistry := toolchains.NewRegistry()
@@ -65,19 +62,27 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	}
 
 	// 4. Core Application Services
-	hdlParser := services.NewHDLParserService()
+	projectService := services.NewProjectService(projectRepo, workspaceRepo)
+	buildService := services.NewBuildService(buildRepo)
+	artifactService := services.NewArtifactService(artifactRepo)
+	toolchainService := services.NewToolchainService()
+	hdlParserService := services.NewHDLParserService()
 	pipelineService := services.NewPipelineService()
-	projectService := services.NewProjectService(projectRepo)
-	buildService := services.NewBuildService(buildRepo, bus)
-	artifactService := services.NewArtifactService(artifactRepo, sb)
+	sessionService := services.NewSessionService()
 
 	// 5. Asynchronous Job System
-	jobScheduler := scheduler.New(cfg.WorkerConcurrency, log, bus, toolchainRegistry, buildService, artifactService, workspaceRepo, sb)
-	jobService := services.NewJobService(jobScheduler)
+	concurrencyVal := 4
+	if envVal, exists := os.LookupEnv("WORKER_CONCURRENCY"); exists {
+		if val, err := strconv.Atoi(envVal); err == nil {
+			concurrencyVal = val
+		}
+	}
+	jobScheduler := scheduler.New(concurrencyVal)
+	jobRepo := repositories.NewInMemoryJobRepository()
+	jobService := services.NewJobService(jobRepo, workspaceRepo, hdlParserService, pipelineService, toolchainService, sb, jobScheduler)
 
 	// 6. Start background services
-	go jobScheduler.Start(rootCtx)
-	cleanup.StartWorker(sb.GetWorkspaceRoot(), 1*time.Hour, 72*time.Hour, log, rootCtx)
+	cleanup.StartWorker(sb.GetRootPath(), 1*time.Hour, 72*time.Hour, log, rootCtx)
 
 	// 7. Configure Gin engine
 	router := gin.New()
@@ -85,9 +90,10 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	router.Use(middleware.StructuredLogger(log))
 	router.Use(middleware.Recovery(log))
 	router.Use(middleware.CORS(cfg.AllowedOrigins))
+	router.Use(middleware.VersionHeader("1.0.0", "release-build-1", "a1b2c3d4", "iverilog-11.0"))
 
 	// 8. Register REST API routers
-	api.RegisterRoutes(router, projectService, jobService, buildService, artifactService, hub, log)
+	api.RegisterRoutes(router, projectService, jobService, buildService, artifactService, toolchainService, hdlParserService, sessionService, sb, hub, log)
 
 	// 9. Create HTTP Server
 	srv := &http.Server{

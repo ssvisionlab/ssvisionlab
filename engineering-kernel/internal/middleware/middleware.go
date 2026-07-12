@@ -126,3 +126,14 @@ func Recovery(logger *slog.Logger) gin.HandlerFunc {
 		c.Next()
 	}
 }
+
+// VersionHeader injects response headers with the API/Service build version meta.
+func VersionHeader(version, build, commit, toolchain string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("X-Engineering-Kernel-Version", version)
+		c.Header("X-Engineering-Kernel-Build", build)
+		c.Header("X-Engineering-Kernel-Commit", commit)
+		c.Header("X-Engineering-Kernel-Toolchain", toolchain)
+		c.Next()
+	}
+}

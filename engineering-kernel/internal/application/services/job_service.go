@@ -7,4 +7,5 @@ type JobService interface {
 	SubmitJob(projectID, pipelineID string) (*domain.Job, error)
 	GetJobStatus(id string) (*domain.Job, error)
 	CancelJob(id string) error
+	GetSchedulerStatus() (active int, queued int)
 }

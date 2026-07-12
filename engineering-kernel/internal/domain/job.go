@@ -8,6 +8,7 @@ const (
 	StatusRunning   JobStatus = "Running"
 	StatusCompleted JobStatus = "Completed"
 	StatusFailed    JobStatus = "Failed"
+	StatusCancelled JobStatus = "Cancelled"
 )
 
 // Job represents a task to be executed by the pipeline engine.

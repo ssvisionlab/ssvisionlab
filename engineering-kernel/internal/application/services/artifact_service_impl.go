@@ -3,6 +3,7 @@ package services
 import (
 	"crypto/sha256"
 	"fmt"
+	"path/filepath"
 	"ssvisionlab/engineering-kernel/internal/application/repositories"
 	"ssvisionlab/engineering-kernel/internal/domain"
 	"time"
@@ -31,10 +32,7 @@ func (s *artifactService) RecordArtifact(buildID, tool, artifactType, path strin
 		Timestamp: time.Now(),
 	}
 
-	// In a real implementation, we would also save the content to the filesystem.
-	// For now, we just record the metadata.
-
-	return artifact, s.artifactRepo.Save(artifact)
+	return artifact, s.artifactRepo.Save(artifact, content)
 }
 
 func (s *artifactService) GetArtifact(id string) (*domain.Artifact, error) {
@@ -43,4 +41,17 @@ func (s *artifactService) GetArtifact(id string) (*domain.Artifact, error) {
 
 func (s *artifactService) GetArtifactsForBuild(buildID string) ([]*domain.Artifact, error) {
 	return s.artifactRepo.FindByBuild(buildID)
+}
+
+func (s *artifactService) DownloadArtifact(id string) ([]byte, string, error) {
+	art, err := s.artifactRepo.FindByID(id)
+	if err != nil {
+		return nil, "", err
+	}
+	content, err := s.artifactRepo.GetContent(art)
+	if err != nil {
+		return nil, "", err
+	}
+	filename := filepath.Base(art.Path)
+	return content, filename, nil
 }

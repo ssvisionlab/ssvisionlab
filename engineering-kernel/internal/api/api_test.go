@@ -13,11 +13,24 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"ssvisionlab/engineering-kernel/internal/application/services"
 	"ssvisionlab/engineering-kernel/internal/domain"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 )
 
 // Mock Services
+type MockHDLParserService struct{ mock.Mock }
+func (m *MockHDLParserService) AnalyzeProject(workspace *domain.Workspace) (*services.AnalysisResult, error) { args := m.Called(workspace); return args.Get(0).(*services.AnalysisResult), args.Error(1) }
+func (m *MockHDLParserService) GetDiagnostics(projectID, filePath, content string, sb *filesystem.Sandbox, ts services.ToolchainService) (*services.DiagnosticsResult, error) {
+	args := m.Called(projectID, filePath, content, sb, ts)
+	return args.Get(0).(*services.DiagnosticsResult), args.Error(1)
+}
+func (m *MockHDLParserService) GetSymbols(workspace *domain.Workspace, filePath string, line, column int, name string) ([]services.SymbolInfo, error) {
+	args := m.Called(workspace, filePath, line, column, name)
+	return args.Get(0).([]services.SymbolInfo), args.Error(1)
+}
+
 type MockProjectService struct{ mock.Mock }
 func (m *MockProjectService) CreateProject(name string) (*domain.Project, error) { args := m.Called(name); return args.Get(0).(*domain.Project), args.Error(1) }
 func (m *MockProjectService) OpenProject(id string) (*domain.Project, error) { args := m.Called(id); return args.Get(0).(*domain.Project), args.Error(1) }
@@ -25,11 +38,18 @@ func (m *MockProjectService) RenameProject(id, newName string) error { args := m
 func (m *MockProjectService) DeleteProject(id string) error { args := m.Called(id); return args.Error(0) }
 func (m *MockProjectService) CloneProject(sourceID, newName string) (*domain.Project, error) { args := m.Called(sourceID, newName); return args.Get(0).(*domain.Project), args.Error(1) }
 func (m *MockProjectService) ListProjects() ([]*domain.Project, error) { args := m.Called(); return args.Get(0).([]*domain.Project), args.Error(1) }
+func (m *MockProjectService) ReadFile(projectID, path string) ([]byte, error) { args := m.Called(projectID, path); return args.Get(0).([]byte), args.Error(1) }
+func (m *MockProjectService) WriteFile(projectID, path string, content []byte) error { args := m.Called(projectID, path, content); return args.Error(0) }
+func (m *MockProjectService) DeleteFile(projectID, path string) error { args := m.Called(projectID, path); return args.Error(0) }
+func (m *MockProjectService) MoveFile(projectID, oldPath, newPath string) error { args := m.Called(projectID, oldPath, newPath); return args.Error(0) }
+func (m *MockProjectService) CopyFile(projectID, srcPath, destPath string) error { args := m.Called(projectID, srcPath, destPath); return args.Error(0) }
+func (m *MockProjectService) GetWorkspace(projectID string) (*domain.Workspace, error) { args := m.Called(projectID); return args.Get(0).(*domain.Workspace), args.Error(1) }
 
 type MockJobService struct{ mock.Mock }
 func (m *MockJobService) SubmitJob(projectID, pipelineID string) (*domain.Job, error) { args := m.Called(projectID, pipelineID); return args.Get(0).(*domain.Job), args.Error(1) }
 func (m *MockJobService) GetJobStatus(id string) (*domain.Job, error) { args := m.Called(id); return args.Get(0).(*domain.Job), args.Error(1) }
 func (m *MockJobService) CancelJob(id string) error { args := m.Called(id); return args.Error(0) }
+func (m *MockJobService) GetSchedulerStatus() (active int, queued int) { args := m.Called(); return args.Int(0), args.Int(1) }
 
 type MockBuildService struct{ mock.Mock }
 func (m *MockBuildService) CreateBuild(projectID string) (*domain.Build, error) { args := m.Called(projectID); return args.Get(0).(*domain.Build), args.Error(1) }
@@ -40,12 +60,20 @@ type MockArtifactService struct{ mock.Mock }
 func (m *MockArtifactService) RecordArtifact(buildID, tool, artifactType, path string, content []byte) (*domain.Artifact, error) { args := m.Called(buildID, tool, artifactType, path, content); return args.Get(0).(*domain.Artifact), args.Error(1) }
 func (m *MockArtifactService) GetArtifact(id string) (*domain.Artifact, error) { args := m.Called(id); return args.Get(0).(*domain.Artifact), args.Error(1) }
 func (m *MockArtifactService) GetArtifactsForBuild(buildID string) ([]*domain.Artifact, error) { args := m.Called(buildID); return args.Get(0).([]*domain.Artifact), args.Error(1) }
+func (m *MockArtifactService) DownloadArtifact(id string) ([]byte, string, error) { args := m.Called(id); return args.Get(0).([]byte), args.Get(1).(string), args.Error(2) }
 
 type MockToolchainService struct{ mock.Mock }
 func (m *MockToolchainService) Execute(ctx context.Context, workDir, toolName string, args ...string) (stdout, stderr []byte, err error) {
 	callArgs := m.Called(ctx, workDir, toolName, args)
 	return callArgs.Get(0).([]byte), callArgs.Get(1).([]byte), callArgs.Error(2)
 }
+
+type MockSessionService struct{ mock.Mock }
+func (m *MockSessionService) CreateSession(projectID string, ps services.ProjectService) (*services.Session, error) { args := m.Called(projectID, ps); return args.Get(0).(*services.Session), args.Error(1) }
+func (m *MockSessionService) KeepAlive(id string) error { args := m.Called(id); return args.Error(0) }
+func (m *MockSessionService) ToggleInputs(id string, inputs map[string]int, ps services.ProjectService) (*services.Session, error) { args := m.Called(id, inputs, ps); return args.Get(0).(*services.Session), args.Error(1) }
+func (m *MockSessionService) DestroySession(id string) error { args := m.Called(id); return args.Error(0) }
+func (m *MockSessionService) ListSessions() []*services.Session { args := m.Called(); return args.Get(0).([]*services.Session) }
 
 func setupTestRouter() (*gin.Engine, *MockProjectService, *MockJobService, *MockBuildService, *MockArtifactService, *MockToolchainService) {
 	gin.SetMode(gin.TestMode)
@@ -56,10 +84,12 @@ func setupTestRouter() (*gin.Engine, *MockProjectService, *MockJobService, *Mock
 	bs := new(MockBuildService)
 	as := new(MockArtifactService)
 	ts := new(MockToolchainService)
+	hdl := new(MockHDLParserService)
+	sess := new(MockSessionService)
 	hub := websocket.NewHub(slog.New(slog.NewTextHandler(os.Stdout, nil)))
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
-	RegisterRoutes(router, ps, js, bs, as, ts, hub, log)
+	RegisterRoutes(router, ps, js, bs, as, ts, hdl, sess, nil, hub, log)
 
 	return router, ps, js, bs, as, ts
 }

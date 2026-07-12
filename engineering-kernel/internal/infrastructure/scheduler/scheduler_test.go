@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"ssvisionlab/engineering-kernel/internal/domain/entities"
+	"ssvisionlab/engineering-kernel/internal/domain"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
 )
 
@@ -28,7 +28,7 @@ func TestScheduler(t *testing.T) {
 		wg.Add(2)
 
 		task1 := &scheduler.Task{
-			Job: &entities.Job{ID: "1"},
+			Job: &domain.Job{ID: "1"},
 			Run: func(ctx context.Context) error {
 				defer wg.Done()
 				time.Sleep(100 * time.Millisecond)
@@ -36,7 +36,7 @@ func TestScheduler(t *testing.T) {
 			},
 		}
 		task2 := &scheduler.Task{
-			Job: &entities.Job{ID: "2"},
+			Job: &domain.Job{ID: "2"},
 			Run: func(ctx context.Context) error {
 				defer wg.Done()
 				time.Sleep(100 * time.Millisecond)
@@ -71,7 +71,7 @@ func TestScheduler(t *testing.T) {
 		wg.Add(2)
 
 		task1 := &scheduler.Task{
-			Job: &entities.Job{ID: "1"},
+			Job: &domain.Job{ID: "1"},
 			Run: func(ctx context.Context) error {
 				defer wg.Done()
 				mu.Lock()
@@ -82,7 +82,7 @@ func TestScheduler(t *testing.T) {
 			},
 		}
 		task2 := &scheduler.Task{
-			Job: &entities.Job{ID: "2"},
+			Job: &domain.Job{ID: "2"},
 			Run: func(ctx context.Context) error {
 				defer wg.Done()
 				mu.Lock()
@@ -110,7 +110,7 @@ func TestScheduler(t *testing.T) {
 		wg.Add(1)
 
 		task1 := &scheduler.Task{
-			Job: &entities.Job{ID: "1"},
+			Job: &domain.Job{ID: "1"},
 			Run: func(ctx context.Context) error {
 				defer wg.Done()
 				time.Sleep(200 * time.Millisecond)
@@ -120,7 +120,7 @@ func TestScheduler(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(context.Background())
 		task2 := &scheduler.Task{
-			Job:    &entities.Job{ID: "2"},
+			Job:    &domain.Job{ID: "2"},
 			Ctx:    ctx,
 			Cancel: cancel,
 			Run: func(ctx context.Context) error {
@@ -147,11 +147,11 @@ func TestScheduler(t *testing.T) {
 
 		s := scheduler.New(1)
 		var wg sync.WaitGroup
-		wg..Add(1)
+		wg.Add(1)
 
 		expectedErr := errors.New("task failed")
 		task1 := &scheduler.Task{
-			Job: &entities.Job{ID: "1"},
+			Job: &domain.Job{ID: "1"},
 			Run: func(ctx context.Context) error {
 				defer wg.Done()
 				return expectedErr
@@ -160,10 +160,9 @@ func TestScheduler(t *testing.T) {
 
 		s.Submit(task1)
 		wg.Wait()
+		time.Sleep(50 * time.Millisecond) // wait for scheduler to update status and run defer
 
-		status, exists := s.GetStatus("1")
-		assert.True(t, exists)
-		assert.Equal(t, entities.StatusFailed, status)
+		assert.Equal(t, domain.StatusFailed, task1.Job.Status)
 	})
 
 	t.Run("should not exceed max concurrency", func(t *testing.T) {
@@ -181,7 +180,7 @@ func TestScheduler(t *testing.T) {
 
 		for i := 0; i < numTasks; i++ {
 			task := &scheduler.Task{
-				Job: &entities.Job{ID: fmt.Sprintf("%d", i)},
+				Job: &domain.Job{ID: fmt.Sprintf("%d", i)},
 				Run: func(ctx context.Context) error {
 					defer wg.Done()
 
@@ -216,7 +215,7 @@ func TestScheduler(t *testing.T) {
 		wg.Add(1)
 
 		task := &scheduler.Task{
-			Job: &entities.Job{ID: "1"},
+			Job: &domain.Job{ID: "1"},
 			Run: func(ctx context.Context) error {
 				defer wg.Done()
 				time.Sleep(100 * time.Millisecond)
@@ -229,7 +228,7 @@ func TestScheduler(t *testing.T) {
 
 		status, exists := s.GetStatus("1")
 		assert.True(t, exists)
-		assert.Equal(t, entities.StatusRunning, status)
+		assert.Equal(t, domain.StatusRunning, status)
 
 		wg.Wait()
 	})
@@ -241,19 +240,19 @@ func TestScheduler(t *testing.T) {
 		var wg sync.WaitGroup
 		wg.Add(1)
 
-		task1 := &scheduler.Task{Job: &entities.Job{ID: "1"}, Run: func(ctx context.Context) error {
+		task1 := &scheduler.Task{Job: &domain.Job{ID: "1"}, Run: func(ctx context.Context) error {
 			defer wg.Done()
 			time.Sleep(100 * time.Millisecond)
 			return nil
 		}}
-		task2 := &scheduler.Task{Job: &entities.Job{ID: "2"}, Run: func(ctx context.Context) error { return nil }}
+		task2 := &scheduler.Task{Job: &domain.Job{ID: "2"}, Run: func(ctx context.Context) error { return nil }}
 
 		s.Submit(task1)
 		s.Submit(task2)
 
 		jobs := s.List()
 		assert.Len(t, jobs, 2)
-		assert.ElementsMatch(t, []*entities.Job{task1.Job, task2.Job}, jobs)
+		assert.ElementsMatch(t, []*domain.Job{task1.Job, task2.Job}, jobs)
 
 		wg.Wait()
 	})
@@ -273,7 +272,7 @@ func TestScheduler(t *testing.T) {
 
 		for i := 0; i < numTasks; i++ {
 			task := &scheduler.Task{
-				Job: &entities.Job{ID: fmt.Sprintf("%d", i)},
+				Job: &domain.Job{ID: fmt.Sprintf("%d", i)},
 				Run: func(ctx context.Context) error {
 					defer wg.Done()
 

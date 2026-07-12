@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,9 +24,49 @@ func NewFilesystemBuildRepository(sandbox *filesystem.Sandbox) repositories.Buil
 }
 
 func (r *filesystemBuildRepository) FindByID(id string) (*domain.Build, error) {
-	// This would require searching all projects, which is inefficient.
-	// A proper database would be better here. For now, we'll simplify.
-	return nil, nil
+	r.mutex.RLock()
+	defer r.mutex.RUnlock()
+	return findBuildByID(r.sandbox, id)
+}
+
+func findBuildByID(sandbox *filesystem.Sandbox, buildID string) (*domain.Build, error) {
+	projectsDir, err := sandbox.ResolvePath("projects")
+	if err != nil {
+		return nil, err
+	}
+
+	dirs, err := os.ReadDir(projectsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("build with ID %s not found", buildID)
+		}
+		return nil, err
+	}
+
+	for _, dir := range dirs {
+		if !dir.IsDir() {
+			continue
+		}
+		buildsDir := filepath.Join(projectsDir, dir.Name(), "builds")
+		buildDirs, err := os.ReadDir(buildsDir)
+		if err != nil {
+			continue
+		}
+		for _, buildDir := range buildDirs {
+			if !buildDir.IsDir() {
+				continue
+			}
+			path := filepath.Join(buildsDir, buildDir.Name(), "metadata.json")
+			data, err := os.ReadFile(path)
+			if err == nil {
+				var build domain.Build
+				if json.Unmarshal(data, &build) == nil && build.ID == buildID {
+					return &build, nil
+				}
+			}
+		}
+	}
+	return nil, fmt.Errorf("build with ID %s not found", buildID)
 }
 
 func (r *filesystemBuildRepository) FindByProject(projectID string) ([]*domain.Build, error) {

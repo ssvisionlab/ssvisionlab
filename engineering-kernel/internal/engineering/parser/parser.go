@@ -131,3 +131,104 @@ func ParseVcdHeader(vcdContent string) VcdMetadata {
 
 	return meta
 }
+
+// VcdValueChange represents a single value change at a timestamp.
+type VcdValueChange struct {
+	Time  float64 `json:"time"`
+	Value string  `json:"value"`
+}
+
+// WaveformData represents the parsed waveform signal transitions.
+type WaveformData struct {
+	Signals map[string][]VcdValueChange `json:"signals"`
+}
+
+// ParseVcdValues extracts value changes for selected signals within a time window.
+func ParseVcdValues(vcdContent string, targetSignals []string, timeStart, timeEnd float64) WaveformData {
+	meta := ParseVcdHeader(vcdContent)
+
+	codeToName := make(map[string]string)
+	nameToCode := make(map[string]string)
+	for _, sig := range meta.Signals {
+		codeToName[sig.Code] = sig.Name
+		nameToCode[sig.Name] = sig.Code
+	}
+
+	activeCodes := make(map[string]bool)
+	if len(targetSignals) > 0 {
+		for _, name := range targetSignals {
+			if code, ok := nameToCode[name]; ok {
+				activeCodes[code] = true
+			}
+		}
+	} else {
+		for _, sig := range meta.Signals {
+			activeCodes[sig.Code] = true
+		}
+	}
+
+	signalsData := make(map[string][]VcdValueChange)
+	for code := range activeCodes {
+		name := codeToName[code]
+		signalsData[name] = []VcdValueChange{}
+	}
+
+	lines := strings.Split(vcdContent, "\n")
+	var currentTime float64 = 0
+	inHeader := true
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+
+		if inHeader {
+			if strings.HasPrefix(trimmed, "$enddefinitions") {
+				inHeader = false
+			}
+			continue
+		}
+
+		if strings.HasPrefix(trimmed, "#") {
+			t, err := strconv.ParseFloat(trimmed[1:], 64)
+			if err == nil {
+				currentTime = t
+			}
+			continue
+		}
+
+		if strings.HasPrefix(trimmed, "$dumpvars") || strings.HasPrefix(trimmed, "$end") {
+			continue
+		}
+
+		var val, code string
+		if strings.HasPrefix(trimmed, "b") || strings.HasPrefix(trimmed, "r") {
+			parts := strings.Fields(trimmed)
+			if len(parts) >= 2 {
+				val = parts[0]
+				code = parts[1]
+			}
+		} else {
+			if len(trimmed) >= 2 {
+				val = string(trimmed[0])
+				code = trimmed[1:]
+			}
+		}
+
+		if code != "" && activeCodes[code] {
+			name := codeToName[code]
+			if timeEnd > 0 && currentTime > timeEnd {
+				continue
+			}
+			if currentTime >= timeStart {
+				signalsData[name] = append(signalsData[name], VcdValueChange{
+					Time:  currentTime,
+					Value: val,
+				})
+			}
+		}
+	}
+
+	return WaveformData{Signals: signalsData}
+}

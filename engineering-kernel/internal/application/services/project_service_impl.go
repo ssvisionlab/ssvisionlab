@@ -9,11 +9,15 @@ import (
 )
 
 type projectService struct {
-	projectRepo repositories.ProjectRepository
+	projectRepo   repositories.ProjectRepository
+	workspaceRepo repositories.WorkspaceRepository
 }
 
-func NewProjectService(projectRepo repositories.ProjectRepository) ProjectService {
-	return &projectService{projectRepo: projectRepo}
+func NewProjectService(projectRepo repositories.ProjectRepository, workspaceRepo repositories.WorkspaceRepository) ProjectService {
+	return &projectService{
+		projectRepo:   projectRepo,
+		workspaceRepo: workspaceRepo,
+	}
 }
 
 func (s *projectService) CreateProject(name string) (*domain.Project, error) {
@@ -51,4 +55,28 @@ func (s *projectService) CloneProject(sourceID, newName string) (*domain.Project
 
 func (s *projectService) ListProjects() ([]*domain.Project, error) {
 	return s.projectRepo.List()
+}
+
+func (s *projectService) ReadFile(projectID, path string) ([]byte, error) {
+	return s.workspaceRepo.ReadFile(projectID, path)
+}
+
+func (s *projectService) WriteFile(projectID, path string, content []byte) error {
+	return s.workspaceRepo.WriteFile(projectID, path, content)
+}
+
+func (s *projectService) DeleteFile(projectID, path string) error {
+	return s.workspaceRepo.DeleteFile(projectID, path)
+}
+
+func (s *projectService) MoveFile(projectID, oldPath, newPath string) error {
+	return s.workspaceRepo.MoveFile(projectID, oldPath, newPath)
+}
+
+func (s *projectService) CopyFile(projectID, srcPath, destPath string) error {
+	return s.workspaceRepo.CopyFile(projectID, srcPath, destPath)
+}
+
+func (s *projectService) GetWorkspace(projectID string) (*domain.Workspace, error) {
+	return s.workspaceRepo.GetWorkspace(projectID)
 }

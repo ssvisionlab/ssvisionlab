@@ -2,13 +2,19 @@
 package api
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime"
+	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"ssvisionlab/engineering-kernel/internal/application/services"
 	"ssvisionlab/engineering-kernel/internal/domain"
 	"ssvisionlab/engineering-kernel/internal/domain/errors"
+	"ssvisionlab/engineering-kernel/internal/engineering/parser"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 )
 
@@ -20,6 +26,9 @@ func RegisterRoutes(
 	buildService services.BuildService,
 	artifactService services.ArtifactService,
 	toolchainService services.ToolchainService,
+	hdlParserService services.HDLParserService,
+	sessionService services.SessionService,
+	sandbox *filesystem.Sandbox,
 	hub *websocket.Hub,
 	log *slog.Logger,
 ) {
@@ -44,13 +53,33 @@ func RegisterRoutes(
 			projectGroup.DELETE("/:id", deleteProject(projectService))
 			projectGroup.POST("/:id/clone", cloneProject(projectService))
 			projectGroup.GET("/:id/builds", getBuildHistory(buildService))
+			projectGroup.GET("/:id/file", getProjectFile(projectService))
+			projectGroup.POST("/:id/file", createProjectFile(projectService))
+			projectGroup.PUT("/:id/file", updateProjectFile(projectService))
+			projectGroup.DELETE("/:id/file", deleteProjectFile(projectService))
+			projectGroup.Handle("MOVE", "/:id/file", moveProjectFile(projectService))
+			projectGroup.Handle("COPY", "/:id/file", copyProjectFile(projectService))
+			projectGroup.GET("/:id/tree", getProjectTree(projectService))
+			projectGroup.GET("/:id/symbols", getProjectSymbols(projectService, hdlParserService))
 		}
+
+		v1.POST("/diagnostics", getDiagnostics(hdlParserService, sandbox, toolchainService))
 
 		// Build & Artifacts
 		buildGroup := v1.Group("/build")
 		{
+			buildGroup.GET("/:id", getBuildStatus(buildService))
 			buildGroup.GET("/:id/artifacts", getArtifactsForBuild(artifactService))
 		}
+
+		// Artifacts Group
+		artifactGroup := v1.Group("/artifact")
+		{
+			artifactGroup.GET("/:id/download", downloadArtifact(artifactService))
+		}
+
+		// Waveform API
+		v1.GET("/waveform/:buildId", getWaveform(artifactService))
 
 		// Job Control
 		jobGroup := v1.Group("/job")
@@ -59,12 +88,27 @@ func RegisterRoutes(
 			jobGroup.POST("/:id/cancel", cancelJob(jobService))
 		}
 
+		// Session API (Digital Twin)
+		sessionGroup := v1.Group("/session")
+		{
+			sessionGroup.POST("/create", createSession(sessionService, projectService))
+			sessionGroup.POST("/:id/keep-alive", keepAliveSession(sessionService))
+			sessionGroup.POST("/:id/toggle-inputs", toggleInputs(sessionService, projectService))
+			sessionGroup.DELETE("/:id", destroySession(sessionService))
+		}
+
 		// Engineering Actions
 		v1.POST("/compile", compileHandler(jobService))
 		v1.POST("/simulate", simulateHandler(jobService))
 		v1.POST("/synthesize", synthesizeHandler(jobService))
 		v1.POST("/place-route", pnrHandler(jobService))
 		v1.POST("/program", programHandler(jobService))
+
+		// Metrics and Plugins
+		v1.GET("/metrics", getMetrics(jobService, sessionService))
+		v1.GET("/plugins/boards", getPluginBoards(toolchainService))
+		v1.GET("/plugins/toolchains", getPluginToolchains(toolchainService))
+		v1.GET("/plugins", getPlugins(toolchainService))
 	}
 }
 
@@ -145,7 +189,12 @@ func openProject(s services.ProjectService) gin.HandlerFunc {
 			handleError(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"project": p, "files": []domain.File{}})
+		workspace, err := s.GetWorkspace(req.ProjectID)
+		files := []domain.File{}
+		if err == nil && workspace != nil {
+			files = workspace.Files
+		}
+		c.JSON(http.StatusOK, gin.H{"project": p, "files": files})
 	}
 }
 
@@ -351,4 +400,388 @@ func handleError(c *gin.Context, err error) {
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+}
+
+func getProjectFile(s services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		filePath := c.Query("path")
+		if filePath == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "missing path query parameter"})
+			return
+		}
+		data, err := s.ReadFile(id, filePath)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.Data(http.StatusOK, "text/plain; charset=utf-8", data)
+	}
+}
+
+type fileCreateRequest struct {
+	Path    string `json:"path" binding:"required"`
+	Content string `json:"content"`
+}
+
+func createProjectFile(s services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		var req fileCreateRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		err := s.WriteFile(id, req.Path, []byte(req.Content))
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusCreated, gin.H{"status": "file created"})
+	}
+}
+
+type fileUpdateRequest struct {
+	Path    string `json:"path" binding:"required"`
+	Content string `json:"content"`
+}
+
+func updateProjectFile(s services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		var req fileUpdateRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		err := s.WriteFile(id, req.Path, []byte(req.Content))
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "file updated"})
+	}
+}
+
+func deleteProjectFile(s services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		filePath := c.Query("path")
+		if filePath == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "missing path query parameter"})
+			return
+		}
+		err := s.DeleteFile(id, filePath)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "file deleted"})
+	}
+}
+
+type fileMoveRequest struct {
+	OldPath string `json:"oldPath" binding:"required"`
+	NewPath string `json:"newPath" binding:"required"`
+}
+
+func moveProjectFile(s services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		var req fileMoveRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		err := s.MoveFile(id, req.OldPath, req.NewPath)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "file moved"})
+	}
+}
+
+type fileCopyRequest struct {
+	SourcePath      string `json:"sourcePath" binding:"required"`
+	DestinationPath string `json:"destinationPath" binding:"required"`
+}
+
+func copyProjectFile(s services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		var req fileCopyRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		err := s.CopyFile(id, req.SourcePath, req.DestinationPath)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "file copied"})
+	}
+}
+
+func getProjectTree(s services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		workspace, err := s.GetWorkspace(id)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, workspace.Files)
+	}
+}
+
+func getBuildStatus(s services.BuildService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		build, err := s.GetBuild(id)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, build)
+	}
+}
+
+func downloadArtifact(s services.ArtifactService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		content, filename, err := s.DownloadArtifact(id)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.Header("Content-Description", "File Transfer")
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
+		c.Header("Content-Type", "application/octet-stream")
+		c.Header("Content-Transfer-Encoding", "binary")
+		c.Header("Expires", "0")
+		c.Header("Cache-Control", "must-revalidate")
+		c.Header("Pragma", "public")
+		c.Data(http.StatusOK, "application/octet-stream", content)
+	}
+}
+
+func getWaveform(s services.ArtifactService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		buildID := c.Param("buildId")
+
+		signalsStr := c.Query("signals")
+		var targetSignals []string
+		if signalsStr != "" {
+			targetSignals = strings.Split(signalsStr, ",")
+		}
+
+		timeStart, _ := strconv.ParseFloat(c.Query("timeStart"), 64)
+		timeEnd, _ := strconv.ParseFloat(c.Query("timeEnd"), 64)
+
+		artifacts, err := s.GetArtifactsForBuild(buildID)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		var vcdArtifact *domain.Artifact
+		for _, art := range artifacts {
+			if strings.HasSuffix(strings.ToLower(art.Path), ".vcd") {
+				vcdArtifact = art
+				break
+			}
+		}
+
+		if vcdArtifact == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "no VCD simulation waveform found for this build"})
+			return
+		}
+
+		content, _, err := s.DownloadArtifact(vcdArtifact.ID)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		waveformData := parser.ParseVcdValues(string(content), targetSignals, timeStart, timeEnd)
+		c.JSON(http.StatusOK, waveformData)
+	}
+}
+
+type diagnosticsRequest struct {
+	ProjectID string `json:"projectId" binding:"required"`
+	FilePath  string `json:"filePath" binding:"required"`
+	Content   string `json:"content" binding:"required"`
+}
+
+func getDiagnostics(
+	hdl services.HDLParserService,
+	sb *filesystem.Sandbox,
+	ts services.ToolchainService,
+) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req diagnosticsRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		res, err := hdl.GetDiagnostics(req.ProjectID, req.FilePath, req.Content, sb, ts)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, res)
+	}
+}
+
+func getProjectSymbols(
+	projectService services.ProjectService,
+	hdl services.HDLParserService,
+) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+
+		filePath := c.Query("filePath")
+		line, _ := strconv.Atoi(c.Query("line"))
+		column, _ := strconv.Atoi(c.Query("column"))
+		name := c.Query("name")
+
+		workspace, err := projectService.GetWorkspace(id)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		symbols, err := hdl.GetSymbols(workspace, filePath, line, column, name)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusOK, symbols)
+	}
+}
+
+type sessionCreateRequest struct {
+	ProjectID string `json:"projectId" binding:"required"`
+}
+
+func createSession(s services.SessionService, ps services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req sessionCreateRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		sess, err := s.CreateSession(req.ProjectID, ps)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusCreated, sess)
+	}
+}
+
+func keepAliveSession(s services.SessionService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		err := s.KeepAlive(id)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "session kept alive"})
+	}
+}
+
+type sessionToggleRequest struct {
+	Inputs map[string]int `json:"inputs" binding:"required"`
+}
+
+func toggleInputs(s services.SessionService, ps services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		var req sessionToggleRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		sess, err := s.ToggleInputs(id, req.Inputs, ps)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, sess)
+	}
+}
+
+func destroySession(s services.SessionService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		err := s.DestroySession(id)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "session destroyed"})
+	}
+}
+
+func getMetrics(js services.JobService, ss services.SessionService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		active, queued := js.GetSchedulerStatus()
+		activeSessions := len(ss.ListSessions())
+
+		var mem runtime.MemStats
+		runtime.ReadMemStats(&mem)
+
+		c.JSON(http.StatusOK, gin.H{
+			"queueDepth":        queued,
+			"workerUtilization": float64(active) / 4.0 * 100.0,
+			"activeSessions":    activeSessions,
+			"memoryUsageBytes":  mem.Alloc,
+		})
+	}
+}
+
+func getPluginBoards(s services.ToolchainService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		boards := []gin.H{
+			{"id": "ice40_hx8k", "name": "iCE40 HX8K Breakout Board", "vendor": "Lattice", "fpga": "iCE40-HX8K-CT256"},
+			{"id": "upduino_v3", "name": "UPduino v3.0", "vendor": "TinyVision.ai", "fpga": "iCE40UP5K-SG48"},
+			{"id": "arty_a7", "name": "Arty A7-35T", "vendor": "Digilent", "fpga": "XC7A35TICSG324-1L"},
+		}
+		c.JSON(http.StatusOK, boards)
+	}
+}
+
+func getPluginToolchains(s services.ToolchainService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		toolchains := []gin.H{
+			{"id": "iverilog", "name": "Icarus Verilog", "version": "11.0", "type": "simulator"},
+			{"id": "yosys", "name": "Yosys Open SYnthesis Suite", "version": "0.38", "type": "synthesis"},
+			{"id": "nextpnr", "name": "nextpnr FPGA Place and Route", "version": "0.6", "type": "pnr"},
+		}
+		c.JSON(http.StatusOK, toolchains)
+	}
+}
+
+func getPlugins(s services.ToolchainService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		plugins := gin.H{
+			"boards": []gin.H{
+				{"id": "ice40_hx8k", "name": "iCE40 HX8K Breakout Board", "vendor": "Lattice"},
+				{"id": "upduino_v3", "name": "UPduino v3.0", "vendor": "TinyVision.ai"},
+			},
+			"toolchains": []gin.H{
+				{"id": "iverilog", "name": "Icarus Verilog", "version": "11.0"},
+				{"id": "yosys", "name": "Yosys Open SYnthesis Suite", "version": "0.38"},
+				{"id": "nextpnr", "name": "nextpnr FPGA Place and Route", "version": "0.6"},
+			},
+		}
+		c.JSON(http.StatusOK, plugins)
+	}
 }
