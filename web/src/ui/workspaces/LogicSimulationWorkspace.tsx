@@ -31,26 +31,12 @@ export const LogicSimulationWorkspace: React.FC<WorkspaceContextData> = ({
   selectedComponent,
   setSelectedComponent
 }) => {
-  const { activeWorkspace, layouts, updateLayout } = useWorkspaceManager();
-  const currentLayout = layouts[activeWorkspace];
-
-  const propertyPanelWidth = currentLayout.propertyPanelWidth;
-  const sidebarWidth = currentLayout.sidebarWidth;
-  const bottomPanelHeight = currentLayout.bottomPanelHeight;
-  const isBottomOpen = currentLayout.isBottomOpen;
-
-  const setPropertyPanelWidth = (width: number) => {
-    updateLayout(activeWorkspace, { propertyPanelWidth: width });
-  };
-  const setSidebarWidth = (width: number) => {
-    updateLayout(activeWorkspace, { sidebarWidth: width });
-  };
-  const setBottomPanelHeight = (height: number) => {
-    updateLayout(activeWorkspace, { bottomPanelHeight: height });
-  };
-  const setIsBottomOpen = (open: boolean) => {
-    updateLayout(activeWorkspace, { isBottomOpen: open });
-  };
+  const { activeWorkspace: _activeWorkspace } = useWorkspaceManager();
+  
+  const [propertyPanelWidth, setPropertyPanelWidth] = React.useState(280);
+  const [sidebarWidth, setSidebarWidth] = React.useState(280);
+  const [bottomPanelHeight, setBottomPanelHeight] = React.useState(200);
+  const [isBottomOpen, setIsBottomOpen] = React.useState(false);
 
   const [clockFreq, setClockFreq] = useState<number>(10); // Hz
   const [activeInspectorTab, setActiveInspectorTab] = useState<'properties' | 'inspector'>('properties');

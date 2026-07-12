@@ -1,5 +1,7 @@
-import { FPGAProject, ConsoleLogEntry, WaveformSignal, ResourceMetrics } from '../../ui/panels/FPGAPlatform/types';
+import { FPGAProject, ConsoleLogEntry, WaveformSignal, ResourceMetrics, HDLFile } from '../../ui/panels/FPGAPlatform/types';
 import { EngineeringKernel } from '../kernel/EngineeringKernel';
+import { VCDParser } from './vcdParser';
+
 
 export interface CompilationResult {
   success: boolean;
@@ -44,7 +46,7 @@ export interface IFPGAToolchainAdapter {
   program(project: FPGAProject, progressCallback: (progress: number) => void): Promise<ProgrammingResult>;
 }
 
-// Internal structures for Verilog parsing
+// ── Internal types ─────────────────────────────────────────────────────────
 interface VerilogParsed {
   moduleName: string;
   inputs: Array<{ name: string; width: number }>;
@@ -62,485 +64,428 @@ interface VerilogParsed {
   warnings: string[];
 }
 
+function makeLog(text: string, type: 'info' | 'warning' | 'error' | 'success' = 'info'): ConsoleLogEntry {
+  return { timestamp: new Date().toLocaleTimeString(), text, type };
+}
+
+/**
+ * Normalises the raw backend job envelope into a stable shape.
+ * The backend returns { id, status, pipelineId, projectId, artifacts?, logs? }.
+ * We surface id as jobId so pollers can use res.jobId consistently.
+ */
+function normaliseJobEnvelope(raw: any, fallbackId = ''): {
+  jobId: string;
+  status: 'Queued' | 'Running' | 'Completed' | 'Failed' | 'Cancelled';
+  progress: number;
+  logs: ConsoleLogEntry[];
+  artifacts: any[];
+  result?: any;
+} {
+  const statusMap: Record<string, string> = {
+    queued: 'Queued', running: 'Running', completed: 'Completed',
+    failed: 'Failed', cancelled: 'Cancelled',
+  };
+
+  const jobId: string = raw.id ?? raw.jobId ?? fallbackId;
+  const status = (statusMap[(raw.status ?? '').toLowerCase()] ?? raw.status ?? 'Queued') as any;
+  const artifacts: any[] = raw.artifacts ?? [];
+
+  // Decode base64 log artifacts
+  let logs: ConsoleLogEntry[] = raw.logs ?? [];
+  if (logs.length === 0 && artifacts.length > 0) {
+    for (const art of artifacts) {
+      if (art.type === 'log' && art.content) {
+        try {
+          const decoded = atob(art.content);
+          logs = decoded.split('\n')
+            .filter(Boolean)
+            .map(line => makeLog(line, line.toLowerCase().includes('error') ? 'error' : line.toLowerCase().includes('warning') ? 'warning' : 'info'));
+        } catch {
+          logs = [makeLog(art.content, 'info')];
+        }
+        break;
+      }
+    }
+  }
+
+  return { jobId, status, progress: raw.progress ?? 0, logs, artifacts, result: raw.result };
+}
+
 export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
-  
-  /**
-   * Parses Verilog HDL code to construct declarations, assignments, and check syntax.
-   */
+
+  // ── Phase 1a: Upload ALL files (compile/simulate need testbench too) ───────
+  public async syncFilesToBackend(project: FPGAProject): Promise<void> {
+    await this._uploadFiles(project, Object.values(project.files ?? {}));
+  }
+
+  // ── Phase 1b: Upload only design files — no testbench (for synthesize/PnR) ─
+  // Yosys cannot handle $dumpfile/$dumpvars system tasks in testbenches
+  private async syncDesignFilesOnly(project: FPGAProject): Promise<void> {
+    const files = Object.values(project.files ?? {});
+    const designFiles = files.filter(f => !f.isTestbench);
+    const testbenchFiles = files.filter(f => f.isTestbench);
+
+    await this._uploadFiles(project, designFiles);
+
+    const kernel = EngineeringKernel.getInstance();
+    for (const file of testbenchFiles) {
+      const backendPath = file.path.replace(/^[^/]+\//, '');
+      try {
+        await kernel.fileService.deleteFile(project.id, backendPath);
+      } catch (e) {
+        // Ignore if file not present
+      }
+    }
+  }
+
+  // ── Shared upload helper ────────────────────────────────────────────────────
+  private async _uploadFiles(project: FPGAProject, files: HDLFile[]): Promise<void> {
+    const kernel = EngineeringKernel.getInstance();
+    for (const file of files) {
+      const backendPath = file.path.replace(/^[^/]+\//, '');
+      try {
+        await kernel.fileService.createFile(project.id, backendPath, file.content);
+      } catch {
+        try {
+          await kernel.fileService.updateFile(project.id, backendPath, file.content);
+        } catch (e) {
+          console.warn(`[FPGAToolchain] Could not sync file ${backendPath}:`, e);
+        }
+      }
+    }
+  }
+
+  // ── Phase 2: Ensure a server-side project exists (create if needed) ─────
+  // Module-level cache: localId → serverId (persists across compile/simulate/synthesize calls)
+  private static readonly _serverIdCache = new Map<string, string>();
+
+  public async ensureProject(project: FPGAProject): Promise<string> {
+    const kernel = EngineeringKernel.getInstance();
+    const localId = project.id;
+
+    // Return from cache if we already mapped this local ID to a server ID
+    const cached = FPGAToolchainAdapter._serverIdCache.get(localId);
+    if (cached) return cached;
+
+    // If the ID looks like a local placeholder, create a real project on the server
+    if (localId.startsWith('fpga_') || localId.startsWith('local_')) {
+      try {
+        const serverProj = await kernel.projectService.createProject(project.name);
+        const serverId = serverProj.id as string;
+        // Cache the mapping so all subsequent pipeline steps use the same server project
+        FPGAToolchainAdapter._serverIdCache.set(localId, serverId);
+        return serverId;
+      } catch {
+        // Offline fallback — use the local id and hope for the best
+        return localId;
+      }
+    }
+    return localId;
+  }
+
+
+  // ── Get top module name from project files ──────────────────────────────
+  private getTopModule(project: FPGAProject): string {
+    // Priority 1: find a non-testbench .v file and extract the first 'module <name>' from it
+    const sources = Object.values(project.files ?? {}).filter(f => !f.isTestbench && (f.path.endsWith('.v') || f.path.endsWith('.sv')));
+    for (const file of sources) {
+      const match = file.content.match(/\bmodule\s+(\w+)/);
+      if (match) return match[1];
+    }
+    // Priority 2: project name sanitized
+    const sanitized = (project.name || 'top').replace(/[^a-zA-Z0-9_]/g, '_').replace(/^[^a-zA-Z_]/, '_');
+    return sanitized || 'top';
+  }
+
+  // ── Polling helper (uses stable jobId, extracted from normalised envelope)
+  private async pollJob(jobId: string, onProgress?: (p: number) => void): Promise<ReturnType<typeof normaliseJobEnvelope>> {
+    const kernel = EngineeringKernel.getInstance();
+    const startTime = Date.now();
+    const timeout = 120_000; // 2 minutes
+
+    while (Date.now() - startTime < timeout) {
+      const raw = await kernel.api.getJobStatus(jobId);
+      const norm = normaliseJobEnvelope(raw, jobId);
+      if (onProgress) onProgress(norm.progress);
+      if (norm.status === 'Completed' || norm.status === 'Failed' || norm.status === 'Cancelled') {
+        return norm;
+      }
+      await new Promise(r => setTimeout(r, 800));
+    }
+    throw new Error('Job timed out waiting for backend');
+  }
+
+  // ── Verilog Parser (local offline checks) ──────────────────────────────
   public parseVerilogCode(code: string): VerilogParsed {
     const result: VerilogParsed = {
-      moduleName: '',
-      inputs: [],
-      outputs: [],
-      regs: [],
-      wires: [],
-      alwaysBlock: null,
-      assignStatements: [],
-      errors: [],
-      warnings: []
+      moduleName: '', inputs: [], outputs: [], regs: [], wires: [],
+      alwaysBlock: null, assignStatements: [], errors: [], warnings: []
     };
 
-    // Remove comments safely (preserving lines for accurate mapping)
-    const cleanCode = code
-      .replace(/\/\/.*/g, '') 
-      .replace(/\/\*[\s\S]*?\*\//g, '');
-
+    const cleanCode = code.replace(/\/\/.*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
     const lines = code.split('\n');
-    let moduleCount = 0;
-    let endmoduleCount = 0;
-    let beginCount = 0;
-    let endCount = 0;
-    let parenCount = 0;
-    let bracketCount = 0;
+    let moduleCount = 0, endmoduleCount = 0, parenCount = 0, bracketCount = 0;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
       if (line.startsWith('//') || !line) continue;
-
-      // Unbalanced keyword checks
-      const moduleMatches = line.match(/\bmodule\b/g);
-      if (moduleMatches) moduleCount += moduleMatches.length;
-      const endmoduleMatches = line.match(/\bendmodule\b/g);
-      if (endmoduleMatches) endmoduleCount += endmoduleMatches.length;
-      const beginMatches = line.match(/\bbegin\b/g);
-      if (beginMatches) beginCount += beginMatches.length;
-      const endMatches = line.match(/\bend\b/g);
-      if (endMatches) endCount += endMatches.length;
-
+      const mM = line.match(/\bmodule\b/g); if (mM) moduleCount += mM.length;
+      const eM = line.match(/\bendmodule\b/g); if (eM) endmoduleCount += eM.length;
       for (const char of line) {
         if (char === '(') parenCount++;
         if (char === ')') parenCount--;
         if (char === '[') bracketCount++;
         if (char === ']') bracketCount--;
       }
-
-      // Check missing semicolons on regular statements
-      if (line.length > 0 && 
-          !line.startsWith('module') && 
-          !line.startsWith('endmodule') && 
-          !line.startsWith('always') && 
-          !line.startsWith('begin') && 
-          !line.startsWith('end') && 
-          !line.startsWith('if') && 
-          !line.startsWith('else') && 
-          !line.endsWith(';') && 
-          !line.endsWith('begin') && 
-          !line.endsWith(',') && 
-          !line.endsWith('(') && 
-          !line.endsWith(')') && 
-          !line.startsWith('`')) {
-        const pureLine = line.split('//')[0].trim();
-        if (pureLine.length > 0 && !pureLine.endsWith(';') && !pureLine.endsWith('begin') && !pureLine.endsWith(')')) {
-          result.errors.push(`hdl/top.v:${i + 1}: syntax error, missing ';'`);
-        }
-      }
     }
 
-    if (moduleCount !== endmoduleCount) {
-      result.errors.push(`hdl/top.v: error: mismatched 'module' (${moduleCount}) and 'endmodule' (${endmoduleCount})`);
-    }
-    if (beginCount !== endCount) {
-      result.errors.push(`hdl/top.v: error: mismatched 'begin' (${beginCount}) and 'end' (${endCount})`);
-    }
-    if (parenCount !== 0) {
-      result.errors.push(`hdl/top.v: error: unbalanced parentheses '(' and ')'`);
-    }
-    if (bracketCount !== 0) {
-      result.errors.push(`hdl/top.v: error: unbalanced square brackets '[' and ']'`);
-    }
+    if (moduleCount === 0) result.errors.push('hdl/top.v: error: no module declaration found.');
+    if (moduleCount !== endmoduleCount) result.errors.push('hdl/top.v: error: unbalanced module/endmodule.');
+    if (parenCount !== 0) result.errors.push('hdl/top.v: error: unbalanced parentheses.');
+    if (bracketCount !== 0) result.errors.push('hdl/top.v: error: unbalanced brackets.');
 
-    // Module name
-    const moduleMatch = cleanCode.match(/\bmodule\s+(\w+)/);
-    if (moduleMatch) {
-      result.moduleName = moduleMatch[1];
-    } else {
-      result.errors.push("hdl/top.v: error: no module declaration found");
-    }
-
-    const parseWidth = (widthStr: string | undefined): number => {
-      if (!widthStr) return 1;
-      const m = widthStr.match(/\[\s*(\d+)\s*:\s*(\d+)\s*\]/);
-      if (m) {
-        const msb = parseInt(m[1]);
-        const lsb = parseInt(m[2]);
-        return Math.abs(msb - lsb) + 1;
-      }
-      return 1;
+    const parseWidth = (w: string | undefined): number => {
+      if (!w) return 1;
+      const m = w.match(/\[(\d+)\s*:\s*(\d+)\]/);
+      return m ? Math.abs(parseInt(m[1]) - parseInt(m[2])) + 1 : 1;
     };
 
-    // Extract inputs
+    const moduleMatch = cleanCode.match(/\bmodule\s+(\w+)/);
+    if (moduleMatch) result.moduleName = moduleMatch[1];
+
+    let match: RegExpExecArray | null;
+
     const inputRegex = /\binput\s+(?:wire\s+)?(?:(\[.*?\])\s+)?(\w+)/g;
-    let match;
     while ((match = inputRegex.exec(cleanCode)) !== null) {
-      result.inputs.push({
-        name: match[2],
-        width: parseWidth(match[1])
-      });
-    }
-
-    // Extract outputs
-    const outputRegex = /\boutput\s+(?:reg|wire)?\s*(?:(\[.*?\])\s+)?(\w+)/g;
-    while ((match = outputRegex.exec(cleanCode)) !== null) {
-      const isReg = cleanCode.includes(`reg` + ` ` + match[2]) || cleanCode.includes(`output reg` + ` ` + match[2]) || cleanCode.includes(`output reg` + ` ` + `[` + match[1] + `]` + match[2]);
-      result.outputs.push({
-        name: match[2],
-        width: parseWidth(match[1]),
-        isReg: isReg || cleanCode.includes(`output reg`)
-      });
-    }
-
-    // Extract regs
-    const regRegex = /\breg\s+(?:(\[.*?\])\s+)?(\w+)/g;
-    while ((match = regRegex.exec(cleanCode)) !== null) {
-      if (!result.outputs.some(o => o.name === match![2]) && !result.regs.some(r => r.name === match![2])) {
-        result.regs.push({
-          name: match[2],
-          width: parseWidth(match[1])
-        });
+      if (!result.inputs.some(i => i.name === match![2])) {
+        result.inputs.push({ name: match[2], width: parseWidth(match[1]) });
       }
     }
 
-    // Extract wires
+    const outputRegex = /\boutput\s+(reg\s+)?(?:(\[.*?\])\s+)?(\w+)/g;
+    while ((match = outputRegex.exec(cleanCode)) !== null) {
+      if (!result.outputs.some(o => o.name === match![3])) {
+        result.outputs.push({ name: match[3], width: parseWidth(match[2]), isReg: !!match[1] });
+      }
+    }
+
+    const regRegex = /\breg\s+(?:(\[.*?\])\s+)?(\w+)/g;
+    while ((match = regRegex.exec(cleanCode)) !== null) {
+      if (!result.inputs.some(i => i.name === match![2]) && !result.regs.some(r => r.name === match![2])) {
+        result.regs.push({ name: match[2], width: parseWidth(match[1]) });
+      }
+    }
+
     const wireRegex = /\bwire\s+(?:(\[.*?\])\s+)?(\w+)/g;
     while ((match = wireRegex.exec(cleanCode)) !== null) {
       if (!result.inputs.some(i => i.name === match![2]) && !result.outputs.some(o => o.name === match![2]) && !result.wires.some(w => w.name === match![2])) {
-        result.wires.push({
-          name: match[2],
-          width: parseWidth(match[1])
-        });
+        result.wires.push({ name: match[2], width: parseWidth(match[1]) });
       }
     }
 
-    // Continuous assignments
     const assignRegex = /\bassign\s+(\w+(?:\s*\[\s*\d+\s*\])?)\s*=\s*([^;]+);/g;
     while ((match = assignRegex.exec(cleanCode)) !== null) {
-      result.assignStatements.push({
-        lhs: match[1].trim(),
-        rhs: match[2].trim()
-      });
+      result.assignStatements.push({ lhs: match[1].trim(), rhs: match[2].trim() });
     }
-
-    // Extract always @(posedge clk or posedge rst) block
-    const alwaysRegex = /\balways\s*@\s*\(\s*(.*?)\s*\)\s*begin([\s\S]*?)\bend\b/g;
-    while ((match = alwaysRegex.exec(cleanCode)) !== null) {
-      const trigger = match[1].trim();
-      const body = match[2];
-
-      // Find the if (rst) else structure
-      const ifRstRegex = /\bif\s*\(\s*(\w+)\s*\)\s*begin([\s\S]*?)end\s*else\s*begin([\s\S]*?)end/d;
-      const ifRstMatch = body.match(ifRstRegex);
-      if (ifRstMatch) {
-        const resetVar = ifRstMatch[1];
-        const resetBody = ifRstMatch[2];
-        const elseBody = ifRstMatch[3];
-
-        const parseAssignments = (text: string) => {
-          const list: Array<{ lhs: string; rhs: string }> = [];
-          const assignLineRegex = /(\w+(?:\s*\[\s*\d+\s*\])?)\s*(?:<=|=)\s*([^;]+);/g;
-          let lineMatch;
-          while ((lineMatch = assignLineRegex.exec(text)) !== null) {
-            list.push({
-              lhs: lineMatch[1].trim(),
-              rhs: lineMatch[2].trim()
-            });
-          }
-          return list;
-        };
-
-        result.alwaysBlock = {
-          trigger,
-          resetVar,
-          resetValAssignments: parseAssignments(resetBody),
-          elseAssignments: parseAssignments(elseBody)
-        };
-      }
-    }
-
-    // F05: Warning analysis for unused inputs and unassigned outputs
-    const allAssignedLhs = new Set<string>();
-    result.assignStatements.forEach(stmt => {
-      const cleanLhs = stmt.lhs.replace(/\[\s*\d+\s*\]/g, '').trim();
-      allAssignedLhs.add(cleanLhs);
-    });
-    if (result.alwaysBlock) {
-      result.alwaysBlock.resetValAssignments.forEach(stmt => {
-        const cleanLhs = stmt.lhs.replace(/\[\s*\d+\s*\]/g, '').trim();
-        allAssignedLhs.add(cleanLhs);
-      });
-      result.alwaysBlock.elseAssignments.forEach(stmt => {
-        const cleanLhs = stmt.lhs.replace(/\[\s*\d+\s*\]/g, '').trim();
-        allAssignedLhs.add(cleanLhs);
-      });
-    }
-
-    result.outputs.forEach(out => {
-      if (!allAssignedLhs.has(out.name)) {
-        result.warnings.push(`hdl/top.v: warning: output port '${out.name}' is declared but never assigned. Defaulting to high-impedance (z).`);
-      }
-    });
-
-    // Unused input analysis
-    const rhsCombined = result.assignStatements.map(s => s.rhs).join(' ') + ' ' + 
-                       (result.alwaysBlock ? result.alwaysBlock.resetValAssignments.map(s => s.rhs).join(' ') + ' ' + result.alwaysBlock.elseAssignments.map(s => s.rhs).join(' ') : '');
-    
-    result.inputs.forEach(inp => {
-      // Ignore clk/rst for generic unused warning to prevent false positives
-      if (inp.name !== 'clk' && inp.name !== 'rst') {
-        const regex = new RegExp(`\\b${inp.name}\\b`);
-        if (!regex.test(rhsCombined)) {
-          result.warnings.push(`hdl/top.v: warning: input port '${inp.name}' is declared but never referenced.`);
-        }
-      }
-    });
 
     return result;
   }
 
-  private async pollJob(jobId: string, progressCallback?: (progress: number) => void): Promise<any> {
-    const kernel = EngineeringKernel.getInstance();
-    const startTime = Date.now();
-    const timeout = 60000; // 60 seconds timeout
-    
-    while (Date.now() - startTime < timeout) {
-      const res = await kernel.api.getJobStatus(jobId);
-      if (progressCallback && typeof res.progress === 'number') {
-        progressCallback(res.progress);
-      }
-      if (res.status === 'Completed' || res.status === 'Failed' || res.status === 'Cancelled') {
-        return res;
-      }
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-    throw new Error('Job execution timed out on server');
-  }
-
-  /**
-   * Run standard linter & compiler checks (e.g. iverilog -o top_compiled)
-   */
+  // ── compile ─────────────────────────────────────────────────────────────
   public async compile(project: FPGAProject): Promise<CompilationResult> {
     const kernel = EngineeringKernel.getInstance();
     try {
-      let res = await kernel.fpgaService.compileRTL({ project });
-      if (res.status === 'Queued' || res.status === 'Running') {
-        res = await this.pollJob(res.jobId);
-      }
+      const projectId = await this.ensureProject(project);
+      await this.syncFilesToBackend({ ...project, id: projectId });
 
-      const logs = (res.logs || []) as ConsoleLogEntry[];
-      const success = res.status === 'Completed' && (res.result?.success ?? false);
-      const errors = res.result?.errors || logs.filter(l => l.type === 'error');
+      const topModule = this.getTopModule(project);
+      const raw = await kernel.api.request<any, any>('/api/v1/compile', 'POST', { projectId, topModule });
+      const jobId: string = raw.id ?? raw.jobId;
+      if (!jobId) throw new Error('Backend did not return a job ID for compile');
+
+      const res = await this.pollJob(jobId);
+      const success = res.status === 'Completed';
 
       return {
         success,
-        logs: logs.length > 0 ? logs : (res.result?.logs || []),
-        errors,
-        diagnostics: res.result?.diagnostics || []
+        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Compilation succeeded.' : 'Compilation failed.', success ? 'success' : 'error')],
+        errors: success ? [] : res.logs.filter(l => l.type === 'error'),
+        diagnostics: []
       };
     } catch (err: any) {
       return {
         success: false,
-        logs: [{ timestamp: new Date().toLocaleTimeString(), text: `Compiler Error: ${err.message}`, type: 'error' }],
-        errors: [{ timestamp: new Date().toLocaleTimeString(), text: err.message, type: 'error' }]
+        logs: [makeLog(`Compile Error: ${err.message}`, 'error')],
+        errors: [makeLog(err.message, 'error')]
       };
     }
   }
 
-  /**
-   * Run simulation (vvp) and parse or generate VCD wave outputs
-   */
+  // ── simulate ─────────────────────────────────────────────────────────────
   public async simulate(project: FPGAProject): Promise<SimulationResult> {
     const kernel = EngineeringKernel.getInstance();
     try {
-      let res = await kernel.fpgaService.simulateRTL({ project });
-      if (res.status === 'Queued' || res.status === 'Running') {
-        res = await this.pollJob(res.jobId);
+      const projectId = await this.ensureProject(project);
+      await this.syncFilesToBackend({ ...project, id: projectId });
+
+      const topModule = this.getTopModule(project);
+      const raw = await kernel.api.request<any, any>('/api/v1/simulate', 'POST', { projectId, topModule });
+      const jobId: string = raw.id ?? raw.jobId;
+      if (!jobId) throw new Error('Backend did not return a job ID for simulate');
+
+      const res = await this.pollJob(jobId);
+      const success = res.status === 'Completed';
+
+      // Extract VCD content from build artifacts of the latest project build
+      let vcdContent = '';
+      if (success) {
+        try {
+          const builds = await kernel.api.request<void, any[]>(`/api/v1/project/${projectId}/builds`, 'GET');
+          if (builds && builds.length > 0) {
+            builds.sort((a, b) => b.buildNumber - a.buildNumber);
+            const latestBuild = builds[0];
+            const buildId = latestBuild.id;
+
+            const artifacts = await kernel.api.getBuildArtifacts(buildId);
+            const vcdArtifact = artifacts.find(a => (a.type as string) === 'waveform' || (a.type as string) === 'vcd' || a.path.endsWith('.vcd'));
+            if (vcdArtifact) {
+              const blob = await kernel.api.downloadArtifact(vcdArtifact.id);
+              vcdContent = await blob.text();
+            }
+          }
+        } catch (e) {
+          console.warn('[FPGAToolchain] Failed to fetch simulation VCD from builds:', e);
+        }
       }
 
-      const success = res.status === 'Completed' && (res.result?.success ?? false);
-      const logs = (res.logs || []) as ConsoleLogEntry[];
+      // If builds VCD download failed or empty, fallback to raw response artifacts search
+      if (!vcdContent && res.artifacts) {
+        for (const art of res.artifacts) {
+          if (art.type === 'vcd' && art.content) {
+            try { vcdContent = atob(art.content); } catch { vcdContent = art.content; }
+            break;
+          }
+        }
+      }
+
+      const signals = vcdContent ? this.parseVcd(vcdContent) : [];
 
       return {
         success,
-        logs: logs.length > 0 ? logs : (res.result?.logs || []),
-        vcdContent: res.result?.vcdContent || '',
-        signals: res.result?.signals || (res.result?.vcdContent ? this.parseVcd(res.result.vcdContent) : [])
+        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Simulation completed.' : 'Simulation failed.', success ? 'success' : 'error')],
+        vcdContent,
+        signals
       };
     } catch (err: any) {
       return {
         success: false,
-        logs: [{ timestamp: new Date().toLocaleTimeString(), text: `Simulation Error: ${err.message}`, type: 'error' }],
+        logs: [makeLog(`Simulation Error: ${err.message}`, 'error')],
         vcdContent: '',
         signals: []
       };
     }
   }
 
-  /**
-   * Run Yosys technology synthesis
-   */
+  // ── synthesize ─────────────────────────────────────────────────────────
   public async synthesize(project: FPGAProject): Promise<SynthesisResult> {
     const kernel = EngineeringKernel.getInstance();
     try {
-      let res = await kernel.fpgaService.synthesize(project);
-      if (res.status === 'Queued' || res.status === 'Running') {
-        res = await this.pollJob(res.jobId);
-      }
+      const projectId = await this.ensureProject(project);
+      await this.syncDesignFilesOnly({ ...project, id: projectId });
 
-      const success = res.status === 'Completed' && (res.result?.success ?? false);
-      const logs = (res.logs || []) as ConsoleLogEntry[];
+      const topModule = this.getTopModule(project);
+      const raw = await kernel.api.request<any, any>('/api/v1/synthesize', 'POST', { projectId, topModule });
+      const jobId: string = raw.id ?? raw.jobId;
+      if (!jobId) throw new Error('Backend did not return a job ID for synthesize');
 
-      if (!success) {
-        throw new Error('Synthesis failed on server');
-      }
-
-      return {
-        success: true,
-        logs: logs.length > 0 ? logs : (res.result?.logs || []),
-        metrics: res.result?.metrics || {
-          lutsUsed: 0, lutsTotal: 20800,
-          ffsUsed: 0, ffsTotal: 41600,
-          bramsUsed: 0, bramsTotal: 50,
-          dspsUsed: 0, dspsTotal: 90,
-          ioUsed: 0, ioTotal: 106
-        }
-      };
-    } catch (err: any) {
-      throw new Error(`Synthesis Failed: ${err.message}`);
-    }
-  }
-
-  /**
-   * Run nextpnr placement and routing layout solver
-   */
-  public async placeAndRoute(project: FPGAProject): Promise<PNRResult> {
-    const kernel = EngineeringKernel.getInstance();
-    try {
-      let res = await kernel.fpgaService.placeAndRoute(project);
-      if (res.status === 'Queued' || res.status === 'Running') {
-        res = await this.pollJob(res.jobId);
-      }
-
-      const success = res.status === 'Completed' && (res.result?.success ?? false);
-      const logs = (res.logs || []) as ConsoleLogEntry[];
-
-      if (!success) {
-        throw new Error('Place & Route failed on server');
-      }
-
-      return {
-        success: true,
-        logs: logs.length > 0 ? logs : (res.result?.logs || []),
-        metrics: res.result?.metrics || {
-          lutsUsed: 0, lutsTotal: 20800,
-          ffsUsed: 0, ffsTotal: 41600,
-          bramsUsed: 0, bramsTotal: 50,
-          dspsUsed: 0, dspsTotal: 90,
-          ioUsed: 0, ioTotal: 106
-        }
-      };
-    } catch (err: any) {
-      throw new Error(`Place & Route Failed: ${err.message}`);
-    }
-  }
-
-  /**
-   * Run USB program flashing driver (openFPGALoader)
-   */
-  public async program(project: FPGAProject, progressCallback: (progress: number) => void): Promise<ProgrammingResult> {
-    const kernel = EngineeringKernel.getInstance();
-    try {
-      const onProgress = (data: any) => {
-        if (data && typeof data.progress === 'number') {
-          progressCallback(data.progress);
-        }
-      };
-      kernel.subscribe('progress', onProgress);
-      let res = await kernel.fpgaService.programBoard({ project, boardId: project.boardId });
-      if (res.status === 'Queued' || res.status === 'Running') {
-        res = await this.pollJob(res.jobId, progressCallback);
-      }
-      kernel.unsubscribe('progress', onProgress);
-
-      const success = res.status === 'Completed' && (res.result?.success ?? false);
-      const logs = (res.logs || []) as ConsoleLogEntry[];
+      const res = await this.pollJob(jobId);
+      const success = res.status === 'Completed';
 
       return {
         success,
-        logs: logs.length > 0 ? logs : (res.result?.logs || [])
+        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Synthesis completed.' : 'Synthesis failed.', success ? 'success' : 'error')],
+        metrics: {
+          lutsUsed: 0, lutsTotal: 20800,
+          ffsUsed: 0, ffsTotal: 41600,
+          bramsUsed: 0, bramsTotal: 50,
+          dspsUsed: 0, dspsTotal: 90,
+          ioUsed: 0, ioTotal: 106
+        }
+      };
+    } catch (err: any) {
+      // Return failure result instead of re-throwing — keeps UI stable
+      return {
+        success: false,
+        logs: [makeLog(`Synthesis Error: ${err.message}`, 'error')],
+        metrics: { lutsUsed: 0, lutsTotal: 20800, ffsUsed: 0, ffsTotal: 41600, bramsUsed: 0, bramsTotal: 50, dspsUsed: 0, dspsTotal: 90, ioUsed: 0, ioTotal: 106 }
+      };
+    }
+  }
+
+  // ── placeAndRoute ────────────────────────────────────────────────────────
+  public async placeAndRoute(project: FPGAProject): Promise<PNRResult> {
+    const kernel = EngineeringKernel.getInstance();
+    try {
+      const projectId = await this.ensureProject(project);
+      const raw = await kernel.api.request<any, any>('/api/v1/place-route', 'POST', {
+        projectId,
+        netlistPath: 'netlist.json'
+      });
+      const jobId: string = raw.id ?? raw.jobId;
+      if (!jobId) throw new Error('Backend did not return a job ID for place-route');
+
+      const res = await this.pollJob(jobId);
+      const success = res.status === 'Completed';
+
+      return {
+        success,
+        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Place & Route completed.' : 'Place & Route failed.', success ? 'success' : 'error')],
+        metrics: {
+          lutsUsed: 0, lutsTotal: 20800,
+          ffsUsed: 0, ffsTotal: 41600,
+          bramsUsed: 0, bramsTotal: 50,
+          dspsUsed: 0, dspsTotal: 90,
+          ioUsed: 0, ioTotal: 106
+        }
       };
     } catch (err: any) {
       return {
         success: false,
-        logs: [{ timestamp: new Date().toLocaleTimeString(), text: `Programming Error: ${err.message}`, type: 'error' }]
+        logs: [makeLog(`Place & Route Error: ${err.message}`, 'error')],
+        metrics: { lutsUsed: 0, lutsTotal: 20800, ffsUsed: 0, ffsTotal: 41600, bramsUsed: 0, bramsTotal: 50, dspsUsed: 0, dspsTotal: 90, ioUsed: 0, ioTotal: 106 }
       };
     }
   }
 
-  /**
-   * Parses standard VCD string into structural WaveformSignal objects (Part 6 TAL).
-   */
-  public parseVcd(vcdText: string): WaveformSignal[] {
-    const lines = vcdText.split('\n');
-    const signalMap = new Map<string, { name: string; hierarchy: string; values: Array<{ time: number; val: string | number }> }>();
-    let currentScope = 'top';
-    let currentTime = 0;
+  // ── program ──────────────────────────────────────────────────────────────
+  public async program(project: FPGAProject, progressCallback: (progress: number) => void): Promise<ProgrammingResult> {
+    const kernel = EngineeringKernel.getInstance();
+    try {
+      const projectId = await this.ensureProject(project);
+      const raw = await kernel.api.request<any, any>('/api/v1/program', 'POST', {
+        projectId,
+        boardId: project.boardId
+      });
+      const jobId: string = raw.id ?? raw.jobId;
+      if (!jobId) throw new Error('Backend did not return a job ID for program');
 
-    for (let line of lines) {
-      line = line.trim();
-      if (!line) continue;
+      const res = await this.pollJob(jobId, progressCallback);
+      const success = res.status === 'Completed';
 
-      if (line.startsWith('$scope')) {
-        const parts = line.split(/\s+/);
-        if (parts.length >= 3) {
-          currentScope = parts[2];
-        }
-      } else if (line.startsWith('$var')) {
-        const parts = line.split(/\s+/);
-        if (parts.length >= 5) {
-          const id = parts[3];
-          let name = parts[4];
-          if (parts[5] && parts[5] !== '$end') {
-            name += ' ' + parts[5];
-          }
-          signalMap.set(id, {
-            name,
-            hierarchy: currentScope,
-            values: []
-          });
-        }
-      } else if (line.startsWith('#')) {
-        currentTime = parseInt(line.substring(1));
-      } else {
-        if (line.startsWith('b') || line.startsWith('B')) {
-          const parts = line.split(/\s+/);
-          if (parts.length >= 2) {
-            const rawVal = parts[0].substring(1); 
-            const id = parts[1];
-            const sig = signalMap.get(id);
-            if (sig) {
-              const decimalVal = parseInt(rawVal, 2);
-              const hexStr = decimalVal.toString(16);
-              sig.values.push({
-                time: currentTime,
-                val: `4'h${hexStr}`
-              });
-            }
-          }
-        } else {
-          const valChar = line.charAt(0);
-          const id = line.substring(1);
-          const sig = signalMap.get(id);
-          if (sig) {
-            sig.values.push({
-              time: currentTime,
-              val: valChar === '1' ? 1 : valChar === '0' ? 0 : valChar
-            });
-          }
-        }
-      }
+      return {
+        success,
+        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Programming completed.' : 'Programming failed.', success ? 'success' : 'error')]
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        logs: [makeLog(`Programming Error: ${err.message}`, 'error')]
+      };
     }
-
-    return Array.from(signalMap.values());
   }
 
-
+  // ── VCD parser ───────────────────────────────────────────────────────────
+  public parseVcd(vcdText: string): WaveformSignal[] {
+    return VCDParser.parse(vcdText).signals;
+  }
 }

@@ -1,162 +1,107 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 
 export type ViewType = 'entry' | 'home' | 'project_overview' | 'playground' | 'guide' | 'privacy' | 'terms' | 'about' | 'contact' | 'validation';
 
-export interface ToastNotification {
-  id: string;
-  message: string;
-  type: 'success' | 'warning' | 'info' | 'error';
-}
-
-export interface WorkspaceLayoutState {
-  propertyPanelWidth: number;
+export interface WorkbenchLayoutState {
+  activityBarVisible: boolean;
+  sidebarVisible: boolean;
   sidebarWidth: number;
-  isBottomOpen: boolean;
+  bottomPanelVisible: boolean;
   bottomPanelHeight: number;
-  zoom: number;
-  offsetX: number;
-  offsetY: number;
-}
-
-export interface EmbeddedProjectState {
-  componentId: string;
-  definitionId: string;
-  name: string;
+  activeSidebarPanel: string;
+  activeBottomPanel: string;
 }
 
 interface WorkbenchState {
+  layout: WorkbenchLayoutState;
+  
+  // Legacy App Shell fields
   activeView: ViewType;
-  activeProjectId: string;
   activeGuideId: string | null;
-  activeEmbeddedProject: EmbeddedProjectState | null;
-  projectName: string;
-  isSimulating: boolean;
-  selectedComponent: any | null;
-  toasts: ToastNotification[];
-  layouts: Record<string, WorkspaceLayoutState>;
+  setActiveView: (view: ViewType) => void;
+  setActiveGuideId: (id: string | null) => void;
   
   // Actions
-  setActiveView: (view: ViewType) => void;
-  setActiveProjectId: (id: string) => void;
-  setActiveGuideId: (id: string | null) => void;
-  setActiveEmbeddedProject: (proj: EmbeddedProjectState | null) => void;
-  setProjectName: (name: string) => void;
-  setIsSimulating: (simulating: boolean) => void;
-  setSelectedComponent: (comp: any | null) => void;
-  addToast: (message: string, type?: ToastNotification['type']) => void;
-  removeToast: (id: string) => void;
-  updateLayout: (workspaceType: string, layout: Partial<WorkspaceLayoutState>) => void;
+  toggleSidebar: () => void;
+  setSidebarVisible: (visible: boolean) => void;
+  setSidebarWidth: (width: number) => void;
+  setActiveSidebarPanel: (panelId: string) => void;
+  
+  toggleBottomPanel: () => void;
+  setBottomPanelVisible: (visible: boolean) => void;
+  setBottomPanelHeight: (height: number) => void;
+  setActiveBottomPanel: (panelId: string) => void;
+  
+  toggleActivityBar: () => void;
 }
 
-const defaultLayouts: Record<string, WorkspaceLayoutState> = {
-  schematic: {
-    propertyPanelWidth: 280,
-    sidebarWidth: 285,
-    isBottomOpen: false,
-    bottomPanelHeight: 180,
-    zoom: 1.0,
-    offsetX: 0,
-    offsetY: 0,
-  },
-  logic_simulation: {
-    propertyPanelWidth: 300,
-    sidebarWidth: 310,
-    isBottomOpen: true,
-    bottomPanelHeight: 200,
-    zoom: 1.2,
-    offsetX: 50,
-    offsetY: 50,
-  },
-  fpga_development: {
-    propertyPanelWidth: 290,
-    sidebarWidth: 320,
-    isBottomOpen: true,
-    bottomPanelHeight: 220,
-    zoom: 0.95,
-    offsetX: -40,
-    offsetY: -20,
-  },
+const defaultLayout: WorkbenchLayoutState = {
+  activityBarVisible: true,
+  sidebarVisible: true,
+  sidebarWidth: 280,
+  bottomPanelVisible: true,
+  bottomPanelHeight: 220,
+  activeSidebarPanel: 'explorer',
+  activeBottomPanel: 'terminal',
 };
 
-export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
-  activeView: (() => {
-    try {
-      const saved = typeof window !== 'undefined' ? localStorage.getItem('ssvisionlab_active_view') : null;
-      return (saved as ViewType) || 'entry';
-    } catch {
-      return 'entry';
-    }
-  })(),
-  activeProjectId: 'blinky_f103',
-  activeGuideId: null,
-  activeEmbeddedProject: null,
-  projectName: 'Untitled Project',
-  isSimulating: false,
-  selectedComponent: null,
-  toasts: [],
-  layouts: (() => {
-    try {
-      const saved = typeof window !== 'undefined' ? localStorage.getItem('ssvisionlab_workspace_layouts') : null;
-      return saved ? JSON.parse(saved) : defaultLayouts;
-    } catch {
-      return defaultLayouts;
-    }
-  })(),
+export const useWorkbenchStore = create<WorkbenchState>()(
+  persist(
+    (set) => ({
+      layout: defaultLayout,
+      
+      activeView: 'entry',
+      activeGuideId: null,
+      setActiveView: (view) => set({ activeView: view }),
+      setActiveGuideId: (id) => set({ activeGuideId: id }),
 
-  setActiveView: (view) => {
-    set({ activeView: view });
-    try {
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('ssvisionlab_active_view', view);
-      }
-    } catch (e) {
-      console.warn('Storage active view save blocked:', e);
-    }
-  },
-  setActiveProjectId: (id) => set({ activeProjectId: id }),
-  setActiveGuideId: (id) => set({ activeGuideId: id }),
-  setActiveEmbeddedProject: (proj) => set({ activeEmbeddedProject: proj }),
-  setProjectName: (name) => set({ projectName: name }),
-  setIsSimulating: (simulating) => set({ isSimulating: simulating }),
-  setSelectedComponent: (comp) => set({ selectedComponent: comp }),
-  addToast: (message, type = 'info') => {
-    const id = Math.random().toString(36).substring(2, 9);
-    set((state) => ({
-      toasts: [...state.toasts, { id, message, type }],
-    }));
-    setTimeout(() => {
-      get().removeToast(id);
-    }, 5000);
-  },
-  removeToast: (id) => set((state) => ({
-    toasts: state.toasts.filter((t) => t.id !== id),
-  })),
-  updateLayout: (workspaceType, layout) => {
-    set((state) => {
-      const current = state.layouts[workspaceType] || {
-        propertyPanelWidth: 290,
-        sidebarWidth: 280,
-        isBottomOpen: true,
-        bottomPanelHeight: 200,
-        zoom: 1.0,
-        offsetX: 0,
-        offsetY: 0,
-      };
-      const updated = {
-        ...state.layouts,
-        [workspaceType]: {
-          ...current,
-          ...layout,
-        },
-      };
-      try {
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('ssvisionlab_workspace_layouts', JSON.stringify(updated));
+      toggleSidebar: () => set((state) => ({
+        layout: { ...state.layout, sidebarVisible: !state.layout.sidebarVisible }
+      })),
+      
+      setSidebarVisible: (visible) => set((state) => ({
+        layout: { ...state.layout, sidebarVisible: visible }
+      })),
+      
+      setSidebarWidth: (width) => set((state) => ({
+        layout: { ...state.layout, sidebarWidth: width }
+      })),
+      
+      setActiveSidebarPanel: (panelId) => set((state) => ({
+        layout: { 
+          ...state.layout, 
+          activeSidebarPanel: panelId,
+          sidebarVisible: true 
         }
-      } catch (e) {
-        console.warn('Storage layouts save blocked:', e);
-      }
-      return { layouts: updated };
-    });
-  },
-}));
+      })),
+
+      toggleBottomPanel: () => set((state) => ({
+        layout: { ...state.layout, bottomPanelVisible: !state.layout.bottomPanelVisible }
+      })),
+
+      setBottomPanelVisible: (visible) => set((state) => ({
+        layout: { ...state.layout, bottomPanelVisible: visible }
+      })),
+
+      setBottomPanelHeight: (height) => set((state) => ({
+        layout: { ...state.layout, bottomPanelHeight: height }
+      })),
+
+      setActiveBottomPanel: (panelId) => set((state) => ({
+        layout: { 
+          ...state.layout, 
+          activeBottomPanel: panelId,
+          bottomPanelVisible: true 
+        }
+      })),
+
+      toggleActivityBar: () => set((state) => ({
+        layout: { ...state.layout, activityBarVisible: !state.layout.activityBarVisible }
+      })),
+    }),
+    {
+      name: 'ssvisionlab_workbench_layout',
+    }
+  )
+);

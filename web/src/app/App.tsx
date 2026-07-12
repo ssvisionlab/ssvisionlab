@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { WorkspaceProvider } from '../core/services';
+import { useWorkbenchStore } from '../core/state/useWorkbenchStore';
+import { useProjectStore } from '../core/state/useProjectStore';
 import { EngineeringKernel } from '../core/kernel/EngineeringKernel';
 import { PLAYGROUND_PROJECTS } from '../ui/components/CodeGenerator';
 import { 
@@ -202,8 +204,12 @@ const TRACK_SUMMARY = [
 
 
 export default function App() {
-  const [activeView, setActiveView] = useState<string>('entry'); // 'entry', 'home', 'project_overview', 'playground', 'guide', 'privacy', 'terms', 'about', 'contact'
-  const [activeProjectId, setActiveProjectId] = useState<string>('blinky_f103');
+  const activeView = useWorkbenchStore((state) => state.activeView);
+  const setActiveView = useWorkbenchStore((state) => state.setActiveView);
+  const activeProjectId = useProjectStore((state) => state.activeProjectId);
+  const setActiveProjectId = useProjectStore((state) => state.setActiveProjectId);
+  const activeGuideId = useWorkbenchStore((state) => state.activeGuideId);
+  const setActiveGuideId = useWorkbenchStore((state) => state.setActiveGuideId);
 
   useEffect(() => {
     EngineeringKernel.getInstance().connect();
@@ -211,7 +217,6 @@ export default function App() {
       EngineeringKernel.getInstance().disconnect();
     };
   }, []);
-  const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
   const sidebarOpen = true;
 
 
@@ -227,7 +232,7 @@ export default function App() {
                            CUSTOM_PLAYGROUNDS.find(c => c.id === activeProjectId) || 
                            PLAYGROUND_PROJECTS[0]) as any;
   const activeGuideObj = SIDEBAR_GUIDES.find(g => g.id === activeGuideId);
-  const overviewObj = PROJECT_OVERVIEWS[activeProjectId] || PROJECT_OVERVIEWS['blinky_f103'];
+  const overviewObj = PROJECT_OVERVIEWS[activeProjectId || 'blinky_f103'] || PROJECT_OVERVIEWS['blinky_f103'];
 
   const selectProject = (id: string) => {
     setActiveGuideId(null);
@@ -337,13 +342,13 @@ export default function App() {
                       <button
                         key={p.id}
                         onClick={() => selectProject(p.id)}
-                        className={`w-full py-2 pl-3 pr-3 text-left border-none text-[11px] flex flex-col items-start gap-0.5 cursor-pointer rounded-md bg-transparent transition-all ${activeProjectId === p.id && (activeView === 'project_overview' || activeView === 'playground') ? 'bg-sky-600 text-white font-bold shadow-md' : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'}`}
+                        className={`w-full py-2 pl-3 pr-3 text-left border-none text-[11px] flex flex-col items-start gap-0.5 cursor-pointer rounded-md bg-transparent transition-all ${activeProjectId === p.id && activeView === 'project_overview' ? 'bg-sky-600 text-white font-bold shadow-md' : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'}`}
                       >
                         <div className="flex items-center gap-1.5 font-semibold">
                           <Code size={10} />
                           <span>{p.name}</span>
                         </div>
-                        <span className={`text-[9px] pl-4 ${activeProjectId === p.id && (activeView === 'project_overview' || activeView === 'playground') ? 'text-sky-200' : 'text-slate-500'}`}>({p.target.split(' ')[0]})</span>
+                        <span className={`text-[9px] pl-4 ${activeProjectId === p.id && activeView === 'project_overview' ? 'text-sky-200' : 'text-slate-500'}`}>({p.target.split(' ')[0]})</span>
                       </button>
                     ))}
                   </div>
@@ -368,13 +373,13 @@ export default function App() {
                       <button
                         key={p.id}
                         onClick={() => selectProject(p.id)}
-                        className={`w-full py-2 pl-3 pr-3 text-left border-none text-[11px] flex flex-col items-start gap-0.5 cursor-pointer rounded-md bg-transparent transition-all ${activeProjectId === p.id && (activeView === 'project_overview' || activeView === 'playground') ? 'bg-sky-600 text-white font-bold shadow-md' : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'}`}
+                        className={`w-full py-2 pl-3 pr-3 text-left border-none text-[11px] flex flex-col items-start gap-0.5 cursor-pointer rounded-md bg-transparent transition-all ${activeProjectId === p.id && activeView === 'project_overview' ? 'bg-sky-600 text-white font-bold shadow-md' : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'}`}
                       >
                         <div className="flex items-center gap-1.5 font-semibold">
                           <Code size={10} />
                           <span>{p.name}</span>
                         </div>
-                        <span className={`text-[9px] pl-4 ${activeProjectId === p.id && (activeView === 'project_overview' || activeView === 'playground') ? 'text-sky-200' : 'text-slate-500'}`}>({p.target.split(' ')[0]})</span>
+                        <span className={`text-[9px] pl-4 ${activeProjectId === p.id && activeView === 'project_overview' ? 'text-sky-200' : 'text-slate-500'}`}>({p.target.split(' ')[0]})</span>
                       </button>
                     ))}
                   </div>
@@ -399,13 +404,13 @@ export default function App() {
                       <button
                         key={p.id}
                         onClick={() => selectProject(p.id)}
-                        className={`w-full py-2 pl-3 pr-3 text-left border-none text-[11px] flex flex-col items-start gap-0.5 cursor-pointer rounded-md bg-transparent transition-all ${activeProjectId === p.id && (activeView === 'project_overview' || activeView === 'playground') ? 'bg-sky-600 text-white font-bold shadow-md' : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'}`}
+                        className={`w-full py-2 pl-3 pr-3 text-left border-none text-[11px] flex flex-col items-start gap-0.5 cursor-pointer rounded-md bg-transparent transition-all ${activeProjectId === p.id && activeView === 'project_overview' ? 'bg-sky-600 text-white font-bold shadow-md' : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'}`}
                       >
                         <div className="flex items-center gap-1.5 font-semibold">
                           <Code size={10} />
                           <span>{p.name}</span>
                         </div>
-                        <span className={`text-[9px] pl-4 ${activeProjectId === p.id && (activeView === 'project_overview' || activeView === 'playground') ? 'text-sky-200' : 'text-slate-500'}`}>({p.target.split(' ')[0]})</span>
+                        <span className={`text-[9px] pl-4 ${activeProjectId === p.id && activeView === 'project_overview' ? 'text-sky-200' : 'text-slate-500'}`}>({p.target.split(' ')[0]})</span>
                       </button>
                     ))}
                   </div>
@@ -430,13 +435,13 @@ export default function App() {
                       <button
                         key={p.id}
                         onClick={() => selectProject(p.id)}
-                        className={`w-full py-2 pl-3 pr-3 text-left border-none text-[11px] flex flex-col items-start gap-0.5 cursor-pointer rounded-md bg-transparent transition-all ${activeProjectId === p.id && (activeView === 'project_overview' || activeView === 'playground') ? 'bg-sky-600 text-white font-bold shadow-md' : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'}`}
+                        className={`w-full py-2 pl-3 pr-3 text-left border-none text-[11px] flex flex-col items-start gap-0.5 cursor-pointer rounded-md bg-transparent transition-all ${activeProjectId === p.id && activeView === 'project_overview' ? 'bg-sky-600 text-white font-bold shadow-md' : 'text-slate-400 hover:text-slate-300 hover:bg-slate-800'}`}
                       >
                         <div className="flex items-center gap-1.5 font-semibold">
                           <Code size={10} />
                           <span>{p.name}</span>
                         </div>
-                        <span className={`text-[9px] pl-4 ${activeProjectId === p.id && (activeView === 'project_overview' || activeView === 'playground') ? 'text-sky-200' : 'text-slate-500'}`}>({p.target.split(' ')[0]})</span>
+                        <span className={`text-[9px] pl-4 ${activeProjectId === p.id && activeView === 'project_overview' ? 'text-sky-200' : 'text-slate-500'}`}>({p.target.split(' ')[0]})</span>
                       </button>
                     ))}
                   </div>
@@ -590,10 +595,10 @@ export default function App() {
                     <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Target Device Model</h3>
                     <div className="h-44 flex items-center justify-center bg-slate-900/50 rounded-lg p-2 border border-slate-900/80 overflow-hidden relative">
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none scale-[0.35] origin-center shrink-0">
-                        {activeProjectObj.family === 'stm32' && <STM32_SVG width={140} height={440} pinStates={{}} compId="" />}
-                        {activeProjectObj.family === 'avr' && <UNO_SVG width={320} height={280} pinStates={{}} compId="" />}
-                        {activeProjectObj.family === 'esp32' && <ESP32_SVG width={140} height={420} pinStates={{}} compId="" />}
-                        {activeProjectObj.family === 'fpga' && <BASYS3_SVG width={380} height={300} pinStates={{}} compId="" />}
+                        {activeProjectObj.family === 'stm32' && <STM32_SVG width={140} height={440} compId="" />}
+                        {activeProjectObj.family === 'avr' && <UNO_SVG width={320} height={280} compId="" />}
+                        {activeProjectObj.family === 'esp32' && <ESP32_SVG width={140} height={420} compId="" />}
+                        {activeProjectObj.family === 'fpga' && <BASYS3_SVG width={380} height={300} compId="" />}
                       </div>
                     </div>
                     <div className="text-[11px] flex flex-col gap-2.5 border-t border-slate-900 pt-3.5 text-left font-sans">
@@ -688,7 +693,7 @@ export default function App() {
           ) : activeView === 'validation' ? (
             <InteractionValidation />
           ) : (
-            /* ------------------ PLAYGROUND WORKSPACE PANEL (Phase 2 & 3) ------------------ */
+            /* ------------------ IDE SHELL MOUNT POINT (Phase 3) ------------------ */
             <Simulator />
           )}
 

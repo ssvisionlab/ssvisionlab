@@ -10,29 +10,82 @@ import {
   Maximize2
 } from 'lucide-react';
 import Editor, { Monaco } from '@monaco-editor/react';
-import { FPGAProject } from './types';
 
-interface HDLEditorProps {
-  project: FPGAProject;
-  diagnostics?: any[];
-  onUpdateFile: (path: string, content: string) => void;
-  onCloseFile: (path: string) => void;
-  onSelectFile: (path: string) => void;
-  onCreateFile: (path: string, content: string, isTestbench?: boolean) => void;
-  onCursorPositionChange?: (line: number, column: number) => void;
-}
+import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
 
-export const HDLEditor: React.FC<HDLEditorProps> = ({
-  project,
-  diagnostics = [],
-  onUpdateFile,
-  onCloseFile,
-  onSelectFile,
-  onCreateFile,
-  onCursorPositionChange
-}) => {
+export const HDLEditor: React.FC = () => {
+  const { project, setProject } = useFPGAContext();
+  
+  if (!project) {
+    return (
+      <div className="flex-1 flex items-center justify-center bg-[#080c14] text-slate-500 font-mono text-xs">
+        No active project.
+      </div>
+    );
+  }
+
   const activeFile = project.activeFilePath ? project.files[project.activeFilePath] : null;
   const content = activeFile ? activeFile.content : '';
+  
+  // No diagnostics yet in context, use empty for now
+  const diagnostics: any[] = [];
+
+  const onUpdateFile = (path: string, val: string) => {
+    setProject(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        files: {
+          ...prev.files,
+          [path]: { ...prev.files[path], content: val, isDirty: true }
+        }
+      };
+    });
+  };
+
+  const onCloseFile = (path: string) => {
+    setProject(prev => {
+      if (!prev) return prev;
+      const openFilePaths = prev.openFilePaths.filter(p => p !== path);
+      const activeFilePath = prev.activeFilePath === path 
+        ? (openFilePaths.length > 0 ? openFilePaths[openFilePaths.length - 1] : null)
+        : prev.activeFilePath;
+      return { ...prev, openFilePaths, activeFilePath };
+    });
+  };
+
+  const onSelectFile = (path: string) => {
+    setProject(prev => {
+      if (!prev) return prev;
+      return { ...prev, activeFilePath: path };
+    });
+  };
+
+  const onCreateFile = (path: string, fileContent: string, isTestbench = false) => {
+    setProject(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        files: {
+          ...prev.files,
+          [path]: {
+            name: path.split('/').pop() || path,
+            path,
+            content: fileContent,
+            language: 'verilog',
+            isDirty: true,
+            isTestbench
+          }
+        },
+        openFilePaths: [...prev.openFilePaths, path],
+        activeFilePath: path
+      };
+    });
+  };
+
+  const onCursorPositionChange = (_line: number, _column: number) => {
+    // We could sync cursor pos if needed
+  };
 
   const editorRef = useRef<any>(null);
   const monacoInstanceRef = useRef<Monaco | null>(null);

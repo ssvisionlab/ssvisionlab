@@ -164,10 +164,10 @@ export const BOARD_PIN_MAPS: Record<string, { name: string; x: number; y: number
   ]
 };
 
-export function UNO_SVG({ width, height, pinStates, compId }: { width: number; height: number; pinStates: Record<string, boolean>; compId: string }) {
+export function UNO_SVG({ width, height, compId }: { width: number; height: number; compId: string }) {
   const pins = BOARD_PIN_MAPS['uno'] || [];
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible select-none pointer-events-none">
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible select-none pointer-events-none digital-twin-board">
       <rect x="0" y="0" width={width} height={height} rx="8" fill="#1e3a8a" stroke="#1d4ed8" strokeWidth="2.5" />
       <rect x="90" y="130" width="140" height="40" rx="2" fill="#0f172a" stroke="#1e293b" strokeWidth="1" />
       <text x="160" y="154" fontSize="8" fontFamily="monospace" fill="#64748b" fontWeight="bold" textAnchor="middle">ATMEGA328P</text>
@@ -176,31 +176,39 @@ export function UNO_SVG({ width, height, pinStates, compId }: { width: number; h
       <text x="35" y="43" fontSize="6" fontFamily="monospace" fill="#475569" textAnchor="middle">USB</text>
       {pins.map(p => {
         const isTop = p.y < 50;
-        const active = pinStates[`${compId}_${p.name}`];
         const rawX = (p.x / 100) * width;
         const rawY = (p.y / 100) * height;
         const textY = isTop ? rawY + 14 : rawY - 14;
         const angle = isTop ? 90 : -90;
         return (
-          <g key={p.name}>
+          <g key={p.name} className="twin-pin-group">
             <rect 
+              id={`${compId}-led-${p.name}`}
+              className="twin-led"
               x={rawX - 5} 
               y={rawY - 5} 
               width="10" 
               height="10" 
               rx="1" 
-              fill={active ? '#22c55e' : '#0f172a'} 
+              fill="#0f172a" 
               stroke="#334155" 
               strokeWidth="1" 
             />
             <circle cx={rawX} cy={rawY} r="1.5" fill="#1e293b" />
+            <rect 
+              id={`${compId}-pin-${p.name}`}
+              className="twin-hitbox pointer-events-auto cursor-pointer"
+              x={rawX - 6} y={rawY - 6} width="12" height="12" fill="transparent"
+            />
             <text
+              id={`${compId}-label-${p.name}`}
+              className="twin-label"
               x={rawX}
               y={textY}
               fontSize="7.5"
               fontFamily="monospace"
               fontWeight="extrabold"
-              fill={active ? '#4ade80' : '#e2e8f0'}
+              fill="#e2e8f0"
               textAnchor="start"
               transform={`rotate(${angle}, ${rawX}, ${textY})`}
             >
@@ -213,10 +221,10 @@ export function UNO_SVG({ width, height, pinStates, compId }: { width: number; h
   );
 }
 
-export function STM32_SVG({ width, height, pinStates, compId }: { width: number; height: number; pinStates: Record<string, boolean>; compId: string }) {
+export function STM32_SVG({ width, height, compId }: { width: number; height: number; compId: string }) {
   const pins = BOARD_PIN_MAPS['stm32'] || [];
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible select-none pointer-events-none">
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible select-none pointer-events-none digital-twin-board">
       <rect x="0" y="0" width={width} height={height} rx="4" fill="#0284c7" stroke="#0369a1" strokeWidth="2" />
       <rect x="35" y="160" width="70" height="70" rx="3" fill="#1e293b" stroke="#334155" strokeWidth="1" />
       <text x="70" y="196" fontSize="8" fontFamily="sans-serif" fill="#93c5fd" fontWeight="bold" textAnchor="middle">STM32F103</text>
@@ -227,29 +235,37 @@ export function STM32_SVG({ width, height, pinStates, compId }: { width: number;
       <text x="49" y="40" fontSize="5" fontFamily="monospace" fill="#e2e8f0" textAnchor="middle">BOOT</text>
       {pins.map(p => {
         const isLeft = p.x < 50;
-        const active = pinStates[`${compId}_${p.name}`];
         const rawX = (p.x / 100) * width;
         const rawY = (p.y / 100) * height;
         return (
-          <g key={p.name}>
+          <g key={p.name} className="twin-pin-group">
             <rect 
+              id={`${compId}-led-${p.name}`}
+              className="twin-led"
               x={rawX - 5} 
               y={rawY - 5} 
               width="10" 
               height="10" 
               rx="1" 
-              fill={active ? '#22c55e' : '#1e293b'} 
+              fill="#1e293b" 
               stroke="#475569" 
               strokeWidth="0.8" 
             />
             <circle cx={rawX} cy={rawY} r="1.5" fill="#000" />
+            <rect 
+              id={`${compId}-pin-${p.name}`}
+              className="twin-hitbox pointer-events-auto cursor-pointer"
+              x={rawX - 6} y={rawY - 6} width="12" height="12" fill="transparent"
+            />
             <text
+              id={`${compId}-label-${p.name}`}
+              className="twin-label"
               x={isLeft ? rawX + 10 : rawX - 10}
               y={rawY + 3}
               fontSize="7.5"
               fontFamily="monospace"
               fontWeight="extrabold"
-              fill={active ? '#22c55e' : '#f8fafc'}
+              fill="#f8fafc"
               textAnchor={isLeft ? 'start' : 'end'}
             >
               {p.name}
@@ -261,10 +277,10 @@ export function STM32_SVG({ width, height, pinStates, compId }: { width: number;
   );
 }
 
-export function ESP32_SVG({ width, height, pinStates, compId }: { width: number; height: number; pinStates: Record<string, boolean>; compId: string }) {
+export function ESP32_SVG({ width, height, compId }: { width: number; height: number; compId: string }) {
   const pins = BOARD_PIN_MAPS['esp32'] || [];
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible select-none pointer-events-none">
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible select-none pointer-events-none digital-twin-board">
       <rect x="0" y="0" width={width} height={height} rx="4" fill="#18181b" stroke="#27272a" strokeWidth="2" />
       <rect x="25" y="30" width="90" height="100" rx="2" fill="#94a3b8" stroke="#cbd5e1" strokeWidth="1" />
       <rect x="25" y="30" width="90" height="20" fill="#09090b" />
@@ -274,29 +290,37 @@ export function ESP32_SVG({ width, height, pinStates, compId }: { width: number;
       <text x="70" y="198" fontSize="6" fontFamily="sans-serif" fill="#a1a1aa" textAnchor="middle">CP2102</text>
       {pins.map(p => {
         const isLeft = p.x < 50;
-        const active = pinStates[`${compId}_${p.name}`];
         const rawX = (p.x / 100) * width;
         const rawY = (p.y / 100) * height;
         return (
-          <g key={p.name}>
+          <g key={p.name} className="twin-pin-group">
             <rect 
+              id={`${compId}-led-${p.name}`}
+              className="twin-led"
               x={rawX - 5} 
               y={rawY - 5} 
               width="10" 
               height="10" 
               rx="1" 
-              fill={active ? '#22c55e' : '#27272a'} 
+              fill="#27272a" 
               stroke="#4b5563" 
               strokeWidth="0.8" 
             />
             <circle cx={rawX} cy={rawY} r="1.5" fill="#000" />
+            <rect 
+              id={`${compId}-pin-${p.name}`}
+              className="twin-hitbox pointer-events-auto cursor-pointer"
+              x={rawX - 6} y={rawY - 6} width="12" height="12" fill="transparent"
+            />
             <text
+              id={`${compId}-label-${p.name}`}
+              className="twin-label"
               x={isLeft ? rawX + 10 : rawX - 10}
               y={rawY + 3}
               fontSize="7.5"
               fontFamily="monospace"
               fontWeight="extrabold"
-              fill={active ? '#22c55e' : '#e4e4e7'}
+              fill="#e4e4e7"
               textAnchor={isLeft ? 'start' : 'end'}
             >
               {p.name}
@@ -308,10 +332,10 @@ export function ESP32_SVG({ width, height, pinStates, compId }: { width: number;
   );
 }
 
-export function NUCLEO_SVG({ width, height, pinStates, compId }: { width: number; height: number; pinStates: Record<string, boolean>; compId: string }) {
+export function NUCLEO_SVG({ width, height, compId }: { width: number; height: number; compId: string }) {
   const pins = BOARD_PIN_MAPS['nucleo'] || [];
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible select-none pointer-events-none">
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible select-none pointer-events-none digital-twin-board">
       <rect x="0" y="0" width={width} height={height} rx="8" fill="#f8fafc" stroke="#94a3b8" strokeWidth="2.5" />
       <rect x="100" y="140" width="80" height="80" rx="3" fill="#1e293b" stroke="#475569" strokeWidth="1.5" />
       <text x="140" y="180" fontSize="9" fontFamily="sans-serif" fill="#38bdf8" fontWeight="bold" textAnchor="middle">STM32F401</text>
@@ -321,29 +345,37 @@ export function NUCLEO_SVG({ width, height, pinStates, compId }: { width: number
       <text x="240" y="33" fontSize="8" fill="#fff" fontWeight="bold" textAnchor="middle">RST</text>
       {pins.map(p => {
         const isLeft = p.x < 50;
-        const active = pinStates[`${compId}_${p.name}`];
         const rawX = (p.x / 100) * width;
         const rawY = (p.y / 100) * height;
         return (
-          <g key={p.name}>
+          <g key={p.name} className="twin-pin-group">
             <rect 
+              id={`${compId}-led-${p.name}`}
+              className="twin-led"
               x={rawX - 5} 
               y={rawY - 5} 
               width="10" 
               height="10" 
               rx="1" 
-              fill={active ? '#22c55e' : '#1e293b'} 
+              fill="#1e293b" 
               stroke="#475569" 
               strokeWidth="1" 
             />
             <circle cx={rawX} cy={rawY} r="1.5" fill="#000" />
+            <rect 
+              id={`${compId}-pin-${p.name}`}
+              className="twin-hitbox pointer-events-auto cursor-pointer"
+              x={rawX - 6} y={rawY - 6} width="12" height="12" fill="transparent"
+            />
             <text
+              id={`${compId}-label-${p.name}`}
+              className="twin-label"
               x={isLeft ? rawX + 10 : rawX - 10}
               y={rawY + 3}
               fontSize="7.5"
               fontFamily="monospace"
               fontWeight="extrabold"
-              fill={active ? '#22c55e' : '#334155'}
+              fill="#334155"
               textAnchor={isLeft ? 'start' : 'end'}
             >
               {p.name}
@@ -355,10 +387,19 @@ export function NUCLEO_SVG({ width, height, pinStates, compId }: { width: number
   );
 }
 
-export function BASYS3_SVG({ width, height, pinStates, compId }: { width: number; height: number; pinStates: Record<string, boolean>; compId: string }) {
+export function BASYS3_SVG({ width, height, compId }: { width: number; height: number; compId: string }) {
   const pins = BOARD_PIN_MAPS['basys3'] || [];
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible select-none pointer-events-none">
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible select-none pointer-events-none digital-twin-board">
+      <defs>
+        <filter id="glow">
+          <feGaussianBlur stdDeviation="2.5" result="coloredBlur"/>
+          <feMerge>
+            <feMergeNode in="coloredBlur"/>
+            <feMergeNode in="SourceGraphic"/>
+          </feMerge>
+        </filter>
+      </defs>
       <rect x="0" y="0" width={width} height={height} rx="8" fill="#064e3b" stroke="#047857" strokeWidth="2.5" />
       <rect x="150" y="110" width="80" height="80" rx="3" fill="#18181b" stroke="#27272a" strokeWidth="1.5" />
       <text x="190" y="150" fontSize="9" fontFamily="sans-serif" fill="#f4f4f5" fontWeight="bold" textAnchor="middle">Artix-7</text>
@@ -367,31 +408,53 @@ export function BASYS3_SVG({ width, height, pinStates, compId }: { width: number
       <text x="190" y="45" fontSize="18" fontFamily="monospace" fill="#ef4444" fontWeight="bold" textAnchor="middle" letterSpacing="4">8.8.8.8.</text>
       {pins.map(p => {
         const isTop = p.y < 50;
-        const active = pinStates[`${compId}_${p.name}`];
         const rawX = (p.x / 100) * width;
         const rawY = (p.y / 100) * height;
         const textY = isTop ? rawY + 14 : rawY - 14;
         const angle = isTop ? 90 : -90;
+        const isSwitch = p.name.startsWith('SW');
         return (
-          <g key={p.name}>
+          <g key={p.name} className="twin-pin-group">
+            {isSwitch ? (
+              // Interactive Hardware Switch
+              <g id={`${compId}-switch-${p.name}`} className="twin-switch pointer-events-auto cursor-pointer">
+                <rect x={rawX - 6} y={rawY - 8} width="12" height="16" fill="#1f2937" rx="1" />
+                <rect 
+                  id={`${compId}-switch-handle-${p.name}`} 
+                  className="transition-transform duration-100 ease-out" 
+                  x={rawX - 4} y={rawY - 6} width="8" height="6" fill="#9ca3af" rx="0.5" 
+                />
+              </g>
+            ) : (
+              // Interactive LED
+              <rect 
+                id={`${compId}-led-${p.name}`}
+                className="twin-led transition-colors duration-75"
+                x={rawX - 5} 
+                y={rawY - 5} 
+                width="10" 
+                height="10" 
+                rx="1.5" 
+                fill="#1f2937" 
+                stroke="#4b5563" 
+                strokeWidth="1" 
+              />
+            )}
+            {!isSwitch && <circle cx={rawX} cy={rawY} r="1.5" fill="#000" />}
             <rect 
-              x={rawX - 5} 
-              y={rawY - 5} 
-              width="10" 
-              height="10" 
-              rx="1.5" 
-              fill={active ? '#22c55e' : '#1f2937'} 
-              stroke="#4b5563" 
-              strokeWidth="1" 
+              id={`${compId}-pin-${p.name}`}
+              className="twin-hitbox pointer-events-auto cursor-pointer"
+              x={rawX - 8} y={rawY - 8} width="16" height="16" fill="transparent"
             />
-            <circle cx={rawX} cy={rawY} r="1.5" fill="#000" />
             <text
+              id={`${compId}-label-${p.name}`}
+              className="twin-label transition-colors duration-75"
               x={rawX}
               y={textY}
               fontSize="7.5"
               fontFamily="monospace"
               fontWeight="extrabold"
-              fill={active ? '#4ade80' : '#e2e8f0'}
+              fill="#e2e8f0"
               textAnchor="start"
               transform={`rotate(${angle}, ${rawX}, ${textY})`}
             >

@@ -43,6 +43,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iverilog \
     yosys \
     graphviz \
+    nextpnr-ice40 \
+    openfpgaloader \
     && rm -rf /var/lib/apt/lists/*
 # Create a non-root user for security best practices.
 RUN useradd --create-home --shell /bin/bash appuser

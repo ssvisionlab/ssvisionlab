@@ -11,3 +11,4 @@ export { SVGRenderer } from './render/SVGRenderer';
 export { LogicAnalyzerRenderer } from './render/LogicAnalyzerRenderer';
 export * from './firebase';
 export * from './WorkspaceContext';
+export * from './WorkbenchContext';

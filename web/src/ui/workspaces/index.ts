@@ -1,7 +1,7 @@
 import { WorkspaceRegistry } from '../../core/workspace/WorkspaceRegistry';
 import { SchematicWorkspace } from './SchematicWorkspace';
 import { LogicSimulationWorkspace } from './LogicSimulationWorkspace';
-import { FPGAWorkspace } from './FPGAWorkspace';
+import { FPGAWorkbench } from './fpga/FPGAWorkbench';
 
 // Self-Register all SSVisionLab engineering workspaces
 WorkspaceRegistry.register({
@@ -27,8 +27,8 @@ WorkspaceRegistry.register({
   name: 'FPGA Development',
   icon: 'Cpu',
   description: 'High-speed synthesis, Verilog compiling, and physical FPGA map board constraints.',
-  entryComponent: FPGAWorkspace,
+  entryComponent: FPGAWorkbench,
   supportedProjectTypes: ['rtl', 'fpga']
 });
 
-export { SchematicWorkspace, LogicSimulationWorkspace, FPGAWorkspace };
+export { SchematicWorkspace, LogicSimulationWorkspace, FPGAWorkbench };

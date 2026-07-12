@@ -29,7 +29,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   isSimulating = false,
   onToggleSimulation
 }) => {
-  const { activeWorkspace, setWorkspace, getWorkspaceLabel, layouts, updateLayout } = useWorkspaceManager();
+  const { activeWorkspace, setWorkspace, getWorkspaceLabel } = useWorkspaceManager();
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isWorkspaceDropdownOpen, setIsWorkspaceDropdownOpen] = useState(false);
@@ -223,10 +223,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           label: 'Browse Components', 
           action: () => {
             if (workspace) {
-              const current = layouts[activeWorkspace];
-              if (current.propertyPanelWidth === 0) {
-                updateLayout(activeWorkspace, { propertyPanelWidth: 280 });
-              }
               onUpdate?.();
             }
           } 
@@ -251,7 +247,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           label: 'Logic Analyzer Waveform Viewer', 
           action: () => {
             if (workspace) {
-              updateLayout(activeWorkspace, { isBottomOpen: true });
               workspace.emit('selectBottomTab' as any, { tab: 'analyzer' });
               onUpdate?.();
             }
@@ -261,7 +256,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           label: 'UART Serial Terminal Host', 
           action: () => {
             if (workspace) {
-              updateLayout(activeWorkspace, { isBottomOpen: true });
               workspace.emit('selectBottomTab' as any, { tab: 'uart' });
               onUpdate?.();
             }
@@ -298,18 +292,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { 
           label: 'Toggle Explorer Panel', 
           action: () => {
-            const current = layouts[activeWorkspace];
-            const newWidth = current.propertyPanelWidth > 0 ? 0 : 280;
-            updateLayout(activeWorkspace, { propertyPanelWidth: newWidth });
             onUpdate?.();
           } 
         },
         { 
           label: 'Toggle Properties Inspector', 
           action: () => {
-            const current = layouts[activeWorkspace];
-            const newWidth = current.sidebarWidth > 0 ? 0 : 310;
-            updateLayout(activeWorkspace, { sidebarWidth: newWidth });
             onUpdate?.();
           } 
         }
