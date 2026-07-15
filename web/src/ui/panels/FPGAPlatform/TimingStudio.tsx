@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
 import { TimingParser, TimingSummary } from '../../../core/tal/timingParser';
+import { ProjectManager } from '../../../core/tal/ProjectManager';
 import { 
   AlertTriangle, 
   CheckCircle, 
@@ -16,14 +17,7 @@ export const TimingStudio: React.FC = () => {
   const { project, selectedSignal, setSelectedSignal } = useFPGAContext();
   
   // Timing Report State
-  const [report, setReport] = useState<TimingSummary>({
-    wns: 0.15,
-    tns: 0,
-    fmaxMHz: 100,
-    violations: 0,
-    clocks: [],
-    paths: []
-  });
+  const [report, setReport] = useState<TimingSummary | null>(null);
 
   // UI Navigation states
   const [selectedPathId, setSelectedPathId] = useState<string | null>(null);
@@ -39,29 +33,33 @@ export const TimingStudio: React.FC = () => {
 
   // Load timing summary on mount / build success
   useEffect(() => {
-    // Attempt to load Timing Summary from project files (e.g. timing.log or timing_summary.json)
-    // If not found, parser generates dummy 10,000+ paths list to verify scale rendering
-    const timingFile = project ? Object.values(project.files).find(f => f.name.includes('timing') || f.name.endsWith('.rpt')) : null;
-    const parsed = TimingParser.parse(timingFile ? timingFile.content : '');
-    setReport(parsed);
-    if (parsed.paths.length > 0) {
-      setSelectedPathId(parsed.paths[0].id);
+    const model = ProjectManager.getInstance().getProjectModel();
+    const timingFile = model ? model.reports.find(f => f.name.includes('timing') || f.name.endsWith('.rpt')) : null;
+    if (timingFile && timingFile.content) {
+      const parsed = TimingParser.parse(timingFile.content);
+      setReport(parsed);
+      if (parsed.paths.length > 0) {
+        setSelectedPathId(parsed.paths[0].id);
+      }
+    } else {
+      setReport(null);
     }
   }, [project]);
 
   // Synchronize cross-probing selections from context
   useEffect(() => {
-    if (selectedSignal) {
+    if (selectedSignal && report) {
       // Highlight matching paths
       const matched = report.paths.find(p => p.source.includes(selectedSignal) || p.destination.includes(selectedSignal));
       if (matched) {
         setSelectedPathId(matched.id);
       }
     }
-  }, [selectedSignal, report.paths]);
+  }, [selectedSignal, report]);
 
   // Filter & Search timing paths
   const filteredPaths = useMemo(() => {
+    if (!report) return [];
     let result = report.paths;
     
     if (filterViolationsOnly) {
@@ -78,12 +76,13 @@ export const TimingStudio: React.FC = () => {
     }
     
     return result;
-  }, [report.paths, searchQuery, filterViolationsOnly]);
+  }, [report, searchQuery, filterViolationsOnly]);
 
   // Selected Path
   const selectedPath = useMemo(() => {
+    if (!report) return null;
     return report.paths.find(p => p.id === selectedPathId) || null;
-  }, [report.paths, selectedPathId]);
+  }, [report, selectedPathId]);
 
   // Virtual Scrolling calculations
   const visibleStartIndex = Math.floor(scrollTop / ROW_HEIGHT);
@@ -101,6 +100,7 @@ export const TimingStudio: React.FC = () => {
 
   // Export CSV Report
   const exportCSV = () => {
+    if (!report) return;
     let csv = 'Path ID,Slack (ns),Delay (ns),Levels,Fanout,Source,Destination,Clock\n';
     filteredPaths.forEach(p => {
       csv += `${p.id},${p.slack},${p.delay},${p.levels},${p.fanout},"${p.source}","${p.destination}",${p.clockDomain}\n`;
@@ -114,16 +114,6 @@ export const TimingStudio: React.FC = () => {
     link.click();
   };
 
-  const timingFile = project ? Object.values(project.files).find(f => f.name.includes('timing') || f.name.endsWith('.rpt') || f.name === 'place-route.log') : null;
-
-  if (!timingFile) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-[#060811] text-slate-400 font-sans text-xs">
-        Compile the project to generate this artifact.
-      </div>
-    );
-  }
-
   return (
     <div className="flex-1 flex flex-col bg-[#060811] text-slate-350 h-full overflow-hidden select-none border border-slate-800 rounded-lg">
       
@@ -133,19 +123,19 @@ export const TimingStudio: React.FC = () => {
         {/* Worst Negative Slack (WNS) */}
         <div className="bg-[#0b0f19]/40 border border-slate-850 p-3 rounded flex flex-col relative overflow-hidden">
           <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Worst Negative Slack (WNS)</span>
-          <span className={`text-2xl font-bold font-mono mt-1 ${report.wns < 0 ? 'text-rose-500' : 'text-emerald-400'}`}>
-            {report.wns.toFixed(3)} ns
+          <span className={`text-xl font-bold font-mono mt-1 ${report && report.wns < 0 ? 'text-rose-500' : 'text-slate-400'}`}>
+            {report ? `${report.wns.toFixed(3)} ns` : 'Not Available'}
           </span>
           <div className="absolute right-3 bottom-3 opacity-25">
-            {report.wns < 0 ? <AlertTriangle size={32} className="text-rose-500" /> : <CheckCircle size={32} className="text-emerald-400" />}
+            {report && report.wns < 0 ? <AlertTriangle size={32} className="text-rose-500" /> : <CheckCircle size={32} className="text-emerald-400" />}
           </div>
         </div>
 
         {/* Total Negative Slack (TNS) */}
         <div className="bg-[#0b0f19]/40 border border-slate-850 p-3 rounded flex flex-col relative overflow-hidden">
           <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Total Negative Slack (TNS)</span>
-          <span className={`text-2xl font-bold font-mono mt-1 ${report.tns < 0 ? 'text-rose-400' : 'text-slate-400'}`}>
-            {report.tns.toFixed(3)} ns
+          <span className={`text-xl font-bold font-mono mt-1 ${report && report.tns < 0 ? 'text-rose-400' : 'text-slate-400'}`}>
+            {report ? `${report.tns.toFixed(3)} ns` : 'Not Available'}
           </span>
           <span className="text-[9px] text-slate-550 mt-1 font-mono">Total setup timing slack violations</span>
         </div>
@@ -153,8 +143,8 @@ export const TimingStudio: React.FC = () => {
         {/* Max Frequency (Fmax) */}
         <div className="bg-[#0b0f19]/40 border border-slate-850 p-3 rounded flex flex-col relative overflow-hidden">
           <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Max Frequency (Fmax)</span>
-          <span className="text-2xl font-bold font-mono mt-1 text-sky-400">
-            {report.fmaxMHz.toFixed(2)} MHz
+          <span className="text-xl font-bold font-mono mt-1 text-slate-400">
+            {report ? `${report.fmaxMHz.toFixed(2)} MHz` : 'Not Available'}
           </span>
           <div className="absolute right-3 bottom-3 opacity-20">
             <Activity size={32} className="text-sky-400" />
@@ -164,8 +154,8 @@ export const TimingStudio: React.FC = () => {
         {/* Number of Violations */}
         <div className="bg-[#0b0f19]/40 border border-slate-850 p-3 rounded flex flex-col relative overflow-hidden">
           <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Timing Violations</span>
-          <span className={`text-2xl font-bold font-mono mt-1 ${report.violations > 0 ? 'text-rose-500' : 'text-emerald-400'}`}>
-            {report.violations}
+          <span className={`text-xl font-bold font-mono mt-1 ${report && report.violations > 0 ? 'text-rose-500' : 'text-slate-400'}`}>
+            {report ? report.violations : 'Not Available'}
           </span>
           <span className="text-[9px] text-slate-550 mt-1 font-mono">Failed endpoints</span>
         </div>
@@ -192,7 +182,7 @@ export const TimingStudio: React.FC = () => {
           </div>
 
           {/* Filtering bar (only on paths tab) */}
-          {activeTab === 'paths' && (
+          {activeTab === 'paths' && report && (
             <div className="p-2 border-b border-slate-850 bg-[#030509] flex items-center gap-2 shrink-0">
               <div className="flex-1 flex items-center bg-slate-950 border border-slate-850 rounded px-2.5 py-1 text-[10px]">
                 <Search size={11} className="text-slate-500 mr-2" />
@@ -232,72 +222,78 @@ export const TimingStudio: React.FC = () => {
                 onScroll={handleScroll}
                 className="h-full overflow-y-auto"
               >
-                {/* Virtual list height spacer */}
-                <div style={{ height: filteredPaths.length * ROW_HEIGHT }} className="absolute w-full pointer-events-none" />
+                {report ? (
+                  <>
+                    <div style={{ height: filteredPaths.length * ROW_HEIGHT }} className="absolute w-full pointer-events-none" />
+                    <div style={{ paddingTop: virtualPaddingTop, paddingBottom: virtualPaddingBottom }}>
+                      {filteredPaths.slice(visibleStartIndex, visibleEndIndex + 1).map(path => {
+                        const isSelected = selectedPathId === path.id;
+                        const isViolated = path.slack < 0;
+                        return (
+                          <div 
+                            key={path.id}
+                            onClick={() => setSelectedPathId(path.id)}
+                            className={`h-[36px] border-b border-slate-900/30 px-3.5 flex items-center justify-between cursor-pointer transition-colors ${isSelected ? 'bg-sky-500/10 text-sky-400 font-bold border-l-2 border-l-sky-500' : 'hover:bg-slate-850/30 text-slate-350 border-l-2 border-l-transparent'}`}
+                          >
+                            <div className="flex flex-col truncate min-w-0">
+                              <span className="text-[10px] font-mono truncate font-medium">{path.source}</span>
+                              <span className="text-[8px] text-slate-500 font-sans mt-0.5">Dest: {path.destination.split('/').pop()}</span>
+                            </div>
 
-                {/* Virtualized path items */}
-                <div style={{ paddingTop: virtualPaddingTop, paddingBottom: virtualPaddingBottom }}>
-                  {filteredPaths.slice(visibleStartIndex, visibleEndIndex + 1).map(path => {
-                    const isSelected = selectedPathId === path.id;
-                    const isViolated = path.slack < 0;
-                    return (
-                      <div 
-                        key={path.id}
-                        onClick={() => setSelectedPathId(path.id)}
-                        className={`h-[36px] border-b border-slate-900/30 px-3.5 flex items-center justify-between cursor-pointer transition-colors ${isSelected ? 'bg-sky-500/10 text-sky-400 font-bold border-l-2 border-l-sky-500' : 'hover:bg-slate-850/30 text-slate-350 border-l-2 border-l-transparent'}`}
-                      >
-                        <div className="flex flex-col truncate min-w-0">
-                          <span className="text-[10px] font-mono truncate font-medium">{path.source}</span>
-                          <span className="text-[8px] text-slate-500 font-sans mt-0.5">Dest: {path.destination.split('/').pop()}</span>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className={`text-[10px] font-mono font-bold ${isViolated ? 'text-rose-500' : 'text-emerald-400'}`}>
-                            {path.slack.toFixed(3)} ns
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {filteredPaths.length === 0 && (
-                    <div className="text-[10px] text-slate-500 italic p-4 text-center">No timing paths matched filters.</div>
-                  )}
-                </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className={`text-[10px] font-mono font-bold ${isViolated ? 'text-rose-500' : 'text-emerald-400'}`}>
+                                {path.slack.toFixed(3)} ns
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {filteredPaths.length === 0 && (
+                        <div className="text-[10px] text-slate-500 italic p-4 text-center">No timing paths matched filters.</div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-[10px] text-slate-500 italic p-4 text-center">Timing analysis has not been run.</div>
+                )}
               </div>
             )}
 
             {activeTab === 'clocks' && (
               <div className="p-3 flex flex-col gap-2 font-mono text-[10px]">
-                {report.clocks.map(clk => (
-                  <div key={clk.name} className="bg-[#0b0f19]/30 border border-slate-850 rounded p-2.5 flex flex-col gap-1">
-                    <div className="flex justify-between border-b border-slate-850 pb-1">
-                      <span className="text-slate-500">CLOCK DOMAIN:</span>
-                      <span className="text-sky-400 font-bold">{clk.name}</span>
+                {report ? (
+                  report.clocks.map(clk => (
+                    <div key={clk.name} className="bg-[#0b0f19]/30 border border-slate-850 rounded p-2.5 flex flex-col gap-1">
+                      <div className="flex justify-between border-b border-slate-850 pb-1">
+                        <span className="text-slate-500">CLOCK DOMAIN:</span>
+                        <span className="text-sky-400 font-bold">{clk.name}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500 font-sans">Target Frequency:</span>
+                        <span className="text-slate-300">{clk.frequencyMHz.toFixed(2)} MHz</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500 font-sans">Period:</span>
+                        <span className="text-slate-300">{(1000 / clk.frequencyMHz).toFixed(3)} ns</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500 font-sans">Violations:</span>
+                        <span className={clk.violationsCount > 0 ? 'text-rose-500 font-bold' : 'text-emerald-400'}>
+                          {clk.violationsCount}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500 font-sans">Target Frequency:</span>
-                      <span className="text-slate-300">{clk.frequencyMHz.toFixed(2)} MHz</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500 font-sans">Period:</span>
-                      <span className="text-slate-300">{(1000 / clk.frequencyMHz).toFixed(3)} ns</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500 font-sans">Violations:</span>
-                      <span className={clk.violationsCount > 0 ? 'text-rose-500 font-bold' : 'text-emerald-400'}>
-                        {clk.violationsCount}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                  ))
+                ) : (
+                  <div className="text-[10px] text-slate-500 italic p-2 text-center">Timing analysis has not been run.</div>
+                )}
               </div>
             )}
 
             {activeTab === 'cdc' && (
               <div className="p-3 flex flex-col gap-2 font-mono text-[10px]">
-                <div className="bg-rose-500/10 border border-rose-500/20 p-2.5 rounded text-rose-400 font-mono leading-relaxed">
-                  <div className="font-bold flex items-center gap-1.5 mb-1 text-[11px]"><AlertTriangle size={13}/> Async CDC Crossings Warning</div>
-                  <span>Clock domain crossing (CDC) detected between <b>sys_clk_pin</b> (100MHz) and <b>spi_clk</b> (20MHz) without synchronizers. Recommend implementing dual flip-flop or FIFO synchronizers.</span>
+                <div className="bg-[#0d1117] border border-slate-800 p-3 rounded text-slate-500 text-center italic">
+                  Not Available
                 </div>
               </div>
             )}
@@ -401,13 +397,13 @@ export const TimingStudio: React.FC = () => {
             </div>
           ) : (
             <div className="text-[10px] text-slate-500 italic p-8 text-center bg-[#0d1326]/10 border border-dashed border-slate-800 m-4 rounded">
-              Select a path from the critical paths explorer to view delays breakdown.
+              Timing analysis has not been run.
             </div>
           )}
 
           {/* Footer */}
           <div className="h-6 bg-[#030509] border-t border-slate-800/60 px-4 flex items-center justify-between text-[9px] text-slate-550 shrink-0 font-bold font-mono">
-            <span className="flex items-center gap-1"><Sparkles size={11}/> Timing violation analysis active</span>
+            <span className="flex items-center gap-1"><Sparkles size={11}/> Timing constraints verification</span>
             <span>Accuracy: 10ps (Artix-7 model)</span>
           </div>
 

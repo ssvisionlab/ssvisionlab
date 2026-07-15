@@ -101,6 +101,7 @@ export class NetManager {
    * DEBUG SUPPORT: Console logging of Nets, Pins, and Wires.
    */
   public logDebugState(): void {
+    if (process.env.NODE_ENV === 'production') return;
     console.group('=== [SSVisionLab] NetManager Connectivity Graph Foundation Debug ===');
     console.log(`Net Count: ${this._nets.size}`);
     

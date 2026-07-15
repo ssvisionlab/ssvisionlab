@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
 import { usePerspectiveStore } from '../../../core/state/usePerspectiveStore';
+import { VCDParser } from '../../../core/tal/vcdParser';
+import { ProjectManager } from '../../../core/tal/ProjectManager';
 import { 
   Folder, 
   Code, 
@@ -28,15 +30,30 @@ export const FPGAWorkspaceSidebar: React.FC = () => {
     project, 
     setProject,
     openNewProjectDialog,
-    openRenameDialog
+    openRenameDialog,
+    setVcdContent,
+    setWaveformSignals,
+    setWaveformDurationNs
   } = useFPGAContext();
 
   const { activeCanvasView, setActiveCanvasView, setActivePerspective } = usePerspectiveStore();
   const [showProjectsList, setShowProjectsList] = useState(false);
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({
+    Files: false,
     Sources: true,
-    Constraints: true
+    Constraints: true,
+    Simulation: true,
+    Builds: true,
+    Reports: true
   });
+
+  const [model, setModel] = React.useState<any>(null);
+
+  React.useEffect(() => {
+    return ProjectManager.getInstance().onProjectChanged((newModel) => {
+      setModel(newModel);
+    });
+  }, []);
 
   // Studios list matching mockup
   const studios = [
@@ -44,7 +61,6 @@ export const FPGAWorkspaceSidebar: React.FC = () => {
     { id: 'waveform',          label: 'Waveform',          icon: <Activity size={13} />,    perspective: 'simulation' },
     { id: 'rtl_viewer',        label: 'RTL Schematic',     icon: <Layers size={13} />,      perspective: 'timing' },
     { id: 'pin_planner',       label: 'Pin Planner',       icon: <Grid size={13} />,        perspective: 'programming' },
-    { id: 'timing_studio',     label: 'Timing Analyzer',   icon: <Clock size={13} />,       perspective: 'timing' },
     { id: 'floorplan_studio',  label: 'Resource View',     icon: <Cpu size={13} />,         perspective: 'timing' },
     { id: 'hardware_manager',  label: 'Programmer',        icon: <Zap size={13} />,         perspective: 'programming' },
     { id: 'hardware_debug',    label: 'Hardware Debug',    icon: <Sliders size={13} />,     perspective: 'debug' },
@@ -64,17 +80,35 @@ export const FPGAWorkspaceSidebar: React.FC = () => {
       ...project,
       activeFilePath: file.path
     });
-    setActiveCanvasView('monaco');
-    setActivePerspective('hdl');
+
+    if (file.name.endsWith('.vcd')) {
+      setVcdContent(file.content);
+      try {
+        const parsed = VCDParser.parse(file.content);
+        setWaveformSignals(parsed.signals || []);
+        setWaveformDurationNs(parsed.durationNs);
+      } catch (e) {
+        console.error('Failed to parse selected VCD file', e);
+      }
+      setActiveCanvasView('waveform');
+      setActivePerspective('simulation');
+    } else if (file.name.endsWith('.bit')) {
+      setActiveCanvasView('hardware_manager');
+      setActivePerspective('programming');
+    } else {
+      setActiveCanvasView('monaco');
+      setActivePerspective('hdl');
+    }
   };
 
-  // Group files into categories
+  // Group files into categories using the authoritative ProjectManager
   const categorizedFiles = {
-    Sources: Object.values(project.files).filter(f => f.name.endsWith('.v') || f.name.endsWith('.sv')),
-    Constraints: Object.values(project.files).filter(f => f.name.endsWith('.xdc')),
-    Simulation: Object.values(project.files).filter(f => f.name.endsWith('.vcd')),
-    Builds: Object.values(project.files).filter(f => f.name.endsWith('.bit')),
-    Reports: Object.values(project.files).filter(f => f.name.endsWith('.log') || f.name.endsWith('.rpt')),
+    Files: model ? [...model.hdlFiles, ...model.testbenches, ...model.constraints, ...model.waveforms, ...model.buildOutputs, ...model.reports] : [],
+    Sources: model ? [...model.hdlFiles, ...model.testbenches] : [],
+    Constraints: model ? model.constraints : [],
+    Simulation: model ? model.waveforms : [],
+    Builds: model ? model.buildOutputs : [],
+    Reports: model ? model.reports : [],
   };
 
   const categories = [

@@ -143,8 +143,8 @@ export class EngineeringKernel {
     listProjects: async (): Promise<any[]> => {
       return this.api.listProjects();
     },
-    createProject: async (name: string): Promise<any> => {
-      return this.api.createProject(name);
+    createProject: async (name: string, example?: string): Promise<any> => {
+      return this.api.createProject(name, example);
     },
     loadProject: async (req: LoadProjectRequest): Promise<any> => {
       return this.api.loadProject(req);

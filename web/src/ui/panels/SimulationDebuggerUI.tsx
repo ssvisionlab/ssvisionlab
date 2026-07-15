@@ -366,8 +366,8 @@ export const SimulationDebuggerUI: React.FC = () => {
                             {Object.entries(comp.inputs).map(([pin, state]) => (
                               <div key={pin} className="flex items-center justify-between font-mono">
                                 <span className="text-slate-400 font-medium">{pin}:</span>
-                                <span className={`px-1 rounded text-[9px] font-bold ${getSignalBadgeClass(state)}`}>
-                                  {state}
+                                <span className={`px-1 rounded text-[9px] font-bold ${getSignalBadgeClass(state as SignalState)}`}>
+                                  {state as React.ReactNode}
                                 </span>
                               </div>
                             ))}
@@ -384,8 +384,8 @@ export const SimulationDebuggerUI: React.FC = () => {
                             {Object.entries(comp.outputs).map(([pin, state]) => (
                               <div key={pin} className="flex items-center justify-between font-mono">
                                 <span className="text-slate-400 font-medium">{pin}:</span>
-                                <span className={`px-1 rounded text-[9px] font-bold ${getSignalBadgeClass(state)}`}>
-                                  {state}
+                                <span className={`px-1 rounded text-[9px] font-bold ${getSignalBadgeClass(state as SignalState)}`}>
+                                  {state as React.ReactNode}
                                 </span>
                               </div>
                             ))}
@@ -404,8 +404,8 @@ export const SimulationDebuggerUI: React.FC = () => {
                           {Object.entries(comp.pendingOutputs).map(([pin, state]) => (
                             <div key={pin} className="flex items-center space-x-1">
                               <span className="text-slate-400 font-semibold">{pin}:</span>
-                              <span className={`px-1 rounded text-[8px] font-bold ${getSignalBadgeClass(state)}`}>
-                                {state}
+                              <span className={`px-1 rounded text-[8px] font-bold ${getSignalBadgeClass(state as SignalState)}`}>
+                                {state as React.ReactNode}
                               </span>
                             </div>
                           ))}

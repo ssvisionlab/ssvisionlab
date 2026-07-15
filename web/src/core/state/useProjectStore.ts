@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 
 export interface EmbeddedProjectState {
   componentId: string;
@@ -28,16 +29,29 @@ interface ProjectState {
   setWorkspaceTree: (tree: WorkspaceNode[]) => void;
 }
 
-export const useProjectStore = create<ProjectState>((set) => ({
-  activeProjectId: null,
-  projectName: 'Untitled Project',
-  activeEmbeddedProject: null,
-  selectedComponent: null,
-  workspaceTree: [],
+export const useProjectStore = create<ProjectState>()(
+  persist(
+    (set) => ({
+      activeProjectId: null,
+      projectName: 'Untitled Project',
+      activeEmbeddedProject: null,
+      selectedComponent: null,
+      workspaceTree: [],
 
-  setActiveProjectId: (id) => set({ activeProjectId: id }),
-  setProjectName: (name) => set({ projectName: name }),
-  setActiveEmbeddedProject: (proj) => set({ activeEmbeddedProject: proj }),
-  setSelectedComponent: (comp) => set({ selectedComponent: comp }),
-  setWorkspaceTree: (tree) => set({ workspaceTree: tree }),
-}));
+      setActiveProjectId: (id) => set({ activeProjectId: id }),
+      setProjectName: (name) => set({ projectName: name }),
+      setActiveEmbeddedProject: (proj) => set({ activeEmbeddedProject: proj }),
+      setSelectedComponent: (comp) => set({ selectedComponent: comp }),
+      setWorkspaceTree: (tree) => set({ workspaceTree: tree }),
+    }),
+    {
+      name: 'ssvisionlab_project_store',
+      partialize: (state) => ({
+        activeProjectId: state.activeProjectId,
+        projectName: state.projectName,
+        activeEmbeddedProject: state.activeEmbeddedProject,
+        workspaceTree: state.workspaceTree,
+      }),
+    }
+  )
+);

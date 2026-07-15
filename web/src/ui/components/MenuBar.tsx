@@ -336,7 +336,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       {/* Brand Icon + Menu Options */}
       <div className="flex items-center space-x-3.5">
         <div className="flex items-center space-x-1.5 font-bold">
-          <img src="/logos/logo.png" alt="SSVisionLab Logo" className="h-5.5 w-auto object-contain" />
+          <div className="w-5.5 h-5.5 rounded-full overflow-hidden flex items-center justify-center shrink-0 bg-transparent transition-all hover:scale-105 duration-200">
+            <img src="/logos/logo.png" alt="SSVisionLab Logo" className="w-full h-full object-contain rounded-full" />
+          </div>
           <span className="text-slate-150 text-[11px] tracking-wide font-sans font-semibold">
             SSVisionLab <span className="text-cyan-500 font-bold">IDE</span>
           </span>
@@ -447,7 +449,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       {isAboutOpen && (
         <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center z-[100] p-4">
           <div className="bg-[#0f1319] border border-[#1e293b] rounded-xl w-full max-w-sm shadow-2xl p-6 flex flex-col items-center text-center gap-4 text-slate-200">
-            <img src="/logos/logo.png" alt="SSVisionLab Logo" className="h-16 w-auto object-contain mb-2" />
+            <div className="w-16 h-16 rounded-full overflow-hidden flex items-center justify-center bg-transparent transition-all hover:scale-105 duration-200 mb-2">
+              <img src="/logos/logo.png" alt="SSVisionLab Logo" className="w-full h-full object-contain rounded-full" />
+            </div>
             <h3 className="text-xs font-bold tracking-wider uppercase text-cyan-400">About SSVisionLab</h3>
             <p className="text-[11px] text-slate-450 leading-relaxed max-w-xs font-sans">
               An interactive, cycle-accurate embedded systems and hardware design IDE. Program registers, route circuit connections, view signals, and run bare-metal firmware simulations directly in your browser.

@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   FolderOpen, FilePlus2, Folder, FileCode, FileText,
   ChevronRight, ChevronDown, MoreHorizontal, Save,
-  Trash2, Edit3, FolderPlus, X, Check
+  Trash2, Edit3, FolderPlus, X, Check, Copy, Download, Upload
 } from 'lucide-react';
 
 import { useFPGAContextSafe } from '../workspaces/fpga/FPGAWorkbenchContext';
-import { NewProjectDialog } from '../dialogs/NewProjectDialog';
+import { ProjectManagerModal } from '../dialogs/ProjectManagerModal';
 import { HDLFile, FPGAProject } from './FPGAPlatform/types';
 import { useProjectStore } from '../../core/state/useProjectStore';
 import { usePerspectiveStore } from '../../core/state/usePerspectiveStore';
+import { ProjectManager } from '../../core/tal/ProjectManager';
 
 // ── File icon by extension ────────────────────────────────────────────────
 function fileIcon(name: string) {
@@ -79,11 +80,28 @@ export const FPGAExplorer: React.FC = () => {
   const { setActivePerspective } = usePerspectiveStore();
 
   const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [filesExpanded, setFilesExpanded] = useState(true);
-  const [addingFile, setAddingFile] = useState(false);
   const [renamingProject, setRenamingProject] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ filePath: string; x: number; y: number } | null>(null);
   const [renamingFile, setRenamingFile] = useState<string | null>(null);
+
+  const [addingFileToFolder, setAddingFileToFolder] = useState<string | null>(null);
+  const [addingFileAtRoot, setAddingFileAtRoot] = useState(false);
+
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({
+    'hdl': true,
+    'testbench': true,
+    'constraints': true,
+    'waveforms': true,
+    'logs': true
+  });
+
+  const [model, setModel] = useState<any>(null);
+
+  useEffect(() => {
+    return ProjectManager.getInstance().onProjectChanged((newModel) => {
+      setModel(newModel);
+    });
+  }, []);
 
   // If FPGAWorkbenchProvider is not mounted yet (e.g. rendering in shell sidebar before workspace loads)
   if (!ctx) {
@@ -105,9 +123,94 @@ export const FPGAExplorer: React.FC = () => {
     );
   }
 
-  const files = Object.values(project.files);
   const activeFile = project.activeFilePath;
 
+  // ── Dynamic folder and file grouping ─────────────────────────────────────
+  const DEFAULT_FOLDERS = ['hdl', 'testbench', 'constraints', 'waveforms', 'logs', 'reports'];
+  
+  const dynamicFolders = useMemo(() => {
+    const folderSet = new Set<string>(DEFAULT_FOLDERS);
+    if (model) {
+      const allFiles = [
+        ...model.hdlFiles,
+        ...model.testbenches,
+        ...model.constraints,
+        ...model.reports,
+        ...model.waveforms,
+        ...model.logs,
+        ...model.buildOutputs
+      ];
+      allFiles.forEach(file => {
+        if (file.path.includes('/')) {
+          folderSet.add(file.path.split('/')[0]);
+        }
+      });
+    } else {
+      Object.keys(project.files).forEach(path => {
+        if (path.includes('/')) {
+          folderSet.add(path.split('/')[0]);
+        }
+      });
+    }
+    return Array.from(folderSet);
+  }, [model, project.files]);
+
+  const { filesByFolder, rootFiles } = useMemo(() => {
+    const groups: Record<string, HDLFile[]> = {};
+    dynamicFolders.forEach(f => { groups[f] = []; });
+    const roots: HDLFile[] = [];
+
+    if (model) {
+      const allFiles = [
+        ...model.hdlFiles,
+        ...model.testbenches,
+        ...model.constraints,
+        ...model.reports,
+        ...model.waveforms,
+        ...model.logs,
+        ...model.buildOutputs
+      ];
+      allFiles.forEach(file => {
+        const hdlFile: HDLFile = {
+          path: file.path,
+          content: file.content,
+          name: file.name,
+          language: file.language as any,
+          isDirty: file.isDirty
+        };
+        if (file.path.includes('/')) {
+          const folder = file.path.split('/')[0];
+          if (!groups[folder]) {
+            groups[folder] = [];
+          }
+          groups[folder].push(hdlFile);
+        } else {
+          roots.push(hdlFile);
+        }
+      });
+    } else {
+      Object.entries(project.files).forEach(([path, file]) => {
+        if (path.includes('/')) {
+          const folder = path.split('/')[0];
+          if (!groups[folder]) {
+            groups[folder] = [];
+          }
+          groups[folder].push(file as HDLFile);
+        } else {
+          roots.push(file as HDLFile);
+        }
+      });
+    }
+
+    return { filesByFolder: groups, rootFiles: roots };
+  }, [model, project.files, dynamicFolders]);
+
+  const toggleFolder = (folder: string) => {
+    setExpandedFolders(prev => ({
+      ...prev,
+      [folder]: prev[folder] !== undefined ? !prev[folder] : false
+    }));
+  };
 
   // ── Open a file in the editor ───────────────────────────────────────────
   const openFile = (path: string) => {
@@ -122,12 +225,21 @@ export const FPGAExplorer: React.FC = () => {
   };
 
   // ── Create a new file ───────────────────────────────────────────────────
-  const createFile = (rawName: string) => {
+  const createFile = (folder: string, rawName: string) => {
     let name = rawName.trim();
-    if (!name.includes('.')) name += '.v';
-    const path = `hdl/${name}`;
+    if (!name.includes('.')) {
+      if (folder === 'testbench') {
+        if (!name.toLowerCase().includes('_tb')) {
+          name += '_tb.v';
+        } else {
+          name += '.v';
+        }
+      } else if (folder === 'constraints') name += '.xdc';
+      else name += '.v';
+    }
+    const path = folder ? `${folder}/${name}` : name;
     const ext = name.split('.').pop() ?? 'v';
-    const isTestbench = name.includes('tb') || name.includes('_test');
+    const isTestbench = name.includes('tb') || name.includes('_test') || folder === 'testbench';
 
     setProject(prev => {
       if (!prev) return prev;
@@ -147,7 +259,8 @@ export const FPGAExplorer: React.FC = () => {
         activeFilePath: path,
       };
     });
-    setAddingFile(false);
+    setAddingFileToFolder(null);
+    setAddingFileAtRoot(false);
     setActivePerspective('hdl');
   };
 
@@ -169,8 +282,14 @@ export const FPGAExplorer: React.FC = () => {
   // ── Rename a file ───────────────────────────────────────────────────────
   const renameFile = (oldPath: string, newName: string) => {
     let name = newName.trim();
-    if (!name.includes('.')) name += '.v';
-    const newPath = `hdl/${name}`;
+    if (!name.includes('.')) {
+      const origExt = oldPath.split('.').pop();
+      if (origExt) name += `.${origExt}`;
+    }
+    const parts = oldPath.split('/');
+    parts[parts.length - 1] = name;
+    const newPath = parts.join('/');
+
     setProject(prev => {
       if (!prev) return prev;
       const oldFile = prev.files[oldPath];
@@ -186,10 +305,121 @@ export const FPGAExplorer: React.FC = () => {
     setContextMenu(null);
   };
 
+  // ── Move a file ─────────────────────────────────────────────────────────
+  const moveFile = (oldPath: string, targetFolder: string) => {
+    setProject(prev => {
+      if (!prev) return prev;
+      const file = prev.files[oldPath];
+      if (!file) return prev;
+      const name = oldPath.split('/').pop() || oldPath;
+      const newPath = targetFolder ? `${targetFolder}/${name}` : name;
+      if (prev.files[newPath]) return prev; // Avoid overwriting
+      const files = { ...prev.files };
+      delete files[oldPath];
+      files[newPath] = { ...file, path: newPath };
+      const openFilePaths = prev.openFilePaths.map(p => p === oldPath ? newPath : p);
+      const activeFilePath = prev.activeFilePath === oldPath ? newPath : prev.activeFilePath;
+      return { ...prev, files, openFilePaths, activeFilePath };
+    });
+    setContextMenu(null);
+  };
+
+  // ── Copy a file ─────────────────────────────────────────────────────────
+  const copyFile = (filePath: string) => {
+    setProject(prev => {
+      if (!prev) return prev;
+      const original = prev.files[filePath];
+      if (!original) return prev;
+      const ext = filePath.split('.').pop() || 'v';
+      const pathWithoutExt = filePath.includes('.') ? filePath.substring(0, filePath.lastIndexOf('.')) : filePath;
+      const copyPath = `${pathWithoutExt}_copy.${ext}`;
+      const copyName = copyPath.split('/').pop() || copyPath;
+      
+      const copyFileObj: HDLFile = {
+        ...original,
+        name: copyName,
+        path: copyPath,
+        isDirty: false
+      };
+      return {
+        ...prev,
+        files: { ...prev.files, [copyPath]: copyFileObj },
+        openFilePaths: [...prev.openFilePaths, copyPath],
+        activeFilePath: copyPath
+      };
+    });
+    setContextMenu(null);
+  };
+
+  // ── Export a file ───────────────────────────────────────────────────────
+  const exportFile = (filePath: string) => {
+    const file = project.files[filePath];
+    if (!file) return;
+    const blob = new Blob([file.content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = file.name;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setContextMenu(null);
+  };
+
+  // ── Import a file ───────────────────────────────────────────────────────
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImportFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = event.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const file = fileList[0];
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const content = e.target?.result as string || '';
+      const name = file.name;
+      const ext = name.split('.').pop() || 'v';
+      let folder = 'hdl';
+      if (ext === 'xdc' || ext === 'pcf') folder = 'constraints';
+      else if (name.includes('tb') || name.includes('_test')) folder = 'testbench';
+      
+      const path = folder ? `${folder}/${name}` : name;
+      
+      setProject(prev => {
+        if (!prev) return prev;
+        const newFile: HDLFile = {
+          name,
+          path,
+          content,
+          language: (ext === 'xdc' || ext === 'pcf' ? ext : 'verilog') as any,
+          isDirty: false,
+          isTestbench: folder === 'testbench'
+        };
+        return {
+          ...prev,
+          files: { ...prev.files, [path]: newFile },
+          openFilePaths: [...prev.openFilePaths, path],
+          activeFilePath: path
+        };
+      });
+    };
+    reader.readAsText(file);
+    if (event.target) event.target.value = ''; // Reset input
+  };
+
   const onNewProject = (proj: FPGAProject) => {
     setProject(proj);
     setProjectName(proj.name);
     setActivePerspective('hdl');
+  };
+
+  const FOLDER_LABELS: Record<string, string> = {
+    hdl: 'Sources',
+    testbench: 'Testbenches',
+    constraints: 'Constraints',
+    waveforms: 'Waveforms',
+    logs: 'Simulation Logs',
+    reports: 'Reports'
   };
 
   return (
@@ -215,11 +445,18 @@ export const FPGAExplorer: React.FC = () => {
               <Save size={12} />
             </button>
             <button
-              onClick={() => setAddingFile(true)}
-              title="New File"
+              onClick={() => setAddingFileAtRoot(true)}
+              title="New Root File"
               className="p-1 rounded text-slate-600 hover:text-cyan-400 hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <FilePlus2 size={12} />
+            </button>
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              title="Import Local File"
+              className="p-1 rounded text-slate-600 hover:text-cyan-400 hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <Upload size={12} />
             </button>
           </div>
         </div>
@@ -253,20 +490,95 @@ export const FPGAExplorer: React.FC = () => {
         {/* Files tree */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden py-1">
 
-          {/* HDL Sources group */}
-          <button
-            className="w-full flex items-center gap-1.5 px-3 py-0.5 text-slate-400 hover:text-slate-300 hover:bg-slate-800/40 transition-colors cursor-pointer"
-            onClick={() => setFilesExpanded(p => !p)}
-          >
-            {filesExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-            <Folder size={12} className="text-amber-400/70" />
-            <span className="text-[10px] font-semibold">Sources</span>
-            <span className="ml-auto text-[9px] text-slate-600">{files.length}</span>
-          </button>
+          {/* Directory groups */}
+          {dynamicFolders.map(folder => {
+            const isExpanded = !!expandedFolders[folder];
+            const folderFiles = filesByFolder[folder] || [];
 
-          {filesExpanded && (
-            <>
-              {files.map(file => (
+            return (
+              <div key={folder} className="mb-1">
+                <div className="w-full flex items-center gap-1.5 px-3 py-0.5 group hover:bg-slate-800/40 transition-colors">
+                  <button
+                    className="flex items-center text-slate-400 hover:text-slate-300 cursor-pointer"
+                    onClick={() => toggleFolder(folder)}
+                  >
+                    {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                  </button>
+                  <Folder size={12} className="text-amber-400/70" />
+                  <span className="text-[10px] font-semibold text-slate-400">
+                    {FOLDER_LABELS[folder] || folder.charAt(0).toUpperCase() + folder.slice(1)}
+                  </span>
+                  <span className="text-[9px] text-slate-600 ml-1">({folderFiles.length})</span>
+                  
+                  {/* Create file in folder button on hover */}
+                  <button
+                    onClick={() => { setAddingFileToFolder(folder); setExpandedFolders(prev => ({ ...prev, [folder]: true })); }}
+                    title={`Add File to ${folder}/`}
+                    className="opacity-0 group-hover:opacity-100 ml-auto p-0.5 rounded text-slate-500 hover:text-cyan-400 cursor-pointer transition-opacity"
+                  >
+                    <FilePlus2 size={10} />
+                  </button>
+                </div>
+
+                {isExpanded && (
+                  <div className="mt-0.5">
+                    {folderFiles.map(file => (
+                      <div key={file.path}>
+                        {renamingFile === file.path ? (
+                          <InlineInput
+                            placeholder={file.name}
+                            onConfirm={name => renameFile(file.path, name)}
+                            onCancel={() => setRenamingFile(null)}
+                          />
+                        ) : (
+                          <div
+                            className={`flex items-center gap-1.5 pl-6 pr-2 py-0.5 cursor-pointer group rounded-sm transition-colors ${
+                              activeFile === file.path
+                                ? 'bg-[#1f2d3d] text-white'
+                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+                            }`}
+                            onClick={() => openFile(file.path)}
+                            onContextMenu={e => {
+                              e.preventDefault();
+                              setContextMenu({ filePath: file.path, x: e.clientX, y: e.clientY });
+                            }}
+                          >
+                            {fileIcon(file.name)}
+                            <span className="flex-1 truncate font-mono">{file.name}</span>
+                            {file.isDirty && <span className="text-amber-400 text-[8px]">●</span>}
+                            {file.isTestbench && (
+                              <span className="text-[8px] text-purple-400/80 font-mono">tb</span>
+                            )}
+                            <button
+                              className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-600 hover:text-slate-300 cursor-pointer transition-opacity"
+                              onClick={e => { e.stopPropagation(); setContextMenu({ filePath: file.path, x: e.clientX, y: e.clientY }); }}
+                            >
+                              <MoreHorizontal size={10} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+
+                    {addingFileToFolder === folder && (
+                      <InlineInput
+                        onConfirm={name => createFile(folder, name)}
+                        onCancel={() => setAddingFileToFolder(null)}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Root-level files section */}
+          {rootFiles.length > 0 && (
+            <div className="mt-2 pt-2 border-t border-[#21262d]">
+              <div className="px-3 py-0.5 text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                Root Files
+              </div>
+              {rootFiles.map(file => (
                 <div key={file.path}>
                   {renamingFile === file.path ? (
                     <InlineInput
@@ -290,9 +602,6 @@ export const FPGAExplorer: React.FC = () => {
                       {fileIcon(file.name)}
                       <span className="flex-1 truncate font-mono">{file.name}</span>
                       {file.isDirty && <span className="text-amber-400 text-[8px]">●</span>}
-                      {file.isTestbench && (
-                        <span className="text-[8px] text-purple-400/80 font-mono">tb</span>
-                      )}
                       <button
                         className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-600 hover:text-slate-300 cursor-pointer transition-opacity"
                         onClick={e => { e.stopPropagation(); setContextMenu({ filePath: file.path, x: e.clientX, y: e.clientY }); }}
@@ -303,42 +612,16 @@ export const FPGAExplorer: React.FC = () => {
                   )}
                 </div>
               ))}
-
-              {addingFile && (
-                <InlineInput
-                  onConfirm={createFile}
-                  onCancel={() => setAddingFile(false)}
-                />
-              )}
-            </>
-          )}
-
-          {/* Constraints group (XDC/PCF files) */}
-          {files.some(f => f.path.endsWith('.xdc') || f.path.endsWith('.pcf')) && (
-            <div className="mt-1">
-              <div className="flex items-center gap-1.5 px-3 py-0.5 text-slate-400">
-                <ChevronDown size={11} />
-                <Folder size={12} className="text-amber-400/70" />
-                <span className="text-[10px] font-semibold">Constraints</span>
-              </div>
-              {files
-                .filter(f => f.path.endsWith('.xdc') || f.path.endsWith('.pcf'))
-                .map(file => (
-                  <div
-                    key={file.path}
-                    className={`flex items-center gap-1.5 pl-6 pr-2 py-0.5 cursor-pointer rounded-sm transition-colors ${
-                      activeFile === file.path
-                        ? 'bg-[#1f2d3d] text-white'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-                    }`}
-                    onClick={() => openFile(file.path)}
-                  >
-                    {fileIcon(file.name)}
-                    <span className="flex-1 truncate font-mono">{file.name}</span>
-                  </div>
-                ))}
             </div>
           )}
+
+          {addingFileAtRoot && (
+            <InlineInput
+              onConfirm={name => createFile('', name)}
+              onCancel={() => setAddingFileAtRoot(false)}
+            />
+          )}
+
         </div>
 
         {/* Board info footer */}
@@ -351,7 +634,7 @@ export const FPGAExplorer: React.FC = () => {
       {/* Context menu */}
       {contextMenu && (
         <div
-          className="fixed z-[300] bg-[#161b22] border border-[#30363d] rounded-md shadow-xl py-1 min-w-[140px]"
+          className="fixed z-[300] bg-[#161b22] border border-[#30363d] rounded-md shadow-xl py-1 min-w-[160px]"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onMouseLeave={() => setContextMenu(null)}
         >
@@ -362,6 +645,43 @@ export const FPGAExplorer: React.FC = () => {
             <Edit3 size={11} /> Rename
           </button>
           <button
+            className="w-full flex items-center gap-2 px-3 py-1.5 text-[11px] text-slate-300 hover:bg-slate-700/60 hover:text-white cursor-pointer transition-colors"
+            onClick={() => { copyFile(contextMenu.filePath); }}
+          >
+            <Copy size={11} /> Duplicate / Copy
+          </button>
+          <button
+            className="w-full flex items-center gap-2 px-3 py-1.5 text-[11px] text-slate-300 hover:bg-slate-700/60 hover:text-white cursor-pointer transition-colors"
+            onClick={() => { exportFile(contextMenu.filePath); }}
+          >
+            <Download size={11} /> Export / Download
+          </button>
+
+          <div className="border-t border-[#30363d] my-1"></div>
+
+          <div className="px-3 py-1 text-[8px] font-bold uppercase text-slate-500">Move to Folder</div>
+          <button
+            className="w-full flex items-center gap-2 pl-6 pr-3 py-1 text-[10px] text-slate-400 hover:bg-slate-700/60 hover:text-white cursor-pointer transition-colors"
+            onClick={() => moveFile(contextMenu.filePath, 'hdl')}
+          >
+            Sources (hdl/)
+          </button>
+          <button
+            className="w-full flex items-center gap-2 pl-6 pr-3 py-1 text-[10px] text-slate-400 hover:bg-slate-700/60 hover:text-white cursor-pointer transition-colors"
+            onClick={() => moveFile(contextMenu.filePath, 'testbench')}
+          >
+            Testbenches (testbench/)
+          </button>
+          <button
+            className="w-full flex items-center gap-2 pl-6 pr-3 py-1 text-[10px] text-slate-400 hover:bg-slate-700/60 hover:text-white cursor-pointer transition-colors"
+            onClick={() => moveFile(contextMenu.filePath, 'constraints')}
+          >
+            Constraints (constraints/)
+          </button>
+
+          <div className="border-t border-[#30363d] my-1"></div>
+
+          <button
             className="w-full flex items-center gap-2 px-3 py-1.5 text-[11px] text-red-400 hover:bg-red-500/10 hover:text-red-300 cursor-pointer transition-colors"
             onClick={() => deleteFile(contextMenu.filePath)}
           >
@@ -370,11 +690,21 @@ export const FPGAExplorer: React.FC = () => {
         </div>
       )}
 
-      {/* New Project dialog */}
-      <NewProjectDialog
+      {/* Hidden file input for import */}
+      <input
+        type="file"
+        ref={fileInputRef}
+        style={{ display: 'none' }}
+        onChange={handleImportFile}
+        accept=".v,.sv,.xdc,.pcf,.vcd,.log,.txt"
+      />
+
+      {/* Project Manager dialog */}
+      <ProjectManagerModal
         isOpen={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
-        onConfirm={onNewProject}
+        currentProject={project}
+        onProjectLoaded={onNewProject}
       />
     </>
   );

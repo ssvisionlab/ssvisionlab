@@ -1,6 +1,7 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 
-export type PerspectiveType = 'board' | 'hdl' | 'simulation' | 'timing' | 'programming' | 'debug';
+export type PerspectiveType = 'dashboard' | 'hdl' | 'logic_simulator' | 'simulation' | 'schematic' | 'board' | 'programming';
 
 interface PerspectiveState {
   activePerspective: PerspectiveType;
@@ -11,22 +12,30 @@ interface PerspectiveState {
   setActiveCanvasView: (viewId: string) => void;
 }
 
-export const usePerspectiveStore = create<PerspectiveState>((set) => ({
-  activePerspective: 'board', // Digital Twin is default
-  
-  setActivePerspective: (perspective) => {
-    // Automatically switch canvas based on perspective
-    const viewMap: Record<PerspectiveType, string> = {
-      board:       'digital_twin',
-      hdl:         'monaco',
-      simulation:  'waveform',
-      timing:      'rtl_viewer',
-      programming: 'pin_planner',
-      debug:       'hardware_manager',
-    };
-    set({ activePerspective: perspective, activeCanvasView: viewMap[perspective] ?? 'digital_twin' });
-  },
+export const usePerspectiveStore = create<PerspectiveState>()(
+  persist(
+    (set) => ({
+      activePerspective: 'dashboard', // Project Summary Dashboard is default first page
+      
+      setActivePerspective: (perspective) => {
+        // Automatically switch canvas based on perspective
+        const viewMap: Record<PerspectiveType, string> = {
+          dashboard:       'dashboard',
+          board:           'digital_twin',
+          hdl:             'monaco',
+          logic_simulator: 'logic_simulator',
+          simulation:      'waveform',
+          schematic:       'rtl_viewer',
+          programming:     'pin_planner',
+        };
+        set({ activePerspective: perspective, activeCanvasView: viewMap[perspective] ?? 'dashboard' });
+      },
 
-  activeCanvasView: 'digital_twin',
-  setActiveCanvasView: (viewId) => set({ activeCanvasView: viewId })
-}));
+      activeCanvasView: 'dashboard',
+      setActiveCanvasView: (viewId) => set({ activeCanvasView: viewId })
+    }),
+    {
+      name: 'ssvisionlab_perspective_store',
+    }
+  )
+);

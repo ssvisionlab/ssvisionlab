@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-export type ViewType = 'entry' | 'home' | 'project_overview' | 'playground' | 'guide' | 'privacy' | 'terms' | 'about' | 'contact' | 'validation';
+export type ViewType = 'entry' | 'home' | 'project_overview' | 'playground' | 'guide' | 'privacy' | 'terms' | 'about' | 'contact' | 'validation' | 'coming_soon';
+export type WorkspaceType = 'schematic' | 'logic_simulation' | 'fpga_development';
 
 export interface WorkbenchLayoutState {
   activityBarVisible: boolean;
@@ -19,8 +20,10 @@ interface WorkbenchState {
   // Legacy App Shell fields
   activeView: ViewType;
   activeGuideId: string | null;
+  activeWorkspace: WorkspaceType;
   setActiveView: (view: ViewType) => void;
   setActiveGuideId: (id: string | null) => void;
+  setActiveWorkspace: (workspace: WorkspaceType) => void;
   
   // Actions
   toggleSidebar: () => void;
@@ -53,8 +56,10 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       
       activeView: 'entry',
       activeGuideId: null,
+      activeWorkspace: 'schematic',
       setActiveView: (view) => set({ activeView: view }),
       setActiveGuideId: (id) => set({ activeGuideId: id }),
+      setActiveWorkspace: (workspace) => set({ activeWorkspace: workspace }),
 
       toggleSidebar: () => set((state) => ({
         layout: { ...state.layout, sidebarVisible: !state.layout.sidebarVisible }
@@ -102,6 +107,10 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     }),
     {
       name: 'ssvisionlab_workbench_layout',
+      partialize: (state) => ({ 
+        layout: state.layout,
+        activeWorkspace: state.activeWorkspace
+      }),
     }
   )
 );

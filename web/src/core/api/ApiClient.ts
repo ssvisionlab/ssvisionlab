@@ -67,7 +67,18 @@ class ApiClient {
         const errText = await response.text();
         throw new Error(errText || `API Error: ${response.status} ${response.statusText}`);
       }
-      return (await response.json()) as T;
+      
+      const contentType = response.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        return (await response.json()) as T;
+      }
+      
+      const text = await response.text();
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        return text as unknown as T;
+      }
     } catch (err: any) {
       console.error(`[ApiClient] Failed to ${method} ${url}:`, err);
       throw err;

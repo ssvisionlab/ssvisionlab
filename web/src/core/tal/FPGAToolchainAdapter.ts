@@ -1,6 +1,8 @@
 import { FPGAProject, ConsoleLogEntry, WaveformSignal, ResourceMetrics, HDLFile } from '../../ui/panels/FPGAPlatform/types';
 import { EngineeringKernel } from '../kernel/EngineeringKernel';
 import { VCDParser } from './vcdParser';
+import { ProjectManager } from './ProjectManager';
+import { logAudit } from '../syncAudit';
 
 
 export interface CompilationResult {
@@ -115,21 +117,37 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
   // ── Phase 1a: Upload ALL files (compile/simulate need testbench too) ───────
   public async syncFilesToBackend(project: FPGAProject): Promise<void> {
-    await this._uploadFiles(project, Object.values(project.files ?? {}));
+    ProjectManager.getInstance().setProject(project);
+    const model = ProjectManager.getInstance().getProjectModel();
+    const files = model 
+      ? [...model.hdlFiles, ...model.testbenches, ...model.constraints] as any[] as HDLFile[]
+      : Object.values(project.files ?? {});
+    await this._uploadFiles(project, files);
   }
 
   // ── Phase 1b: Upload only design files — no testbench (for synthesize/PnR) ─
   // Yosys cannot handle $dumpfile/$dumpvars system tasks in testbenches
   private async syncDesignFilesOnly(project: FPGAProject): Promise<void> {
-    const files = Object.values(project.files ?? {});
-    const designFiles = files.filter(f => !f.isTestbench);
-    const testbenchFiles = files.filter(f => f.isTestbench);
+    ProjectManager.getInstance().setProject(project);
+    const model = ProjectManager.getInstance().getProjectModel();
+    const designFiles = model 
+      ? [...model.hdlFiles, ...model.constraints] as any[] as HDLFile[]
+      : Object.values(project.files ?? {}).filter(f => {
+          const isTb = f.isTestbench || f.path.includes('tb_') || f.path.includes('_tb') || f.content.includes('$dumpvars') || f.content.includes('$dumpfile');
+          return !isTb;
+        });
+    const testbenchFiles = model 
+      ? model.testbenches as any[] as HDLFile[]
+      : Object.values(project.files ?? {}).filter(f => {
+          const isTb = f.isTestbench || f.path.includes('tb_') || f.path.includes('_tb') || f.content.includes('$dumpvars') || f.content.includes('$dumpfile');
+          return isTb;
+        });
 
     await this._uploadFiles(project, designFiles);
 
     const kernel = EngineeringKernel.getInstance();
     for (const file of testbenchFiles) {
-      const backendPath = file.path.replace(/^[^/]+\//, '');
+      const backendPath = file.path;
       try {
         await kernel.fileService.deleteFile(project.id, backendPath);
       } catch (e) {
@@ -142,7 +160,8 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
   private async _uploadFiles(project: FPGAProject, files: HDLFile[]): Promise<void> {
     const kernel = EngineeringKernel.getInstance();
     for (const file of files) {
-      const backendPath = file.path.replace(/^[^/]+\//, '');
+      const backendPath = file.path;
+      logAudit('Stage 5: Backend File API', backendPath, file.content, `Project ID: ${project.id}`);
       try {
         await kernel.fileService.createFile(project.id, backendPath, file.content);
       } catch {
@@ -186,8 +205,18 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
   // ── Get top module name from project files ──────────────────────────────
   private getTopModule(project: FPGAProject): string {
+    ProjectManager.getInstance().setProject(project);
+    const model = ProjectManager.getInstance().getProjectModel();
+    if (model && model.topModule) {
+      return model.topModule;
+    }
     // Priority 1: find a non-testbench .v file and extract the first 'module <name>' from it
-    const sources = Object.values(project.files ?? {}).filter(f => !f.isTestbench && (f.path.endsWith('.v') || f.path.endsWith('.sv')));
+    const sources = model ? model.hdlFiles : Object.values(project.files ?? {}).filter(f => {
+      const isVerilog = f.path.endsWith('.v') || f.path.endsWith('.sv') || f.language === 'verilog';
+      if (!isVerilog) return false;
+      const isTb = f.isTestbench || f.path.includes('tb_') || f.path.includes('_tb') || f.content.includes('$dumpvars') || f.content.includes('$dumpfile');
+      return !isTb;
+    });
     for (const file of sources) {
       const match = file.content.match(/\bmodule\s+(\w+)/);
       if (match) return match[1];

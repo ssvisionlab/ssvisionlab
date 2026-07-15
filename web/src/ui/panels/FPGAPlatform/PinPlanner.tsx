@@ -2,13 +2,18 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
 import { ConstraintParser, ParsedConstraint } from '../../../core/tal/constraintParser';
 import { RTLParser } from '../../../core/tal/rtlParser';
+import { ProjectManager } from '../../../core/tal/ProjectManager';
 import { 
   AlertTriangle, 
   CheckCircle, 
   Download, 
-  FileSpreadsheet,
-  Search,
-  RefreshCw
+  FileSpreadsheet, 
+  Search, 
+  RefreshCw, 
+  Cpu, 
+  Info, 
+  Wand2,
+  Zap
 } from 'lucide-react';
 
 interface BGAPin {
@@ -20,14 +25,14 @@ interface BGAPin {
 }
 
 export const PinPlanner: React.FC = () => {
-  const { project, setProject } = useFPGAContext();
+  const { project, setProject, handlePlaceAndRoute, activeJob } = useFPGAContext();
   
   // Search and local states
   const [searchQuery, setSearchQuery] = useState('');
   const [localConstraints, setLocalConstraints] = useState<ParsedConstraint[]>([]);
 
-  const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K', 'L', 'M', 'N', 'P', 'R', 'T'];
-  const COLS = Array.from({ length: 16 }, (_, i) => i + 1);
+  const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K', 'L', 'M', 'N', 'P', 'R', 'T', 'U', 'V', 'W'];
+  const COLS = Array.from({ length: 19 }, (_, i) => i + 1);
 
   // 1. Generate BGA-256 package pins mapping
   const bgaPins = useMemo(() => {
@@ -64,10 +69,11 @@ export const PinPlanner: React.FC = () => {
     return pins;
   }, []);
 
-  // 2. Parse active ports from top verilog file
+  // 2. Parse active ports from top verilog file via AuthoritativeProjectManager
   const assignablePorts = useMemo(() => {
-    if (!project) return [];
-    const topFile = Object.values(project.files).find(f => f.path.endsWith('top.v') || f.name === 'top.v');
+    const model = ProjectManager.getInstance().getProjectModel();
+    if (!model) return [];
+    const topFile = model.hdlFiles.find(f => f.path.endsWith('top.v') || f.name === 'top.v');
     if (!topFile) return [];
     try {
       const parsed = RTLParser.parse(topFile.content);
@@ -96,10 +102,10 @@ export const PinPlanner: React.FC = () => {
     return [];
   }, [project]);
 
-  // 3. Parse XDC constraints from files on load
+  // 3. Parse XDC constraints from files on load via AuthoritativeProjectManager
   useEffect(() => {
-    if (!project) return;
-    const xdcFile = Object.values(project.files).find(f => f.name.endsWith('.xdc') || f.path.endsWith('.xdc'));
+    const model = ProjectManager.getInstance().getProjectModel();
+    const xdcFile = model?.constraints[0];
     if (xdcFile) {
       const parsed = ConstraintParser.parse(xdcFile.content);
       setLocalConstraints(parsed);
@@ -216,10 +222,49 @@ export const PinPlanner: React.FC = () => {
     saveConstraints([]);
   };
 
+  const handleAutoAssignBasys3 = () => {
+    if (!project) return;
+    
+    // Standard Basys 3 physical pin mappings
+    const standardBasys3Pins: Record<string, string> = {
+      // Switches
+      'sw[0]': 'V17', 'sw[1]': 'V16', 'sw[2]': 'W16', 'sw[3]': 'W17',
+      'sw[4]': 'W15', 'sw[5]': 'V15', 'sw[6]': 'W14', 'sw[7]': 'W13',
+      'sw[8]': 'V2',   'sw[9]': 'T3',  'sw[10]': 'T2', 'sw[11]': 'R3',
+      'sw[12]': 'W2',  'sw[13]': 'U1', 'sw[14]': 'T1', 'sw[15]': 'R2',
+      // LEDs
+      'led[0]': 'U16', 'led[1]': 'E19', 'led[2]': 'U19', 'led[3]': 'V19',
+      'led[4]': 'W18', 'led[5]': 'U15', 'led[6]': 'U14', 'led[7]': 'V14',
+      'led[8]': 'V13', 'led[9]': 'V3',  'led[10]': 'W3', 'led[11]': 'U3',
+      'led[12]': 'P3', 'led[13]': 'N3', 'led[14]': 'P1', 'led[15]': 'L1',
+      // Clock & Buttons
+      'clk': 'W5',
+      'btnc': 'U18', 'btnu': 'T18', 'btnl': 'W19', 'btnr': 'T17', 'btnd': 'U17'
+    };
+
+    const next: ParsedConstraint[] = [];
+    assignablePorts.forEach(port => {
+      const portLower = port.name.toLowerCase();
+      const standardPin = standardBasys3Pins[portLower] || standardBasys3Pins[port.name];
+      if (standardPin) {
+        next.push({
+          portName: port.name,
+          packagePin: standardPin,
+          ioStandard: 'LVCMOS33',
+          isClock: portLower.includes('clk')
+        });
+      }
+    });
+
+    setLocalConstraints(next);
+    saveConstraints(next);
+  };
+
   const saveConstraints = (nextList: ParsedConstraint[]) => {
     if (!project) return;
     const xdcContent = serializeConstraints(nextList);
-    const xdcPath = Object.keys(project.files).find(p => p.endsWith('.xdc')) || 'constraints/top.xdc';
+    const model = ProjectManager.getInstance().getProjectModel();
+    const xdcPath = model?.constraints[0]?.path || Object.keys(project.files).find(p => p.endsWith('.xdc')) || 'constraints/top.xdc';
     const xdcFileName = xdcPath.split('/').pop() || 'top.xdc';
 
     const existingFile = project.files[xdcPath] || {
@@ -302,65 +347,66 @@ export const PinPlanner: React.FC = () => {
         {/* Left: Table title & Icon */}
         <div className="flex items-center gap-2">
           <FileSpreadsheet size={14} className="text-emerald-500" />
-          <span className="text-[11.5px] font-bold text-white font-sans uppercase tracking-wider">Pin Planning Spreadsheet</span>
+          <span className="text-[11.5px] font-bold text-white font-sans uppercase tracking-wider hidden sm:inline">Pin Planner</span>
         </div>
 
         {/* Middle: Search Box */}
-        <div className="w-[200px] h-[26px] bg-[#080a0f] border border-slate-800 rounded-md flex items-center px-2">
+        <div className="w-[160px] h-[26px] bg-[#080a0f] border border-slate-800 rounded-md flex items-center px-2">
           <Search size={11} className="text-slate-650 mr-1.5" />
           <input 
             type="text"
-            placeholder="Search pin, bank or port..."
+            placeholder="Search pin..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="bg-transparent border-none outline-none text-[10px] text-slate-300 w-full font-sans"
           />
         </div>
 
-        {/* Right: Summary Telemetry & Action Buttons */}
-        <div className="flex items-center gap-4 text-[10px]">
-          <div className="flex gap-3 text-slate-450 font-mono">
-            <span>Total: <strong className="text-white">{stats.total}</strong></span>
-            <span>Assigned: <strong className="text-emerald-400">{stats.assigned}</strong></span>
-            <span>Unassigned: <strong className="text-indigo-400">{stats.unassigned}</strong></span>
-          </div>
+        {/* Right: Action Icon Buttons */}
+        <div className="flex items-center gap-2">
+          
+          <button 
+            onClick={handlePlaceAndRoute}
+            className={`h-[26px] px-2.5 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 hover:border-indigo-500/50 text-indigo-400 hover:text-white rounded-md flex items-center justify-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wide cursor-pointer transition-all ${
+              activeJob.status === 'running' && activeJob.stage === 'Place & Route' ? 'animate-pulse' : ''
+            }`}
+            title="Generate Device Bitstream (Place & Route)"
+          >
+            <Zap size={11} className={activeJob.status === 'running' && activeJob.stage === 'Place & Route' ? 'animate-bounce text-indigo-400' : 'text-slate-400'} />
+            <span>Generate Bitstream</span>
+          </button>
 
-          <div className="w-[1px] h-3 bg-slate-800" />
+          <div className="h-4 w-[1px] bg-slate-800 self-center mx-1" />
+
+          {/* Action Icon Buttons */}
+          <button 
+            onClick={handleAutoAssignBasys3}
+            className="h-7 w-7 bg-gradient-to-r from-indigo-950 to-purple-950 hover:from-indigo-900 hover:to-purple-900 border border-indigo-700/60 hover:border-indigo-500 rounded-md flex items-center justify-center text-white cursor-pointer transition-all shadow-[0_0_8px_rgba(99,102,241,0.2)]"
+            title="Auto-Assign Pins: Map Verilog ports to Basys 3 board pins"
+          >
+            <Wand2 size={12} className="text-indigo-400" />
+          </button>
 
           <button 
             onClick={handleClearAll}
-            className="h-[24px] px-2.5 bg-transparent hover:bg-rose-950/20 border border-slate-800 hover:border-rose-900/40 rounded text-[9.5px] font-bold text-slate-450 hover:text-rose-400 flex items-center gap-1 cursor-pointer transition-colors"
+            className="h-7 w-7 bg-[#111622]/50 hover:bg-[#1a2335] border border-slate-800 hover:border-rose-900/40 rounded-md flex items-center justify-center text-slate-450 hover:text-rose-400 cursor-pointer transition-colors"
+            title="Reset All Pin Assignments"
           >
-            <RefreshCw size={10} />
-            Reset All
+            <RefreshCw size={11} />
           </button>
           
           <button 
             onClick={exportToCSV}
-            className="h-[24px] px-2.5 bg-transparent hover:bg-slate-850 border border-slate-800 rounded text-[9.5px] font-bold text-slate-300 flex items-center gap-1 cursor-pointer transition-colors"
+            className="h-7 w-7 bg-[#111622]/50 hover:bg-[#1a2335] border border-slate-800 rounded-md flex items-center justify-center text-slate-350 hover:text-white cursor-pointer transition-colors"
+            title="Export Pin Planner to CSV"
           >
-            <Download size={10} className="text-amber-500" />
-            Export CSV
+            <Download size={11} className="text-amber-500" />
           </button>
         </div>
 
       </div>
 
-      {/* 2. DRC LIVE VALIDATION MESSAGE STRIP */}
-      <div className="px-4 py-1.5 bg-[#0a0d14] border-b border-slate-850 shrink-0 flex flex-col gap-1">
-        {validationErrors.map((err, i) => (
-          <div key={i} className="flex gap-1.5 items-start text-[9.5px] text-rose-400 font-mono leading-normal">
-            <AlertTriangle size={11} className="shrink-0 mt-0.5 text-rose-500 animate-pulse" />
-            <span>DRC Conflict: {err}</span>
-          </div>
-        ))}
-        {validationErrors.length === 0 && (
-          <div className="flex gap-1.5 items-center text-[9.5px] text-emerald-500 font-mono">
-            <CheckCircle size={11} />
-            <span>Design Rule Check status: 0 pin planning conflicts detected.</span>
-          </div>
-        )}
-      </div>
+
 
       {/* 3. EXCEL SPREADSHEET SCROLLABLE GRID */}
       <div className="flex-1 overflow-auto bg-[#07090e] scrollbar-thin">
@@ -438,11 +484,18 @@ export const PinPlanner: React.FC = () => {
                       className="w-full bg-[#080a0f] border border-slate-800 rounded px-2 py-0.5 text-[10px] text-slate-200 outline-none focus:border-sky-500 cursor-pointer font-semibold"
                     >
                       <option value="" className="text-slate-600">-- Unassigned --</option>
-                      {assignablePorts.map(p => (
-                        <option key={p.name} value={p.name} className="text-slate-300 font-mono">
-                          {p.name} ({p.direction === 'input' ? 'IN' : 'OUT'})
-                        </option>
-                      ))}
+                      {assignablePorts.map(p => {
+                        // Check if this port is already assigned to a DIFFERENT physical pin
+                        const isAssignedElsewhere = localConstraints.some(
+                          c => c.portName === p.name && c.packagePin && c.packagePin !== pin.name
+                        );
+                        if (isAssignedElsewhere) return null;
+                        return (
+                          <option key={p.name} value={p.name} className="text-slate-300 font-mono">
+                            {p.name} ({p.direction === 'input' ? 'IN' : 'OUT'})
+                          </option>
+                        );
+                      })}
                     </select>
                   </td>
 

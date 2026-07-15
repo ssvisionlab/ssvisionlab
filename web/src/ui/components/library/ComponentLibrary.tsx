@@ -31,7 +31,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({ workspace, r
   const [activeTab, setActiveTab] = useState<'starred' | 'recent' | 'repository'>('repository');
 
   // Check if there are any components matched
-  const totalMatched = Object.values(groupedComponents).reduce((acc, list) => acc + list.length, 0);
+  const totalMatched = Object.values(groupedComponents).reduce((acc, list) => acc + (list as any).length, 0);
 
   // Resolve Favorite and Recent definitions
   const favoriteDefs = components.filter(c => favorites.includes(c.id));

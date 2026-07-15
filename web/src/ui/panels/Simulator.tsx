@@ -14,11 +14,14 @@ import { MenuBar } from '../components/MenuBar';
 import { StatusBar } from '../components/StatusBar';
 import { SaveLoadDialog } from '../dialogs/SaveLoadDialog';
 import { EmbeddedPlatformIDE } from './EmbeddedPlatform/EmbeddedPlatformIDE';
+import { IDEShell } from '../shell/IDEShell';
+import { FPGAWorkbenchProvider } from '../workspaces/fpga/FPGAWorkbenchContext';
 
 import { GenericComponentDefinitionLoader } from '../../core/registry/GenericComponentDefinitionLoader';
 import { SimulationEngine } from '../../electronics/simulation/SimulationEngine';
 import { SimulationKernel } from '../../electronics/simulation/SimulationKernel';
 import { useWorkspaceManager } from '../../core/services/WorkspaceContext';
+import { useProjectStore } from '../../core/state/useProjectStore';
 
 // Import workspace registration system (Part 4)
 import { WorkspaceRegistry } from '../../core/workspace/WorkspaceRegistry';
@@ -74,6 +77,19 @@ export const Simulator: React.FC = () => {
   }, [registry]);
 
   const { activeWorkspace, setWorkspace } = useWorkspaceManager();
+  const activeProjectId = useProjectStore((state) => state.activeProjectId);
+
+  // Synchronize active workspace with selected project family (e.g. FPGA vs schematic)
+  useEffect(() => {
+    if (activeProjectId) {
+      const isFPGA = activeProjectId === 'basys3_fpga' || activeProjectId.includes('basys3') || activeProjectId.includes('fpga');
+      if (isFPGA && activeWorkspace !== 'fpga_development') {
+        setWorkspace('fpga_development', workspace);
+      } else if (!isFPGA && activeWorkspace === 'fpga_development') {
+        setWorkspace('schematic', workspace);
+      }
+    }
+  }, [activeProjectId, activeWorkspace, setWorkspace, workspace]);
 
   // App Shell / Project States (Part 1)
   const [updateTrigger, setUpdateTrigger] = useState(0);
@@ -257,6 +273,14 @@ export const Simulator: React.FC = () => {
   // Get active workspace config from Registration (Part 4 / 5)
   const activeWorkspaceConfig = WorkspaceRegistry.get(activeWorkspace);
   const WorkspaceComponent = activeWorkspaceConfig?.entryComponent;
+
+  if (activeWorkspace === 'fpga_development') {
+    return (
+      <FPGAWorkbenchProvider>
+        <IDEShell />
+      </FPGAWorkbenchProvider>
+    );
+  }
 
   return (
     <div className="flex flex-col h-screen overflow-hidden text-slate-100 bg-[#060a12] font-sans" id="application-shell-root">

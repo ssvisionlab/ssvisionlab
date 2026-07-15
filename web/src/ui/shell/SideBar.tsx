@@ -2,6 +2,7 @@ import React from 'react';
 import { useWorkbenchStore } from '../../core/state/useWorkbenchStore';
 import { HardwareManager } from '../panels/FPGAPlatform/HardwareManager';
 import { SearchPanel } from './panels/SearchPanel';
+import { FPGAExplorer } from '../panels/FPGAExplorer';
 
 export const SideBar: React.FC = () => {
   const activePanel = useWorkbenchStore(state => state.layout.activeSidebarPanel);
@@ -11,13 +12,7 @@ export const SideBar: React.FC = () => {
   const renderPanel = () => {
     switch (activePanel) {
       case 'explorer':
-        return (
-          <div id="sidebar-explorer-portal" className="h-full w-full">
-            <div className="flex flex-col h-full bg-[#0d1117] items-center justify-center p-4 text-center">
-              <span className="text-[10px] text-slate-650 font-mono">Workspace loading...</span>
-            </div>
-          </div>
-        );
+        return <FPGAExplorer />;
       case 'search':
         return <SearchPanel />;
       case 'hardware':

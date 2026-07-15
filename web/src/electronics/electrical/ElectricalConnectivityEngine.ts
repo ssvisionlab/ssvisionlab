@@ -76,6 +76,7 @@ export class ElectricalConnectivityEngine {
    * Simple print function callable from any part of the app or from the browser dev tools.
    */
   public logDebugState(): void {
+    if (process.env.NODE_ENV === 'production') return;
     console.group('=== [SSVisionLab] Electrical Connectivity Engine Debug ===');
     console.log(`Discovered ${this._lastNets.length} unique electrical networks (Nets)`);
     

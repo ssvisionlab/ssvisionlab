@@ -113,11 +113,10 @@ export class EngineeringAPI {
     if (baseUrl) {
       this.baseUrl = baseUrl;
     } else if (typeof window !== 'undefined') {
-      // In dev: proxy to render backend. In prod: same origin.
-      const isDev = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-      this.baseUrl = isDev ? 'https://ssvisionlab.onrender.com' : window.location.origin;
+      // Always route through local server proxy to bypass CORS
+      this.baseUrl = window.location.origin;
     } else {
-      this.baseUrl = 'https://ssvisionlab.onrender.com';
+      this.baseUrl = '';
     }
   }
 
@@ -187,11 +186,11 @@ export class EngineeringAPI {
     }
   }
 
-  /** POST /api/v1/project/create  body: { name } */
-  public async createProject(name: string): Promise<any> {
+  /** POST /api/v1/project/create  body: { name, example } */
+  public async createProject(name: string, example?: string): Promise<any> {
     try {
-      const proj = await this.request<{ name: string }, any>(
-        '/api/v1/project/create', 'POST', { name }
+      const proj = await this.request<{ name: string; example?: string }, any>(
+        '/api/v1/project/create', 'POST', { name, example }
       );
       // Mirror into localStorage for offline fallback
       const raw = localStorage.getItem('ssvisionlab_projects');
@@ -440,7 +439,7 @@ export class EngineeringAPI {
       path: f.path ?? f.name,
       content: f.content
     }));
-    const topModule = req.project.name?.replace(/[^a-zA-Z0-9_]/g, '_') ?? 'top';
+    const topModule = req.project.topModule || (req.project.name?.replace(/[^a-zA-Z0-9_]/g, '_') ?? 'top');
     return this.request<any, EngineeringJobResponse<CompileRTLResult>>(
       '/api/v1/compile', 'POST',
       { projectId: req.project.id, files: projectFiles, topModule }
@@ -453,7 +452,7 @@ export class EngineeringAPI {
       path: f.path ?? f.name,
       content: f.content
     }));
-    const topModule = req.project.name?.replace(/[^a-zA-Z0-9_]/g, '_') ?? 'top';
+    const topModule = req.project.topModule || (req.project.name?.replace(/[^a-zA-Z0-9_]/g, '_') ?? 'top');
     return this.request<any, EngineeringJobResponse<SimulateRTLResult>>(
       '/api/v1/simulate', 'POST',
       { projectId: req.project.id, files: projectFiles, topModule }

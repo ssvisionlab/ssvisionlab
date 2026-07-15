@@ -370,6 +370,14 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
           Object.keys(updatedFiles).forEach(k => {
             updatedFiles[k] = { ...updatedFiles[k], isDirty: false };
           });
+          if (res.hexContent) {
+            updatedFiles['build/app.hex'] = {
+              name: 'app.hex',
+              path: 'build/app.hex',
+              content: res.hexContent,
+              language: 'plaintext'
+            };
+          }
           const updated = { ...prev, files: updatedFiles };
           saveProjectToStorage(updated);
           return updated;

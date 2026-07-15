@@ -24,7 +24,8 @@ interface WorkspaceContextProps {
 const WorkspaceContext = createContext<WorkspaceContextProps | undefined>(undefined);
 
 export const WorkspaceProvider: React.FC<{ readonly children: ReactNode }> = ({ children }) => {
-  const [activeWorkspaceInternal, setActiveWorkspaceInternal] = useState<WorkspaceType>('schematic');
+  const activeWorkspaceInternal = useWorkbenchStore((state) => state.activeWorkspace);
+  const setActiveWorkspaceInternal = useWorkbenchStore((state) => state.setActiveWorkspace);
 
   const storeLayout = useWorkbenchStore((state) => state.layout);
   const currentLayout = storeLayout || defaultLayout;

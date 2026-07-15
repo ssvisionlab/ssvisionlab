@@ -25,33 +25,15 @@ interface ScopeNode {
 }
 
 export const WaveformViewer: React.FC = () => {
-  const { project } = useFPGAContext();
-  const vcdFile = project?.files?.['simulation.vcd'];
-
-  const [parsedData, setParsedData] = useState<{ signals: WaveformSignal[]; durationNs: number }>({
-    signals: [],
-    durationNs: 1000
-  });
-
-  useEffect(() => {
-    if (vcdFile && vcdFile.content) {
-      try {
-        const parsed = VCDParser.parse(vcdFile.content);
-        setParsedData({
-          signals: parsed.signals || [],
-          durationNs: parsed.durationNs || 1000
-        });
-      } catch (e) {
-        console.error('Failed to parse VCD file:', e);
-      }
-    } else {
-      setParsedData({ signals: [], durationNs: 1000 });
-    }
-  }, [vcdFile]);
-
-  const signals = parsedData.signals;
-  const durationNs = parsedData.durationNs;
-  const vcdContent = vcdFile?.content || '';
+  const { 
+    waveformSignals: signals, 
+    setWaveformSignals: setSignals, 
+    waveformDurationNs: durationNs,
+    vcdContent,
+    project,
+    handleSimulate,
+    activeJob
+  } = useFPGAContext();
 
   // Download VCD file
   const handleDownloadVCD = useCallback(() => {
@@ -66,18 +48,11 @@ export const WaveformViewer: React.FC = () => {
     URL.revokeObjectURL(url);
   }, [vcdContent, signals, durationNs, project]);
 
-  if (!vcdFile || !vcdFile.content) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-[#060811] text-slate-400 font-sans text-xs">
-        Compile the project to generate this artifact.
-      </div>
-    );
-  }
-
   // Navigation & Zoom State
   const [zoom, setZoom] = useState(2.0); // pixels per ns
   const [scrollOffset, setScrollOffset] = useState(0); // horizontal pan in pixels
   const [scrollTop, setScrollTop] = useState(0); // vertical scroll in pixels
+  const [dimensions, setDimensions] = useState({ width: 800, height: 600 });
   
   // Cursors & Measurements
   const [cursorA, setCursorA] = useState<number | null>(50); // ns
@@ -97,9 +72,35 @@ export const WaveformViewer: React.FC = () => {
   // Refs
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const draggingMarkerRef = useRef<'A' | 'B' | null>(null);
   
   const ROW_HEIGHT = 28;
   const HEADER_HEIGHT = 32;
+
+  // Track resizing of canvas container
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const handleResize = () => {
+      setDimensions({
+        width: canvas.clientWidth,
+        height: canvas.clientHeight
+      });
+    };
+
+    handleResize();
+
+    const observer = new ResizeObserver(handleResize);
+    observer.observe(canvas);
+
+    window.addEventListener('resize', handleResize);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
 
   // Build the hierarchical VCD scope tree
   const scopeTree = useMemo(() => {
@@ -152,7 +153,7 @@ export const WaveformViewer: React.FC = () => {
   };
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    setScrollTop(e.currentTarget.scrollTop);
+    setScrollTop(Math.round(e.currentTarget.scrollTop));
   };
 
   // Drag horizontal timeline
@@ -161,35 +162,95 @@ export const WaveformViewer: React.FC = () => {
   const startScrollOffset = useRef(0);
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = canvasRef.current!.getBoundingClientRect();
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    if (y < HEADER_HEIGHT) {
-      // Clicked on timescale header: set cursor A/B
+    // Check if clicked near marker A or B (tolerance 12 pixels)
+    const xA = cursorA !== null ? cursorA * zoom - scrollOffset : -999;
+    const xB = cursorB !== null ? cursorB * zoom - scrollOffset : -999;
+    const hitTolerance = 12;
+
+    if (cursorA !== null && Math.abs(x - xA) <= hitTolerance) {
+      draggingMarkerRef.current = 'A';
+      setActiveCursor('A');
+    } else if (cursorB !== null && Math.abs(x - xB) <= hitTolerance) {
+      draggingMarkerRef.current = 'B';
+      setActiveCursor('B');
+    } else if (y < HEADER_HEIGHT) {
+      // Clicked on timescale header but not on existing markers: place and drag the closest cursor
       const timeNs = Math.max(0, Math.min((x + scrollOffset) / zoom, durationNs));
-      if (activeCursor === 'A') {
-        setCursorA(Math.round(timeNs * 10) / 10);
+      const roundedTime = Math.round(timeNs * 10) / 10;
+      
+      const distA = cursorA !== null ? Math.abs(x - xA) : 9999;
+      const distB = cursorB !== null ? Math.abs(x - xB) : 9999;
+      
+      if (distA <= distB) {
+        setCursorA(roundedTime);
+        setActiveCursor('A');
+        draggingMarkerRef.current = 'A';
       } else {
-        setCursorB(Math.round(timeNs * 10) / 10);
+        setCursorB(roundedTime);
+        setActiveCursor('B');
+        draggingMarkerRef.current = 'B';
       }
     } else {
-      // Clicked on waveform canvas: drag to scroll or edit
+      // Clicked on waveform canvas: drag to scroll or pan horizontally
       isDragging.current = true;
       startDragX.current = e.clientX;
       startScrollOffset.current = scrollOffset;
+      canvas.style.cursor = 'grabbing';
     }
   };
 
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (isDragging.current) {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (draggingMarkerRef.current) {
+      canvas.style.cursor = 'ew-resize';
+      const timeNs = Math.max(0, Math.min((x + scrollOffset) / zoom, durationNs));
+      const roundedTime = Math.round(timeNs * 10) / 10;
+      if (draggingMarkerRef.current === 'A') {
+        setCursorA(roundedTime);
+      } else {
+        setCursorB(roundedTime);
+      }
+    } else if (isDragging.current) {
+      canvas.style.cursor = 'grabbing';
       const deltaX = e.clientX - startDragX.current;
       setScrollOffset(Math.max(0, startScrollOffset.current - deltaX));
+    } else {
+      // Set appropriate cursors on hover
+      const xA = cursorA !== null ? cursorA * zoom - scrollOffset : -999;
+      const xB = cursorB !== null ? cursorB * zoom - scrollOffset : -999;
+      const hitTolerance = 12;
+
+      const isNearA = cursorA !== null && Math.abs(x - xA) <= hitTolerance;
+      const isNearB = cursorB !== null && Math.abs(x - xB) <= hitTolerance;
+
+      if (isNearA || isNearB) {
+        canvas.style.cursor = 'ew-resize';
+      } else if (y < HEADER_HEIGHT) {
+        canvas.style.cursor = 'pointer';
+      } else {
+        canvas.style.cursor = 'grab';
+      }
     }
   };
 
   const handleCanvasMouseUp = () => {
+    const canvas = canvasRef.current;
     isDragging.current = false;
+    draggingMarkerRef.current = null;
+    if (canvas) {
+      canvas.style.cursor = 'grab';
+    }
   };
 
   // 2. High-Performance Canvas Rendering Engine
@@ -267,6 +328,14 @@ export const WaveformViewer: React.FC = () => {
       // Alternating row background
       ctx.fillStyle = i % 2 === 0 ? 'rgba(30, 41, 59, 0.05)' : 'rgba(30, 41, 59, 0.15)';
       ctx.fillRect(0, yRow, width, ROW_HEIGHT);
+
+      // Draw bottom row border to align with left panels
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.3)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, yRow + ROW_HEIGHT);
+      ctx.lineTo(width, yRow + ROW_HEIGHT);
+      ctx.stroke();
 
       const pts = sig.values;
       if (pts.length === 0) continue;
@@ -384,7 +453,7 @@ export const WaveformViewer: React.FC = () => {
       }
     }
 
-  }, [zoom, scrollOffset, scrollTop, cursorA, cursorB, bookmarks, visibleSignals, valueFormat, durationNs]);
+  }, [zoom, scrollOffset, scrollTop, cursorA, cursorB, bookmarks, visibleSignals, valueFormat, durationNs, dimensions]);
 
   // 3. Signal Value Formatter
   const formatBusVal = (val: string | number, format: 'hex' | 'bin' | 'dec' | 'ascii') => {
@@ -501,8 +570,42 @@ export const WaveformViewer: React.FC = () => {
         </div>
 
         {isExpanded && (
-          <div>
+          <div className="space-y-0.5">
+            {/* Sub-scopes */}
             {Array.from(node.subScopes.values()).map(sub => renderScopeNode(sub, depth + 1))}
+            
+            {/* Signals in this scope */}
+            {node.signals.map((sig, idx) => {
+              const isChecked = sig.expanded !== false;
+              const isFav = favorites.has(sig.name);
+              return (
+                <div 
+                  key={`${node.fullName}.sig.${sig.name}_${idx}`}
+                  className="flex items-center justify-between py-0.5 hover:bg-slate-800/20 rounded text-[10px] font-mono group"
+                  style={{ paddingLeft: `${(depth + 1) * 12 + 10}px`, paddingRight: '4px' }}
+                >
+                  <label className="flex items-center gap-1.5 cursor-pointer truncate flex-1 min-w-0">
+                    <input 
+                      type="checkbox" 
+                      checked={isChecked}
+                      onChange={() => toggleSignalVisibility(sig.name)}
+                      className="rounded border-slate-700 bg-slate-950 accent-sky-500 cursor-pointer w-3 h-3 shrink-0"
+                    />
+                    <span className={`truncate text-[10px] ${isChecked ? 'text-slate-200' : 'text-slate-500'}`}>{sig.name}</span>
+                  </label>
+                  
+                  <button 
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleFavorite(sig.name);
+                    }}
+                    className="p-0.5 bg-transparent border-none text-slate-550 hover:text-amber-400 cursor-pointer shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
+                  >
+                    <Star size={9} fill={isFav ? '#fbbf24' : 'none'} className={isFav ? 'text-amber-400' : 'text-slate-500'} />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -562,30 +665,21 @@ export const WaveformViewer: React.FC = () => {
         </div>
 
         {/* Marker & Delta Measurements */}
-        <div className="flex items-center gap-3 text-[10px]">
-          <div className="flex items-center gap-1">
-            <span 
-              className={`px-2 py-0.5 rounded cursor-pointer border ${activeCursor === 'A' ? 'bg-amber-500/20 text-amber-300 border-amber-400' : 'bg-slate-950 text-slate-400 border-slate-800'}`}
-              onClick={() => setActiveCursor('A')}
-            >
-              Marker A: <b className="font-mono">{cursorA !== null ? `${cursorA} ns` : 'None'}</b>
-            </span>
-            <span 
-              className={`px-2 py-0.5 rounded cursor-pointer border ${activeCursor === 'B' ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400' : 'bg-slate-950 text-slate-400 border-slate-800'}`}
-              onClick={() => setActiveCursor('B')}
-            >
-              Marker B: <b className="font-mono">{cursorB !== null ? `${cursorB} ns` : 'None'}</b>
-            </span>
+        <div className="flex items-center gap-2.5 text-[10px]">
+          <div className="flex items-center gap-2.5 bg-slate-950 px-2.5 py-1 border border-slate-800 rounded font-mono text-[9px] shrink-0">
+            <span className="text-amber-400 font-bold">A: <span className="text-slate-300 font-medium">{cursorA !== null ? `${cursorA} ns` : '--'}</span></span>
+            <span className="text-slate-800">|</span>
+            <span className="text-indigo-400 font-bold">B: <span className="text-slate-300 font-medium">{cursorB !== null ? `${cursorB} ns` : '--'}</span></span>
+            {deltaT !== null && (
+              <>
+                <span className="text-slate-800">|</span>
+                <span className="text-sky-400 font-bold">Δt: <span className="text-slate-200 font-medium">{deltaT.toFixed(1)} ns</span> <span className="text-slate-500 text-[8px]">({deltaFreq} MHz)</span></span>
+              </>
+            )}
           </div>
 
-          {deltaT !== null && (
-            <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/10 text-sky-400 font-semibold border border-sky-400/20 font-mono">
-              Δt = {deltaT.toFixed(1)} ns ({deltaFreq} MHz)
-            </div>
-          )}
-
           <button onClick={handleAddBookmark} 
-            className="flex items-center gap-1 px-2 py-0.5 bg-slate-900 border border-slate-800 rounded hover:text-white text-slate-400 cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1 bg-slate-900 border border-slate-800 rounded hover:text-white text-slate-400 cursor-pointer text-[10px] h-[22px]"
           >
             <Bookmark size={11} className="text-purple-400" /> Book
           </button>
@@ -595,9 +689,9 @@ export const WaveformViewer: React.FC = () => {
             onClick={handleDownloadVCD}
             disabled={signals.length === 0}
             title={signals.length === 0 ? 'Run simulation first to generate VCD' : 'Download VCD file'}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer transition-colors ${
+            className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer transition-colors text-[10px] h-[22px] ${
               signals.length === 0
-                ? 'text-slate-700 border-slate-900 cursor-not-allowed'
+                ? 'text-slate-700 border-slate-900 cursor-not-allowed bg-transparent'
                 : 'text-emerald-400 border-emerald-700/50 hover:bg-emerald-500/10 bg-slate-900'
             }`}
           >
@@ -630,41 +724,55 @@ export const WaveformViewer: React.FC = () => {
             />
           </div>
           
-          {/* Top Half: Scopes */}
-          <div className="flex-1 overflow-y-auto border-b border-slate-800/60 p-1.5">
-            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-widest px-2 mb-1">Module Scopes</div>
-            {renderScopeNode(scopeTree)}
-          </div>
-
-          {/* Bottom Half: Variables in Scope */}
-          <div className="h-48 overflow-y-auto p-1.5 flex flex-col bg-[#030509]/30">
-            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-widest px-2 mb-1">Signals in Scope</div>
-            {filteredTreeSignals.map(sig => {
-              const isChecked = sig.expanded !== false;
-              const isFav = favorites.has(sig.name);
-              return (
-                <div key={sig.name} className="flex items-center justify-between py-0.5 px-2 hover:bg-slate-800/20 rounded font-mono text-[10px]">
-                  <label className="flex items-center gap-1.5 cursor-pointer truncate">
-                    <input 
-                      type="checkbox" 
-                      checked={isChecked}
-                      onChange={() => toggleSignalVisibility(sig.name)}
-                      className="rounded border-slate-700 bg-slate-950 accent-sky-500"
-                    />
-                    <span className="text-slate-350 truncate">{sig.name}</span>
-                  </label>
-                  
-                  <button 
-                    onClick={() => toggleFavorite(sig.name)}
-                    className="p-0.5 bg-transparent border-none text-slate-550 hover:text-amber-400 cursor-pointer"
-                  >
-                    <Star size={10} fill={isFav ? '#fbbf24' : 'none'} className={isFav ? 'text-amber-400' : 'text-slate-500'} />
-                  </button>
-                </div>
-              );
-            })}
-            {filteredTreeSignals.length === 0 && (
-              <div className="text-[10px] text-slate-500 italic p-2">Select a scope above to view signals.</div>
+          {/* Unified Explorer Tree with search support */}
+          <div className="flex-1 overflow-y-auto p-1.5 scrollbar-thin">
+            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-widest px-2 mb-1">
+              {searchQuery ? 'Search Results' : 'Module Scopes & Signals'}
+            </div>
+            
+            {searchQuery ? (
+              <div className="space-y-0.5">
+                {signals
+                  .filter(s => s.name.toLowerCase().includes(searchQuery.toLowerCase()))
+                  .map((sig, idx) => {
+                    const isChecked = sig.expanded !== false;
+                    const isFav = favorites.has(sig.name);
+                    return (
+                      <div 
+                        key={`search.${sig.name}_${idx}`}
+                        className="flex items-center justify-between py-1 px-2 hover:bg-slate-800/20 rounded text-[10px] font-mono group"
+                      >
+                        <label className="flex items-center gap-1.5 cursor-pointer truncate flex-1 min-w-0">
+                          <input 
+                            type="checkbox" 
+                            checked={isChecked}
+                            onChange={() => toggleSignalVisibility(sig.name)}
+                            className="rounded border-slate-700 bg-slate-950 accent-sky-500 cursor-pointer w-3 h-3 shrink-0"
+                          />
+                          <span className={`truncate text-[10px] ${isChecked ? 'text-slate-200' : 'text-slate-500'}`}>
+                            {sig.name} <span className="text-[8px] text-slate-500 font-sans">({sig.hierarchy})</span>
+                          </span>
+                        </label>
+                        
+                        <button 
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleFavorite(sig.name);
+                          }}
+                          className="p-0.5 bg-transparent border-none text-slate-550 hover:text-amber-400 cursor-pointer shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
+                        >
+                          <Star size={9} fill={isFav ? '#fbbf24' : 'none'} className={isFav ? 'text-amber-400' : 'text-slate-500'} />
+                        </button>
+                      </div>
+                    );
+                  })
+                }
+                {signals.filter(s => s.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
+                  <div className="text-[10px] text-slate-550 italic p-2">No matching signals found.</div>
+                )}
+              </div>
+            ) : (
+              renderScopeNode(scopeTree)
             )}
           </div>
         </div>
@@ -707,6 +815,7 @@ export const WaveformViewer: React.FC = () => {
           {/* Actual Canvas */}
           <canvas
             ref={canvasRef}
+            style={{ transform: `translateY(${scrollTop}px)` }}
             className="absolute left-0 top-0 w-full h-full block cursor-ew-resize"
             onMouseDown={handleCanvasMouseDown}
             onMouseMove={handleCanvasMouseMove}
@@ -725,12 +834,11 @@ export const WaveformViewer: React.FC = () => {
 
       {/* Empty State — overlay when no signals loaded */}
       {signals.length === 0 && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#060811]/90 z-10 pointer-events-none">
-          <Activity size={40} className="text-slate-700 mb-4" strokeWidth={1} />
-          <div className="text-slate-400 font-semibold text-sm">No Waveform Data</div>
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#060811]/90 z-10">
+          <Activity size={40} className="text-slate-700 mb-4 animate-pulse" strokeWidth={1} />
+          <div className="text-slate-400 font-semibold text-sm">No waveform available.</div>
           <div className="text-slate-600 text-[11px] mt-1 text-center max-w-xs">
-            Click <span className="text-cyan-400 font-mono font-bold">Simulate</span> in the toolbar to generate signals.
-            <br />VCD data will appear here after simulation completes.
+            Run a simulation to generate standard IEEE 1364 VCD logs.
           </div>
         </div>
       )}

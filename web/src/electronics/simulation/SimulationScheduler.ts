@@ -95,35 +95,38 @@ export class SimulationScheduler {
     // 4. Resolve every Net & Store final Net state
     this.context.netStateManager.resolveNets();
 
-    // Temporarily print Battery, Switch, LED, and Net states once per tick for Sprint W3.1.0 debug support
-    console.group(`=== [SSVisionLab] Simulation Tick #${tickNumber} Debug Logs ===`);
-    for (const comp of components) {
-      const workspaceComp = this.context.workspace.componentManager.getComponent(comp.id);
-      if (workspaceComp) {
-        if (workspaceComp.definitionId === 'battery') {
-          console.log(`Battery [${comp.id}] -> Driving positive (+) pin HIGH, negative (-) pin LOW`);
-        } else if (workspaceComp.definitionId === 'switch' || workspaceComp.definitionId === 'switch_spst') {
-          const isClosed = workspaceComp.properties.state === true || 
-                           workspaceComp.properties.state === 'on' || 
-                           workspaceComp.properties.state === 'closed' || 
-                           !!workspaceComp.properties.closed;
-          console.log(`Switch [${comp.id}] -> State: ${isClosed ? 'CLOSED' : 'OPEN'}`);
-        } else if (workspaceComp.definitionId === 'led') {
-          console.log(`LED [${comp.id}] -> State: ${workspaceComp.properties.on ? 'ON (Illuminated)' : 'OFF'}`);
+    const isDev = process.env.NODE_ENV !== 'production';
+    if (isDev) {
+      // Temporarily print Battery, Switch, LED, and Net states once per tick for Sprint W3.1.0 debug support
+      console.group(`=== [SSVisionLab] Simulation Tick #${tickNumber} Debug Logs ===`);
+      for (const comp of components) {
+        const workspaceComp = this.context.workspace.componentManager.getComponent(comp.id);
+        if (workspaceComp) {
+          if (workspaceComp.definitionId === 'battery') {
+            console.log(`Battery [${comp.id}] -> Driving positive (+) pin HIGH, negative (-) pin LOW`);
+          } else if (workspaceComp.definitionId === 'switch' || workspaceComp.definitionId === 'switch_spst') {
+            const isClosed = workspaceComp.properties.state === true || 
+                             workspaceComp.properties.state === 'on' || 
+                             workspaceComp.properties.state === 'closed' || 
+                             !!workspaceComp.properties.closed;
+            console.log(`Switch [${comp.id}] -> State: ${isClosed ? 'CLOSED' : 'OPEN'}`);
+          } else if (workspaceComp.definitionId === 'led') {
+            console.log(`LED [${comp.id}] -> State: ${workspaceComp.properties.on ? 'ON (Illuminated)' : 'OFF'}`);
+          }
         }
       }
-    }
-    
-    // Print Net States
-    const netStates = this.context.netStateManager.getAllNetStates();
-    console.log("Net States:");
-    netStates.forEach(ns => {
-      console.log(`  Net ID: ${ns.netId} -> Resolved State: ${ns.state}`);
-    });
-    console.groupEnd();
+      
+      // Print Net States
+      const netStates = this.context.netStateManager.getAllNetStates();
+      console.log("Net States:");
+      netStates.forEach(ns => {
+        console.log(`  Net ID: ${ns.netId} -> Resolved State: ${ns.state}`);
+      });
+      console.groupEnd();
 
-    // Temporarily expose current states to console for debug support
-    this.context.netStateManager.logDebugState();
+      // Temporarily expose current states to console for debug support
+      this.context.netStateManager.logDebugState();
+    }
 
     // --- SPRINT W3.1.2 ARCHITECTURAL TRACE INSTRUMENTATION ---
     if (tickNumber === 1) {

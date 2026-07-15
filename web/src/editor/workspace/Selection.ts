@@ -218,7 +218,9 @@ export class Selection {
    * @param direction 'left' | 'right' | 'top' | 'bottom' | 'center-h' | 'center-v'
    */
   public alignSelected(direction: 'left' | 'right' | 'top' | 'bottom' | 'center-h' | 'center-v'): void {
-    console.log(`Command Executed: Align ${direction} for components:`, this.selectedComponentIds);
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`Command Executed: Align ${direction} for components:`, this.selectedComponentIds);
+    }
     this.onChange?.();
   }
 
@@ -227,7 +229,9 @@ export class Selection {
    * @param axis 'horizontal' | 'vertical'
    */
   public distributeSelected(axis: 'horizontal' | 'vertical'): void {
-    console.log(`Command Executed: Distribute ${axis} for components:`, this.selectedComponentIds);
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`Command Executed: Distribute ${axis} for components:`, this.selectedComponentIds);
+    }
     this.onChange?.();
   }
 
@@ -239,7 +243,9 @@ export class Selection {
     if (ids.length < 2) return;
     const groupId = `group_${Date.now()}`;
     ids.forEach(id => this.addToGroup(groupId, id));
-    console.log(`Command Executed: Group created with ID ${groupId} for components:`, ids);
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`Command Executed: Group created with ID ${groupId} for components:`, ids);
+    }
     this.onChange?.();
   }
 
@@ -252,7 +258,9 @@ export class Selection {
       for (const [groupId, group] of this.groups.entries()) {
         if (group.has(id)) {
           this.removeFromGroup(groupId, id);
-          console.log(`Command Executed: Removed component ${id} from group ${groupId}`);
+          if (process.env.NODE_ENV !== 'production') {
+            console.log(`Command Executed: Removed component ${id} from group ${groupId}`);
+          }
         }
       }
     });
@@ -265,7 +273,9 @@ export class Selection {
   public lockSelected(): void {
     const ids = this.selectedComponentIds;
     ids.forEach(id => this.lock(id));
-    console.log(`Command Executed: Locked components:`, ids);
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`Command Executed: Locked components:`, ids);
+    }
     this.onChange?.();
   }
 
@@ -274,7 +284,9 @@ export class Selection {
    */
   public unlockComponents(ids: string[]): void {
     ids.forEach(id => this.unlock(id));
-    console.log(`Command Executed: Unlocked components:`, ids);
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`Command Executed: Unlocked components:`, ids);
+    }
     this.onChange?.();
   }
 }

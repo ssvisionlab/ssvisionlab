@@ -62,10 +62,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       const parts = path.split('/');
       const folder = parts[0];
       if (groups[folder]) {
-        groups[folder].push(file);
+        groups[folder].push(file as EmbeddedFile);
       } else {
         if (!groups['src']) groups['src'] = [];
-        groups['src'].push(file);
+        groups['src'].push(file as EmbeddedFile);
       }
     });
 
@@ -106,7 +106,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#05080f] border-r border-slate-800 text-slate-300 w-60 select-none" id="embedded-project-tree">
+    <div className="flex flex-col h-full bg-[#05080f] border-r border-slate-800 text-slate-300 w-full select-none" id="embedded-project-tree">
       <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800 bg-[#020408] shrink-0">
         <div className="flex items-center gap-1.5">
           <Cpu size={14} className="text-amber-400" />

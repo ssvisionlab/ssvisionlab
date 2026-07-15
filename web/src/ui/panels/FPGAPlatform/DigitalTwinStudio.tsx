@@ -1,18 +1,18 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
 import { useSimulationStore } from '../../../core/state/useSimulationStore';
+import { useLayoutStore } from '../../../core/state/useLayoutStore';
 import { BASYS3_SVG, STM32_SVG, ESP32_SVG, UNO_SVG } from '../../components/BoardSVGs';
 import { 
   Crosshair, 
   ZoomIn, 
   ZoomOut, 
   Maximize, 
-  Power, 
-  AlertCircle
+  AlertCircle,
+  Cpu,
+  RotateCcw,
+  Grid
 } from 'lucide-react';
-import { EngineeringKernel } from '../../../core/kernel/EngineeringKernel';
-import { FPGAToolchainAdapter } from '../../../core/tal/FPGAToolchainAdapter';
-import { RTLParser } from '../../../core/tal/rtlParser';
 
 // Segment mappings for hex display
 const SEGMENTS_MAP: Record<string, number[]> = {
@@ -35,14 +35,30 @@ const SEGMENTS_MAP: Record<string, number[]> = {
   ' ': [0, 0, 0, 0, 0, 0, 0],
 };
 
+// Safely query element by ID inside container, avoiding CSS query syntax errors (e.g. from brackets)
+const getElementByIdInContainer = (container: HTMLElement, id: string): SVGElement | null => {
+  if (!id) return null;
+  const el = document.getElementById(id);
+  if (el && container.contains(el)) {
+    return el as unknown as SVGElement;
+  }
+  try {
+    return container.querySelector(`[id=${JSON.stringify(id)}]`) as SVGElement | null;
+  } catch {
+    return null;
+  }
+};
+
 export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }) => {
-  const { selectedSignal, setSelectedSignal, project } = useFPGAContext();
-  const { inputs, setInputs, outputs, setOutputs } = useSimulationStore();
+  const { selectedSignal, setSelectedSignal, project, setWaveformSignals, setVcdContent, handleProgram, activeJob } = useFPGAContext();
+  const { inputs, setInputs, outputs, setOutputs, setTime, setWaveformData, runtimeSession, time } = useSimulationStore();
   const containerRef = useRef<HTMLDivElement>(null);
   
-  // Transform State (Zoom / Pan)
-  const [scale, setScale] = useState(1);
-  const [position, setPosition] = useState({ x: 0, y: 0 });
+  // Transform State (Zoom / Pan - Persisted Globally)
+  const scale = useLayoutStore(state => state.boardScale);
+  const setScale = useLayoutStore(state => state.setBoardScale);
+  const position = useLayoutStore(state => state.boardPosition);
+  const setPosition = useLayoutStore(state => state.setBoardPosition);
   const isDragging = useRef(false);
   const lastMousePos = useRef({ x: 0, y: 0 });
   
@@ -56,25 +72,13 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
   const [showSevenSeg, setShowSevenSeg] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
 
-  // Interactive Session State
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [sessionLoading, setSessionLoading] = useState(false);
-  const [allLedsActive, setAllLedsActive] = useState(false);
+  // Infinite Grid and Spacing states
+  const [gridEnabled, setGridEnabled] = useState(true);
+  const [gridSize, setGridSize] = useState(10);
 
-  const toolchain = useRef(new FPGAToolchainAdapter());
-
-  // Parse active module to support offline local evaluation
-  const activeModule = useMemo(() => {
-    if (!project) return null;
-    const topFile = Object.values(project.files).find(f => f.path.endsWith('top.v') || f.name === 'top.v');
-    if (!topFile) return null;
-    try {
-      const parsed = RTLParser.parse(topFile.content);
-      return parsed ? parsed[0] : null;
-    } catch {
-      return null;
-    }
-  }, [project]);
+  // Connection/Status Indicator State
+  const sessionLoading = false;
+  const sessionId = null;
 
   // Map physical board pin to session signals (case-insensitive, supporting bus notation)
   const findSessionSignal = useCallback((pinName: string, signalsMap: Record<string, number>) => {
@@ -107,155 +111,8 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     return null;
   }, []);
 
-  // Client-Side Fallback Combinator Evaluator
-  const evaluateLocalOutputs = useCallback((currInputs: Record<string, number>) => {
-    const currOutputs: Record<string, number> = {};
-
-    // Standard fallback mapping: led[i] = sw[i]
-    for (let i = 0; i < 16; i++) {
-      currOutputs[`led[${i}]`] = currInputs[`sw[${i}]`] ?? 0;
-    }
-
-    if (!activeModule) return currOutputs;
-
-    try {
-      activeModule.gates.forEach((gate: any) => {
-        const getVal = (sig: string) => {
-          if (sig in currInputs) return currInputs[sig];
-          if (sig in currOutputs) return currOutputs[sig];
-          
-          // Match bus element
-          const match = sig.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\[(\d+)\]$/);
-          if (match) {
-            const busName = match[1];
-            const idx = parseInt(match[2]);
-            const key = Object.keys(currInputs).find(k => k.toLowerCase() === `${busName}[${idx}]`);
-            if (key) return currInputs[key];
-          }
-          return 0;
-        };
-
-        let result = 0;
-        if (gate.type === 'BUF') {
-          result = getVal(gate.inputs[0]);
-        } else if (gate.type === 'NOT') {
-          result = getVal(gate.inputs[0]) === 1 ? 0 : 1;
-        } else if (gate.type === 'AND') {
-          result = gate.inputs.every((ip: string) => getVal(ip) === 1) ? 1 : 0;
-        } else if (gate.type === 'OR') {
-          result = gate.inputs.some((ip: string) => getVal(ip) === 1) ? 1 : 0;
-        } else if (gate.type === 'XOR') {
-          result = gate.inputs.reduce((acc: number, ip: string) => acc ^ getVal(ip), 0);
-        }
-
-        const outSig = gate.output;
-        const port = activeModule.ports.find((p: any) => p.name === outSig);
-        if (port && port.size > 1) {
-          for (let i = 0; i < port.size; i++) {
-            const srcKey = gate.inputs[0];
-            const srcBitVal = getVal(`${srcKey}[${i}]`) || getVal(`${srcKey}${i}`);
-            currOutputs[`${outSig}[${i}]`] = srcBitVal;
-          }
-        } else {
-          currOutputs[outSig] = result;
-        }
-      });
-    } catch (e) {
-      console.warn('[DigitalTwin] local evaluator gates traversal failed', e);
-    }
-
-    return currOutputs;
-  }, [activeModule]);
-
-  // Initialize Interactive Simulation Session
-  useEffect(() => {
-    if (!project) return;
-    let active = true;
-    let keepAliveInterval: any = null;
-    let currentSessionId: string | null = null;
-
-    const startSession = async () => {
-      setSessionLoading(true);
-      try {
-        const kernel = EngineeringKernel.getInstance();
-        const serverId = await toolchain.current.ensureProject(project);
-        await toolchain.current.syncFilesToBackend({ ...project, id: serverId });
-
-        if (!active) return;
-
-        const session = await kernel.api.createSession(serverId);
-        if (!active) {
-          await kernel.api.destroySession(session.sessionId);
-          return;
-        }
-
-        setSessionId(session.sessionId);
-        currentSessionId = session.sessionId;
-        
-        // Ensure default fallbacks are present in case session inputs are empty
-        const mergedInputs = { ...session.inputs };
-        for (let i = 0; i < 16; i++) {
-          if (mergedInputs[`sw[${i}]`] === undefined) mergedInputs[`sw[${i}]`] = 0;
-        }
-        ['btnu', 'btnd', 'btnl', 'btnr', 'btnc'].forEach(btn => {
-          if (mergedInputs[btn] === undefined) mergedInputs[btn] = 0;
-        });
-
-        setInputs(mergedInputs);
-        setOutputs(session.outputs || {});
-
-        keepAliveInterval = setInterval(async () => {
-          try {
-            await kernel.api.keepAlive(session.sessionId);
-          } catch (err) {
-            console.warn('[DigitalTwin] Keep alive failed', err);
-          }
-        }, 10000);
-
-      } catch (err: any) {
-        console.warn('[DigitalTwin] Offline mode active. Utilizing local combinational evaluator.', err);
-        
-        // Initialize offline states based on ports
-        const defaultInputs: Record<string, number> = {};
-        for (let i = 0; i < 16; i++) {
-          defaultInputs[`sw[${i}]`] = 0;
-        }
-        ['btnu', 'btnd', 'btnl', 'btnr', 'btnc'].forEach(btn => {
-          defaultInputs[btn] = 0;
-        });
-
-        if (activeModule) {
-          activeModule.ports.filter(p => p.direction === 'input').forEach(p => {
-            if (p.size > 1) {
-              for (let i = 0; i < p.size; i++) defaultInputs[`${p.name}[${i}]`] = 0;
-            } else {
-              defaultInputs[p.name] = 0;
-            }
-          });
-        }
-        setInputs(defaultInputs);
-        setOutputs(evaluateLocalOutputs(defaultInputs));
-      } finally {
-        if (active) setSessionLoading(false);
-      }
-    };
-
-    startSession();
-
-    return () => {
-      active = false;
-      if (keepAliveInterval) clearInterval(keepAliveInterval);
-      if (currentSessionId) {
-        const kernel = EngineeringKernel.getInstance();
-        kernel.api.destroySession(currentSessionId).catch(err => {
-          console.warn('[DigitalTwin] Failed to destroy session on unmount', err);
-        });
-      }
-    };
-  }, [project, setInputs, setOutputs, evaluateLocalOutputs, activeModule]);
-
-  // Handle Switch/Button Toggling (both online and offline)
-  const handleToggleInput = useCallback(async (pinName: string) => {
+  // Handle Switch/Button Toggling (raise input event to RuntimeSession only)
+  const handleToggleInput = useCallback((pinName: string) => {
     const signalKey = findSessionSignal(pinName, inputs);
     if (!signalKey) return;
 
@@ -264,52 +121,51 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     const updatedInputs = { ...inputs, [signalKey]: newVal };
 
     setInputs(updatedInputs);
-
-    if (sessionId) {
-      try {
-        const kernel = EngineeringKernel.getInstance();
-        const response = await kernel.api.toggleInputs(sessionId, updatedInputs);
-        setOutputs(response.outputs || {});
-      } catch (err) {
-        console.error('[DigitalTwin] Failed to toggle input', err);
-        setInputs(inputs);
-      }
-    } else {
-      setOutputs(evaluateLocalOutputs(updatedInputs));
-    }
-  }, [sessionId, inputs, setInputs, setOutputs, findSessionSignal, evaluateLocalOutputs]);
+  }, [inputs, setInputs, findSessionSignal]);
 
   // Quick Action: Reset Board
-  const handleResetBoard = async () => {
-    const clearedInputs: Record<string, number> = {};
-    Object.keys(inputs).forEach(key => {
-      clearedInputs[key] = 0;
-    });
-    setInputs(clearedInputs);
-    if (sessionId) {
+  const handleResetBoard = () => {
+    const store = useSimulationStore.getState();
+    const session = store.runtimeSession;
+    if (session) {
+      // 1. RuntimeSession.reset()
+      session.reset();
+
+      // 2. Clear simulation time
+      store.setTime(0);
+
+      // 3. Reset all inputs
+      const clearedInputs: Record<string, number> = {};
+      Object.keys(store.inputs).forEach(key => {
+        clearedInputs[key] = 0;
+        session.setSignalValue(key, 0);
+      });
+      store.setInputs(clearedInputs);
+
+      // 4. Reset outputs
+      const clearedOutputs: Record<string, number> = {};
+      Object.keys(store.outputs).forEach(key => {
+        clearedOutputs[key] = 0;
+        session.setSignalValue(key, 0);
+      });
+      store.setOutputs(clearedOutputs);
+
+      // 5. Clear waveform
+      store.setWaveformData(null);
       try {
-        const kernel = EngineeringKernel.getInstance();
-        const response = await kernel.api.toggleInputs(sessionId, clearedInputs);
-        setOutputs(response.outputs || {});
+        setWaveformSignals([]);
+        setVcdContent('');
       } catch (err) {
-        console.error('[DigitalTwin] Failed to reset inputs', err);
+        console.warn('Failed to clear waveform signals in context:', err);
       }
     } else {
-      setOutputs(evaluateLocalOutputs(clearedInputs));
+      const clearedInputs: Record<string, number> = {};
+      Object.keys(inputs).forEach(key => {
+        clearedInputs[key] = 0;
+      });
+      setInputs(clearedInputs);
+      setOutputs({});
     }
-  };
-
-  // Quick Action: Toggle All LEDs
-  const handleToggleAllLeds = () => {
-    const nextActive = !allLedsActive;
-    setAllLedsActive(nextActive);
-    const newOutputs = { ...outputs };
-    Object.keys(outputs).forEach(key => {
-      if (key.toLowerCase().startsWith('led')) {
-        newOutputs[key] = nextActive ? 1 : 0;
-      }
-    });
-    setOutputs(newOutputs);
   };
 
   // Quick Action: Export SVG Screenshot
@@ -349,15 +205,42 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
-    if ((e.target as Element).classList?.contains('twin-hitbox')) {
-      const pinName = (e.target as Element).id.replace('dt-pin-', '');
+    const target = e.target as HTMLElement | SVGElement;
+    
+    // Robustly determine if we clicked on or inside a pin hitbox, switch, or button
+    let pinName: string | null = null;
+    
+    // 1. Check if clicked directly on or inside a twin-hitbox
+    const hitbox = target.closest('.twin-hitbox');
+    if (hitbox) {
+      const parts = hitbox.id.split('-');
+      pinName = parts[parts.length - 1];
+    } else if (target.id && target.id.includes('-pin-')) {
+      const parts = target.id.split('-');
+      pinName = parts[parts.length - 1];
+    } else {
+      // 2. Check if clicked inside a twin-switch, twin-button, or twin-led group
+      const interactiveEl = target.closest('.twin-switch, .twin-button, .twin-led');
+      if (interactiveEl && interactiveEl.id) {
+        const parts = interactiveEl.id.split('-');
+        pinName = parts[parts.length - 1];
+      } else {
+        // 3. Fallback matching for handles or elements with IDs ending in the pin name
+        const idParts = target.id?.split('-');
+        if (idParts && idParts.length > 1 && ['handle', 'led', 'switch', 'btn', 'pin'].some(word => target.id.includes(word))) {
+          pinName = idParts[idParts.length - 1];
+        }
+      }
+    }
+
+    if (pinName) {
       if (e.button === 2) {
         e.preventDefault();
-        const rect = (e.target as Element).getBoundingClientRect();
+        const rect = target.getBoundingClientRect();
         const containerRect = containerRef.current?.getBoundingClientRect();
         if (containerRect) {
           setProbes(prev => [...prev.filter(p => p.pin !== pinName), { 
-            pin: pinName, 
+            pin: pinName!, 
             x: (rect.left - containerRect.left) / scale - position.x / scale, 
             y: (rect.top - containerRect.top) / scale - position.y / scale
           }]);
@@ -374,7 +257,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     if (e.button === 0 || e.button === 1) {
       isDragging.current = true;
       lastMousePos.current = { x: e.clientX, y: e.clientY };
-      (e.target as Element).setPointerCapture(e.pointerId);
+      (target as any).setPointerCapture?.(e.pointerId);
     }
   };
 
@@ -396,6 +279,11 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     if (!containerRef.current) return;
     const container = containerRef.current;
 
+    const isDev = process.env.NODE_ENV !== 'production';
+    if (isDev) {
+      console.log('Board Mapping Applied');
+    }
+
     // 1. Process Labels visibility
     container.querySelectorAll('.twin-label').forEach(el => {
       (el as SVGElement).style.display = showLabels ? 'block' : 'none';
@@ -405,7 +293,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
 
     // Cross-probing selected signal highlight
     if (selectedSignal && showLabels) {
-      const label = container.querySelector(`#dt-label-${selectedSignal}`) as SVGElement;
+      const label = getElementByIdInContainer(container, `dt-label-${selectedSignal}`);
       if (label) {
         label.style.fill = '#38bdf8';
         label.style.filter = 'drop-shadow(0 0 2.5px #0ea5e9)';
@@ -420,7 +308,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
       const isActive = signalKey ? outputs[signalKey] === 1 : false;
 
       // Dynamically update label to show mapped port name
-      const label = container.querySelector(`#dt-label-${pinName}`) as SVGElement;
+      const label = getElementByIdInContainer(container, `dt-label-${pinName}`);
       if (label) {
         if (signalKey) {
           label.textContent = signalKey;
@@ -450,7 +338,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
       const isActive = signalKey ? inputs[signalKey] === 1 : false;
 
       // Dynamically update label to show mapped port name
-      const label = container.querySelector(`#dt-label-${pinName}`) as SVGElement;
+      const label = getElementByIdInContainer(container, `dt-label-${pinName}`);
       if (label) {
         if (signalKey) {
           label.textContent = signalKey;
@@ -464,10 +352,10 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
       const switchGroup = el as SVGElement;
       switchGroup.style.display = showSwitches ? 'block' : 'none';
 
-      const switchHandle = container.querySelector(`#dt-switch-handle-${pinName}`) as SVGElement;
+      const switchHandle = getElementByIdInContainer(container, `dt-switch-handle-${pinName}`);
       if (switchHandle) {
         if (isActive) {
-          switchHandle.style.transform = 'translateY(-4px)';
+          switchHandle.style.transform = 'translateY(-10px)';
           switchHandle.style.fill = '#e4e4e7';
         } else {
           switchHandle.style.transform = 'translateY(0)';
@@ -480,7 +368,7 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     ['BTNU', 'BTND', 'BTNL', 'BTNR', 'BTNC'].forEach(btnName => {
       const signalKey = findSessionSignal(btnName, inputs);
       const isActive = signalKey ? inputs[signalKey] === 1 : false;
-      const btnHandle = container.querySelector(`#dt-btn-handle-${btnName}`) as SVGElement;
+      const btnHandle = getElementByIdInContainer(container, `dt-btn-handle-${btnName}`);
       if (btnHandle) {
         if (isActive) {
           btnHandle.style.fill = '#818cf8'; // Glowing Indigo Pressed button
@@ -499,8 +387,6 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
     }
 
     if (showSevenSeg) {
-      let digitChars = [' ', ' ', ' ', ' '];
-      
       const anKey = Object.keys(outputs).find(k => k.toLowerCase().startsWith('an'));
       const segKey = Object.keys(outputs).find(k => k.toLowerCase().startsWith('seg'));
 
@@ -517,139 +403,75 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
           if (key && outputs[key] === 1) segVal |= (1 << i);
         }
 
+        const dpKey = Object.keys(outputs).find(k => k.toLowerCase() === 'dp');
+        const dpVal = dpKey ? outputs[dpKey] : 1; // Default to 1 (OFF) if not driven (active-low)
+
         for (let d = 0; d < 4; d++) {
           const isDigitActive = ((anVal >> d) & 1) === 0;
-          if (isDigitActive) {
-            ['a', 'b', 'c', 'd', 'e', 'f', 'g'].forEach((segName, idx) => {
-              const segElement = container.querySelector(`#dt-7seg-${d}-${segName}`) as SVGElement;
-              if (segElement) {
-                const isSegOn = ((segVal >> idx) & 1) === 0;
-                segElement.style.fill = isSegOn ? '#ef4444' : '#1c1917';
-                segElement.style.filter = isSegOn ? 'url(#glow)' : '';
-              }
-            });
-          }
-        }
-      } else {
-        let swVal = 0;
-        for (let i = 0; i < 16; i++) {
-          const key = Object.keys(inputs).find(k => k.toLowerCase() === `sw[${i}]` || k.toLowerCase() === `sw${i}`);
-          if (key && inputs[key] === 1) swVal |= (1 << i);
-        }
-
-        digitChars = [
-          ((swVal >> 12) & 0xF).toString(16),
-          ((swVal >> 8) & 0xF).toString(16),
-          ((swVal >> 4) & 0xF).toString(16),
-          (swVal & 0xF).toString(16),
-        ];
-
-        for (let d = 0; d < 4; d++) {
-          const char = digitChars[d];
-          const segConfig = SEGMENTS_MAP[char] || SEGMENTS_MAP[' '];
           ['a', 'b', 'c', 'd', 'e', 'f', 'g'].forEach((segName, idx) => {
             const segElement = container.querySelector(`#dt-7seg-${d}-${segName}`) as SVGElement;
             if (segElement) {
-              const isSegOn = segConfig[idx] === 1;
+              const isSegOn = isDigitActive && (((segVal >> idx) & 1) === 0);
               segElement.style.fill = isSegOn ? '#ef4444' : '#1c1917';
               segElement.style.filter = isSegOn ? 'url(#glow)' : '';
             }
           });
+          const dpElement = container.querySelector(`#dt-7seg-${d}-dp`) as SVGElement;
+          if (dpElement) {
+            const isDpOn = isDigitActive && (dpVal === 0);
+            dpElement.style.fill = isDpOn ? '#ef4444' : '#1c1917';
+            dpElement.style.filter = isDpOn ? 'url(#glow)' : '';
+          }
+        }
+      } else {
+        // HDL does not drive seg, an, dp -> display remains completely blank!
+        for (let d = 0; d < 4; d++) {
+          ['a', 'b', 'c', 'd', 'e', 'f', 'g'].forEach((segName) => {
+            const segElement = container.querySelector(`#dt-7seg-${d}-${segName}`) as SVGElement;
+            if (segElement) {
+              segElement.style.fill = '#1c1917';
+              segElement.style.filter = '';
+            }
+          });
+          const dpElement = container.querySelector(`#dt-7seg-${d}-dp`) as SVGElement;
+          if (dpElement) {
+            dpElement.style.fill = '#1c1917';
+            dpElement.style.filter = '';
+          }
         }
       }
+    }
+
+    if (isDev) {
+      console.log('Board Render Completed');
     }
 
   }, [inputs, outputs, selectedSignal, findSessionSignal, showLEDs, showSwitches, showButtons, showSevenSeg, showLabels]);
 
   return (
     <div className="w-full h-full bg-[#0B0F17] flex flex-col relative overflow-hidden text-slate-350 select-none">
-      
-      {/* Top Controls Ribbon */}
-      <div className="h-10 border-b border-[#1f2937]/40 px-4 bg-[#121826]/70 flex items-center justify-between shrink-0 z-20 select-none">
-        
-        {/* Toggle tools */}
-        <div className="flex items-center gap-1.5">
-          <div className="flex bg-[#0b0f17] border border-[#1f2937]/45 rounded-lg p-0.5">
-            <button className="px-2.5 py-0.5 rounded text-[10px] bg-[#1a2335] text-white font-bold border-none cursor-pointer">View</button>
-            <button className="px-2.5 py-0.5 rounded text-[10px] text-slate-500 hover:text-white border-none cursor-pointer bg-transparent">Edit</button>
-          </div>
-          <div className="w-[1px] h-4 bg-slate-800 mx-1" />
-          <button className="p-1 hover:bg-[#1a2335] rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors" onClick={() => { setScale(1); setPosition({x:0, y:0}); }} title="Zoom Fit"><Maximize size={13}/></button>
-          <button className="p-1 hover:bg-[#1a2335] rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors" onClick={() => setScale(s => s * 1.15)} title="Zoom In"><ZoomIn size={13}/></button>
-          <button className="p-1 hover:bg-[#1a2335] rounded-md text-slate-400 hover:text-white bg-transparent border-none cursor-pointer transition-colors" onClick={() => setScale(s => s * 0.85)} title="Zoom Out"><ZoomOut size={13}/></button>
-        </div>
-
-        {/* Feature visibility toggles */}
-        <div className="flex items-center gap-4 text-[10px] font-semibold text-slate-400">
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showLEDs} onChange={e => setShowLEDs(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-indigo-500" />
-            LEDs
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showSwitches} onChange={e => setShowSwitches(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-indigo-500" />
-            Switches
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showButtons} onChange={e => setShowButtons(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-indigo-500" />
-            Buttons
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showSevenSeg} onChange={e => setShowSevenSeg(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-indigo-500" />
-            7-Seg
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showLabels} onChange={e => setShowLabels(e.target.checked)} className="rounded border-slate-800 bg-[#0b0f17] accent-indigo-500" />
-            IO Labels
-          </label>
-        </div>
-
-        {/* Quick actions merged directly into the top bar */}
-        <div className="flex items-center gap-1.5">
-          <button 
-            onClick={handleResetBoard}
-            className="px-2.5 h-[24px] rounded bg-[#0b0f17] border border-[#1f2937] hover:bg-[#1a2335]/40 text-[9.5px] font-bold text-slate-200 flex items-center gap-1 cursor-pointer transition-colors"
-          >
-            Reset
-          </button>
-          
-          <button 
-            onClick={handleToggleAllLeds}
-            className="px-2.5 h-[24px] rounded bg-[#581c87]/30 border border-[#581c87]/40 hover:bg-[#581c87]/50 text-[9.5px] font-bold text-white flex items-center gap-1 cursor-pointer transition-colors"
-          >
-            Toggle LEDs
-          </button>
-
-          <button 
-            onClick={handleExportScreenshot}
-            className="px-2.5 h-[24px] rounded bg-[#0b0f17] border border-[#1f2937] hover:bg-[#1a2335]/40 text-[9.5px] font-bold text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
-          >
-            Export
-          </button>
-
-          <div className="w-[1px] h-4 bg-slate-800 mx-1" />
-
-          {/* Connection status */}
-          <div className="flex items-center gap-1.5 bg-[#0b0f17] border border-[#1f2937]/45 rounded-lg px-2 py-0.5 text-[9.5px] font-mono select-none">
-            {sessionLoading ? (
-              <>
-                <div className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                <span className="text-amber-400 font-bold">Initializing...</span>
-              </>
-            ) : sessionId ? (
-              <>
-                <Power size={10} className="text-emerald-500 animate-pulse" />
-                <span className="text-emerald-400 font-bold">ONLINE</span>
-              </>
-            ) : (
-              <>
-                <AlertCircle size={10} className="text-amber-500" />
-                <span className="text-amber-450 font-bold">LOCAL EMULATOR</span>
-              </>
-            )}
-          </div>
-        </div>
-
-      </div>
+      <style>{`
+        .twin-hitbox {
+          transition: all 120ms ease;
+        }
+        .twin-hitbox:hover {
+          fill: rgba(56, 189, 248, 0.18) !important;
+          stroke: #38bdf8 !important;
+          stroke-width: 1px !important;
+          stroke-dasharray: 2 1;
+          filter: drop-shadow(0 0 3px rgba(56, 189, 248, 0.6));
+        }
+        .twin-pin-group:hover .twin-label {
+          fill: #38bdf8 !important;
+          text-shadow: 0 0 3px rgba(56, 189, 248, 0.5);
+          font-weight: 900 !important;
+        }
+        /* Active selected signal heartbeat or distinct highlight */
+        .twin-pin-group-selected .twin-label {
+          fill: #0ea5e9 !important;
+          text-shadow: 0 0 4px rgba(14, 165, 233, 0.8);
+        }
+      `}</style>
 
       {/* Main Canvas view (Telemetry sub-panel removed completely for clean board canvas focus) */}
       <div 
@@ -661,10 +483,42 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
         onPointerUp={handlePointerUp}
         onContextMenu={(e) => e.preventDefault()}
       >
+        {/* Sleek Floating Configure Twin removed as it is now integrated into the Right App Rail */}
+
+        {/* Sleek Floating Simulation Status in the top-right */}
+        <div className="absolute top-4 right-4 pointer-events-none select-none z-30">
+          <div className="flex items-center gap-1.5 bg-[#0c0f16]/90 border border-slate-800/80 rounded-lg px-2.5 py-1 text-[9.5px] font-mono backdrop-blur-sm pointer-events-auto">
+            {runtimeSession ? (
+              <>
+                <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
+                <span className="text-emerald-400 font-bold tracking-wider">SIMULATION LIVE</span>
+                <span className="text-slate-600">|</span>
+                <span className="text-indigo-300 font-bold font-mono">t = {time} ns</span>
+              </>
+            ) : (
+              <>
+                <div className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                <span className="text-amber-400 font-bold tracking-wider">STANDBY</span>
+              </>
+            )}
+          </div>
+        </div>
+
         <div 
           className="absolute inset-0 flex items-center justify-center transition-transform duration-75 origin-center will-change-transform"
           style={{ transform: `translate(${position.x}px, ${position.y}px) scale(${scale})` }}
         >
+          {/* Infinite Zoomable/Pannable Dot Grid */}
+          {gridEnabled && (
+            <div 
+              className="absolute inset-[-20000px] pointer-events-none opacity-40" 
+              style={{
+                backgroundImage: `radial-gradient(rgba(99, 102, 241, 0.2) 1.5px, transparent 1.5px)`,
+                backgroundSize: `${gridSize}px ${gridSize}px`,
+              }}
+            />
+          )}
+
           {renderBoard()}
 
           {/* Probes */}
@@ -694,19 +548,79 @@ export const DigitalTwinStudio: React.FC<{ projectId: string }> = ({ projectId }
           })}
         </div>
 
-        {/* Floating Scale Status Info overlay on canvas bottom */}
-        <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-[9px] font-mono text-slate-500 pointer-events-none">
-          <div className="flex items-center bg-[#0c0f16]/90 border border-slate-800 rounded px-2 py-0.5 gap-2 backdrop-blur-sm pointer-events-auto">
-            <span>Zoom</span>
-            <button className="p-0.5 hover:text-white bg-transparent border-none cursor-pointer" onClick={() => setScale(s => Math.max(s - 0.1, 0.2))}>-</button>
-            <span className="text-white font-bold">{Math.round(scale * 100)}%</span>
-            <button className="p-0.5 hover:text-white bg-transparent border-none cursor-pointer" onClick={() => setScale(s => Math.min(s + 0.1, 4))}>+</button>
+        {/* Floating Scale Status Info overlay on canvas bottom - styled with pure transparent layouts and icons only */}
+        <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-[10px] font-mono text-slate-500 pointer-events-none z-30 select-none">
+          <div className="flex items-center bg-transparent gap-4 pointer-events-auto">
+            {/* Zoom controls (Icons only) */}
+            <div className="flex items-center gap-1">
+              <button 
+                className="p-1 hover:text-white text-slate-400 bg-transparent border-none cursor-pointer flex items-center justify-center transition-colors" 
+                onClick={() => setScale(s => Math.max(s * 0.85, 0.2))}
+                title="Zoom Out"
+              >
+                <ZoomOut size={13} />
+              </button>
+              <span className="text-indigo-400 font-black min-w-[34px] text-center text-[10px]">{Math.round(scale * 100)}%</span>
+              <button 
+                className="p-1 hover:text-white text-slate-400 bg-transparent border-none cursor-pointer flex items-center justify-center transition-colors" 
+                onClick={() => setScale(s => Math.min(s * 1.15, 4))}
+                title="Zoom In"
+              >
+                <ZoomIn size={13} />
+              </button>
+            </div>
+
+            <span className="text-slate-800">|</span>
+
+            {/* Fit button (Icon only) */}
+            <button 
+              onClick={() => { setScale(1); setPosition({x:0, y:0}); }}
+              className="hover:text-white text-slate-400 bg-transparent border-none cursor-pointer flex items-center justify-center p-1 transition-colors"
+              title="Zoom to Fit"
+            >
+              <Maximize size={13} />
+            </button>
+
+            <span className="text-slate-800">|</span>
+
+            {/* Reset button (Icon only) */}
+            <button 
+              onClick={handleResetBoard}
+              className="hover:text-emerald-400 text-slate-400 bg-transparent border-none cursor-pointer flex items-center justify-center p-1 transition-colors"
+              title="Reset Board State"
+            >
+              <RotateCcw size={13} />
+            </button>
           </div>
-          <div className="bg-[#0c0f16]/90 border border-slate-800 rounded px-2.5 py-0.5 backdrop-blur-sm">
+
+          <div className="bg-transparent text-slate-500 text-[10px] font-mono select-none">
             X: {position.x.toFixed(1)} &nbsp; Y: {position.y.toFixed(1)}
           </div>
-          <div className="bg-[#0c0f16]/90 border border-slate-800 rounded px-2.5 py-0.5 backdrop-blur-sm">
-            Grid: <span className="text-indigo-400 font-bold">ON (10px)</span>
+
+          <div className="bg-transparent pointer-events-auto flex items-center gap-2">
+            {/* Grid control (Icon only) */}
+            <button 
+              className="p-1 hover:text-white bg-transparent border-none cursor-pointer text-slate-400 flex items-center justify-center transition-colors"
+              onClick={() => setGridEnabled(!gridEnabled)}
+              title="Toggle Grid"
+            >
+              <Grid size={13} className={gridEnabled ? 'text-indigo-400' : 'text-slate-500'} />
+            </button>
+            {gridEnabled && (
+              <>
+                <span className="text-slate-800 font-normal">|</span>
+                <select
+                  value={gridSize}
+                  onChange={(e) => setGridSize(Number(e.target.value))}
+                  className="bg-transparent border-none text-[10px] text-indigo-400 font-black focus:outline-none cursor-pointer hover:text-white transition-colors"
+                >
+                  <option value={10} className="bg-[#0c0f16] text-white">10px</option>
+                  <option value={20} className="bg-[#0c0f16] text-white">20px</option>
+                  <option value={40} className="bg-[#0c0f16] text-white">40px</option>
+                  <option value={80} className="bg-[#0c0f16] text-white">80px</option>
+                </select>
+              </>
+            )}
           </div>
         </div>
 

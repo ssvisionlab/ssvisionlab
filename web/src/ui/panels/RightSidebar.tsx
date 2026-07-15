@@ -643,6 +643,91 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         {/* Scrollable Inspector Body */}
         <div className="flex-1 overflow-y-auto p-3 space-y-3.5 scrollbar-thin scrollbar-thumb-slate-800 scrollbar-track-transparent">
 
+          {/* FPGA or MCU QUICK ENTER ACTIONS */}
+          {(() => {
+            const defIdLower = activeComp.definitionId.toLowerCase();
+            const nameLower = (activeComp.name || '').toLowerCase();
+            const isFPGA = activeComp.definitionId === 'basys3_fpga' || defIdLower.includes('fpga');
+            const isMCU = defIdLower.includes('mcu') || 
+                          defIdLower.includes('esp32') || 
+                          defIdLower.includes('stm32') || 
+                          defIdLower.includes('atmega') || 
+                          defIdLower.includes('arduino') ||
+                          defIdLower.includes('pic') ||
+                          defIdLower.includes('8051') ||
+                          defIdLower.includes('msp430') ||
+                          defIdLower.includes('rp2040') ||
+                          defIdLower.includes('cpu') ||
+                          nameLower.includes('mcu') ||
+                          nameLower.includes('microcontroller') ||
+                          nameLower.includes('esp32') ||
+                          nameLower.includes('stm32');
+
+            if (isFPGA) {
+              return (
+                <div className="p-3.5 rounded-lg border border-purple-500/30 bg-gradient-to-br from-purple-950/40 to-pink-950/20 shadow-md flex flex-col gap-3">
+                  <div className="flex items-start gap-2">
+                    <div className="p-1.5 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-400">
+                      <Layers size={14} className="animate-pulse" />
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-slate-100 text-[11px] uppercase tracking-wide">FPGA Board Connected</h4>
+                      <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
+                        Design digital circuits using HDLs, write testbenches, and synthesize custom logic gates.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      workspace.emit('openFPGAProject', {
+                        componentId: activeComp.id,
+                        definitionId: activeComp.definitionId,
+                        name: activeComp.properties?.name?.value || activeComp.name || 'Basys 3 FPGA Board'
+                      });
+                    }}
+                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded bg-purple-600 hover:bg-purple-500 text-white font-extrabold text-[10px] uppercase tracking-wider shadow-sm hover:shadow-purple-500/20 transition-all cursor-pointer border-none"
+                  >
+                    <span>Enter FPGA Development</span>
+                    <ChevronRight size={12} />
+                  </button>
+                </div>
+              );
+            }
+
+            if (isMCU) {
+              return (
+                <div className="p-3.5 rounded-lg border border-emerald-500/30 bg-gradient-to-br from-emerald-950/40 to-teal-950/20 shadow-md flex flex-col gap-3">
+                  <div className="flex items-start gap-2">
+                    <div className="p-1.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+                      <Zap size={14} className="animate-pulse" />
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-slate-100 text-[11px] uppercase tracking-wide">Microcontroller Unit</h4>
+                      <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
+                        Write bare-metal register-level code, write startup scripts, and flash binary instructions.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      workspace.emit('openEmbeddedProject', {
+                        componentId: activeComp.id,
+                        definitionId: activeComp.definitionId,
+                        name: activeComp.properties?.name?.value || activeComp.name || 'Microcontroller Unit'
+                      });
+                    }}
+                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[10px] uppercase tracking-wider shadow-sm hover:shadow-emerald-500/20 transition-all cursor-pointer border-none"
+                  >
+                    <span>Enter Firmware IDE</span>
+                    <ChevronRight size={12} />
+                  </button>
+                </div>
+              );
+            }
+
+            return null;
+          })()}
+
           {/* 1. GENERAL SECTION */}
           <div className="border border-[#1e293b]/60 rounded-lg overflow-hidden bg-[#0f1319]/40">
             <button

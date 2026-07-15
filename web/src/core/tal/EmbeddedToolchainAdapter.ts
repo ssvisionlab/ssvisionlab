@@ -12,6 +12,7 @@ export interface EmbeddedBuildResult {
   logs: EmbeddedConsoleLogEntry[];
   binarySize: number;
   flashPercentage: number;
+  hexContent?: string;
 }
 
 export interface EmbeddedFlashResult {
@@ -58,6 +59,24 @@ export class EmbeddedToolchainAdapter implements IEmbeddedToolchainAdapter {
     }
   }
 
+  private async pollJob(jobId: string, progressCallback?: (p: number) => void): Promise<any> {
+    const kernel = EngineeringKernel.getInstance();
+    const startTime = Date.now();
+    const timeout = 120_000;
+
+    while (Date.now() - startTime < timeout) {
+      const job = await kernel.api.getJobStatus(jobId);
+      if (progressCallback && typeof job.progress === 'number') {
+        progressCallback(job.progress);
+      }
+      if (job.status === 'Completed' || job.status === 'Failed' || job.status === 'Cancelled') {
+        return job;
+      }
+      await new Promise(r => setTimeout(r, 600));
+    }
+    throw new Error('Job timed out waiting for backend');
+  }
+
   /**
    * Compiles the source files using the device and programmer configurations.
    */
@@ -68,12 +87,14 @@ export class EmbeddedToolchainAdapter implements IEmbeddedToolchainAdapter {
   ): Promise<EmbeddedBuildResult> {
     try {
       const kernel = EngineeringKernel.getInstance();
-      const res = await kernel.embeddedService.compileFirmware({ project, device, programmer });
+      const jobRes = await kernel.embeddedService.compileFirmware({ project, device, programmer });
+      const finalJob = await this.pollJob(jobRes.jobId);
       return {
-        success: res.status === 'Completed',
-        logs: (res.logs || []) as EmbeddedConsoleLogEntry[],
-        binarySize: res.result?.binarySize || 0,
-        flashPercentage: res.result?.flashPercentage || 0
+        success: finalJob.status === 'Completed',
+        logs: (finalJob.logs || []) as EmbeddedConsoleLogEntry[],
+        binarySize: finalJob.result?.binarySize || 0,
+        flashPercentage: finalJob.result?.flashPercentage || 0,
+        hexContent: finalJob.result?.hexContent
       };
     } catch (err: any) {
       this.handleOfflineError(err);
@@ -101,22 +122,11 @@ export class EmbeddedToolchainAdapter implements IEmbeddedToolchainAdapter {
   ): Promise<EmbeddedFlashResult> {
     try {
       const kernel = EngineeringKernel.getInstance();
-      
-      const onProgress = (data: any) => {
-        if (data && typeof data.progress === 'number') {
-          progressCallback(data.progress);
-        }
-      };
-      
-      kernel.subscribe('progress', onProgress);
-      
-      const res = await kernel.embeddedService.flashFirmware({ project, device, programmer });
-      
-      kernel.unsubscribe('progress', onProgress);
-      
+      const jobRes = await kernel.embeddedService.flashFirmware({ project, device, programmer });
+      const finalJob = await this.pollJob(jobRes.jobId, progressCallback);
       return {
-        success: res.status === 'Completed',
-        logs: (res.logs || []) as EmbeddedConsoleLogEntry[]
+        success: finalJob.status === 'Completed',
+        logs: (finalJob.logs || []) as EmbeddedConsoleLogEntry[]
       };
     } catch (err: any) {
       this.handleOfflineError(err);
@@ -142,9 +152,10 @@ export class EmbeddedToolchainAdapter implements IEmbeddedToolchainAdapter {
     try {
       const kernel = EngineeringKernel.getInstance();
       const res = await kernel.embeddedService.erase(project, device, programmer);
+      const finalJob = await this.pollJob(res.jobId);
       return {
-        success: res.status === 'Completed',
-        logs: (res.logs || []) as EmbeddedConsoleLogEntry[]
+        success: finalJob.status === 'Completed',
+        logs: (finalJob.logs || []) as EmbeddedConsoleLogEntry[]
       };
     } catch (err: any) {
       this.handleOfflineError(err);
@@ -170,9 +181,10 @@ export class EmbeddedToolchainAdapter implements IEmbeddedToolchainAdapter {
     try {
       const kernel = EngineeringKernel.getInstance();
       const res = await kernel.embeddedService.reset(project, device, programmer);
+      const finalJob = await this.pollJob(res.jobId);
       return {
-        success: res.status === 'Completed',
-        logs: (res.logs || []) as EmbeddedConsoleLogEntry[]
+        success: finalJob.status === 'Completed',
+        logs: (finalJob.logs || []) as EmbeddedConsoleLogEntry[]
       };
     } catch (err: any) {
       this.handleOfflineError(err);

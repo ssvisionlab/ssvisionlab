@@ -1,0 +1,1118 @@
+[
+  {
+    "design": "Buffer",
+    "stages": {
+      "1_Parser": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "design": "Inverter",
+    "stages": {
+      "1_Parser": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "design": "AND Gate",
+    "stages": {
+      "1_Parser": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "design": "OR Gate",
+    "stages": {
+      "1_Parser": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "design": "XOR Gate",
+    "stages": {
+      "1_Parser": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "design": "4-bit Adder",
+    "stages": {
+      "1_Parser": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "design": "7-Segment Decoder",
+    "stages": {
+      "1_Parser": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "missing",
+            "pass": false,
+            "rootCause": "BehavioralRTL.json not in compile output."
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "missing",
+            "pass": false,
+            "rootCause": "Netlist not found in artifacts."
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "missing",
+            "pass": false,
+            "rootCause": "rtl_graph.json not found in artifacts."
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": false,
+            "pass": false,
+            "rootCause": "Simulation failed."
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "design": "Register (posedge clk)",
+    "stages": {
+      "1_Parser": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "design": "Counter",
+    "stages": {
+      "1_Parser": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "present",
+            "pass": true
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "design": "Traffic Light FSM",
+    "stages": {
+      "1_Parser": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "missing",
+            "pass": false,
+            "rootCause": "BehavioralRTL.json not in compile output."
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "missing",
+            "pass": false,
+            "rootCause": "Netlist not found in artifacts."
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "missing",
+            "pass": false,
+            "rootCause": "rtl_graph.json not found in artifacts."
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": false,
+            "pass": false,
+            "rootCause": "Simulation failed."
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "design": "ALU",
+    "stages": {
+      "1_Parser": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "Compile succeeded (parser stage)",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      },
+      "2_Elaboration": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "elaborated.json generated",
+            "expected": true,
+            "actual": true,
+            "pass": true
+          }
+        ]
+      },
+      "3_BehavioralRTL": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "BehavioralRTL.json generated",
+            "expected": "present",
+            "actual": "missing",
+            "pass": false,
+            "rootCause": "BehavioralRTL.json not in compile output."
+          }
+        ]
+      },
+      "4_Netlist": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "netlist.json generated",
+            "expected": "present",
+            "actual": "missing",
+            "pass": false,
+            "rootCause": "Netlist not found in artifacts."
+          }
+        ]
+      },
+      "5_RTLGraph": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "rtl_graph.json generated",
+            "expected": "present",
+            "actual": "missing",
+            "pass": false,
+            "rootCause": "rtl_graph.json not found in artifacts."
+          }
+        ]
+      },
+      "6_FrontendRendering": {
+        "status": "PASS",
+        "checks": [
+          {
+            "check": "PipelineCompiler.compileProject is no-op (RC-2)",
+            "pass": true
+          },
+          {
+            "check": "Viewers read backend artifacts only",
+            "pass": true
+          }
+        ]
+      },
+      "7_Simulation": {
+        "status": "FAIL",
+        "checks": [
+          {
+            "check": "Simulation succeeded",
+            "expected": true,
+            "actual": false,
+            "pass": false,
+            "rootCause": "Simulation failed."
+          },
+          {
+            "check": "VCD generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          },
+          {
+            "check": "Simulation log generated",
+            "expected": true,
+            "actual": false,
+            "pass": false
+          }
+        ]
+      }
+    }
+  }
+]

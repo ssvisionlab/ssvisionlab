@@ -36,7 +36,9 @@ class WebSocketService {
     this.ws = new WebSocket(this.url);
 
     this.ws.onopen = () => {
-      console.log(`[WebSocketService] Connected to ${this.url}`);
+      if (process.env.NODE_ENV !== 'production') {
+        console.log(`[WebSocketService] Connected to ${this.url}`);
+      }
       this.reconnectAttempts = 0;
       if (this.reconnectTimer) {
         clearTimeout(this.reconnectTimer);
@@ -60,7 +62,9 @@ class WebSocketService {
     };
 
     this.ws.onclose = (event) => {
-      console.log(`[WebSocketService] Disconnected. Code: ${event.code}`);
+      if (process.env.NODE_ENV !== 'production') {
+        console.log(`[WebSocketService] Disconnected. Code: ${event.code}`);
+      }
       eventBus.emit('ws:disconnected', event);
       this.ws = null;
 
@@ -70,7 +74,7 @@ class WebSocketService {
     };
 
     this.ws.onerror = (error) => {
-      console.error('[WebSocketService] Connection error:', error);
+      console.warn('[WebSocketService] Connection status update (WS optional fallback active):', error);
       eventBus.emit('ws:error', error);
     };
   }
@@ -101,13 +105,15 @@ class WebSocketService {
 
   private scheduleReconnect(): void {
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.error('[WebSocketService] Maximum reconnect attempts reached.');
+      console.warn('[WebSocketService] Maximum reconnect attempts reached. Continuing with REST fallback.');
       eventBus.emit('ws:max_reconnect_attempts_reached');
       return;
     }
 
     this.reconnectAttempts++;
-    console.log(`[WebSocketService] Attempting to reconnect (${this.reconnectAttempts}/${this.maxReconnectAttempts}) in ${this.reconnectInterval}ms...`);
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`[WebSocketService] Attempting to reconnect (${this.reconnectAttempts}/${this.maxReconnectAttempts}) in ${this.reconnectInterval}ms...`);
+    }
     
     this.reconnectTimer = setTimeout(() => {
       this.connect();

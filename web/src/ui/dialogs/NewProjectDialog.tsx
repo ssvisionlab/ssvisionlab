@@ -18,7 +18,6 @@ module top (
     output wire [15:0] led
 );
 
-  // TODO: Implement your design
   assign led = sw;
 
 endmodule
@@ -74,7 +73,7 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ isOpen, onCl
     };
     const tbFile: HDLFile = {
       name: 'top_tb.v',
-      path: 'hdl/top_tb.v',
+      path: 'testbench/top_tb.v',
       content: DEFAULT_TESTBENCH,
       language: 'verilog',
       isDirty: false,
@@ -86,12 +85,9 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ isOpen, onCl
       name: projectName.trim() || 'my_fpga_project',
       boardId: board.id,
       componentId: '',
-      files: {
-        'hdl/top.v': topFile,
-        'hdl/top_tb.v': tbFile,
-      },
-      activeFilePath: 'hdl/top.v',
-      openFilePaths: ['hdl/top.v', 'hdl/top_tb.v'],
+      files: {},
+      activeFilePath: null,
+      openFilePaths: [],
       settings: {
         optimization: 'balanced',
         timescale: '1ns/1ps',
@@ -179,7 +175,7 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ isOpen, onCl
 
           {/* Default files note */}
           <div className="bg-slate-900/60 border border-slate-800 rounded-md px-3 py-2 text-[10px] text-slate-500 font-mono">
-            Creates: <span className="text-slate-300">hdl/top.v</span> and <span className="text-slate-300">hdl/top_tb.v</span> with starter templates.
+            Creates: <span className="text-slate-300">hdl/top.v</span> and <span className="text-slate-300">testbench/top_tb.v</span> with starter templates.
           </div>
         </div>
 

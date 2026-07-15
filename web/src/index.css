@@ -43,20 +43,45 @@ body {
 }
 
 /* Scrollbar Styles */
+* {
+  scrollbar-width: thin !important;
+  scrollbar-color: #30363D transparent !important;
+}
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px !important;
+  height: 6px !important;
 }
 ::-webkit-scrollbar-track {
-  background: var(--bg-primary);
+  background: transparent !important;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-sm);
+  background: #30363D !important;
+  border-radius: 6px !important;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--accent-cyan);
+  background: #4b5563 !important;
 }
+
+/* Custom Scrollbar Thin Class */
+.scrollbar-thin {
+  scrollbar-width: thin !important;
+  scrollbar-color: #30363D transparent !important;
+}
+.scrollbar-thin::-webkit-scrollbar {
+  width: 5px !important;
+  height: 5px !important;
+}
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent !important;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: #30363D !important;
+  border-radius: 4px !important;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: #4b5563 !important;
+}
+
 
 /* Typography Utilities */
 h1, h2, h3, h4, h5, h6 {

@@ -368,37 +368,67 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 		s.broadcaster.Broadcast("artifact.generated", art)
 	}
 
-	// PART 1 — VERIFY COMPLETE CASE PRESERVATION
-	fmt.Println("\nCase Statement")
-	var mainSelector string
-	for _, mod := range elaboratedModel.Modules {
+	// Compute counts for raw AST
+	astModulesCount := len(ast.Modules)
+	var astAlwaysBlocksCount, astCaseStmtsCount, astCaseItemsCount, astProcAssignsCount int
+	for _, mod := range ast.Modules {
+		astAlwaysBlocksCount += len(mod.AlwaysBlocks)
 		for _, block := range mod.AlwaysBlocks {
-			mainSelector = findCaseSelector(&block.Body)
-			if mainSelector != "" {
-				fmt.Printf("\nExpression: %s\n", mainSelector)
-				fmt.Println("\nItems Found:")
-				printCaseValues(&block.Body)
-				break
+			c, a := countCaseAndAssignments(&block.Body)
+			astCaseStmtsCount += c
+			astProcAssignsCount += a
+			astCaseItemsCount += countCaseItems(&block.Body)
+		}
+		for _, gen := range mod.GenerateBlocks {
+			for _, stmt := range gen.Body {
+				c, a := countCaseAndAssignments(&stmt)
+				astCaseStmtsCount += c
+				astProcAssignsCount += a
+				astCaseItemsCount += countCaseItems(&stmt)
 			}
 		}
-		if mainSelector != "" {
-			break
-		}
-	}
-	fmt.Printf("\nExpected Count : 16\n")
-	fmt.Printf("\nActual Count : %d\n", caseItemsCount)
-
-	if caseStmtsCount > 0 && caseItemsCount != 16 {
-		fmt.Println("\nSTOP. Count is not exactly 16.")
-		return fmt.Errorf("elaboration case count mismatch: expected 16, got %d", caseItemsCount)
 	}
 
-	// PART 2 — VERIFY PROCEDURAL ASSIGNMENTS
+	// Compute counts for Elaborated model
+	elabModulesCount := len(elaboratedModel.Modules)
+	var elabAlwaysBlocksCount, elabCaseStmtsCount, elabCaseItemsCount, elabProcAssignsCount int
 	for _, mod := range elaboratedModel.Modules {
+		elabAlwaysBlocksCount += len(mod.AlwaysBlocks)
 		for _, block := range mod.AlwaysBlocks {
-			printProceduralAssignments(&block.Body)
+			c, a := countCaseAndAssignments(&block.Body)
+			elabCaseStmtsCount += c
+			elabProcAssignsCount += a
+			elabCaseItemsCount += countCaseItems(&block.Body)
+		}
+		for _, gen := range mod.GenerateBlocks {
+			for _, stmt := range gen.Body {
+				c, a := countCaseAndAssignments(&stmt)
+				elabCaseStmtsCount += c
+				elabProcAssignsCount += a
+				elabCaseItemsCount += countCaseItems(&stmt)
+			}
 		}
 	}
+
+	fmt.Println("\n====================================")
+	fmt.Println("COMPILER INTEGRITY AUDIT")
+	fmt.Println("====================================")
+	fmt.Printf("Module Count           : Parser=%d, Elaboration=%d\n", astModulesCount, elabModulesCount)
+	fmt.Printf("Always Block Count     : Parser=%d, Elaboration=%d\n", astAlwaysBlocksCount, elabAlwaysBlocksCount)
+	fmt.Printf("Case Statement Count   : Parser=%d, Elaboration=%d\n", astCaseStmtsCount, elabCaseStmtsCount)
+	fmt.Printf("Case Item Count        : Parser=%d, Elaboration=%d\n", astCaseItemsCount, elabCaseItemsCount)
+	fmt.Printf("Procedural Assignments : Parser=%d, Elaboration=%d\n", astProcAssignsCount, elabProcAssignsCount)
+	fmt.Println("====================================")
+
+	if astModulesCount != elabModulesCount ||
+		astAlwaysBlocksCount != elabAlwaysBlocksCount ||
+		astCaseStmtsCount != elabCaseStmtsCount ||
+		astCaseItemsCount != elabCaseItemsCount ||
+		astProcAssignsCount != elabProcAssignsCount {
+		fmt.Println("Verification: FAIL")
+		return fmt.Errorf("compiler integrity failure: Elaboration did not preserve AST parser output")
+	}
+	fmt.Println("Verification: PASS")
 
 	// PART 5 — VERIFICATION
 	hashesIdentical := "NO"

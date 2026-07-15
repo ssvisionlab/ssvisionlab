@@ -210,6 +210,7 @@ export class NetStateManager {
    * Temporarily exposes debug logs to console
    */
   public logDebugState(): void {
+    if (process.env.NODE_ENV === 'production') return;
     console.group('=== [SSVisionLab] NetStateManager Current States ===');
     console.log(`Nets Tracked: ${this.netStates.size}`);
     this.netStates.forEach(ns => {
