@@ -404,7 +404,9 @@ func translateStatement(mod *ElaboratedModule, stmt *Statement, clkConn, resetCo
 		// Gather outputs and case items mapping
 		var caseMap []string
 		outSigName := "out"
+		caseItemsCountVal := 0
 		for _, item := range stmt.CaseItems {
+			caseItemsCountVal += len(item.Values)
 			if assignStmt := findFirstAssignment(&item.Body); assignStmt != nil && assignStmt.LHS != nil {
 				outSigName = assignStmt.LHS.Name
 				lhsConn := RTLConnection{
@@ -427,6 +429,19 @@ func translateStatement(mod *ElaboratedModule, stmt *Statement, clkConn, resetCo
 		}
 		params["decoding_table"] = strings.Join(caseMap, "; ")
 
+		// Print traversal log
+		fmt.Println("\nAlways Block")
+		fmt.Println("↓")
+		fmt.Println("Case Statement")
+		fmt.Printf("Selector : %s\n", stmt.Selector)
+		fmt.Printf("Output : %s\n", outSigName)
+		fmt.Printf("Case Items : %d\n", caseItemsCountVal)
+		fmt.Println("↓")
+		fmt.Println("Generated RTL Block")
+		fmt.Println("Type : Decoder")
+		fmt.Printf("Inputs : %s\n", stmt.Selector)
+		fmt.Printf("Outputs : %s\n", outSigName)
+
 		*blocks = append(*blocks, RTLBlock{
 			ID:            decID,
 			Type:          "Decoder",
@@ -442,6 +457,11 @@ func translateStatement(mod *ElaboratedModule, stmt *Statement, clkConn, resetCo
 	case StmtAssign:
 		lhsName := stmt.LHS.Name
 		rhs := strings.TrimSpace(stmt.RHS)
+
+		// If this signal is driven by a Decoder inside this module, do not generate any block for it
+		if hasDecoderForSignal(mod, lhsName) {
+			return
+		}
 
 		// Check for Counter Pattern, e.g. count <= count + 1
 		isCounter := false
@@ -662,4 +682,51 @@ func findAssignmentTo(stmt Statement, varName string) string {
 		}
 	}
 	return ""
+}
+
+func hasDecoderForSignal(mod *ElaboratedModule, signalName string) bool {
+	for _, ab := range mod.AlwaysBlocks {
+		if hasDecoderInStatement(&ab.Body, signalName) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDecoderInStatement(stmt *Statement, signalName string) bool {
+	if stmt == nil {
+		return false
+	}
+	if stmt.Type == StmtCase {
+		sel := strings.TrimSpace(stmt.Selector)
+		if !strings.Contains(sel, "state") {
+			for _, item := range stmt.CaseItems {
+				if assignStmt := findFirstAssignment(&item.Body); assignStmt != nil && assignStmt.LHS != nil {
+					if assignStmt.LHS.Name == signalName {
+						return true
+					}
+				}
+			}
+		}
+	}
+	for _, sub := range stmt.Statements {
+		if hasDecoderInStatement(&sub, signalName) {
+			return true
+		}
+	}
+	if stmt.TrueBranch != nil && hasDecoderInStatement(stmt.TrueBranch, signalName) {
+		return true
+	}
+	if stmt.FalseBranch != nil && hasDecoderInStatement(stmt.FalseBranch, signalName) {
+		return true
+	}
+	for _, item := range stmt.CaseItems {
+		if hasDecoderInStatement(&item.Body, signalName) {
+			return true
+		}
+	}
+	if stmt.DefaultBranch != nil && hasDecoderInStatement(stmt.DefaultBranch, signalName) {
+		return true
+	}
+	return false
 }

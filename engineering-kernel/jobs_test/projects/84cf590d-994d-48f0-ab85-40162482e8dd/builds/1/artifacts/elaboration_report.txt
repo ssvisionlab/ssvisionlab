@@ -1,0 +1,19 @@
+==================================================
+SSVISIONLAB ELABORATION VERIFICATION REPORT
+==================================================
+Always Blocks Preserved:   1
+Case Statements Preserved: 1
+If Statements Preserved:   0
+Parameters Preserved:      0
+Instances Preserved:       0
+Bus Metadata Preserved:    2
+==================================================
+Detailed Module Breakdown:
+- Module: seg_decoder
+  * Always Blocks: 1
+  * Case Statements: 1
+  * If Statements: 0
+  * Parameters: 0
+  * Instances: 0
+  * Bus Signals: 2
+==================================================
