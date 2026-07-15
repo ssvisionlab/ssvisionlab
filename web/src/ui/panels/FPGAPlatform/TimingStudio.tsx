@@ -114,6 +114,16 @@ export const TimingStudio: React.FC = () => {
     link.click();
   };
 
+  const timingFile = project ? Object.values(project.files).find(f => f.name.includes('timing') || f.name.endsWith('.rpt') || f.name === 'place-route.log') : null;
+
+  if (!timingFile) {
+    return (
+      <div className="flex-1 flex items-center justify-center bg-[#060811] text-slate-400 font-sans text-xs">
+        Compile the project to generate this artifact.
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 flex flex-col bg-[#060811] text-slate-350 h-full overflow-hidden select-none border border-slate-800 rounded-lg">
       

@@ -25,13 +25,33 @@ interface ScopeNode {
 }
 
 export const WaveformViewer: React.FC = () => {
-  const { 
-    waveformSignals: signals, 
-    setWaveformSignals: setSignals, 
-    waveformDurationNs: durationNs,
-    vcdContent,
-    project
-  } = useFPGAContext();
+  const { project } = useFPGAContext();
+  const vcdFile = project?.files?.['simulation.vcd'];
+
+  const [parsedData, setParsedData] = useState<{ signals: WaveformSignal[]; durationNs: number }>({
+    signals: [],
+    durationNs: 1000
+  });
+
+  useEffect(() => {
+    if (vcdFile && vcdFile.content) {
+      try {
+        const parsed = VCDParser.parse(vcdFile.content);
+        setParsedData({
+          signals: parsed.signals || [],
+          durationNs: parsed.durationNs || 1000
+        });
+      } catch (e) {
+        console.error('Failed to parse VCD file:', e);
+      }
+    } else {
+      setParsedData({ signals: [], durationNs: 1000 });
+    }
+  }, [vcdFile]);
+
+  const signals = parsedData.signals;
+  const durationNs = parsedData.durationNs;
+  const vcdContent = vcdFile?.content || '';
 
   // Download VCD file
   const handleDownloadVCD = useCallback(() => {
@@ -45,6 +65,14 @@ export const WaveformViewer: React.FC = () => {
     a.click();
     URL.revokeObjectURL(url);
   }, [vcdContent, signals, durationNs, project]);
+
+  if (!vcdFile || !vcdFile.content) {
+    return (
+      <div className="flex-1 flex items-center justify-center bg-[#060811] text-slate-400 font-sans text-xs">
+        Compile the project to generate this artifact.
+      </div>
+    );
+  }
 
   // Navigation & Zoom State
   const [zoom, setZoom] = useState(2.0); // pixels per ns

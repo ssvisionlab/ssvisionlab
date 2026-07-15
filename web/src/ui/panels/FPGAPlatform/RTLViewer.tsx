@@ -41,18 +41,205 @@ export const RTLViewer: React.FC = () => {
   const isDragging = useRef(false);
   const lastMousePos = useRef({ x: 0, y: 0 });
 
-  // 1. Parse RTL modules from the project's verilog files
+  const [viewMode, setViewMode] = useState<'behavioral' | 'netlist' | 'graph'>('behavioral');
+
+  const selectedArtifact = useMemo(() => {
+    switch (viewMode) {
+      case 'behavioral':
+        return project?.files?.['BehavioralRTL.json'];
+      case 'netlist':
+        return project?.files?.['netlist.json'];
+      case 'graph':
+        return project?.files?.['rtl_graph.json'];
+      default:
+        return undefined;
+    }
+  }, [project, viewMode]);
+
+  // 1. Load and parse the selected backend artifact model
   const parsedModules = useMemo(() => {
     if (!project) return [];
-    const allModules: RTLModule[] = [];
-    Object.values(project.files).forEach(file => {
-      if (file.name.endsWith('.v') || file.name.endsWith('.sv')) {
-        const mods = RTLParser.parse(file.content);
-        allModules.push(...mods);
-      }
-    });
-    return allModules;
-  }, [project]);
+    
+    const file = selectedArtifact;
+    if (!file || !file.content) return [];
+
+    try {
+      const model = JSON.parse(file.content);
+      if (!model || !Array.isArray(model.modules)) return [];
+
+      return model.modules.map((mod: any) => {
+        const inputsSet = new Set<string>();
+        const outputsSet = new Set<string>();
+        const allSignals = new Set<string>();
+
+        // Reconstruct ports, gates, instances based on mode
+        const ports: RTLPort[] = [];
+        const instances: RTLInstance[] = [];
+        const gates: RTLGate[] = [];
+
+        if (viewMode === 'graph') {
+          // RTL Graph Viewer (rtl_graph.json)
+          const nodes = mod.nodes || [];
+          nodes.forEach((node: any) => {
+            const isInst = node.cellType === 'Instance';
+            const bbox = node.boundingBox || { x: 50, y: 50, width: 80, height: 40 };
+
+            // Collect signals for wires list
+            Object.values(node.inputs || {}).forEach((conn: any) => {
+              if (conn.signal) allSignals.add(conn.signal);
+            });
+            Object.values(node.outputs || {}).forEach((conn: any) => {
+              if (conn.signal) allSignals.add(conn.signal);
+            });
+
+            if (isInst) {
+              const conns: Record<string, string> = {};
+              Object.entries(node.inputs || {}).forEach(([p, c]: any) => { conns[p] = c.signal; });
+              Object.entries(node.outputs || {}).forEach(([p, c]: any) => { conns[p] = c.signal; });
+              instances.push({
+                name: node.id,
+                moduleType: node.displayLabel || 'Submodule',
+                connections: conns,
+                boundingBox: bbox
+              } as any);
+            } else if (node.cellType === 'InputPort' || node.cellType === 'OutputPort') {
+              ports.push({
+                name: node.id,
+                direction: node.cellType === 'InputPort' ? 'input' : 'output',
+                size: 1,
+                boundingBox: bbox
+              } as any);
+            } else {
+              const inputs: string[] = Object.values(node.inputs || {}).map((c: any) => c.signal);
+              const outputs: string[] = Object.values(node.outputs || {}).map((c: any) => c.signal);
+              gates.push({
+                id: node.id,
+                type: node.cellType || 'BUF',
+                inputs,
+                output: outputs[0] || '',
+                boundingBox: bbox
+              } as any);
+            }
+          });
+        } 
+        else if (viewMode === 'netlist') {
+          // Netlist Viewer (netlist.json)
+          const cells = mod.cells || [];
+          cells.forEach((cell: any) => {
+            Object.values(cell.inputs || {}).forEach((conn: any) => {
+              if (conn.signal) { inputsSet.add(conn.signal); allSignals.add(conn.signal); }
+            });
+            Object.values(cell.outputs || {}).forEach((conn: any) => {
+              if (conn.signal) { outputsSet.add(conn.signal); allSignals.add(conn.signal); }
+            });
+          });
+
+          // Infer ports
+          inputsSet.forEach(sig => {
+            if (!outputsSet.has(sig)) ports.push({ name: sig, direction: 'input', size: 1 });
+          });
+          outputsSet.forEach(sig => {
+            const isRead = inputsSet.has(sig);
+            const isTypicalOutput = /^(led|seg|lights|out_)/i.test(sig);
+            if (!isRead || isTypicalOutput) ports.push({ name: sig, direction: 'output', size: 1 });
+          });
+
+          // Map instances vs primitive cells
+          cells.forEach((cell: any) => {
+            const isInst = cell.type === 'Instance';
+            if (isInst) {
+              const conns: Record<string, string> = {};
+              Object.entries(cell.inputs || {}).forEach(([p, c]: any) => { conns[p] = c.signal; });
+              Object.entries(cell.outputs || {}).forEach(([p, c]: any) => { conns[p] = c.signal; });
+              instances.push({
+                name: cell.id,
+                moduleType: cell.parameters?.moduleType || cell.parameters?.type || 'Submodule',
+                connections: conns
+              });
+            } else {
+              const inputs: string[] = Object.values(cell.inputs || {}).map((c: any) => c.signal);
+              const outputs: string[] = Object.values(cell.outputs || {}).map((c: any) => c.signal);
+              gates.push({
+                id: cell.id,
+                type: cell.type || 'BUF',
+                inputs,
+                output: outputs[0] || ''
+              });
+            }
+          });
+        } 
+        else {
+          // Behavioral RTL Viewer (BehavioralRTL.json)
+          const blocks = mod.blocks || [];
+          blocks.forEach((block: any) => {
+            Object.values(block.inputs || {}).forEach((conn: any) => {
+              if (conn.signal) { inputsSet.add(conn.signal); allSignals.add(conn.signal); }
+            });
+            Object.values(block.outputs || {}).forEach((conn: any) => {
+              if (conn.signal) { outputsSet.add(conn.signal); allSignals.add(conn.signal); }
+            });
+          });
+
+          // Infer ports
+          inputsSet.forEach(sig => {
+            if (!outputsSet.has(sig)) ports.push({ name: sig, direction: 'input', size: 1 });
+          });
+          outputsSet.forEach(sig => {
+            const isRead = inputsSet.has(sig);
+            const isTypicalOutput = /^(led|seg|lights|out_)/i.test(sig);
+            if (!isRead || isTypicalOutput) ports.push({ name: sig, direction: 'output', size: 1 });
+          });
+
+          // Map blocks
+          blocks.forEach((b: any) => {
+            const isInst = b.type === 'Instance';
+            if (isInst) {
+              const conns: Record<string, string> = {};
+              Object.entries(b.inputs || {}).forEach(([p, c]: any) => { conns[p] = c.signal; });
+              Object.entries(b.outputs || {}).forEach(([p, c]: any) => { conns[p] = c.signal; });
+              instances.push({
+                name: b.id,
+                moduleType: b.parameters?.moduleType || b.parameters?.type || 'Submodule',
+                connections: conns
+              });
+            } else {
+              let gateType = b.type;
+              if (b.type === 'LogicUnit') {
+                gateType = b.parameters?.operator || 'AND';
+              } else if (b.type === 'Inverter') {
+                gateType = 'NOT';
+              } else if (b.type === 'Buffer') {
+                gateType = 'BUF';
+              } else if (b.type === 'Multiplexer') {
+                gateType = 'MUX';
+              }
+
+              const inputs: string[] = Object.values(b.inputs || {}).map((c: any) => c.signal);
+              const outputs: string[] = Object.values(b.outputs || {}).map((c: any) => c.signal);
+              
+              gates.push({
+                id: b.id,
+                type: gateType as any,
+                inputs,
+                output: outputs[0] || ''
+              });
+            }
+          });
+        }
+
+        return {
+          name: mod.name,
+          ports,
+          instances,
+          gates,
+          wires: Array.from(allSignals)
+        };
+      });
+    } catch (e) {
+      console.error('Failed to parse active artifact:', e);
+      return [];
+    }
+  }, [project, selectedArtifact, viewMode]);
 
   // Selected active module
   const activeModule = useMemo(() => {
@@ -66,7 +253,67 @@ export const RTLViewer: React.FC = () => {
 
     const layouts: NodeLayout[] = [];
     
-    // Create Layout nodes
+    if (viewMode === 'graph') {
+      // Use pre-computed layout coordinates from the RTL Graph model
+      // Inputs/Outputs
+      activeModule.ports.forEach(p => {
+        const bbox = (p as any).boundingBox || { x: 50, y: 50, width: 80, height: 20 };
+        layouts.push({
+          id: p.name,
+          label: p.name,
+          type: p.direction === 'input' ? 'port_in' : 'port_out',
+          x: bbox.x,
+          y: bbox.y,
+          width: bbox.width,
+          height: bbox.height,
+          inputs: p.direction === 'output' ? [p.name] : [],
+          outputs: p.direction === 'input' ? [p.name] : [],
+          topologicalLevel: 0
+        });
+      });
+
+      // Gates
+      activeModule.gates.forEach(g => {
+        const bbox = (g as any).boundingBox || { x: 150, y: 150, width: 50, height: 35 };
+        layouts.push({
+          id: g.id,
+          label: g.type,
+          type: 'gate',
+          subType: g.type,
+          x: bbox.x,
+          y: bbox.y,
+          width: bbox.width,
+          height: bbox.height,
+          inputs: g.inputs,
+          outputs: [g.output],
+          topologicalLevel: 0
+        });
+      });
+
+      // Instances
+      activeModule.instances.forEach(inst => {
+        const bbox = (inst as any).boundingBox || { x: 250, y: 250, width: 120, height: 60 };
+        const inputs = Object.values(inst.connections);
+        const outputs = Object.keys(inst.connections);
+        layouts.push({
+          id: inst.name,
+          label: inst.name,
+          type: 'instance',
+          subType: inst.moduleType,
+          x: bbox.x,
+          y: bbox.y,
+          width: bbox.width,
+          height: bbox.height,
+          inputs,
+          outputs,
+          topologicalLevel: 0
+        });
+      });
+
+      return layouts;
+    }
+
+    // Create Layout nodes (Auto-layout)
     // Inputs
     activeModule.ports.filter(p => p.direction === 'input').forEach(p => {
       layouts.push({
@@ -125,7 +372,6 @@ export const RTLViewer: React.FC = () => {
     });
 
     // Topological Levels Calculation
-    // Simple heuristic: adjust levels based on dependencies
     let changed = true;
     let iterations = 0;
     while (changed && iterations < 5) {
@@ -145,7 +391,6 @@ export const RTLViewer: React.FC = () => {
 
         const targetLevel = maxInputLevel + 1;
         if (node.type === 'port_out') {
-          // Keep outputs at the very end
           if (node.topologicalLevel !== targetLevel) {
             node.topologicalLevel = Math.max(targetLevel, 3);
             changed = true;
@@ -179,7 +424,7 @@ export const RTLViewer: React.FC = () => {
     });
 
     return layouts;
-  }, [activeModule]);
+  }, [activeModule, viewMode]);
 
   // Find all wires and connections in the layout
   const netConnections = useMemo(() => {
@@ -511,10 +756,33 @@ export const RTLViewer: React.FC = () => {
 
         {/* Active Module Header */}
         <div className="h-8 bg-[#030509] border-b border-slate-800/80 px-4 flex items-center justify-between text-xs font-bold text-slate-400">
-          <div className="flex items-center gap-1.5 font-mono">
-            <Layers size={13} className="text-sky-400" />
-            <span>Active Module Schematic:</span>
-            <span className="text-sky-400 text-xs">{activeModule?.name || 'None'}</span>
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5 font-mono">
+              <Layers size={13} className="text-sky-400" />
+              <span>Active Module:</span>
+              <span className="text-sky-400 text-xs">{activeModule?.name || 'None'}</span>
+            </div>
+
+            <div className="flex bg-[#0d1117] rounded border border-slate-800 p-0.5 ml-2">
+              <button
+                onClick={() => setViewMode('behavioral')}
+                className={`px-2 py-0.5 rounded-[3px] text-[9px] uppercase font-bold cursor-pointer transition-colors ${viewMode === 'behavioral' ? 'bg-sky-500/20 text-sky-400' : 'text-slate-500 hover:text-slate-350'}`}
+              >
+                Behavioral RTL
+              </button>
+              <button
+                onClick={() => setViewMode('netlist')}
+                className={`px-2 py-0.5 rounded-[3px] text-[9px] uppercase font-bold cursor-pointer transition-colors ${viewMode === 'netlist' ? 'bg-sky-500/20 text-sky-400' : 'text-slate-500 hover:text-slate-350'}`}
+              >
+                Netlist
+              </button>
+              <button
+                onClick={() => setViewMode('graph')}
+                className={`px-2 py-0.5 rounded-[3px] text-[9px] uppercase font-bold cursor-pointer transition-colors ${viewMode === 'graph' ? 'bg-sky-500/20 text-sky-400' : 'text-slate-500 hover:text-slate-350'}`}
+              >
+                RTL Graph
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 text-[10px] text-slate-500 font-normal font-sans">
@@ -525,15 +793,21 @@ export const RTLViewer: React.FC = () => {
 
         {/* Canvas Area */}
         <div className="flex-1 w-full h-full relative overflow-hidden">
-          <canvas 
-            ref={canvasRef}
-            className="w-full h-full block cursor-grab active:cursor-grabbing"
-            onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
-            onWheel={handleWheel}
-          />
+          {!selectedArtifact ? (
+            <div className="absolute inset-0 flex items-center justify-center bg-[#060811] text-slate-400 font-sans text-xs">
+              Compile the project to generate this artifact.
+            </div>
+          ) : (
+            <canvas 
+              ref={canvasRef}
+              className="w-full h-full block cursor-grab active:cursor-grabbing"
+              onMouseDown={handleMouseDown}
+              onMouseMove={handleMouseMove}
+              onMouseUp={handleMouseUp}
+              onMouseLeave={handleMouseUp}
+              onWheel={handleWheel}
+            />
+          )}
         </div>
 
         {/* Bottom Status bar */}

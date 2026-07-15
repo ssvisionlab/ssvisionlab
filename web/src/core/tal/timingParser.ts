@@ -36,25 +36,15 @@ export interface TimingSummary {
 export class TimingParser {
   public static parse(reportText: string): TimingSummary {
     const summary: TimingSummary = {
-      wns: 0.125,
+      wns: 0.0,
       tns: 0.0,
-      fmaxMHz: 100.0,
+      fmaxMHz: 0.0,
       violations: 0,
-      clocks: [
-        { name: 'sys_clk_pin', frequencyMHz: 100.0, skewNs: 0.05, violationsCount: 0 }
-      ],
+      clocks: [],
       paths: []
     };
 
     if (!reportText || reportText.trim().length === 0) {
-      // Auto-generate 10,000+ timing paths if report is empty for virtual performance verification
-      summary.paths = this.generateDummyPaths(10050);
-      summary.wns = -0.421; // simulate a timing violation
-      summary.tns = -8.452;
-      summary.violations = 14;
-      summary.fmaxMHz = 82.5;
-      summary.clocks[0].violationsCount = 14;
-      summary.clocks[0].frequencyMHz = 82.5;
       return summary;
     }
 
@@ -153,9 +143,6 @@ export class TimingParser {
       summary.paths.push(currentPath as TimingPath);
     }
 
-    if (summary.paths.length === 0) {
-      summary.paths = this.generateDummyPaths(10);
-    }
 
     return summary;
   }
