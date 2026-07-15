@@ -523,6 +523,40 @@ New fields introduced / resolved:
 		return fmt.Errorf("Behavioral RTL verification failed: expected 1 decoder, got %d", decodersCount)
 	}
 
+	// Stage 5 — Technology-Independent Netlist Generation
+	netlistModel, reportNetlist := parser.GenerateNetlist(rtlModel)
+
+	netlistJSON, jsonErr := json.MarshalIndent(netlistModel, "", "  ")
+	if jsonErr != nil {
+		return fmt.Errorf("failed to marshal Netlist model: %w", jsonErr)
+	}
+
+	if art, recordErr := record("yosys", "netlist", "netlist.json", netlistJSON); recordErr == nil {
+		s.broadcaster.Broadcast("artifact.generated", art)
+	}
+	if art, recordErr := record("netlist", "report", "netlist_report.txt", []byte(reportNetlist)); recordErr == nil {
+		s.broadcaster.Broadcast("artifact.generated", art)
+	}
+
+	// Print Netlist Generation Report
+	fmt.Print(reportNetlist)
+
+	// Verification
+	// If it is the 7-segment decoder, verify that the netlist contains only primitive logic cells (no "Decoder" blocks)
+	var netlistDecodersCount = 0
+	for _, m := range netlistModel.Modules {
+		for _, cell := range m.Cells {
+			if cell.Type == "Decoder" {
+				netlistDecodersCount++
+			}
+		}
+	}
+
+	if caseStmtsCount > 0 && netlistDecodersCount != 0 {
+		fmt.Println("\nFAIL: Netlist still contains Decoder block.")
+		return fmt.Errorf("Netlist verification failed: expected 0 decoder cells, got %d", netlistDecodersCount)
+	}
+
 	// Generate audit report showing SHA-256 hash and source filename for every generated artifact
 	var reportBuf strings.Builder
 	reportBuf.WriteString("==================================================\n")
@@ -536,10 +570,10 @@ New fields introduced / resolved:
 		reportBuf.WriteString(fmt.Sprintf("  Hash:   %s\n", ga.Hash))
 	}
 	reportBuf.WriteString("==================================================\n")
-	auditReportContent := reportBuf.String()
-	fmt.Print(auditReportContent)
+	auditReportContentFinal := reportBuf.String()
+	fmt.Print(auditReportContentFinal)
 
-	if auditReportArt, recErr := record("audit", "report", "audit_report.txt", []byte(auditReportContent)); recErr == nil {
+	if auditReportArt, recErr := record("audit", "report", "audit_report.txt", []byte(auditReportContentFinal)); recErr == nil {
 		s.broadcaster.Broadcast("artifact.generated", auditReportArt)
 	}
 
