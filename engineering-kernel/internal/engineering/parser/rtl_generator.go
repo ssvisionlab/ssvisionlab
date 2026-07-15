@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// GenerateBehavioralRTL translates ElaboratedDesignModel to BehavioralRTLModel and computes counts for verification.
-func GenerateBehavioralRTL(elabModel *ElaboratedDesignModel) (*BehavioralRTLModel, string) {
+// GenerateBehavioralRTL translates ElaboratedDesignModel to BehavioralRTLModel.
+func GenerateBehavioralRTL(elabModel *ElaboratedDesignModel) *BehavioralRTLModel {
 	var rtlModel BehavioralRTLModel
 	rtlModel.Modules = []RTLModule{}
 
@@ -200,12 +200,42 @@ func GenerateBehavioralRTL(elabModel *ElaboratedDesignModel) (*BehavioralRTLMode
 		rtlModel.Modules = append(rtlModel.Modules, rtlMod)
 	}
 
-	// Generate report text
+	return &rtlModel
+}
+
+// GenerateBehavioralRTLReport produces the verification report from the BehavioralRTLModel.
+func GenerateBehavioralRTLReport(model *BehavioralRTLModel) string {
+	var decodersCount, multiplexersCount, registersCount, countersCount, fsmsCount, arithCount, logicCount, instCount, connCount int
+
+	for _, mod := range model.Modules {
+		for _, block := range mod.Blocks {
+			connCount += len(block.Inputs) + len(block.Outputs)
+			switch block.Type {
+			case "Instance":
+				instCount++
+			case "Multiplexer":
+				multiplexersCount++
+			case "Decoder":
+				decodersCount++
+			case "Counter":
+				countersCount++
+			case "Register":
+				registersCount++
+			case "ArithmeticUnit":
+				arithCount++
+			case "LogicUnit", "Inverter":
+				logicCount++
+			case "FSM":
+				fsmsCount++
+			}
+		}
+	}
+
 	var sb strings.Builder
 	sb.WriteString("==================================================\n")
 	sb.WriteString("SSVISIONLAB BEHAVIORAL RTL VERIFICATION REPORT\n")
 	sb.WriteString("==================================================\n")
-	sb.WriteString(fmt.Sprintf("Modules Processed:     %d\n", len(rtlModel.Modules)))
+	sb.WriteString(fmt.Sprintf("Modules Processed:     %d\n", len(model.Modules)))
 	sb.WriteString(fmt.Sprintf("RTL Blocks Generated:  %d\n", decodersCount+multiplexersCount+registersCount+countersCount+fsmsCount+arithCount+logicCount+instCount))
 	sb.WriteString(fmt.Sprintf("  * Decoders:          %d\n", decodersCount))
 	sb.WriteString(fmt.Sprintf("  * Multiplexers:      %d\n", multiplexersCount))
@@ -218,7 +248,7 @@ func GenerateBehavioralRTL(elabModel *ElaboratedDesignModel) (*BehavioralRTLMode
 	sb.WriteString(fmt.Sprintf("  * Connections:       %d\n", connCount))
 	sb.WriteString("==================================================\n")
 
-	return &rtlModel, sb.String()
+	return sb.String()
 }
 
 func translateStatement(mod *ElaboratedModule, stmt *Statement, clkConn, resetConn, enableConn *RTLConnection, blocks *[]RTLBlock, blockCounter *int, hierarchyPath string, regC, countC, fsmC, decC, muxC, logC, ariC, connC *int) {

@@ -30,7 +30,8 @@ endmodule
 		t.Fatalf("elaboration failed: %v", err)
 	}
 
-	rtlModel, report := parser.GenerateBehavioralRTL(elabModel)
+	rtlModel := parser.GenerateBehavioralRTL(elabModel)
+	report := parser.GenerateBehavioralRTLReport(rtlModel)
 	if len(rtlModel.Modules) != 1 {
 		t.Fatalf("expected 1 module, got %d", len(rtlModel.Modules))
 	}
@@ -119,7 +120,8 @@ endmodule
 		}
 	}
 
-	rtlModel, report := parser.GenerateBehavioralRTL(elabModel)
+	rtlModel := parser.GenerateBehavioralRTL(elabModel)
+	report := parser.GenerateBehavioralRTLReport(rtlModel)
 	mod := rtlModel.Modules[0]
 
 	var decBlock *parser.RTLBlock
@@ -168,7 +170,8 @@ endmodule
 		t.Fatalf("elaboration failed: %v", err)
 	}
 
-	rtlModel, report := parser.GenerateBehavioralRTL(elabModel)
+	rtlModel := parser.GenerateBehavioralRTL(elabModel)
+	report := parser.GenerateBehavioralRTLReport(rtlModel)
 	mod := rtlModel.Modules[0]
 
 	var counterBlock *parser.RTLBlock
@@ -237,7 +240,8 @@ endmodule
 		t.Fatalf("elaboration failed: %v", err)
 	}
 
-	rtlModel, report := parser.GenerateBehavioralRTL(elabModel)
+	rtlModel := parser.GenerateBehavioralRTL(elabModel)
+	report := parser.GenerateBehavioralRTLReport(rtlModel)
 	mod := rtlModel.Modules[0]
 
 	var fsmBlock *parser.RTLBlock
@@ -292,7 +296,8 @@ endmodule
 		t.Fatalf("elaboration failed: %v", err)
 	}
 
-	rtlModel, report := parser.GenerateBehavioralRTL(elabModel)
+	rtlModel := parser.GenerateBehavioralRTL(elabModel)
+	report := parser.GenerateBehavioralRTLReport(rtlModel)
 	
 	if len(rtlModel.Modules) != 2 {
 		t.Fatalf("expected 2 modules, got %d", len(rtlModel.Modules))

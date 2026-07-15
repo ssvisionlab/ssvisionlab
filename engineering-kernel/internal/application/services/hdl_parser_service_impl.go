@@ -200,33 +200,38 @@ func (s *hdlParserService) GetSymbols(workspace *domain.Workspace, filePath stri
 	return symbols, nil
 }
 
-func (s *hdlParserService) ElaborateProject(workspace *domain.Workspace) (*parser.ElaboratedDesignModel, string, error) {
-	var model parser.ElaboratedDesignModel
-	model.Modules = []parser.ElaboratedModule{}
+func (s *hdlParserService) ParseProject(workspace *domain.Workspace) (*parser.AST, error) {
+	var ast parser.AST
+	ast.Modules = []parser.ElaboratedModule{}
 
 	for _, file := range workspace.Files {
 		if strings.HasSuffix(file.Path, ".v") {
-			fileModel, err := parser.ElaborateSource(string(file.Content), file.Path)
+			lexer := parser.NewLexer(string(file.Content), file.Path)
+			p := parser.NewParser(lexer)
+			fileAst, err := p.ParseDesign()
 			if err != nil {
 				continue
 			}
-			if fileModel != nil {
-				model.Modules = append(model.Modules, fileModel.Modules...)
+			if fileAst != nil {
+				ast.Modules = append(ast.Modules, fileAst.Modules...)
 			}
 		}
 	}
-
-	report := parser.GenerateVerificationReport(&model)
-	return &model, report, nil
+	return &ast, nil
 }
 
-func (s *hdlParserService) GenerateBehavioralRTL(workspace *domain.Workspace) (*parser.BehavioralRTLModel, string, error) {
-	elabModel, _, err := s.ElaborateProject(workspace)
+func (s *hdlParserService) Elaborate(ast *parser.AST) (*parser.ElaboratedDesignModel, string, error) {
+	elabModel, err := parser.Elaborate(ast)
 	if err != nil {
 		return nil, "", err
 	}
-	model, report := parser.GenerateBehavioralRTL(elabModel)
-	return model, report, nil
+	report := parser.GenerateVerificationReport(elabModel)
+	return elabModel, report, nil
+}
+
+func (s *hdlParserService) GenerateBehavioralRTL(elabModel *parser.ElaboratedDesignModel) (*parser.BehavioralRTLModel, error) {
+	model := parser.GenerateBehavioralRTL(elabModel)
+	return model, nil
 }
 
 func extractVerilogSymbols(content string) (modules []string, ports []string, definitions []string) {

@@ -696,7 +696,13 @@ func getProjectElaboration(
 			return
 		}
 
-		model, report, err := hdl.ElaborateProject(workspace)
+		ast, err := hdl.ParseProject(workspace)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		model, report, err := hdl.Elaborate(ast)
 		if err != nil {
 			handleError(c, err)
 			return
@@ -722,11 +728,25 @@ func getProjectBehavioralRTL(
 			return
 		}
 
-		model, report, err := hdl.GenerateBehavioralRTL(workspace)
+		ast, err := hdl.ParseProject(workspace)
 		if err != nil {
 			handleError(c, err)
 			return
 		}
+
+		elabModel, _, err := hdl.Elaborate(ast)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		model, err := hdl.GenerateBehavioralRTL(elabModel)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		report := parser.GenerateBehavioralRTLReport(model)
 
 		c.JSON(http.StatusOK, gin.H{
 			"model":  model,

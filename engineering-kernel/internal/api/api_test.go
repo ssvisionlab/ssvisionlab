@@ -32,13 +32,17 @@ func (m *MockHDLParserService) GetSymbols(workspace *domain.Workspace, filePath 
 	args := m.Called(workspace, filePath, line, column, name)
 	return args.Get(0).([]services.SymbolInfo), args.Error(1)
 }
-func (m *MockHDLParserService) ElaborateProject(workspace *domain.Workspace) (*parser.ElaboratedDesignModel, string, error) {
+func (m *MockHDLParserService) ParseProject(workspace *domain.Workspace) (*parser.AST, error) {
 	args := m.Called(workspace)
+	return args.Get(0).(*parser.AST), args.Error(1)
+}
+func (m *MockHDLParserService) Elaborate(ast *parser.AST) (*parser.ElaboratedDesignModel, string, error) {
+	args := m.Called(ast)
 	return args.Get(0).(*parser.ElaboratedDesignModel), args.String(1), args.Error(2)
 }
-func (m *MockHDLParserService) GenerateBehavioralRTL(workspace *domain.Workspace) (*parser.BehavioralRTLModel, string, error) {
-	args := m.Called(workspace)
-	return args.Get(0).(*parser.BehavioralRTLModel), args.String(1), args.Error(2)
+func (m *MockHDLParserService) GenerateBehavioralRTL(elabModel *parser.ElaboratedDesignModel) (*parser.BehavioralRTLModel, error) {
+	args := m.Called(elabModel)
+	return args.Get(0).(*parser.BehavioralRTLModel), args.Error(1)
 }
 
 type MockProjectService struct{ mock.Mock }

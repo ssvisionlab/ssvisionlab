@@ -41,6 +41,7 @@ type HDLParserService interface {
 	AnalyzeProject(workspace *domain.Workspace) (*AnalysisResult, error)
 	GetDiagnostics(projectID, filePath, content string, sb *filesystem.Sandbox, ts ToolchainService) (*DiagnosticsResult, error)
 	GetSymbols(workspace *domain.Workspace, filePath string, line, column int, name string) ([]SymbolInfo, error)
-	ElaborateProject(workspace *domain.Workspace) (*parser.ElaboratedDesignModel, string, error)
-	GenerateBehavioralRTL(workspace *domain.Workspace) (*parser.BehavioralRTLModel, string, error)
+	ParseProject(workspace *domain.Workspace) (*parser.AST, error)
+	Elaborate(ast *parser.AST) (*parser.ElaboratedDesignModel, string, error)
+	GenerateBehavioralRTL(elabModel *parser.ElaboratedDesignModel) (*parser.BehavioralRTLModel, error)
 }

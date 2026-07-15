@@ -51,8 +51,8 @@ The SSVISIONLAB system adopts a strict **client-server decoupling** model. The f
                        ▼
 +-------------------------------------------------------------+
 |                 Generated Build Artifacts                   |
-|      (elaborated.json, BehavioralRTL.json, netlist.json,      |
-|               rtl_graph.json, simulation.vcd)               |
+|         (ast.json, elaborated.json, BehavioralRTL.json,     |
+|          netlist.json, rtl_graph.json, simulation.vcd)      |
 +-------------------------------------------------------------+
 ```
 
@@ -108,17 +108,16 @@ projects/
 
 ### 3.1 Compilation Pipeline
 ```
-[User HDL Source] ──► [Parser & Elaboration] ──► [Elaborated AST JSON] ──► [Verification Report]
+[User HDL Source] ──► [Parser] ──► [AST JSON (ast.json)] ──► [Elaboration] ──► [Elaborated AST JSON (elaborated.json)] ──► [Verification Report]
 ```
-1.  **Parsing**: Reads the SystemVerilog/Verilog source.
-2.  **Elaboration**: Resolves module hierarchies, parameter definitions, and port connections, building `elaborated.json`.
-3.  **Report**: Writes `elaboration_report.txt` containing module syntax trees and ports declarations.
+1.  **Parser**: The parser reads SystemVerilog/Verilog source code and directly generates a raw `AST` object and writes `ast.json`. In this stage, all ports and signals have a width of `0`, sensitivity lists are empty, and `bitMetadata` is omitted. The generated `ast.json` serves as the **single source of truth** for all downstream compilation stages.
+2.  **Elaboration**: The elaboration engine receives the raw `AST` structure as its sole input (never parsing HDL files or reading workspace files directly). It resolves module hierarchies, parameters, port/signal widths (evaluating MSB/LSB expressions), generates `BitMetadata` array bounds, and resolves procedural block sensitivity lists, producing the `ElaboratedDesignModel` written to `elaborated.json` and generating `elaboration_report.txt`.
 
 ### 3.2 Behavioral RTL Pipeline
 ```
-[Elaborated AST] ──► [Behavioral Translation] ──► [BehavioralRTL.json] ──► [RTL Translation Report]
+[Elaborated Design Model] ──► [Behavioral Translation] ──► [BehavioralRTL.json] ──► [RTL Translation Report]
 ```
-1.  **Block Translation**: Map continuous assigns to Logic/Arithmetic Units. Map `always` registers to sequential Registers/Counters. Map `case` blocks to Decoders and `if` blocks to Multiplexers.
+1.  **Block Translation**: Map continuous assigns to Logic/Arithmetic Units. Map `always` registers to sequential Registers/Counters. Map `case` blocks to Decoders and `if` blocks to Multiplexers. The `ElaboratedDesignModel` serves as the **single source of truth** for this stage (no file/project parsing occurs).
 2.  **FSM Detection**: Resolves transition states, case-variable logic, and automatically extracts clock/reset lines from module ports.
 3.  **Output**: Registers `BehavioralRTL.json` and writes `behavioral_rtl_report.txt`.
 

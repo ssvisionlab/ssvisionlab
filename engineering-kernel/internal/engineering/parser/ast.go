@@ -72,10 +72,11 @@ type Assignment struct {
 
 // AlwaysBlock represents an always block.
 type AlwaysBlock struct {
-	Type           string         `json:"type"` // "always" | "always_comb" | "always_ff" | "always_latch"
-	Sensitivity    string         `json:"sensitivity"`
-	Body           Statement      `json:"body"`
-	SourceLocation SourceLocation `json:"sourceLocation"`
+	Type              string         `json:"type"` // "always" | "always_comb" | "always_ff" | "always_latch"
+	Sensitivity       string         `json:"sensitivity"`
+	ParsedSensitivity string         `json:"-"`
+	Body              Statement      `json:"body"`
+	SourceLocation    SourceLocation `json:"sourceLocation"`
 }
 
 // StatementType specifies the kind of procedural statement.
@@ -152,5 +153,10 @@ type ElaboratedModule struct {
 
 // ElaboratedDesignModel represents the complete elaborated design containing multiple modules.
 type ElaboratedDesignModel struct {
+	Modules []ElaboratedModule `json:"modules"`
+}
+
+// AST represents the raw Abstract Syntax Tree of the design files.
+type AST struct {
 	Modules []ElaboratedModule `json:"modules"`
 }

@@ -405,8 +405,8 @@ func (p *Parser) makeLoc(start, end Token) SourceLocation {
 	}
 }
 
-func (p *Parser) ParseDesign() (*ElaboratedDesignModel, error) {
-	var model ElaboratedDesignModel
+func (p *Parser) ParseDesign() (*AST, error) {
+	var model AST
 	model.Modules = []ElaboratedModule{}
 
 	for p.peek().Type != TokEOF {
@@ -500,11 +500,10 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 					p.consume()
 				}
 				// Parse range [MSB:LSB]
-				width := 1
 				msbStr := "0"
 				lsbStr := "0"
 				if p.peek().Value == "[" {
-					width, msbStr, lsbStr = p.parseRange()
+					_, msbStr, lsbStr = p.parseRange()
 				}
 				portNameTok, err := p.expectType(TokIdentifier)
 				if err == nil {
@@ -513,7 +512,7 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 						Name:           portNameTok.Value,
 						Direction:      dir,
 						Type:           portType,
-						Width:          width,
+						Width:          0,
 						MSB:            msbStr,
 						LSB:            lsbStr,
 						SourceLocation: loc,
@@ -522,10 +521,10 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 					mod.Signals = append(mod.Signals, Signal{
 						Name:           portNameTok.Value,
 						Type:           portType,
-						Width:          width,
+						Width:          0,
 						MSB:            msbStr,
 						LSB:            lsbStr,
-						BitMetadata:    generateBitMetadata(width, msbStr, lsbStr),
+						BitMetadata:    nil,
 						SourceLocation: loc,
 					})
 				}
@@ -537,7 +536,7 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 					Name:           portNameTok.Value,
 					Direction:      "unknown", // filled in module body
 					Type:           "wire",
-					Width:          1,
+					Width:          0,
 					MSB:            "0",
 					LSB:            "0",
 					SourceLocation: loc,
@@ -566,11 +565,10 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 				portType = p.peek().Value
 				p.consume()
 			}
-			width := 1
 			msbStr := "0"
 			lsbStr := "0"
 			if p.peek().Value == "[" {
-				width, msbStr, lsbStr = p.parseRange()
+				_, msbStr, lsbStr = p.parseRange()
 			}
 			portNameTok, err := p.expectType(TokIdentifier)
 			if err == nil {
@@ -581,7 +579,7 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 					if port.Name == portNameTok.Value {
 						mod.Ports[idx].Direction = dir
 						mod.Ports[idx].Type = portType
-						mod.Ports[idx].Width = width
+						mod.Ports[idx].Width = 0
 						mod.Ports[idx].MSB = msbStr
 						mod.Ports[idx].LSB = lsbStr
 						found = true
@@ -593,7 +591,7 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 						Name:           portNameTok.Value,
 						Direction:      dir,
 						Type:           portType,
-						Width:          width,
+						Width:          0,
 						MSB:            msbStr,
 						LSB:            lsbStr,
 						SourceLocation: loc,
@@ -604,10 +602,10 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 				for idx, sig := range mod.Signals {
 					if sig.Name == portNameTok.Value {
 						mod.Signals[idx].Type = portType
-						mod.Signals[idx].Width = width
+						mod.Signals[idx].Width = 0
 						mod.Signals[idx].MSB = msbStr
 						mod.Signals[idx].LSB = lsbStr
-						mod.Signals[idx].BitMetadata = generateBitMetadata(width, msbStr, lsbStr)
+						mod.Signals[idx].BitMetadata = nil
 						sigFound = true
 						break
 					}
@@ -616,10 +614,10 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 					mod.Signals = append(mod.Signals, Signal{
 						Name:           portNameTok.Value,
 						Type:           portType,
-						Width:          width,
+						Width:          0,
 						MSB:            msbStr,
 						LSB:            lsbStr,
-						BitMetadata:    generateBitMetadata(width, msbStr, lsbStr),
+						BitMetadata:    nil,
 						SourceLocation: loc,
 					})
 				}
@@ -634,6 +632,7 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 			if p.peek().Value == "[" {
 				width, msbStr, lsbStr = p.parseRange()
 			}
+			_ = width // suppress unused warning in AST parser
 			for p.peek().Type != TokEOF {
 				sigNameTok, err := p.expectType(TokIdentifier)
 				if err == nil {
@@ -653,10 +652,10 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 					for idx, sig := range mod.Signals {
 						if sig.Name == sigNameTok.Value {
 							mod.Signals[idx].Type = sigType
-							mod.Signals[idx].Width = width
+							mod.Signals[idx].Width = 0
 							mod.Signals[idx].MSB = msbStr
 							mod.Signals[idx].LSB = lsbStr
-							mod.Signals[idx].BitMetadata = generateBitMetadata(width, msbStr, lsbStr)
+							mod.Signals[idx].BitMetadata = nil
 							found = true
 							break
 						}
@@ -665,10 +664,10 @@ func (p *Parser) parseModule() (*ElaboratedModule, error) {
 						mod.Signals = append(mod.Signals, Signal{
 							Name:           sigNameTok.Value,
 							Type:           sigType,
-							Width:          width,
+							Width:          0,
 							MSB:            msbStr,
 							LSB:            lsbStr,
-							BitMetadata:    generateBitMetadata(width, msbStr, lsbStr),
+							BitMetadata:    nil,
 							SourceLocation: loc,
 						})
 					}
@@ -787,10 +786,11 @@ func (p *Parser) parseAlwaysBlock() (*AlwaysBlock, error) {
 	}
 	loc := p.makeLoc(startTok, p.peek())
 	return &AlwaysBlock{
-		Type:           startTok.Value,
-		Sensitivity:    sens,
-		Body:           *body,
-		SourceLocation: loc,
+		Type:              startTok.Value,
+		Sensitivity:       "",
+		ParsedSensitivity: sens,
+		Body:              *body,
+		SourceLocation:    loc,
 	}, nil
 }
 
