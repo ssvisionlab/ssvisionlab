@@ -782,7 +782,7 @@ func (pm *SessionProjectManager) removeFileFromAssets(path string) {
 	removeFromList := func(list []domain.File) []domain.File {
 		var newList []domain.File
 		for _, f := range list {
-			if f.Path != path {
+			if f.Path != path && filepath.Base(f.Path) != filepath.Base(path) {
 				newList = append(newList, f)
 			}
 		}
@@ -802,7 +802,7 @@ func (pm *SessionProjectManager) readAssetContentNoLock(path string) ([]byte, er
 	all = append(all, pm.activeProject.Assets.Documentation...)
 
 	for _, f := range all {
-		if f.Path == path {
+		if f.Path == path || filepath.Base(f.Path) == filepath.Base(path) {
 			return f.Content, nil
 		}
 	}
