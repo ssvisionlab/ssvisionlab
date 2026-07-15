@@ -1,0 +1,94 @@
+{
+  "modules": [
+    {
+      "name": "adder_4bit",
+      "nodes": [
+        {
+          "id": "assign_0",
+          "cellType": "ADDER",
+          "displayLabel": "ADDER",
+          "hierarchyPath": "/adder_4bit",
+          "sourceLocation": {
+            "filePath": "adder_4bit.v",
+            "start": {
+              "line": 6,
+              "column": 3
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "A": {
+              "signal": "a",
+              "width": 4
+            },
+            "B": {
+              "signal": "b",
+              "width": 4
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "sum",
+              "width": 5
+            }
+          },
+          "boundingBox": {
+            "x": 300,
+            "y": 100,
+            "width": 80,
+            "height": 40
+          }
+        }
+      ],
+      "edges": []
+    },
+    {
+      "name": "adder_4bit_tb",
+      "nodes": [
+        {
+          "id": "uut",
+          "cellType": "INSTANCE",
+          "displayLabel": "INSTANCE",
+          "hierarchyPath": "/adder_4bit_tb/uut",
+          "sourceLocation": {
+            "filePath": "adder_4bit_tb.v",
+            "start": {
+              "line": 4,
+              "column": 3
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "a": {
+              "signal": "a",
+              "width": 4
+            },
+            "b": {
+              "signal": "b",
+              "width": 4
+            }
+          },
+          "outputs": {
+            "sum": {
+              "signal": "sum",
+              "width": 5
+            }
+          },
+          "boundingBox": {
+            "x": 300,
+            "y": 100,
+            "width": 80,
+            "height": 40
+          }
+        }
+      ],
+      "edges": []
+    }
+  ]
+}

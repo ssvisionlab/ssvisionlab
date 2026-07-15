@@ -1,0 +1,262 @@
+{
+  "modules": [
+    {
+      "name": "xor_gate",
+      "ports": [
+        {
+          "name": "a",
+          "direction": "input",
+          "type": "wire",
+          "width": 0,
+          "msb": "0",
+          "lsb": "0",
+          "sourceLocation": {
+            "filePath": "xor_gate.v",
+            "start": {
+              "line": 1,
+              "column": 28
+            },
+            "end": {
+              "line": 1,
+              "column": 29
+            }
+          }
+        },
+        {
+          "name": "b",
+          "direction": "input",
+          "type": "wire",
+          "width": 0,
+          "msb": "0",
+          "lsb": "0",
+          "sourceLocation": {
+            "filePath": "xor_gate.v",
+            "start": {
+              "line": 1,
+              "column": 42
+            },
+            "end": {
+              "line": 1,
+              "column": 43
+            }
+          }
+        },
+        {
+          "name": "y",
+          "direction": "output",
+          "type": "wire",
+          "width": 0,
+          "msb": "0",
+          "lsb": "0",
+          "sourceLocation": {
+            "filePath": "xor_gate.v",
+            "start": {
+              "line": 1,
+              "column": 57
+            },
+            "end": {
+              "line": 1,
+              "column": 58
+            }
+          }
+        }
+      ],
+      "signals": [
+        {
+          "name": "a",
+          "type": "wire",
+          "width": 0,
+          "msb": "0",
+          "lsb": "0",
+          "bitMetadata": null,
+          "sourceLocation": {
+            "filePath": "xor_gate.v",
+            "start": {
+              "line": 1,
+              "column": 28
+            },
+            "end": {
+              "line": 1,
+              "column": 29
+            }
+          }
+        },
+        {
+          "name": "b",
+          "type": "wire",
+          "width": 0,
+          "msb": "0",
+          "lsb": "0",
+          "bitMetadata": null,
+          "sourceLocation": {
+            "filePath": "xor_gate.v",
+            "start": {
+              "line": 1,
+              "column": 42
+            },
+            "end": {
+              "line": 1,
+              "column": 43
+            }
+          }
+        },
+        {
+          "name": "y",
+          "type": "wire",
+          "width": 0,
+          "msb": "0",
+          "lsb": "0",
+          "bitMetadata": null,
+          "sourceLocation": {
+            "filePath": "xor_gate.v",
+            "start": {
+              "line": 1,
+              "column": 57
+            },
+            "end": {
+              "line": 1,
+              "column": 58
+            }
+          }
+        }
+      ],
+      "parameters": [],
+      "localParams": [],
+      "assignments": [
+        {
+          "lhs": {
+            "name": "y"
+          },
+          "rhs": "a ^ b",
+          "sourceLocation": {
+            "filePath": "xor_gate.v",
+            "start": {
+              "line": 2,
+              "column": 3
+            },
+            "end": {
+              "line": 2,
+              "column": 20
+            }
+          }
+        }
+      ],
+      "alwaysBlocks": [],
+      "instances": [],
+      "generateBlocks": [],
+      "sourceLocation": {
+        "filePath": "xor_gate.v",
+        "start": {
+          "line": 1,
+          "column": 1
+        },
+        "end": {
+          "line": 3,
+          "column": 10
+        }
+      }
+    },
+    {
+      "name": "xor_gate_tb",
+      "ports": [],
+      "signals": [
+        {
+          "name": "a",
+          "type": "reg",
+          "width": 0,
+          "msb": "0",
+          "lsb": "0",
+          "bitMetadata": null,
+          "sourceLocation": {
+            "filePath": "xor_gate_tb.v",
+            "start": {
+              "line": 3,
+              "column": 7
+            },
+            "end": {
+              "line": 3,
+              "column": 8
+            }
+          }
+        },
+        {
+          "name": "b",
+          "type": "reg",
+          "width": 0,
+          "msb": "0",
+          "lsb": "0",
+          "bitMetadata": null,
+          "sourceLocation": {
+            "filePath": "xor_gate_tb.v",
+            "start": {
+              "line": 3,
+              "column": 10
+            },
+            "end": {
+              "line": 3,
+              "column": 11
+            }
+          }
+        },
+        {
+          "name": "y",
+          "type": "wire",
+          "width": 0,
+          "msb": "0",
+          "lsb": "0",
+          "bitMetadata": null,
+          "sourceLocation": {
+            "filePath": "xor_gate_tb.v",
+            "start": {
+              "line": 3,
+              "column": 18
+            },
+            "end": {
+              "line": 3,
+              "column": 19
+            }
+          }
+        }
+      ],
+      "parameters": [],
+      "localParams": [],
+      "assignments": [],
+      "alwaysBlocks": [],
+      "instances": [
+        {
+          "moduleName": "xor_gate",
+          "instanceName": "uut",
+          "parameters": {},
+          "connections": {
+            "a": "a",
+            "b": "b",
+            "y": "y"
+          },
+          "sourceLocation": {
+            "filePath": "xor_gate_tb.v",
+            "start": {
+              "line": 4,
+              "column": 3
+            },
+            "end": {
+              "line": 5,
+              "column": 10
+            }
+          }
+        }
+      ],
+      "generateBlocks": [],
+      "sourceLocation": {
+        "filePath": "xor_gate_tb.v",
+        "start": {
+          "line": 2,
+          "column": 1
+        },
+        "end": {
+          "line": 9,
+          "column": 10
+        }
+      }
+    }
+  ]
+}

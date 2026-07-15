@@ -1,0 +1,17 @@
+========================================
+RTL GRAPH GENERATION REPORT
+========================================
+Modules:           2
+Nodes:             4
+Edges:             2
+Buffers:           0
+NOT:               1
+AND:               0
+OR:                0
+MUX:               0
+DFF:               0
+Instances:         1
+Hierarchy Levels:  4
+Bus Connections:   0
+Graph Verification: PASS
+========================================

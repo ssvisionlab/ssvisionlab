@@ -1,0 +1,977 @@
+{
+  "modules": [
+    {
+      "name": "traffic_fsm",
+      "ports": [
+        {
+          "name": "clk",
+          "direction": "input",
+          "type": "wire",
+          "width": 1,
+          "msb": "0",
+          "lsb": "0",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 2,
+              "column": 14
+            },
+            "end": {
+              "line": 2,
+              "column": 17
+            }
+          }
+        },
+        {
+          "name": "rst",
+          "direction": "input",
+          "type": "wire",
+          "width": 1,
+          "msb": "0",
+          "lsb": "0",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 3,
+              "column": 14
+            },
+            "end": {
+              "line": 3,
+              "column": 17
+            }
+          }
+        },
+        {
+          "name": "light",
+          "direction": "output",
+          "type": "reg",
+          "width": 2,
+          "msb": "1",
+          "lsb": "0",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 4,
+              "column": 20
+            },
+            "end": {
+              "line": 4,
+              "column": 25
+            }
+          }
+        }
+      ],
+      "signals": [
+        {
+          "name": "clk",
+          "type": "wire",
+          "width": 1,
+          "msb": "0",
+          "lsb": "0",
+          "bitMetadata": [
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 2,
+              "column": 14
+            },
+            "end": {
+              "line": 2,
+              "column": 17
+            }
+          }
+        },
+        {
+          "name": "rst",
+          "type": "wire",
+          "width": 1,
+          "msb": "0",
+          "lsb": "0",
+          "bitMetadata": [
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 3,
+              "column": 14
+            },
+            "end": {
+              "line": 3,
+              "column": 17
+            }
+          }
+        },
+        {
+          "name": "light",
+          "type": "reg",
+          "width": 2,
+          "msb": "1",
+          "lsb": "0",
+          "bitMetadata": [
+            "[1]",
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 4,
+              "column": 20
+            },
+            "end": {
+              "line": 4,
+              "column": 25
+            }
+          }
+        },
+        {
+          "name": "state",
+          "type": "reg",
+          "width": 2,
+          "msb": "1",
+          "lsb": "0",
+          "bitMetadata": [
+            "[1]",
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 7,
+              "column": 13
+            },
+            "end": {
+              "line": 7,
+              "column": 18
+            }
+          }
+        },
+        {
+          "name": "timer",
+          "type": "reg",
+          "width": 4,
+          "msb": "3",
+          "lsb": "0",
+          "bitMetadata": [
+            "[3]",
+            "[2]",
+            "[1]",
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 8,
+              "column": 13
+            },
+            "end": {
+              "line": 8,
+              "column": 18
+            }
+          }
+        }
+      ],
+      "parameters": [],
+      "localParams": [
+        {
+          "name": "RED",
+          "value": "2'b00",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 6,
+              "column": 14
+            },
+            "end": {
+              "line": 6,
+              "column": 26
+            }
+          }
+        },
+        {
+          "name": "YELLOW",
+          "value": "2'b01",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 6,
+              "column": 27
+            },
+            "end": {
+              "line": 6,
+              "column": 42
+            }
+          }
+        },
+        {
+          "name": "GREEN",
+          "value": "2'b10",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 6,
+              "column": 43
+            },
+            "end": {
+              "line": 6,
+              "column": 57
+            }
+          }
+        }
+      ],
+      "assignments": [],
+      "alwaysBlocks": [
+        {
+          "type": "always",
+          "sensitivity": "posedge clk or posedge rst",
+          "body": {
+            "type": "block",
+            "blockType": "begin",
+            "statements": [
+              {
+                "type": "if",
+                "condition": "rst",
+                "trueBranch": {
+                  "type": "block",
+                  "blockType": "begin",
+                  "statements": [
+                    {
+                      "type": "assign",
+                      "lhs": {
+                        "name": "state"
+                      },
+                      "rhs": "RED",
+                      "isNonBlocking": true,
+                      "sourceLocation": {
+                        "filePath": "traffic_fsm.v",
+                        "start": {
+                          "line": 11,
+                          "column": 7
+                        },
+                        "end": {
+                          "line": 11,
+                          "column": 26
+                        }
+                      }
+                    },
+                    {
+                      "type": "assign",
+                      "lhs": {
+                        "name": "timer"
+                      },
+                      "rhs": "0",
+                      "isNonBlocking": true,
+                      "sourceLocation": {
+                        "filePath": "traffic_fsm.v",
+                        "start": {
+                          "line": 11,
+                          "column": 21
+                        },
+                        "end": {
+                          "line": 11,
+                          "column": 38
+                        }
+                      }
+                    },
+                    {
+                      "type": "assign",
+                      "lhs": {
+                        "name": "light"
+                      },
+                      "rhs": "RED",
+                      "isNonBlocking": true,
+                      "sourceLocation": {
+                        "filePath": "traffic_fsm.v",
+                        "start": {
+                          "line": 11,
+                          "column": 33
+                        },
+                        "end": {
+                          "line": 12,
+                          "column": 8
+                        }
+                      }
+                    }
+                  ],
+                  "sourceLocation": {
+                    "filePath": "traffic_fsm.v",
+                    "start": {
+                      "line": 10,
+                      "column": 14
+                    },
+                    "end": {
+                      "line": 12,
+                      "column": 8
+                    }
+                  }
+                },
+                "falseBranch": {
+                  "type": "block",
+                  "blockType": "begin",
+                  "statements": [
+                    {
+                      "type": "assign",
+                      "lhs": {
+                        "name": "timer"
+                      },
+                      "rhs": "timer + 1",
+                      "isNonBlocking": true,
+                      "sourceLocation": {
+                        "filePath": "traffic_fsm.v",
+                        "start": {
+                          "line": 13,
+                          "column": 7
+                        },
+                        "end": {
+                          "line": 14,
+                          "column": 11
+                        }
+                      }
+                    },
+                    {
+                      "type": "case",
+                      "selector": "state",
+                      "caseItems": [
+                        {
+                          "values": [
+                            "RED"
+                          ],
+                          "body": {
+                            "type": "block",
+                            "blockType": "begin",
+                            "statements": [
+                              {
+                                "type": "assign",
+                                "lhs": {
+                                  "name": "light"
+                                },
+                                "rhs": "RED",
+                                "isNonBlocking": true,
+                                "sourceLocation": {
+                                  "filePath": "traffic_fsm.v",
+                                  "start": {
+                                    "line": 15,
+                                    "column": 20
+                                  },
+                                  "end": {
+                                    "line": 15,
+                                    "column": 36
+                                  }
+                                }
+                              },
+                              {
+                                "type": "if",
+                                "condition": "timer == 4'd10",
+                                "trueBranch": {
+                                  "type": "block",
+                                  "blockType": "begin",
+                                  "statements": [
+                                    {
+                                      "type": "assign",
+                                      "lhs": {
+                                        "name": "state"
+                                      },
+                                      "rhs": "GREEN",
+                                      "isNonBlocking": true,
+                                      "sourceLocation": {
+                                        "filePath": "traffic_fsm.v",
+                                        "start": {
+                                          "line": 15,
+                                          "column": 60
+                                        },
+                                        "end": {
+                                          "line": 15,
+                                          "column": 81
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "assign",
+                                      "lhs": {
+                                        "name": "timer"
+                                      },
+                                      "rhs": "0",
+                                      "isNonBlocking": true,
+                                      "sourceLocation": {
+                                        "filePath": "traffic_fsm.v",
+                                        "start": {
+                                          "line": 15,
+                                          "column": 76
+                                        },
+                                        "end": {
+                                          "line": 15,
+                                          "column": 91
+                                        }
+                                      }
+                                    }
+                                  ],
+                                  "sourceLocation": {
+                                    "filePath": "traffic_fsm.v",
+                                    "start": {
+                                      "line": 15,
+                                      "column": 54
+                                    },
+                                    "end": {
+                                      "line": 15,
+                                      "column": 91
+                                    }
+                                  }
+                                },
+                                "sourceLocation": {
+                                  "filePath": "traffic_fsm.v",
+                                  "start": {
+                                    "line": 15,
+                                    "column": 34
+                                  },
+                                  "end": {
+                                    "line": 15,
+                                    "column": 95
+                                  }
+                                }
+                              }
+                            ],
+                            "sourceLocation": {
+                              "filePath": "traffic_fsm.v",
+                              "start": {
+                                "line": 15,
+                                "column": 14
+                              },
+                              "end": {
+                                "line": 15,
+                                "column": 95
+                              }
+                            }
+                          },
+                          "sourceLocation": {
+                            "filePath": "traffic_fsm.v",
+                            "start": {
+                              "line": 15,
+                              "column": 9
+                            },
+                            "end": {
+                              "line": 16,
+                              "column": 14
+                            }
+                          }
+                        },
+                        {
+                          "values": [
+                            "GREEN"
+                          ],
+                          "body": {
+                            "type": "block",
+                            "blockType": "begin",
+                            "statements": [
+                              {
+                                "type": "assign",
+                                "lhs": {
+                                  "name": "light"
+                                },
+                                "rhs": "GREEN",
+                                "isNonBlocking": true,
+                                "sourceLocation": {
+                                  "filePath": "traffic_fsm.v",
+                                  "start": {
+                                    "line": 16,
+                                    "column": 22
+                                  },
+                                  "end": {
+                                    "line": 16,
+                                    "column": 40
+                                  }
+                                }
+                              },
+                              {
+                                "type": "if",
+                                "condition": "timer == 4'd8",
+                                "trueBranch": {
+                                  "type": "block",
+                                  "blockType": "begin",
+                                  "statements": [
+                                    {
+                                      "type": "assign",
+                                      "lhs": {
+                                        "name": "state"
+                                      },
+                                      "rhs": "YELLOW",
+                                      "isNonBlocking": true,
+                                      "sourceLocation": {
+                                        "filePath": "traffic_fsm.v",
+                                        "start": {
+                                          "line": 16,
+                                          "column": 63
+                                        },
+                                        "end": {
+                                          "line": 16,
+                                          "column": 85
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "assign",
+                                      "lhs": {
+                                        "name": "timer"
+                                      },
+                                      "rhs": "0",
+                                      "isNonBlocking": true,
+                                      "sourceLocation": {
+                                        "filePath": "traffic_fsm.v",
+                                        "start": {
+                                          "line": 16,
+                                          "column": 80
+                                        },
+                                        "end": {
+                                          "line": 16,
+                                          "column": 95
+                                        }
+                                      }
+                                    }
+                                  ],
+                                  "sourceLocation": {
+                                    "filePath": "traffic_fsm.v",
+                                    "start": {
+                                      "line": 16,
+                                      "column": 57
+                                    },
+                                    "end": {
+                                      "line": 16,
+                                      "column": 95
+                                    }
+                                  }
+                                },
+                                "sourceLocation": {
+                                  "filePath": "traffic_fsm.v",
+                                  "start": {
+                                    "line": 16,
+                                    "column": 38
+                                  },
+                                  "end": {
+                                    "line": 16,
+                                    "column": 99
+                                  }
+                                }
+                              }
+                            ],
+                            "sourceLocation": {
+                              "filePath": "traffic_fsm.v",
+                              "start": {
+                                "line": 16,
+                                "column": 16
+                              },
+                              "end": {
+                                "line": 16,
+                                "column": 99
+                              }
+                            }
+                          },
+                          "sourceLocation": {
+                            "filePath": "traffic_fsm.v",
+                            "start": {
+                              "line": 16,
+                              "column": 9
+                            },
+                            "end": {
+                              "line": 17,
+                              "column": 15
+                            }
+                          }
+                        },
+                        {
+                          "values": [
+                            "YELLOW"
+                          ],
+                          "body": {
+                            "type": "block",
+                            "blockType": "begin",
+                            "statements": [
+                              {
+                                "type": "assign",
+                                "lhs": {
+                                  "name": "light"
+                                },
+                                "rhs": "YELLOW",
+                                "isNonBlocking": true,
+                                "sourceLocation": {
+                                  "filePath": "traffic_fsm.v",
+                                  "start": {
+                                    "line": 17,
+                                    "column": 23
+                                  },
+                                  "end": {
+                                    "line": 17,
+                                    "column": 42
+                                  }
+                                }
+                              },
+                              {
+                                "type": "if",
+                                "condition": "timer == 4'd3",
+                                "trueBranch": {
+                                  "type": "block",
+                                  "blockType": "begin",
+                                  "statements": [
+                                    {
+                                      "type": "assign",
+                                      "lhs": {
+                                        "name": "state"
+                                      },
+                                      "rhs": "RED",
+                                      "isNonBlocking": true,
+                                      "sourceLocation": {
+                                        "filePath": "traffic_fsm.v",
+                                        "start": {
+                                          "line": 17,
+                                          "column": 65
+                                        },
+                                        "end": {
+                                          "line": 17,
+                                          "column": 84
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "assign",
+                                      "lhs": {
+                                        "name": "timer"
+                                      },
+                                      "rhs": "0",
+                                      "isNonBlocking": true,
+                                      "sourceLocation": {
+                                        "filePath": "traffic_fsm.v",
+                                        "start": {
+                                          "line": 17,
+                                          "column": 79
+                                        },
+                                        "end": {
+                                          "line": 17,
+                                          "column": 94
+                                        }
+                                      }
+                                    }
+                                  ],
+                                  "sourceLocation": {
+                                    "filePath": "traffic_fsm.v",
+                                    "start": {
+                                      "line": 17,
+                                      "column": 59
+                                    },
+                                    "end": {
+                                      "line": 17,
+                                      "column": 94
+                                    }
+                                  }
+                                },
+                                "sourceLocation": {
+                                  "filePath": "traffic_fsm.v",
+                                  "start": {
+                                    "line": 17,
+                                    "column": 40
+                                  },
+                                  "end": {
+                                    "line": 17,
+                                    "column": 98
+                                  }
+                                }
+                              }
+                            ],
+                            "sourceLocation": {
+                              "filePath": "traffic_fsm.v",
+                              "start": {
+                                "line": 17,
+                                "column": 17
+                              },
+                              "end": {
+                                "line": 17,
+                                "column": 98
+                              }
+                            }
+                          },
+                          "sourceLocation": {
+                            "filePath": "traffic_fsm.v",
+                            "start": {
+                              "line": 17,
+                              "column": 9
+                            },
+                            "end": {
+                              "line": 18,
+                              "column": 16
+                            }
+                          }
+                        }
+                      ],
+                      "defaultBranch": {
+                        "type": "block",
+                        "blockType": "begin",
+                        "statements": [
+                          {
+                            "type": "assign",
+                            "lhs": {
+                              "name": "state"
+                            },
+                            "rhs": "RED",
+                            "isNonBlocking": true,
+                            "sourceLocation": {
+                              "filePath": "traffic_fsm.v",
+                              "start": {
+                                "line": 18,
+                                "column": 24
+                              },
+                              "end": {
+                                "line": 18,
+                                "column": 43
+                              }
+                            }
+                          },
+                          {
+                            "type": "assign",
+                            "lhs": {
+                              "name": "timer"
+                            },
+                            "rhs": "0",
+                            "isNonBlocking": true,
+                            "sourceLocation": {
+                              "filePath": "traffic_fsm.v",
+                              "start": {
+                                "line": 18,
+                                "column": 38
+                              },
+                              "end": {
+                                "line": 18,
+                                "column": 53
+                              }
+                            }
+                          }
+                        ],
+                        "sourceLocation": {
+                          "filePath": "traffic_fsm.v",
+                          "start": {
+                            "line": 18,
+                            "column": 18
+                          },
+                          "end": {
+                            "line": 18,
+                            "column": 53
+                          }
+                        }
+                      },
+                      "sourceLocation": {
+                        "filePath": "traffic_fsm.v",
+                        "start": {
+                          "line": 14,
+                          "column": 7
+                        },
+                        "end": {
+                          "line": 19,
+                          "column": 14
+                        }
+                      }
+                    }
+                  ],
+                  "sourceLocation": {
+                    "filePath": "traffic_fsm.v",
+                    "start": {
+                      "line": 12,
+                      "column": 14
+                    },
+                    "end": {
+                      "line": 20,
+                      "column": 8
+                    }
+                  }
+                },
+                "sourceLocation": {
+                  "filePath": "traffic_fsm.v",
+                  "start": {
+                    "line": 10,
+                    "column": 5
+                  },
+                  "end": {
+                    "line": 21,
+                    "column": 6
+                  }
+                }
+              }
+            ],
+            "sourceLocation": {
+              "filePath": "traffic_fsm.v",
+              "start": {
+                "line": 9,
+                "column": 40
+              },
+              "end": {
+                "line": 21,
+                "column": 6
+              }
+            }
+          },
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 9,
+              "column": 3
+            },
+            "end": {
+              "line": 22,
+              "column": 10
+            }
+          }
+        }
+      ],
+      "instances": [],
+      "generateBlocks": [],
+      "sourceLocation": {
+        "filePath": "traffic_fsm.v",
+        "start": {
+          "line": 1,
+          "column": 1
+        },
+        "end": {
+          "line": 22,
+          "column": 10
+        }
+      }
+    },
+    {
+      "name": "traffic_fsm_tb",
+      "ports": [],
+      "signals": [
+        {
+          "name": "clk",
+          "type": "reg",
+          "width": 1,
+          "msb": "0",
+          "lsb": "0",
+          "bitMetadata": [
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "traffic_fsm_tb.v",
+            "start": {
+              "line": 3,
+              "column": 7
+            },
+            "end": {
+              "line": 3,
+              "column": 10
+            }
+          }
+        },
+        {
+          "name": "rst",
+          "type": "reg",
+          "width": 1,
+          "msb": "0",
+          "lsb": "0",
+          "bitMetadata": [
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "traffic_fsm_tb.v",
+            "start": {
+              "line": 3,
+              "column": 12
+            },
+            "end": {
+              "line": 3,
+              "column": 15
+            }
+          }
+        },
+        {
+          "name": "light",
+          "type": "wire",
+          "width": 2,
+          "msb": "1",
+          "lsb": "0",
+          "bitMetadata": [
+            "[1]",
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "traffic_fsm_tb.v",
+            "start": {
+              "line": 3,
+              "column": 28
+            },
+            "end": {
+              "line": 3,
+              "column": 33
+            }
+          }
+        }
+      ],
+      "parameters": [],
+      "localParams": [],
+      "assignments": [],
+      "alwaysBlocks": [
+        {
+          "type": "always",
+          "sensitivity": "*",
+          "body": {
+            "type": "procedural",
+            "rhs": "# 5 clk = ~ clk",
+            "sourceLocation": {
+              "filePath": "traffic_fsm_tb.v",
+              "start": {
+                "line": 6,
+                "column": 10
+              },
+              "end": {
+                "line": 7,
+                "column": 10
+              }
+            }
+          },
+          "sourceLocation": {
+            "filePath": "traffic_fsm_tb.v",
+            "start": {
+              "line": 6,
+              "column": 3
+            },
+            "end": {
+              "line": 7,
+              "column": 10
+            }
+          }
+        }
+      ],
+      "instances": [
+        {
+          "moduleName": "traffic_fsm",
+          "instanceName": "uut",
+          "parameters": {},
+          "connections": {
+            "clk": "clk",
+            "light": "light",
+            "rst": "rst"
+          },
+          "sourceLocation": {
+            "filePath": "traffic_fsm_tb.v",
+            "start": {
+              "line": 4,
+              "column": 3
+            },
+            "end": {
+              "line": 5,
+              "column": 10
+            }
+          }
+        }
+      ],
+      "generateBlocks": [],
+      "sourceLocation": {
+        "filePath": "traffic_fsm_tb.v",
+        "start": {
+          "line": 2,
+          "column": 1
+        },
+        "end": {
+          "line": 11,
+          "column": 10
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+==================================================
+SSVISIONLAB HDL COMPILATION AUDIT REPORT
+==================================================
+Project ID: ebe35a78-8fd5-42ad-90e1-e59eb55afdd9
+Build ID:   defff759-a13c-4d2e-9b4a-ce85e94a0d2a
+
+Generated Artifacts Freshness & Verification:
+- File:   ast.json
+  Hash:   085e16a1b6caaf52c3e34b18fc036024ca847d78284152bb6c8999981e66e704
+- File:   elaborated.json
+  Hash:   aacc12f53a52ca8b0b0e7b0d24cb6dfe3f2bba51870d54d689c70745f6897d7b
+- File:   elaboration_report.txt
+  Hash:   ce4f3d4a80fbeda27c189c078d241ed5b2b35293bb804f33fb6772434b0982f6
+- File:   elaboration_diff_report.txt
+  Hash:   d47b6c20a9b25294aaa65cde0cc9b259717726e1b8450059d6acec025cab9640
+- File:   BehavioralRTL.json
+  Hash:   859d2fa75a44667696876e6746e12515403caedbf1653712a31823cbd902de43
+- File:   behavioral_rtl_report.txt
+  Hash:   8c167446d572787b4ecd90d371045a25b34586f2bac41cd536252d8c5da542c7
+- File:   netlist.json
+  Hash:   57d61254ad9cc503cd8895a812a95614062309813672e808f58f75832e095f87
+- File:   netlist_report.txt
+  Hash:   d3b0551d0ad30a31efe4357f4e2f5f8fd001de97c2413a674fa9b33a67052e43
+- File:   rtl_graph.json
+  Hash:   5f88cabe89a3470b2a318dde28ff597a775506b8239052a02ce978ce30f9d409
+- File:   rtl_graph_report.txt
+  Hash:   3ffdb0f86b07551474d1c9c9d6dc7f42c0fb24b0b082020ffcb5099da1384d83
+==================================================

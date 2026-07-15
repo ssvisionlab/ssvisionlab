@@ -615,13 +615,13 @@
     "design": "7-Segment Decoder",
     "stages": {
       "1_Parser": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "Compile succeeded (parser stage)",
             "expected": true,
-            "actual": false,
-            "pass": false
+            "actual": true,
+            "pass": true
           }
         ]
       },
@@ -637,38 +637,41 @@
         ]
       },
       "3_BehavioralRTL": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "BehavioralRTL.json generated",
             "expected": "present",
-            "actual": "missing",
-            "pass": false,
-            "rootCause": "BehavioralRTL.json not in compile output."
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
           }
         ]
       },
       "4_Netlist": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "netlist.json generated",
             "expected": "present",
-            "actual": "missing",
-            "pass": false,
-            "rootCause": "Netlist not found in artifacts."
+            "actual": "present",
+            "pass": true
           }
         ]
       },
       "5_RTLGraph": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "rtl_graph.json generated",
             "expected": "present",
-            "actual": "missing",
-            "pass": false,
-            "rootCause": "rtl_graph.json not found in artifacts."
+            "actual": "present",
+            "pass": true
           }
         ]
       },
@@ -686,20 +689,19 @@
         ]
       },
       "7_Simulation": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "Simulation succeeded",
             "expected": true,
-            "actual": false,
-            "pass": false,
-            "rootCause": "Simulation failed."
+            "actual": true,
+            "pass": true
           },
           {
             "check": "VCD generated",
             "expected": true,
-            "actual": false,
-            "pass": false
+            "actual": true,
+            "pass": true
           },
           {
             "check": "Simulation log generated",
@@ -919,13 +921,13 @@
     "design": "Traffic Light FSM",
     "stages": {
       "1_Parser": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "Compile succeeded (parser stage)",
             "expected": true,
-            "actual": false,
-            "pass": false
+            "actual": true,
+            "pass": true
           }
         ]
       },
@@ -941,38 +943,41 @@
         ]
       },
       "3_BehavioralRTL": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "BehavioralRTL.json generated",
             "expected": "present",
-            "actual": "missing",
-            "pass": false,
-            "rootCause": "BehavioralRTL.json not in compile output."
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
           }
         ]
       },
       "4_Netlist": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "netlist.json generated",
             "expected": "present",
-            "actual": "missing",
-            "pass": false,
-            "rootCause": "Netlist not found in artifacts."
+            "actual": "present",
+            "pass": true
           }
         ]
       },
       "5_RTLGraph": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "rtl_graph.json generated",
             "expected": "present",
-            "actual": "missing",
-            "pass": false,
-            "rootCause": "rtl_graph.json not found in artifacts."
+            "actual": "present",
+            "pass": true
           }
         ]
       },
@@ -990,20 +995,19 @@
         ]
       },
       "7_Simulation": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "Simulation succeeded",
             "expected": true,
-            "actual": false,
-            "pass": false,
-            "rootCause": "Simulation failed."
+            "actual": true,
+            "pass": true
           },
           {
             "check": "VCD generated",
             "expected": true,
-            "actual": false,
-            "pass": false
+            "actual": true,
+            "pass": true
           },
           {
             "check": "Simulation log generated",
@@ -1019,13 +1023,13 @@
     "design": "ALU",
     "stages": {
       "1_Parser": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "Compile succeeded (parser stage)",
             "expected": true,
-            "actual": false,
-            "pass": false
+            "actual": true,
+            "pass": true
           }
         ]
       },
@@ -1041,38 +1045,41 @@
         ]
       },
       "3_BehavioralRTL": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "BehavioralRTL.json generated",
             "expected": "present",
-            "actual": "missing",
-            "pass": false,
-            "rootCause": "BehavioralRTL.json not in compile output."
+            "actual": "present",
+            "pass": true
+          },
+          {
+            "check": "No fallback Buffer blocks",
+            "expected": false,
+            "actual": false,
+            "pass": true
           }
         ]
       },
       "4_Netlist": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "netlist.json generated",
             "expected": "present",
-            "actual": "missing",
-            "pass": false,
-            "rootCause": "Netlist not found in artifacts."
+            "actual": "present",
+            "pass": true
           }
         ]
       },
       "5_RTLGraph": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "rtl_graph.json generated",
             "expected": "present",
-            "actual": "missing",
-            "pass": false,
-            "rootCause": "rtl_graph.json not found in artifacts."
+            "actual": "present",
+            "pass": true
           }
         ]
       },
@@ -1090,20 +1097,19 @@
         ]
       },
       "7_Simulation": {
-        "status": "FAIL",
+        "status": "PASS",
         "checks": [
           {
             "check": "Simulation succeeded",
             "expected": true,
-            "actual": false,
-            "pass": false,
-            "rootCause": "Simulation failed."
+            "actual": true,
+            "pass": true
           },
           {
             "check": "VCD generated",
             "expected": true,
-            "actual": false,
-            "pass": false
+            "actual": true,
+            "pass": true
           },
           {
             "check": "Simulation log generated",

@@ -1,0 +1,43 @@
+#! /usr/bin/vvp
+:ivl_version "12.0 (stable)";
+:ivl_delay_selection "TYPICAL";
+:vpi_time_precision - 12;
+:vpi_module "/usr/lib/x86_64-linux-gnu/ivl/system.vpi";
+:vpi_module "/usr/lib/x86_64-linux-gnu/ivl/vhdl_sys.vpi";
+:vpi_module "/usr/lib/x86_64-linux-gnu/ivl/vhdl_textio.vpi";
+:vpi_module "/usr/lib/x86_64-linux-gnu/ivl/v2005_math.vpi";
+:vpi_module "/usr/lib/x86_64-linux-gnu/ivl/va_math.vpi";
+:vpi_module "/usr/lib/x86_64-linux-gnu/ivl/v2009.vpi";
+S_0x57bfd4b867a0 .scope package, "$unit" "$unit" 2 1;
+ .timescale 0 0;
+S_0x57bfd4b86930 .scope module, "buffer_tb" "buffer_tb" 3 2;
+ .timescale -9 -12;
+v0x57bfd4b964f0_0 .var "a", 0 0;
+v0x57bfd4b96590_0 .net "y", 0 0, L_0x57bfd4b96660;  1 drivers
+S_0x57bfd4b4d490 .scope module, "uut" "buffer" 3 5, 4 1 0, S_0x57bfd4b86930;
+ .timescale 0 0;
+    .port_info 0 /INPUT 1 "a";
+    .port_info 1 /OUTPUT 1 "y";
+L_0x57bfd4b96660 .functor BUFZ 1, v0x57bfd4b964f0_0, C4<0>, C4<0>, C4<0>;
+v0x57bfd4b4d670_0 .net "a", 0 0, v0x57bfd4b964f0_0;  1 drivers
+v0x57bfd4b963d0_0 .net "y", 0 0, L_0x57bfd4b96660;  alias, 1 drivers
+    .scope S_0x57bfd4b86930;
+T_0 ;
+    %vpi_call/w 3 7 "$dumpfile", "simulation.vcd" {0 0 0};
+    %vpi_call/w 3 8 "$dumpvars", 32'sb00000000000000000000000000000000, S_0x57bfd4b86930 {0 0 0};
+    %pushi/vec4 0, 0, 1;
+    %store/vec4 v0x57bfd4b964f0_0, 0, 1;
+    %delay 10000, 0;
+    %pushi/vec4 1, 0, 1;
+    %store/vec4 v0x57bfd4b964f0_0, 0, 1;
+    %delay 10000, 0;
+    %vpi_call/w 3 11 "$finish" {0 0 0};
+    %end;
+    .thread T_0;
+# The file index is used to find the file name in the following table.
+:file_names 5;
+    "N/A";
+    "<interactive>";
+    "-";
+    "/home/shashank-s/Documents/shashank/ssvisionlab/engineering-kernel/jobs/projects/f615a06f-16b5-4dd4-8597-eab51486f77c/workspace/buffer_tb.v";
+    "/home/shashank-s/Documents/shashank/ssvisionlab/engineering-kernel/jobs/projects/f615a06f-16b5-4dd4-8597-eab51486f77c/workspace/buffer.v";

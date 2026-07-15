@@ -4,7 +4,7 @@
  * Target: Go Engineering Kernel on Render (https://ssvisionlab.onrender.com)
  */
 
-const BASE_URL = 'https://ssvisionlab.onrender.com';
+const BASE_URL = 'http://localhost:8080';
 
 // ── 11 Test Designs ──────────────────────────────────────────────────────────
 

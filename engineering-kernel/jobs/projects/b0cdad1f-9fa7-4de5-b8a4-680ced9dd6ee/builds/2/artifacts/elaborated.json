@@ -1,0 +1,294 @@
+{
+  "modules": [
+    {
+      "name": "adder_4bit",
+      "ports": [
+        {
+          "name": "a",
+          "direction": "input",
+          "type": "wire",
+          "width": 4,
+          "msb": "3",
+          "lsb": "0",
+          "sourceLocation": {
+            "filePath": "adder_4bit.v",
+            "start": {
+              "line": 2,
+              "column": 20
+            },
+            "end": {
+              "line": 2,
+              "column": 21
+            }
+          }
+        },
+        {
+          "name": "b",
+          "direction": "input",
+          "type": "wire",
+          "width": 4,
+          "msb": "3",
+          "lsb": "0",
+          "sourceLocation": {
+            "filePath": "adder_4bit.v",
+            "start": {
+              "line": 3,
+              "column": 20
+            },
+            "end": {
+              "line": 3,
+              "column": 21
+            }
+          }
+        },
+        {
+          "name": "sum",
+          "direction": "output",
+          "type": "wire",
+          "width": 5,
+          "msb": "4",
+          "lsb": "0",
+          "sourceLocation": {
+            "filePath": "adder_4bit.v",
+            "start": {
+              "line": 4,
+              "column": 21
+            },
+            "end": {
+              "line": 4,
+              "column": 24
+            }
+          }
+        }
+      ],
+      "signals": [
+        {
+          "name": "a",
+          "type": "wire",
+          "width": 4,
+          "msb": "3",
+          "lsb": "0",
+          "bitMetadata": [
+            "[3]",
+            "[2]",
+            "[1]",
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "adder_4bit.v",
+            "start": {
+              "line": 2,
+              "column": 20
+            },
+            "end": {
+              "line": 2,
+              "column": 21
+            }
+          }
+        },
+        {
+          "name": "b",
+          "type": "wire",
+          "width": 4,
+          "msb": "3",
+          "lsb": "0",
+          "bitMetadata": [
+            "[3]",
+            "[2]",
+            "[1]",
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "adder_4bit.v",
+            "start": {
+              "line": 3,
+              "column": 20
+            },
+            "end": {
+              "line": 3,
+              "column": 21
+            }
+          }
+        },
+        {
+          "name": "sum",
+          "type": "wire",
+          "width": 5,
+          "msb": "4",
+          "lsb": "0",
+          "bitMetadata": [
+            "[4]",
+            "[3]",
+            "[2]",
+            "[1]",
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "adder_4bit.v",
+            "start": {
+              "line": 4,
+              "column": 21
+            },
+            "end": {
+              "line": 4,
+              "column": 24
+            }
+          }
+        }
+      ],
+      "parameters": [],
+      "localParams": [],
+      "assignments": [
+        {
+          "lhs": {
+            "name": "sum"
+          },
+          "rhs": "a + b",
+          "sourceLocation": {
+            "filePath": "adder_4bit.v",
+            "start": {
+              "line": 6,
+              "column": 3
+            },
+            "end": {
+              "line": 6,
+              "column": 22
+            }
+          }
+        }
+      ],
+      "alwaysBlocks": [],
+      "instances": [],
+      "generateBlocks": [],
+      "sourceLocation": {
+        "filePath": "adder_4bit.v",
+        "start": {
+          "line": 1,
+          "column": 1
+        },
+        "end": {
+          "line": 7,
+          "column": 10
+        }
+      }
+    },
+    {
+      "name": "adder_4bit_tb",
+      "ports": [],
+      "signals": [
+        {
+          "name": "a",
+          "type": "reg",
+          "width": 4,
+          "msb": "3",
+          "lsb": "0",
+          "bitMetadata": [
+            "[3]",
+            "[2]",
+            "[1]",
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "adder_4bit_tb.v",
+            "start": {
+              "line": 3,
+              "column": 13
+            },
+            "end": {
+              "line": 3,
+              "column": 14
+            }
+          }
+        },
+        {
+          "name": "b",
+          "type": "reg",
+          "width": 4,
+          "msb": "3",
+          "lsb": "0",
+          "bitMetadata": [
+            "[3]",
+            "[2]",
+            "[1]",
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "adder_4bit_tb.v",
+            "start": {
+              "line": 3,
+              "column": 16
+            },
+            "end": {
+              "line": 3,
+              "column": 17
+            }
+          }
+        },
+        {
+          "name": "sum",
+          "type": "wire",
+          "width": 5,
+          "msb": "4",
+          "lsb": "0",
+          "bitMetadata": [
+            "[4]",
+            "[3]",
+            "[2]",
+            "[1]",
+            "[0]"
+          ],
+          "sourceLocation": {
+            "filePath": "adder_4bit_tb.v",
+            "start": {
+              "line": 3,
+              "column": 30
+            },
+            "end": {
+              "line": 3,
+              "column": 33
+            }
+          }
+        }
+      ],
+      "parameters": [],
+      "localParams": [],
+      "assignments": [],
+      "alwaysBlocks": [],
+      "instances": [
+        {
+          "moduleName": "adder_4bit",
+          "instanceName": "uut",
+          "parameters": {},
+          "connections": {
+            "a": "a",
+            "b": "b",
+            "sum": "sum"
+          },
+          "sourceLocation": {
+            "filePath": "adder_4bit_tb.v",
+            "start": {
+              "line": 4,
+              "column": 3
+            },
+            "end": {
+              "line": 5,
+              "column": 10
+            }
+          }
+        }
+      ],
+      "generateBlocks": [],
+      "sourceLocation": {
+        "filePath": "adder_4bit_tb.v",
+        "start": {
+          "line": 2,
+          "column": 1
+        },
+        "end": {
+          "line": 9,
+          "column": 10
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+==================================================
+SSVISIONLAB ELABORATION VERIFICATION REPORT
+==================================================
+Always Blocks Preserved:   2
+Case Statements Preserved: 1
+If Statements Preserved:   4
+Parameters Preserved:      3
+Instances Preserved:       1
+Bus Metadata Preserved:    4
+==================================================
+Detailed Module Breakdown:
+- Module: traffic_fsm
+  * Always Blocks: 1
+  * Case Statements: 1
+  * If Statements: 4
+  * Parameters: 3
+  * Instances: 0
+  * Bus Signals: 3
+- Module: traffic_fsm_tb
+  * Always Blocks: 1
+  * Case Statements: 0
+  * If Statements: 0
+  * Parameters: 0
+  * Instances: 1
+  * Bus Signals: 1
+==================================================

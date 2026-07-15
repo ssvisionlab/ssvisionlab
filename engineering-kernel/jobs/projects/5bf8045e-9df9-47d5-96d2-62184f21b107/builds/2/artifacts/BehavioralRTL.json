@@ -1,0 +1,87 @@
+{
+  "modules": [
+    {
+      "name": "xor_gate",
+      "blocks": [
+        {
+          "id": "assign_0",
+          "type": "LogicUnit",
+          "inputs": {
+            "A": {
+              "signal": "a",
+              "width": 1
+            },
+            "B": {
+              "signal": "b",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "y",
+              "width": 1
+            }
+          },
+          "parameters": {
+            "operator": "XOR"
+          },
+          "sourceFile": "xor_gate.v",
+          "sourceLine": 2,
+          "sourceColumn": 3,
+          "hierarchyPath": "/xor_gate"
+        }
+      ],
+      "sourceLocation": {
+        "filePath": "xor_gate.v",
+        "start": {
+          "line": 1,
+          "column": 1
+        },
+        "end": {
+          "line": 3,
+          "column": 10
+        }
+      }
+    },
+    {
+      "name": "xor_gate_tb",
+      "blocks": [
+        {
+          "id": "uut",
+          "type": "Instance",
+          "inputs": {
+            "a": {
+              "signal": "a",
+              "width": 1
+            },
+            "b": {
+              "signal": "b",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "y": {
+              "signal": "y",
+              "width": 1
+            }
+          },
+          "sourceFile": "xor_gate_tb.v",
+          "sourceLine": 4,
+          "sourceColumn": 3,
+          "hierarchyPath": "/xor_gate_tb/uut"
+        }
+      ],
+      "sourceLocation": {
+        "filePath": "xor_gate_tb.v",
+        "start": {
+          "line": 2,
+          "column": 1
+        },
+        "end": {
+          "line": 9,
+          "column": 10
+        }
+      }
+    }
+  ]
+}

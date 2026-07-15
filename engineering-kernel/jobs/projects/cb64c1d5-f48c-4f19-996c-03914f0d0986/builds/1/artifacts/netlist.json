@@ -1,0 +1,302 @@
+{
+  "modules": [
+    {
+      "name": "traffic_fsm",
+      "cells": [
+        {
+          "id": "reg_state",
+          "type": "DFF",
+          "inputs": {
+            "clk": {
+              "signal": "clk",
+              "width": 1
+            },
+            "d": {
+              "signal": "RED",
+              "width": 1
+            },
+            "reset": {
+              "signal": "rst",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "q": {
+              "signal": "state",
+              "width": 2
+            }
+          },
+          "signalWidth": 1,
+          "hierarchy": "/traffic_fsm",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 11,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        },
+        {
+          "id": "reg_timer",
+          "type": "DFF",
+          "inputs": {
+            "clk": {
+              "signal": "clk",
+              "width": 1
+            },
+            "d": {
+              "signal": "0",
+              "width": 32
+            },
+            "reset": {
+              "signal": "rst",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "q": {
+              "signal": "timer",
+              "width": 4
+            }
+          },
+          "signalWidth": 1,
+          "hierarchy": "/traffic_fsm",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 11,
+              "column": 21
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        },
+        {
+          "id": "reg_light",
+          "type": "DFF",
+          "inputs": {
+            "clk": {
+              "signal": "clk",
+              "width": 1
+            },
+            "d": {
+              "signal": "RED",
+              "width": 1
+            },
+            "reset": {
+              "signal": "rst",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "q": {
+              "signal": "light",
+              "width": 2
+            }
+          },
+          "signalWidth": 1,
+          "hierarchy": "/traffic_fsm",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 11,
+              "column": 33
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        },
+        {
+          "id": "counter_timer_reg",
+          "type": "DFF",
+          "inputs": {
+            "clk": {
+              "signal": "clk",
+              "width": 1
+            },
+            "reset": {
+              "signal": "rst",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "q": {
+              "signal": "timer",
+              "width": 4
+            }
+          },
+          "signalWidth": 0,
+          "hierarchy": "/traffic_fsm",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 13,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        },
+        {
+          "id": "counter_timer_adder",
+          "type": "ADDER",
+          "inputs": {},
+          "outputs": {},
+          "signalWidth": 0,
+          "hierarchy": "/traffic_fsm",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 13,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        },
+        {
+          "id": "counter_timer_comp",
+          "type": "COMPARATOR",
+          "inputs": {},
+          "outputs": {},
+          "signalWidth": 0,
+          "hierarchy": "/traffic_fsm",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 13,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        },
+        {
+          "id": "fsm_state_state_reg",
+          "type": "DFF",
+          "inputs": {
+            "clk": {
+              "signal": "clk",
+              "width": 1
+            },
+            "reset": {
+              "signal": "rst",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "state": {
+              "signal": "state",
+              "width": 2
+            }
+          },
+          "signalWidth": 0,
+          "hierarchy": "/traffic_fsm",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 14,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        },
+        {
+          "id": "fsm_state_next_state_logic",
+          "type": "AND",
+          "inputs": {},
+          "outputs": {},
+          "signalWidth": 0,
+          "hierarchy": "/traffic_fsm",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 14,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        },
+        {
+          "id": "fsm_state_output_logic",
+          "type": "OR",
+          "inputs": {},
+          "outputs": {},
+          "signalWidth": 0,
+          "hierarchy": "/traffic_fsm",
+          "sourceLocation": {
+            "filePath": "traffic_fsm.v",
+            "start": {
+              "line": 14,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        }
+      ],
+      "nets": []
+    },
+    {
+      "name": "traffic_fsm_tb",
+      "cells": [
+        {
+          "id": "uut",
+          "type": "INSTANCE",
+          "inputs": {
+            "clk": {
+              "signal": "clk",
+              "width": 1
+            },
+            "rst": {
+              "signal": "rst",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "light": {
+              "signal": "light",
+              "width": 2
+            }
+          },
+          "signalWidth": 0,
+          "hierarchy": "/traffic_fsm_tb/uut",
+          "sourceLocation": {
+            "filePath": "traffic_fsm_tb.v",
+            "start": {
+              "line": 4,
+              "column": 3
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        }
+      ],
+      "nets": []
+    }
+  ]
+}

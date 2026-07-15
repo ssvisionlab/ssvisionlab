@@ -1,0 +1,26 @@
+==================================================
+SSVISIONLAB ELABORATION VERIFICATION REPORT
+==================================================
+Always Blocks Preserved:   2
+Case Statements Preserved: 0
+If Statements Preserved:   1
+Parameters Preserved:      0
+Instances Preserved:       1
+Bus Metadata Preserved:    2
+==================================================
+Detailed Module Breakdown:
+- Module: counter
+  * Always Blocks: 1
+  * Case Statements: 0
+  * If Statements: 1
+  * Parameters: 0
+  * Instances: 0
+  * Bus Signals: 1
+- Module: counter_tb
+  * Always Blocks: 1
+  * Case Statements: 0
+  * If Statements: 0
+  * Parameters: 0
+  * Instances: 1
+  * Bus Signals: 1
+==================================================

@@ -1,0 +1,116 @@
+{
+  "modules": [
+    {
+      "name": "and_gate",
+      "cells": [
+        {
+          "id": "assign_0",
+          "type": "AND",
+          "inputs": {
+            "A": {
+              "signal": "a",
+              "width": 1
+            },
+            "B": {
+              "signal": "b",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "y",
+              "width": 1
+            }
+          },
+          "parameters": {
+            "operator": "AND"
+          },
+          "signalWidth": 1,
+          "hierarchy": "/and_gate",
+          "sourceLocation": {
+            "filePath": "and_gate.v",
+            "start": {
+              "line": 2,
+              "column": 3
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        }
+      ],
+      "nets": [
+        {
+          "driver": {
+            "portName": "a"
+          },
+          "load": {
+            "cellId": "assign_0",
+            "portName": "A"
+          },
+          "signalWidth": 1
+        },
+        {
+          "driver": {
+            "portName": "b"
+          },
+          "load": {
+            "cellId": "assign_0",
+            "portName": "B"
+          },
+          "signalWidth": 1
+        },
+        {
+          "driver": {
+            "cellId": "assign_0",
+            "portName": "Y"
+          },
+          "load": {
+            "portName": "y"
+          },
+          "signalWidth": 1
+        }
+      ]
+    },
+    {
+      "name": "and_gate_tb",
+      "cells": [
+        {
+          "id": "uut",
+          "type": "INSTANCE",
+          "inputs": {
+            "a": {
+              "signal": "a",
+              "width": 1
+            },
+            "b": {
+              "signal": "b",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "y": {
+              "signal": "y",
+              "width": 1
+            }
+          },
+          "signalWidth": 0,
+          "hierarchy": "/and_gate_tb/uut",
+          "sourceLocation": {
+            "filePath": "and_gate_tb.v",
+            "start": {
+              "line": 4,
+              "column": 3
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        }
+      ],
+      "nets": []
+    }
+  ]
+}

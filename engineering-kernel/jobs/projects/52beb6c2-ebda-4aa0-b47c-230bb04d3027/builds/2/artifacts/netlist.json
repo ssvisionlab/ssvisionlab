@@ -1,0 +1,95 @@
+{
+  "modules": [
+    {
+      "name": "buffer",
+      "cells": [
+        {
+          "id": "assign_0",
+          "type": "BUF",
+          "inputs": {
+            "A": {
+              "signal": "a",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "y",
+              "width": 1
+            }
+          },
+          "signalWidth": 1,
+          "hierarchy": "/buffer",
+          "sourceLocation": {
+            "filePath": "buffer.v",
+            "start": {
+              "line": 2,
+              "column": 3
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        }
+      ],
+      "nets": [
+        {
+          "driver": {
+            "portName": "a"
+          },
+          "load": {
+            "cellId": "assign_0",
+            "portName": "A"
+          },
+          "signalWidth": 1
+        },
+        {
+          "driver": {
+            "cellId": "assign_0",
+            "portName": "Y"
+          },
+          "load": {
+            "portName": "y"
+          },
+          "signalWidth": 1
+        }
+      ]
+    },
+    {
+      "name": "buffer_tb",
+      "cells": [
+        {
+          "id": "uut",
+          "type": "INSTANCE",
+          "inputs": {
+            "a": {
+              "signal": "a",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "y": {
+              "signal": "y",
+              "width": 1
+            }
+          },
+          "signalWidth": 0,
+          "hierarchy": "/buffer_tb/uut",
+          "sourceLocation": {
+            "filePath": "buffer_tb.v",
+            "start": {
+              "line": 5,
+              "column": 3
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          }
+        }
+      ],
+      "nets": []
+    }
+  ]
+}

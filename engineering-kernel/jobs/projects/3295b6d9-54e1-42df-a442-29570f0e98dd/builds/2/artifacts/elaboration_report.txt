@@ -1,0 +1,26 @@
+==================================================
+SSVISIONLAB ELABORATION VERIFICATION REPORT
+==================================================
+Always Blocks Preserved:   0
+Case Statements Preserved: 0
+If Statements Preserved:   0
+Parameters Preserved:      0
+Instances Preserved:       1
+Bus Metadata Preserved:    0
+==================================================
+Detailed Module Breakdown:
+- Module: xor_gate
+  * Always Blocks: 0
+  * Case Statements: 0
+  * If Statements: 0
+  * Parameters: 0
+  * Instances: 0
+  * Bus Signals: 0
+- Module: xor_gate_tb
+  * Always Blocks: 0
+  * Case Statements: 0
+  * If Statements: 0
+  * Parameters: 0
+  * Instances: 1
+  * Bus Signals: 0
+==================================================

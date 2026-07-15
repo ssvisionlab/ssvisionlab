@@ -1,0 +1,187 @@
+{
+  "modules": [
+    {
+      "name": "counter",
+      "nodes": [
+        {
+          "id": "reg_count",
+          "cellType": "DFF",
+          "displayLabel": "DFF",
+          "hierarchyPath": "/counter",
+          "sourceLocation": {
+            "filePath": "counter.v",
+            "start": {
+              "line": 8,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "clk": {
+              "signal": "clk",
+              "width": 1
+            },
+            "d": {
+              "signal": "4'b0",
+              "width": 4
+            },
+            "reset": {
+              "signal": "rst",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "q": {
+              "signal": "count",
+              "width": 4
+            }
+          },
+          "boundingBox": {
+            "x": 300,
+            "y": 100,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "counter_count_reg",
+          "cellType": "DFF",
+          "displayLabel": "DFF",
+          "hierarchyPath": "/counter",
+          "sourceLocation": {
+            "filePath": "counter.v",
+            "start": {
+              "line": 10,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "clk": {
+              "signal": "clk",
+              "width": 1
+            },
+            "reset": {
+              "signal": "rst",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "q": {
+              "signal": "count",
+              "width": 4
+            }
+          },
+          "boundingBox": {
+            "x": 300,
+            "y": 220,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "counter_count_adder",
+          "cellType": "ADDER",
+          "displayLabel": "ADDER",
+          "hierarchyPath": "/counter",
+          "sourceLocation": {
+            "filePath": "counter.v",
+            "start": {
+              "line": 10,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {},
+          "outputs": {},
+          "boundingBox": {
+            "x": 300,
+            "y": 340,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "counter_count_comp",
+          "cellType": "COMPARATOR",
+          "displayLabel": "COMPARATOR",
+          "hierarchyPath": "/counter",
+          "sourceLocation": {
+            "filePath": "counter.v",
+            "start": {
+              "line": 10,
+              "column": 7
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {},
+          "outputs": {},
+          "boundingBox": {
+            "x": 300,
+            "y": 460,
+            "width": 80,
+            "height": 40
+          }
+        }
+      ],
+      "edges": []
+    },
+    {
+      "name": "counter_tb",
+      "nodes": [
+        {
+          "id": "uut",
+          "cellType": "INSTANCE",
+          "displayLabel": "INSTANCE",
+          "hierarchyPath": "/counter_tb/uut",
+          "sourceLocation": {
+            "filePath": "counter_tb.v",
+            "start": {
+              "line": 4,
+              "column": 3
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "clk": {
+              "signal": "clk",
+              "width": 1
+            },
+            "rst": {
+              "signal": "rst",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "count": {
+              "signal": "count",
+              "width": 4
+            }
+          },
+          "boundingBox": {
+            "x": 300,
+            "y": 100,
+            "width": 80,
+            "height": 40
+          }
+        }
+      ],
+      "edges": []
+    }
+  ]
+}
