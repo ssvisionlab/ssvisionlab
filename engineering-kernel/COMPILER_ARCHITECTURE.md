@@ -8,6 +8,11 @@ This document serves as the authoritative specification of the compiler pipeline
 
 The compilation pipeline executes as a strictly decoupled linear chain. Each stage consumes **only** the artifact produced by the immediate previous stage, preventing cyclic dependencies or re-parsing.
 
+The entire compilation pipeline is driven by the selected **`Project.TopModule`**:
+- The project manager checks that `Project.TopModule` has been explicitly selected. If empty, compilation terminates with `"No top module selected."`
+- The compiler verifies that the selected module exists within one of the Verilog/SystemVerilog workspace files. If not found, compilation terminates with `"Top module '<name>' not found."`
+- Stage 1 (HDL Parser Audit) resolves the workspace file containing the top module definition and performs strict SHA-256 freshness audits. All downstream stages process this elaborated hierarchy.
+
 ```
 +-------------------------------------------------------------+
 |                      HDL Source Files                       |

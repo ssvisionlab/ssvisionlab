@@ -148,22 +148,44 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 		return err
 	}
 
-	// Audit Validation
-	// 1. Identify the main Verilog file (e.g. hdl/top.v or top.v or first .v file)
+	var topModule string
+	if pm, ok := s.workspaceRepo.(*SessionProjectManager); ok {
+		pm.mutex.RLock()
+		if pm.activeProject != nil {
+			topModule = pm.activeProject.Metadata.TopModule
+		}
+		pm.mutex.RUnlock()
+	}
+
+	if topModule == "" {
+		return fmt.Errorf("No top module selected.")
+	}
+
+	// 1. Identify the main Verilog file containing the top module definition
 	var mainFile *domain.File
+	var moduleFound = false
 	for _, f := range workspace.Files {
-		if strings.HasSuffix(f.Path, "top.v") {
-			mainFile = &f
+		if strings.HasSuffix(f.Path, ".v") || strings.HasSuffix(f.Path, ".sv") {
+			lexer := parser.NewLexer(string(f.Content), f.Path)
+			p := parser.NewParser(lexer)
+			fileAst, err := p.ParseDesign()
+			if err == nil && fileAst != nil {
+				for _, m := range fileAst.Modules {
+					if m.Name == topModule {
+						mainFile = &f
+						moduleFound = true
+						break
+					}
+				}
+			}
+		}
+		if moduleFound {
 			break
 		}
 	}
-	if mainFile == nil {
-		for _, f := range workspace.Files {
-			if strings.HasSuffix(f.Path, ".v") {
-				mainFile = &f
-				break
-			}
-		}
+
+	if !moduleFound {
+		return fmt.Errorf("Top module '%s' not found.", topModule)
 	}
 
 	if mainFile != nil {
@@ -199,8 +221,6 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 			return fmt.Errorf("%s", errStr)
 		}
 		fmt.Println("[AUDIT] Verification Success: All SHA-256 hashes are identical.")
-	} else {
-		fmt.Println("[AUDIT] No Verilog files found to audit.")
 	}
 
 	fmt.Println("[AUDIT] Verifying no cache/memoization is used for ast.json, elaborated.json, BehavioralRTL.json, netlist.json, and rtl_graph.json.")
@@ -700,11 +720,6 @@ New fields introduced / resolved:
 				}
 			}
 			inputs["sourceFiles"] = sourceFiles
-			analysis, err := s.hdlParser.AnalyzeProject(workspace)
-			topModule := "top"
-			if err == nil && len(analysis.TopModules) > 0 {
-				topModule = analysis.TopModules[0].Name
-			}
 			inputs["topModule"] = topModule
 			inputs["outputPath"] = "yosys_netlist.json"
 		case "nextpnr":

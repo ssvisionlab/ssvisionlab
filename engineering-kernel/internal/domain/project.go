@@ -6,6 +6,7 @@ import "time"
 type Project struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
+	TopModule string    `json:"topModule,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }

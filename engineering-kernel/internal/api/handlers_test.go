@@ -96,7 +96,7 @@ func TestCompileJobSubmission(t *testing.T) {
 
 	// Submit a compile job
 	w := httptest.NewRecorder()
-	jobPayload := `{"projectId": "` + project.ID + `"}`
+	jobPayload := `{"projectId": "` + project.ID + `", "topModule": "top"}`
 	req, _ := http.NewRequest("POST", "/api/v1/compile", strings.NewReader(jobPayload))
 	req.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(w, req)
@@ -120,4 +120,67 @@ func TestCompileJobSubmission(t *testing.T) {
 	var finalJob domain.Job
 	json.Unmarshal(w.Body.Bytes(), &finalJob)
 	assert.Equal(t, domain.StatusCompleted, finalJob.Status)
+}
+
+func TestCompileValidationErrors(t *testing.T) {
+	router, cleanup := setupTestRouter()
+	defer cleanup()
+
+	project := createTestProject(t, router)
+
+	// 1. Compile without topModule
+	w := httptest.NewRecorder()
+	jobPayload1 := `{"projectId": "` + project.ID + `"}`
+	req, _ := http.NewRequest("POST", "/api/v1/compile", strings.NewReader(jobPayload1))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusAccepted, w.Code)
+
+	var job1 domain.Job
+	json.Unmarshal(w.Body.Bytes(), &job1)
+	time.Sleep(100 * time.Millisecond)
+
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("GET", "/api/v1/job/"+job1.ID, nil)
+	router.ServeHTTP(w, req)
+	var finalJob1 domain.Job
+	json.Unmarshal(w.Body.Bytes(), &finalJob1)
+	assert.Equal(t, domain.StatusFailed, finalJob1.Status)
+
+	// 2. Compile with non-existent topModule
+	w = httptest.NewRecorder()
+	jobPayload2 := `{"projectId": "` + project.ID + `", "topModule": "nonexistent"}`
+	req, _ = http.NewRequest("POST", "/api/v1/compile", strings.NewReader(jobPayload2))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusAccepted, w.Code)
+
+	var job2 domain.Job
+	json.Unmarshal(w.Body.Bytes(), &job2)
+	time.Sleep(100 * time.Millisecond)
+
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("GET", "/api/v1/job/"+job2.ID, nil)
+	router.ServeHTTP(w, req)
+	var finalJob2 domain.Job
+	json.Unmarshal(w.Body.Bytes(), &finalJob2)
+	assert.Equal(t, domain.StatusFailed, finalJob2.Status)
+}
+
+func TestCreateProjectFromExample(t *testing.T) {
+	router, cleanup := setupTestRouter()
+	defer cleanup()
+
+	w := httptest.NewRecorder()
+	createPayload := `{"name": "Counter Project", "example": "counter"}`
+	req, _ := http.NewRequest("POST", "/api/v1/project/create", strings.NewReader(createPayload))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusCreated, w.Code)
+
+	var createdProject domain.Project
+	err := json.Unmarshal(w.Body.Bytes(), &createdProject)
+	assert.NoError(t, err)
+	assert.Equal(t, "top", createdProject.TopModule)
 }

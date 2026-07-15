@@ -196,13 +196,20 @@ projects/
 ### 6.1 Project & Files
 
 #### `POST /api/v1/project/create`
--   **Purpose**: Create a new session project.
--   **Input**: `{"name": "My Project"}`
+-   **Purpose**: Create a new session project. By default, this initializes an empty workspace containing no HDL files.
+-   **Input**:
+    ```json
+    {
+      "name": "My Project",
+      "example": "counter"
+    }
+    ```
 -   **Output (`201 Created`)**:
     ```json
     {
       "id": "project-uuid-1234",
       "name": "My Project",
+      "topModule": "top",
       "createdAt": "2026-07-15T11:34:00Z",
       "updatedAt": "2026-07-15T11:34:00Z"
     }
@@ -210,19 +217,86 @@ projects/
 
 #### `GET /api/v1/project/list`
 -   **Purpose**: List active session projects.
--   **Output**: Array of project summaries.
+-   **Output (`200 OK`)**:
+    ```json
+    [
+      {
+        "id": "project-uuid-1234",
+        "name": "My Project",
+        "topModule": "top",
+        "createdAt": "2026-07-15T11:34:00Z",
+        "updatedAt": "2026-07-15T11:34:00Z"
+      }
+    ]
+    ```
+
+#### `PUT /api/v1/project/:id/top`
+-   **Purpose**: Explicitly select/set the top module for the project.
+-   **Input**:
+    ```json
+    {
+      "topModule": "my_top_module"
+    }
+    ```
+-   **Output (`200 OK`)**:
+    ```json
+    {
+      "status": "top module updated"
+    }
+    ```
 
 #### `POST /api/v1/project/:id/rename`
 -   **Purpose**: Rename the active project.
--   **Input**: `{"name": "New Name"}`
+-   **Input**:
+    ```json
+    {
+      "name": "New Project Name"
+    }
+    ```
+-   **Output (`200 OK`)**:
+    ```json
+    {
+      "id": "project-uuid-1234",
+      "name": "New Project Name",
+      "topModule": "top",
+      "createdAt": "2026-07-15T11:34:00Z",
+      "updatedAt": "2026-07-15T18:30:00Z"
+    }
+    ```
 
 #### `POST /api/v1/project/:id/file`
 -   **Purpose**: Create an asset file.
--   **Input**: `{"path": "hdl/top.v", "content": "..."}`
+-   **Input**:
+    ```json
+    {
+      "path": "hdl/top.v",
+      "content": "module top; endmodule"
+    }
+    ```
+-   **Output (`201 Created`)**:
+    ```json
+    {
+      "path": "hdl/top.v",
+      "sizeBytes": 21
+    }
+    ```
 
 #### `PUT /api/v1/project/:id/file`
 -   **Purpose**: Update an asset file.
--   **Input**: `{"path": "hdl/top.v", "content": "..."}`
+-   **Input**:
+    ```json
+    {
+      "path": "hdl/top.v",
+      "content": "module top; // modified\nendmodule"
+    }
+    ```
+-   **Output (`200 OK`)**:
+    ```json
+    {
+      "path": "hdl/top.v",
+      "sizeBytes": 34
+    }
+    ```
 
 ---
 
@@ -230,19 +304,58 @@ projects/
 
 #### `POST /api/v1/compile`
 -   **Purpose**: Run syntax verification and behavioral RTL compilation.
--   **Input**: `{"projectId": "uuid"}`
--   **Output (`202 Accepted`)**: Returns async `Job` status.
+-   **Input**:
+    ```json
+    {
+      "projectId": "project-uuid-1234",
+      "topModule": "top"
+    }
+    ```
+-   **Output (`202 Accepted`)**:
+    ```json
+    {
+      "id": "job-uuid-5678",
+      "pipelineId": "compile",
+      "projectId": "project-uuid-1234",
+      "status": "Queued"
+    }
+    ```
+-   **Validation & Errors**:
+    -   If no top module is selected, the compilation job fails with: `"No top module selected."`
+    -   If the selected top module does not exist in any workspace HDL file, the compilation job fails with: `"Top module '<name>' not found."`
 -   **Artifacts Produced**: `elaborated.json`, `BehavioralRTL.json`, `compile.log`, `elaboration_report.txt`, `behavioral_rtl_report.txt`.
 
 #### `POST /api/v1/simulate`
 -   **Purpose**: Run testbench simulation.
--   **Input**: `{"projectId": "uuid"}`
--   **Output (`202 Accepted`)**: Returns async `Job` status.
+-   **Input**:
+    ```json
+    {
+      "projectId": "project-uuid-1234",
+      "topModule": "top"
+    }
+    ```
+-   **Output (`202 Accepted`)**:
+    ```json
+    {
+      "id": "job-uuid-9999",
+      "pipelineId": "simulate",
+      "projectId": "project-uuid-1234",
+      "status": "Queued"
+    }
+    ```
 -   **Artifacts Produced**: `simulation.vcd`, `simulation.log`.
 
 #### `GET /api/v1/project/:id/logs`
 -   **Purpose**: Get current session logs.
--   **Output**: Array of `domain.File` containing compile, simulation, and synthesis logs.
+-   **Output (`200 OK`)**:
+    ```json
+    [
+      {
+        "path": "compile.log",
+        "content": "Stage 1: Read workspace HDL...\nStage 2: Generate AST...\nCompilation completed successfully."
+      }
+    ]
+    ```
 
 #### `DELETE /api/v1/project/:id/logs`
 -   **Purpose**: Clear session logs.

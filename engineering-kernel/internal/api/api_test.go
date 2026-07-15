@@ -46,7 +46,7 @@ func (m *MockHDLParserService) GenerateBehavioralRTL(elabModel *parser.Elaborate
 }
 
 type MockProjectService struct{ mock.Mock }
-func (m *MockProjectService) CreateProject(name string) (*domain.Project, error) { args := m.Called(name); return args.Get(0).(*domain.Project), args.Error(1) }
+func (m *MockProjectService) CreateProject(name, example string) (*domain.Project, error) { args := m.Called(name, example); return args.Get(0).(*domain.Project), args.Error(1) }
 func (m *MockProjectService) OpenProject(id string) (*domain.Project, error) { args := m.Called(id); return args.Get(0).(*domain.Project), args.Error(1) }
 func (m *MockProjectService) RenameProject(id, newName string) error { args := m.Called(id, newName); return args.Error(0) }
 func (m *MockProjectService) DeleteProject(id string) error { args := m.Called(id); return args.Error(0) }
@@ -58,6 +58,7 @@ func (m *MockProjectService) DeleteFile(projectID, path string) error { args := 
 func (m *MockProjectService) MoveFile(projectID, oldPath, newPath string) error { args := m.Called(projectID, oldPath, newPath); return args.Error(0) }
 func (m *MockProjectService) CopyFile(projectID, srcPath, destPath string) error { args := m.Called(projectID, srcPath, destPath); return args.Error(0) }
 func (m *MockProjectService) GetWorkspace(projectID string) (*domain.Workspace, error) { args := m.Called(projectID); return args.Get(0).(*domain.Workspace), args.Error(1) }
+func (m *MockProjectService) SetTopModule(id, topModule string) error { args := m.Called(id, topModule); return args.Error(0) }
 
 type MockJobService struct{ mock.Mock }
 func (m *MockJobService) SubmitJob(projectID, pipelineID string) (*domain.Job, error) { args := m.Called(projectID, pipelineID); return args.Get(0).(*domain.Job), args.Error(1) }
@@ -115,7 +116,7 @@ func TestCreateProject(t *testing.T) {
 	router, ps, _, _, _, _ := setupTestRouter()
 
 	project := &domain.Project{ID: "1", Name: "test"}
-	ps.On("CreateProject", "test").Return(project, nil)
+	ps.On("CreateProject", "test", "").Return(project, nil)
 
 	body, _ := json.Marshal(createRequest{Name: "test"})
 	w := httptest.NewRecorder()

@@ -20,14 +20,27 @@ func NewProjectService(projectRepo repositories.ProjectRepository, workspaceRepo
 	}
 }
 
-func (s *projectService) CreateProject(name string) (*domain.Project, error) {
+func (s *projectService) CreateProject(name string, example string) (*domain.Project, error) {
 	project := &domain.Project{
 		ID:        uuid.New().String(),
 		Name:      name,
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 	}
+	if example != "" {
+		project.TopModule = "top"
+	}
 	return project, s.projectRepo.Save(project)
+}
+
+func (s *projectService) SetTopModule(id, topModule string) error {
+	project, err := s.projectRepo.FindByID(id)
+	if err != nil {
+		return err
+	}
+	project.TopModule = topModule
+	project.UpdatedAt = time.Now()
+	return s.projectRepo.Save(project)
 }
 
 func (s *projectService) OpenProject(id string) (*domain.Project, error) {

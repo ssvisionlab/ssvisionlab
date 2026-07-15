@@ -29,7 +29,7 @@ func TestSessionProjectLifecycle(t *testing.T) {
 	pm := NewSessionProjectManager(sb, broadcaster)
 
 	// 1. Create Project
-	proj, err := pm.CreateProject("my_project")
+	proj, err := pm.CreateProject("my_project", "")
 	if err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
@@ -205,7 +205,7 @@ func TestProjectValidationDiagnostics(t *testing.T) {
 
 	broadcaster := &mockBroadcaster{}
 	pm := NewSessionProjectManager(sb, broadcaster)
-	proj, _ := pm.CreateProject("validate_test")
+	proj, _ := pm.CreateProject("validate_test", "")
 
 	// Missing files check
 	diags, _ := pm.ValidateProject()

@@ -53,6 +53,7 @@ func RegisterRoutes(
 			projectGroup.POST("/save", saveProject(projectService))
 			projectGroup.GET("/list", listProjects(projectService))
 			projectGroup.POST("/:id/rename", renameProject(projectService))
+			projectGroup.PUT("/:id/top", setProjectTopModule(projectService))
 			projectGroup.DELETE("/:id", deleteProject(projectService))
 			projectGroup.POST("/:id/clone", cloneProject(projectService))
 			projectGroup.GET("/:id/builds", getBuildHistory(buildService))
@@ -73,7 +74,22 @@ func RegisterRoutes(
 			projectGroup.DELETE("/:id/logs", clearProjectLogs(projectService))
 		}
 
+		// Session Management
+		sessionGroup := v1.Group("/session")
+		{
+			sessionGroup.POST("/create", createSession(sessionService, projectService))
+			sessionGroup.POST("/:id/keep-alive", keepAliveSession(sessionService))
+			sessionGroup.POST("/:id/toggle-inputs", toggleInputs(sessionService, projectService))
+			sessionGroup.DELETE("/:id", destroySession(sessionService))
+		}
+
+		// Engineering Actions
+		v1.POST("/compile", compileHandler(jobService, projectService))
+		v1.POST("/simulate", simulateHandler(jobService, projectService))
 		v1.POST("/diagnostics", getDiagnostics(hdlParserService, sandbox, toolchainService))
+		v1.POST("/synthesize", synthesizeHandler(jobService))
+		v1.POST("/place-route", pnrHandler(jobService))
+		v1.POST("/program", programHandler(jobService))
 
 		// Build & Artifacts
 		buildGroup := v1.Group("/build")
@@ -98,21 +114,6 @@ func RegisterRoutes(
 			jobGroup.POST("/:id/cancel", cancelJob(jobService))
 		}
 
-		// Session API (Digital Twin)
-		sessionGroup := v1.Group("/session")
-		{
-			sessionGroup.POST("/create", createSession(sessionService, projectService))
-			sessionGroup.POST("/:id/keep-alive", keepAliveSession(sessionService))
-			sessionGroup.POST("/:id/toggle-inputs", toggleInputs(sessionService, projectService))
-			sessionGroup.DELETE("/:id", destroySession(sessionService))
-		}
-
-		// Engineering Actions
-		v1.POST("/compile", compileHandler(jobService))
-		v1.POST("/simulate", simulateHandler(jobService))
-		v1.POST("/synthesize", synthesizeHandler(jobService))
-		v1.POST("/place-route", pnrHandler(jobService))
-		v1.POST("/program", programHandler(jobService))
 
 		// Metrics and Plugins
 		v1.GET("/metrics", getMetrics(jobService, sessionService))
@@ -166,7 +167,8 @@ func getToolsStatus(registry *toolchains.Registry) gin.HandlerFunc {
 }
 
 type createRequest struct {
-	Name string `json:"name" binding:"required"`
+	Name    string `json:"name" binding:"required"`
+	Example string `json:"example"`
 }
 
 func createProject(s services.ProjectService) gin.HandlerFunc {
@@ -176,12 +178,32 @@ func createProject(s services.ProjectService) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		p, err := s.CreateProject(req.Name)
+		p, err := s.CreateProject(req.Name, req.Example)
 		if err != nil {
 			handleError(c, err)
 			return
 		}
 		c.JSON(http.StatusCreated, p)
+	}
+}
+
+type setTopModuleRequest struct {
+	TopModule string `json:"topModule" binding:"required"`
+}
+
+func setProjectTopModule(s services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		var req setTopModuleRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if err := s.SetTopModule(id, req.TopModule); err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "top module updated"})
 	}
 }
 
@@ -321,14 +343,18 @@ func cancelJob(s services.JobService) gin.HandlerFunc {
 
 type jobSubmissionRequest struct {
 	ProjectID string `json:"projectId" binding:"required"`
+	TopModule string `json:"topModule"`
 }
 
-func compileHandler(s services.JobService) gin.HandlerFunc {
+func compileHandler(s services.JobService, ps services.ProjectService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req jobSubmissionRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
+		}
+		if req.TopModule != "" {
+			_ = ps.SetTopModule(req.ProjectID, req.TopModule)
 		}
 		job, err := s.SubmitJob(req.ProjectID, "compile")
 		if err != nil {
@@ -339,12 +365,15 @@ func compileHandler(s services.JobService) gin.HandlerFunc {
 	}
 }
 
-func simulateHandler(s services.JobService) gin.HandlerFunc {
+func simulateHandler(s services.JobService, ps services.ProjectService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req jobSubmissionRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
+		}
+		if req.TopModule != "" {
+			_ = ps.SetTopModule(req.ProjectID, req.TopModule)
 		}
 		job, err := s.SubmitJob(req.ProjectID, "simulate")
 		if err != nil {

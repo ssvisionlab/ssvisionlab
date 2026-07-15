@@ -28,6 +28,7 @@ type SessionProjectMetadata struct {
 	TargetFPGA       string    `json:"targetFPGA"`
 	HDLLanguage      string    `json:"hdlLanguage"`
 	ConstraintFormat string    `json:"constraintFormat"`
+	TopModule        string    `json:"topModule,omitempty"`
 	CreatedTime      time.Time `json:"createdTime"`
 	LastModified     time.Time `json:"lastModified"`
 }
@@ -93,8 +94,78 @@ func (pm *SessionProjectManager) GetActiveProject() *SessionProject {
 	return pm.activeProject
 }
 
+func (pm *SessionProjectManager) findExamplesDir() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+
+	dir := cwd
+	for {
+		target := filepath.Join(dir, "examples")
+		if info, err := os.Stat(target); err == nil && info.IsDir() {
+			return target, nil
+		}
+
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+
+	// Fallback to relative if not found
+	return "examples", nil
+}
+
 // CreateProject creates a new active session project.
-func (pm *SessionProjectManager) CreateProject(name string) (*domain.Project, error) {
+func (pm *SessionProjectManager) loadExampleAssets(example string) ([]domain.File, []domain.File, error) {
+	baseDir, err := pm.findExamplesDir()
+	if err != nil {
+		return nil, nil, err
+	}
+	dirPath := filepath.Join(baseDir, example)
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("example %q not found: %w", example, err)
+	}
+
+	var hdlSources []domain.File
+	var testbenches []domain.File
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			filePath := filepath.Join(dirPath, entry.Name())
+			content, err := os.ReadFile(filePath)
+			if err != nil {
+				return nil, nil, err
+			}
+			lowerName := strings.ToLower(entry.Name())
+			file := domain.File{Path: entry.Name(), Content: content}
+			if strings.Contains(lowerName, "tb") || strings.Contains(lowerName, "testbench") || strings.Contains(lowerName, "_tb") {
+				testbenches = append(testbenches, file)
+			} else {
+				hdlSources = append(hdlSources, file)
+			}
+		}
+	}
+	return hdlSources, testbenches, nil
+}
+
+func (pm *SessionProjectManager) CreateProject(name string, example string) (*domain.Project, error) {
+	var hdlSources []domain.File
+	var testbenches []domain.File
+	var topModule string
+
+	if example != "" {
+		var err error
+		hdlSources, testbenches, err = pm.loadExampleAssets(example)
+		if err != nil {
+			return nil, err
+		}
+		topModule = "top"
+	}
+
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
@@ -108,12 +179,13 @@ func (pm *SessionProjectManager) CreateProject(name string) (*domain.Project, er
 			TargetFPGA:       "MAX 10",
 			HDLLanguage:      "Verilog",
 			ConstraintFormat: "XDC",
+			TopModule:        topModule,
 			CreatedTime:      time.Now(),
 			LastModified:     time.Now(),
 		},
 		Assets: SessionProjectAssets{
-			HDLSources:    []domain.File{},
-			Testbenches:   []domain.File{},
+			HDLSources:    hdlSources,
+			Testbenches:   testbenches,
 			Constraints:   []domain.File{},
 			Documentation: []domain.File{},
 		},
@@ -126,9 +198,19 @@ func (pm *SessionProjectManager) CreateProject(name string) (*domain.Project, er
 
 	pm.broadcaster.Broadcast("project.created", pm.activeProject.ID)
 
+	// Write files to disk if we loaded an example design
+	if example != "" {
+		_ = pm.sandbox.Remove(filepath.Join("projects", pm.activeProject.ID, "workspace"))
+		for _, f := range append(hdlSources, testbenches...) {
+			subPath := filepath.Join("projects", pm.activeProject.ID, "workspace", f.Path)
+			_ = pm.sandbox.WriteFile(subPath, f.Content)
+		}
+	}
+
 	return &domain.Project{
 		ID:        pm.activeProject.ID,
 		Name:      pm.activeProject.Metadata.Name,
+		TopModule: pm.activeProject.Metadata.TopModule,
 		CreatedAt: pm.activeProject.Metadata.CreatedTime,
 		UpdatedAt: pm.activeProject.Metadata.LastModified,
 	}, nil
@@ -146,9 +228,24 @@ func (pm *SessionProjectManager) OpenProject(id string) (*domain.Project, error)
 	return &domain.Project{
 		ID:        pm.activeProject.ID,
 		Name:      pm.activeProject.Metadata.Name,
+		TopModule: pm.activeProject.Metadata.TopModule,
 		CreatedAt: pm.activeProject.Metadata.CreatedTime,
 		UpdatedAt: pm.activeProject.Metadata.LastModified,
 	}, nil
+}
+
+func (pm *SessionProjectManager) SetTopModule(id, topModule string) error {
+	pm.mutex.Lock()
+	defer pm.mutex.Unlock()
+
+	if pm.activeProject == nil || pm.activeProject.ID != id {
+		return fmt.Errorf("project not found or inactive in session")
+	}
+
+	pm.activeProject.Metadata.TopModule = topModule
+	pm.activeProject.Metadata.LastModified = time.Now()
+	pm.broadcaster.Broadcast("project.modified", pm.activeProject.ID)
+	return nil
 }
 
 // RenameProject renames the active session project.

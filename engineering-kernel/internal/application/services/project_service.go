@@ -4,7 +4,7 @@ import "ssvisionlab/engineering-kernel/internal/domain"
 
 // ProjectService defines the interface for project management.
 type ProjectService interface {
-	CreateProject(name string) (*domain.Project, error)
+	CreateProject(name string, example string) (*domain.Project, error)
 	OpenProject(id string) (*domain.Project, error)
 	RenameProject(id, newName string) error
 	DeleteProject(id string) error
@@ -16,4 +16,5 @@ type ProjectService interface {
 	MoveFile(projectID, oldPath, newPath string) error
 	CopyFile(projectID, srcPath, destPath string) error
 	GetWorkspace(projectID string) (*domain.Workspace, error)
+	SetTopModule(id, topModule string) error
 }
