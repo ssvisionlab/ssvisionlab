@@ -103,86 +103,86 @@ func (s *hdlParserService) GetDiagnostics(projectID, filePath, content string, s
 func (s *hdlParserService) GetSymbols(workspace *domain.Workspace, filePath string, line, column int, name string) ([]SymbolInfo, error) {
 	var symbols []SymbolInfo
 
-	moduleRegex := regexp.MustCompile(`\bmodule\s+(\w+)`)
-	instanceRegex := regexp.MustCompile(`\b(\w+)\s+(\w+)\s*\(`)
-	portRegex := regexp.MustCompile(`\b(input|output|inout)\s+(?:wire|reg\s+)?(?:\[[^\]]+\]\s+)?(\w+)`)
-	defRegex := regexp.MustCompile(`\b(wire|reg|parameter|localparam)\s+(?:\[[^\]]+\]\s+)?(\w+)`)
-
 	for _, file := range workspace.Files {
 		if filePath != "" && file.Path != filePath {
 			continue
 		}
+		if !strings.HasSuffix(file.Path, ".v") {
+			continue
+		}
 
-		lines := strings.Split(string(file.Content), "\n")
-		for idx, l := range lines {
-			lineNum := idx + 1
+		fileModel, err := parser.ElaborateSource(string(file.Content), file.Path)
+		if err != nil {
+			continue
+		}
 
-			for _, m := range moduleRegex.FindAllStringSubmatchIndex(l, -1) {
-				if len(m) >= 4 {
-					start, end := m[2], m[3]
-					symName := l[start:end]
-					symbols = append(symbols, SymbolInfo{
-						Name:       symName,
-						Type:       "module",
-						FilePath:   file.Path,
-						Line:       lineNum,
-						Column:     start + 1,
-						Definition: strings.TrimSpace(l),
-					})
-				}
+		for _, mod := range fileModel.Modules {
+			symbols = append(symbols, SymbolInfo{
+				Name:       mod.Name,
+				Type:       "module",
+				FilePath:   file.Path,
+				Line:       mod.SourceLocation.Start.Line,
+				Column:     mod.SourceLocation.Start.Column,
+				Definition: fmt.Sprintf("module %s", mod.Name),
+			})
+
+			for _, port := range mod.Ports {
+				symbols = append(symbols, SymbolInfo{
+					Name:       port.Name,
+					Type:       "port",
+					FilePath:   file.Path,
+					Line:       port.SourceLocation.Start.Line,
+					Column:     port.SourceLocation.Start.Column,
+					Definition: fmt.Sprintf("%s port %s", port.Direction, port.Name),
+				})
 			}
 
-			for _, inst := range instanceRegex.FindAllStringSubmatchIndex(l, -1) {
-				if len(inst) >= 6 {
-					modStart, modEnd := inst[2], inst[3]
-					instStart, instEnd := inst[4], inst[5]
-					modName := l[modStart:modEnd]
-					instName := l[instStart:instEnd]
-					if modName != "begin" && modName != "initial" && modName != "always" && modName != "end" && modName != "or" && modName != "and" {
-						symbols = append(symbols, SymbolInfo{
-							Name:       instName,
-							Type:       "instance",
-							FilePath:   file.Path,
-							Line:       lineNum,
-							Column:     instStart + 1,
-							Definition: fmt.Sprintf("instance %s of %s", instName, modName),
-						})
-					}
+			for _, sig := range mod.Signals {
+				def := fmt.Sprintf("%s %s", sig.Type, sig.Name)
+				if sig.Width > 1 {
+					def = fmt.Sprintf("%s [%s:%s] %s", sig.Type, sig.MSB, sig.LSB, sig.Name)
 				}
+				symbols = append(symbols, SymbolInfo{
+					Name:       sig.Name,
+					Type:       sig.Type,
+					FilePath:   file.Path,
+					Line:       sig.SourceLocation.Start.Line,
+					Column:     sig.SourceLocation.Start.Column,
+					Definition: def,
+				})
 			}
 
-			for _, p := range portRegex.FindAllStringSubmatchIndex(l, -1) {
-				if len(p) >= 6 {
-					pTypeStart, pTypeEnd := p[2], p[3]
-					pNameStart, pNameEnd := p[4], p[5]
-					pType := l[pTypeStart:pTypeEnd]
-					pName := l[pNameStart:pNameEnd]
-					symbols = append(symbols, SymbolInfo{
-						Name:       pName,
-						Type:       "port",
-						FilePath:   file.Path,
-						Line:       lineNum,
-						Column:     pNameStart + 1,
-						Definition: fmt.Sprintf("%s port %s", pType, pName),
-					})
-				}
+			for _, param := range mod.Parameters {
+				symbols = append(symbols, SymbolInfo{
+					Name:       param.Name,
+					Type:       "parameter",
+					FilePath:   file.Path,
+					Line:       param.SourceLocation.Start.Line,
+					Column:     param.SourceLocation.Start.Column,
+					Definition: fmt.Sprintf("parameter %s = %s", param.Name, param.Value),
+				})
 			}
 
-			for _, d := range defRegex.FindAllStringSubmatchIndex(l, -1) {
-				if len(d) >= 6 {
-					dTypeStart, dTypeEnd := d[2], d[3]
-					dNameStart, dNameEnd := d[4], d[5]
-					dType := l[dTypeStart:dTypeEnd]
-					dName := l[dNameStart:dNameEnd]
-					symbols = append(symbols, SymbolInfo{
-						Name:       dName,
-						Type:       dType,
-						FilePath:   file.Path,
-						Line:       lineNum,
-						Column:     dNameStart + 1,
-						Definition: strings.TrimSpace(l),
-					})
-				}
+			for _, lp := range mod.LocalParams {
+				symbols = append(symbols, SymbolInfo{
+					Name:       lp.Name,
+					Type:       "localparam",
+					FilePath:   file.Path,
+					Line:       lp.SourceLocation.Start.Line,
+					Column:     lp.SourceLocation.Start.Column,
+					Definition: fmt.Sprintf("localparam %s = %s", lp.Name, lp.Value),
+				})
+			}
+
+			for _, inst := range mod.Instances {
+				symbols = append(symbols, SymbolInfo{
+					Name:       inst.InstanceName,
+					Type:       "instance",
+					FilePath:   file.Path,
+					Line:       inst.SourceLocation.Start.Line,
+					Column:     inst.SourceLocation.Start.Column,
+					Definition: fmt.Sprintf("instance %s of %s", inst.InstanceName, inst.ModuleName),
+				})
 			}
 		}
 	}
@@ -200,34 +200,61 @@ func (s *hdlParserService) GetSymbols(workspace *domain.Workspace, filePath stri
 	return symbols, nil
 }
 
+func (s *hdlParserService) ElaborateProject(workspace *domain.Workspace) (*parser.ElaboratedDesignModel, string, error) {
+	var model parser.ElaboratedDesignModel
+	model.Modules = []parser.ElaboratedModule{}
+
+	for _, file := range workspace.Files {
+		if strings.HasSuffix(file.Path, ".v") {
+			fileModel, err := parser.ElaborateSource(string(file.Content), file.Path)
+			if err != nil {
+				continue
+			}
+			if fileModel != nil {
+				model.Modules = append(model.Modules, fileModel.Modules...)
+			}
+		}
+	}
+
+	report := parser.GenerateVerificationReport(&model)
+	return &model, report, nil
+}
+
+func (s *hdlParserService) GenerateBehavioralRTL(workspace *domain.Workspace) (*parser.BehavioralRTLModel, string, error) {
+	elabModel, _, err := s.ElaborateProject(workspace)
+	if err != nil {
+		return nil, "", err
+	}
+	model, report := parser.GenerateBehavioralRTL(elabModel)
+	return model, report, nil
+}
+
 func extractVerilogSymbols(content string) (modules []string, ports []string, definitions []string) {
-	moduleRegex := regexp.MustCompile(`\bmodule\s+(\w+)`)
-	portRegex := regexp.MustCompile(`\b(input|output|inout)\s+(?:wire|reg\s+)?(?:\[[^\]]+\]\s+)?(\w+)`)
-	defRegex := regexp.MustCompile(`\b(wire|reg|parameter|localparam)\s+(?:\[[^\]]+\]\s+)?(\w+)`)
-
+	fileModel, err := parser.ElaborateSource(content, "temp.v")
+	if err != nil || fileModel == nil {
+		return
+	}
 	seenModules := make(map[string]bool)
-	for _, m := range moduleRegex.FindAllStringSubmatch(content, -1) {
-		if !seenModules[m[1]] {
-			seenModules[m[1]] = true
-			modules = append(modules, m[1])
-		}
-	}
-
 	seenPorts := make(map[string]bool)
-	for _, p := range portRegex.FindAllStringSubmatch(content, -1) {
-		if !seenPorts[p[2]] {
-			seenPorts[p[2]] = true
-			ports = append(ports, p[2])
-		}
-	}
-
 	seenDefs := make(map[string]bool)
-	for _, d := range defRegex.FindAllStringSubmatch(content, -1) {
-		if !seenDefs[d[2]] {
-			seenDefs[d[2]] = true
-			definitions = append(definitions, d[2])
+
+	for _, mod := range fileModel.Modules {
+		if !seenModules[mod.Name] {
+			seenModules[mod.Name] = true
+			modules = append(modules, mod.Name)
+		}
+		for _, port := range mod.Ports {
+			if !seenPorts[port.Name] {
+				seenPorts[port.Name] = true
+				ports = append(ports, port.Name)
+			}
+		}
+		for _, sig := range mod.Signals {
+			if !seenDefs[sig.Name] {
+				seenDefs[sig.Name] = true
+				definitions = append(definitions, sig.Name)
+			}
 		}
 	}
-
 	return
 }

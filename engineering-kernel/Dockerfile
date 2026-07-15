@@ -3,6 +3,9 @@
 # The 'alpine' variant is a lightweight version.
 FROM golang:1.24-alpine AS builder
 
+# Install build dependencies (git is needed for fetching modules from VCS).
+RUN apk add --no-cache git
+
 # Set the working directory inside the container.
 WORKDIR /app
 
@@ -36,9 +39,6 @@ FROM debian:bookworm-slim
 # Install required open-source EDA toolchains (e.g., iverilog, yosys).
 # --no-install-recommends avoids installing unnecessary packages.
 # We clean up the apt cache to keep the image small.
-# Install required open-source EDA toolchains (e.g., iverilog, yosys).
-# --no-install-recommends avoids installing unnecessary packages.
-# We clean up the apt cache to keep the image small.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     iverilog \
     yosys \
@@ -46,6 +46,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nextpnr-ice40 \
     openfpgaloader \
     && rm -rf /var/lib/apt/lists/*
+
 # Create a non-root user for security best practices.
 RUN useradd --create-home --shell /bin/bash appuser
 
@@ -58,6 +59,11 @@ USER appuser
 # Copy the compiled binary from the builder stage to a standard location.
 COPY --from=builder /engineering-kernel /usr/local/bin/engineering-kernel
 
+# Expose Gin API Server Port
+EXPOSE 8080
+
+# Enable Production Mode for Gin
+ENV GIN_MODE=release
+
 # Set the entrypoint for the container.
-# The application will run as the 'appuser'.
 ENTRYPOINT ["engineering-kernel"]

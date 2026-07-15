@@ -13,10 +13,14 @@ import (
 
 type artifactService struct {
 	artifactRepo repositories.ArtifactRepository
+	pm           *SessionProjectManager
 }
 
-func NewArtifactService(artifactRepo repositories.ArtifactRepository) ArtifactService {
-	return &artifactService{artifactRepo: artifactRepo}
+func NewArtifactService(artifactRepo repositories.ArtifactRepository, pm *SessionProjectManager) ArtifactService {
+	return &artifactService{
+		artifactRepo: artifactRepo,
+		pm:           pm,
+	}
 }
 
 func (s *artifactService) RecordArtifact(buildID, tool, artifactType, path string, content []byte) (*domain.Artifact, error) {
@@ -30,6 +34,10 @@ func (s *artifactService) RecordArtifact(buildID, tool, artifactType, path strin
 		Path:      path,
 		Hash:      hash,
 		Timestamp: time.Now(),
+	}
+
+	if s.pm != nil {
+		s.pm.RecordSessionArtifact(path, content)
 	}
 
 	return artifact, s.artifactRepo.Save(artifact, content)

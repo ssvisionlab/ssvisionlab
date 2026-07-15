@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -135,6 +136,10 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 		return err
 	}
 
+	if pm, ok := s.workspaceRepo.(*SessionProjectManager); ok {
+		pm.BuildManager.ClearPrevious(job.ProjectID)
+	}
+
 	workDir, err := s.sandbox.ResolvePath(filepath.Join("projects", job.ProjectID, "workspace"))
 	if err != nil {
 		return err
@@ -205,6 +210,28 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 				binPath := filepath.Join(workDir, "compile.out")
 				if content, readErr := os.ReadFile(binPath); readErr == nil {
 					if art, recordErr := s.artifactService.RecordArtifact(build.ID, "iverilog", "binary", "compile.out", content); recordErr == nil {
+						s.broadcaster.Broadcast("artifact.generated", art)
+					}
+				}
+				// Run Elaboration Engine
+				if elaboratedModel, report, elabErr := s.hdlParser.ElaborateProject(workspace); elabErr == nil {
+					if modelJSON, jsonErr := json.MarshalIndent(elaboratedModel, "", "  "); jsonErr == nil {
+						if art, recordErr := s.artifactService.RecordArtifact(build.ID, "elaboration", "model", "elaborated.json", modelJSON); recordErr == nil {
+							s.broadcaster.Broadcast("artifact.generated", art)
+						}
+					}
+					if art, recordErr := s.artifactService.RecordArtifact(build.ID, "elaboration", "report", "elaboration_report.txt", []byte(report)); recordErr == nil {
+						s.broadcaster.Broadcast("artifact.generated", art)
+					}
+				}
+				// Run Behavioral RTL Generation
+				if rtlModel, report, rtlErr := s.hdlParser.GenerateBehavioralRTL(workspace); rtlErr == nil {
+					if modelJSON, jsonErr := json.MarshalIndent(rtlModel, "", "  "); jsonErr == nil {
+						if art, recordErr := s.artifactService.RecordArtifact(build.ID, "behavioral_rtl", "model", "BehavioralRTL.json", modelJSON); recordErr == nil {
+							s.broadcaster.Broadcast("artifact.generated", art)
+						}
+					}
+					if art, recordErr := s.artifactService.RecordArtifact(build.ID, "behavioral_rtl", "report", "behavioral_rtl_report.txt", []byte(report)); recordErr == nil {
 						s.broadcaster.Broadcast("artifact.generated", art)
 					}
 				}

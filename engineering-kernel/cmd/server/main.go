@@ -50,10 +50,8 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	go hub.Run()
 
 	// 2. Repositories
-	projectRepo := repositories.NewFilesystemProjectRepository(sb)
 	buildRepo := repositories.NewFilesystemBuildRepository(sb)
 	artifactRepo := repositories.NewFilesystemArtifactRepository(sb)
-	workspaceRepo := repositories.NewFilesystemWorkspaceRepository(sb)
 
 	// 3. Toolchain Plugins & Registry
 	toolchainRegistry := toolchains.NewRegistry()
@@ -62,9 +60,9 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	}
 
 	// 4. Core Application Services
-	projectService := services.NewProjectService(projectRepo, workspaceRepo)
+	pm := services.NewSessionProjectManager(sb, hub)
 	buildService := services.NewBuildService(buildRepo)
-	artifactService := services.NewArtifactService(artifactRepo)
+	artifactService := services.NewArtifactService(artifactRepo, pm)
 	toolchainService := services.NewToolchainService()
 	hdlParserService := services.NewHDLParserService()
 	pipelineService := services.NewPipelineService()
@@ -81,7 +79,7 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	jobRepo := repositories.NewInMemoryJobRepository()
 	jobService := services.NewJobService(
 		jobRepo,
-		workspaceRepo,
+		pm,
 		hdlParserService,
 		pipelineService,
 		toolchainService,
@@ -107,7 +105,7 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	// 8. Register REST API routers
 	api.RegisterRoutes(
 		router,
-		projectService,
+		pm,
 		jobService,
 		buildService,
 		artifactService,

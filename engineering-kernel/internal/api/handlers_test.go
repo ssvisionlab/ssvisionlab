@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,29 +31,28 @@ func setupTestRouter() (*gin.Engine, func()) {
 		panic(err)
 	}
 
-	projectRepo := repositories.NewFilesystemProjectRepository(sb)
 	jobRepo := repositories.NewInMemoryJobRepository()
 	buildRepo := repositories.NewFilesystemBuildRepository(sb)
 	artifactRepo := repositories.NewFilesystemArtifactRepository(sb)
-	workspaceRepo := repositories.NewFilesystemWorkspaceRepository(sb)
 
 	hdlParser := services.NewHDLParserService()
 	pipelineService := services.NewPipelineService()
 	toolchainService := services.NewToolchainService()
-	projectService := services.NewProjectService(projectRepo, workspaceRepo)
+	hub := websocket.NewHub(log)
+	go hub.Run()
+
+	pm := services.NewSessionProjectManager(sb, hub)
+	buildService := services.NewBuildService(buildRepo)
+	artifactService := services.NewArtifactService(artifactRepo, pm)
+
 	sched := scheduler.New(1)
 	toolchainRegistry := toolchains.NewRegistry()
 	_ = toolchainRegistry.Discover(log)
 
-	buildService := services.NewBuildService(buildRepo)
-	artifactService := services.NewArtifactService(artifactRepo)
-	hub := websocket.NewHub(log)
-	go hub.Run()
-
-	jobService := services.NewJobService(jobRepo, workspaceRepo, hdlParser, pipelineService, toolchainService, sb, sched, toolchainRegistry, buildService, artifactService, hub)
+	jobService := services.NewJobService(jobRepo, pm, hdlParser, pipelineService, toolchainService, sb, sched, toolchainRegistry, buildService, artifactService, hub)
 	sessionService := services.NewSessionService()
 
-	api.RegisterRoutes(router, projectService, jobService, buildService, artifactService, toolchainService, hdlParser, sessionService, sb, hub, log, toolchainRegistry)
+	api.RegisterRoutes(router, pm, jobService, buildService, artifactService, toolchainService, hdlParser, sessionService, sb, hub, log, toolchainRegistry)
 
 	cleanup := func() {
 		_ = sb.Remove(".")
@@ -80,13 +77,13 @@ func createTestProject(t *testing.T, router *gin.Engine) *domain.Project {
 	assert.NoError(t, err)
 	assert.NotEmpty(t, createdProject.ID)
 
-	// Manually create the workspace directory and a dummy file
-	sb, _ := filesystem.NewSandbox("test_workspace")
-	workspacePath, _ := sb.ResolvePath(filepath.Join("projects", createdProject.ID, "workspace"))
-	err = os.MkdirAll(workspacePath, 0755)
-	assert.NoError(t, err)
-	err = sb.WriteFile(filepath.Join("projects", createdProject.ID, "workspace", "top.v"), []byte("module top; endmodule;"))
-	assert.NoError(t, err)
+	// Create a dummy file top.v via the API so it registers in the session project manager
+	wFile := httptest.NewRecorder()
+	filePayload := `{"path": "top.v", "content": "module top; endmodule;"}`
+	reqFile, _ := http.NewRequest("POST", "/api/v1/project/"+createdProject.ID+"/file", strings.NewReader(filePayload))
+	reqFile.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(wFile, reqFile)
+	assert.Equal(t, http.StatusCreated, wFile.Code)
 
 	return &createdProject
 }

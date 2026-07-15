@@ -3,6 +3,7 @@ package api
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime"
@@ -63,6 +64,13 @@ func RegisterRoutes(
 			projectGroup.Handle("COPY", "/:id/file", copyProjectFile(projectService))
 			projectGroup.GET("/:id/tree", getProjectTree(projectService))
 			projectGroup.GET("/:id/symbols", getProjectSymbols(projectService, hdlParserService))
+			projectGroup.GET("/:id/elaborate", getProjectElaboration(projectService, hdlParserService))
+			projectGroup.GET("/:id/behavioral-rtl", getProjectBehavioralRTL(projectService, hdlParserService))
+			projectGroup.GET("/:id/validate", validateProject(projectService))
+			projectGroup.POST("/:id/export", exportProject(projectService))
+			projectGroup.POST("/:id/import", importProject(projectService))
+			projectGroup.GET("/:id/logs", getProjectLogs(projectService))
+			projectGroup.DELETE("/:id/logs", clearProjectLogs(projectService))
 		}
 
 		v1.POST("/diagnostics", getDiagnostics(hdlParserService, sandbox, toolchainService))
@@ -563,7 +571,7 @@ func downloadArtifact(s services.ArtifactService) gin.HandlerFunc {
 		id := c.Param("id")
 		content, filename, err := s.DownloadArtifact(id)
 		if err != nil {
-			handleError(c, err)
+			c.JSON(http.StatusNotFound, gin.H{"error": "Artifact Not Generated"})
 			return
 		}
 		c.Header("Content-Description", "File Transfer")
@@ -592,7 +600,7 @@ func getWaveform(s services.ArtifactService) gin.HandlerFunc {
 
 		artifacts, err := s.GetArtifactsForBuild(buildID)
 		if err != nil {
-			handleError(c, err)
+			c.JSON(http.StatusNotFound, gin.H{"error": "Artifact Not Generated"})
 			return
 		}
 
@@ -605,13 +613,13 @@ func getWaveform(s services.ArtifactService) gin.HandlerFunc {
 		}
 
 		if vcdArtifact == nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "no VCD simulation waveform found for this build"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "Artifact Not Generated"})
 			return
 		}
 
 		content, _, err := s.DownloadArtifact(vcdArtifact.ID)
 		if err != nil {
-			handleError(c, err)
+			c.JSON(http.StatusNotFound, gin.H{"error": "Artifact Not Generated"})
 			return
 		}
 
@@ -672,6 +680,58 @@ func getProjectSymbols(
 		}
 
 		c.JSON(http.StatusOK, symbols)
+	}
+}
+
+func getProjectElaboration(
+	projectService services.ProjectService,
+	hdl services.HDLParserService,
+) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+
+		workspace, err := projectService.GetWorkspace(id)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		model, report, err := hdl.ElaborateProject(workspace)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"model":  model,
+			"report": report,
+		})
+	}
+}
+
+func getProjectBehavioralRTL(
+	projectService services.ProjectService,
+	hdl services.HDLParserService,
+) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+
+		workspace, err := projectService.GetWorkspace(id)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		model, report, err := hdl.GenerateBehavioralRTL(workspace)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"model":  model,
+			"report": report,
+		})
 	}
 }
 
@@ -793,5 +853,113 @@ func getPlugins(s services.ToolchainService) gin.HandlerFunc {
 			},
 		}
 		c.JSON(http.StatusOK, plugins)
+	}
+}
+
+func validateProject(projectService services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		pm, ok := projectService.(*services.SessionProjectManager)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Session project manager is not active"})
+			return
+		}
+		diagnostics, err := pm.ValidateProject()
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, diagnostics)
+	}
+}
+
+func exportProject(projectService services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		pm, ok := projectService.(*services.SessionProjectManager)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Session project manager is not active"})
+			return
+		}
+		incBuild := c.Query("includeBuild") == "true"
+		incReports := c.Query("includeReports") == "true"
+		incWaveforms := c.Query("includeWaveforms") == "true"
+		incLogs := c.Query("includeLogs") == "true"
+
+		data, err := pm.ExportProject(incBuild, incReports, incWaveforms, incLogs)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		proj := pm.GetActiveProject()
+		name := "session-project"
+		if proj != nil {
+			name = proj.Metadata.Name
+		}
+
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s-export.zip", name))
+		c.Data(http.StatusOK, "application/zip", data)
+	}
+}
+
+func importProject(projectService services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		pm, ok := projectService.(*services.SessionProjectManager)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Session project manager is not active"})
+			return
+		}
+		file, err := c.FormFile("file")
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to read uploaded file"})
+			return
+		}
+		f, err := file.Open()
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to open uploaded file"})
+			return
+		}
+		defer f.Close()
+
+		zipData, err := io.ReadAll(f)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to read zip content"})
+			return
+		}
+
+		project, err := pm.ImportProject(zipData)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusOK, project)
+	}
+}
+
+func getProjectLogs(projectService services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		pm, ok := projectService.(*services.SessionProjectManager)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Session project manager is not active"})
+			return
+		}
+		project := pm.GetActiveProject()
+		if project == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "No active project found"})
+			return
+		}
+		c.JSON(http.StatusOK, project.Artifacts.Logs)
+	}
+}
+
+func clearProjectLogs(projectService services.ProjectService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		pm, ok := projectService.(*services.SessionProjectManager)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Session project manager is not active"})
+			return
+		}
+		pm.LogManager.ClearAllLogs()
+		c.JSON(http.StatusOK, gin.H{"status": "logs cleared"})
 	}
 }

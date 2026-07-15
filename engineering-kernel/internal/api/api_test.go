@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"ssvisionlab/engineering-kernel/internal/application/services"
 	"ssvisionlab/engineering-kernel/internal/domain"
+	"ssvisionlab/engineering-kernel/internal/engineering/parser"
 	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
@@ -30,6 +31,14 @@ func (m *MockHDLParserService) GetDiagnostics(projectID, filePath, content strin
 func (m *MockHDLParserService) GetSymbols(workspace *domain.Workspace, filePath string, line, column int, name string) ([]services.SymbolInfo, error) {
 	args := m.Called(workspace, filePath, line, column, name)
 	return args.Get(0).([]services.SymbolInfo), args.Error(1)
+}
+func (m *MockHDLParserService) ElaborateProject(workspace *domain.Workspace) (*parser.ElaboratedDesignModel, string, error) {
+	args := m.Called(workspace)
+	return args.Get(0).(*parser.ElaboratedDesignModel), args.String(1), args.Error(2)
+}
+func (m *MockHDLParserService) GenerateBehavioralRTL(workspace *domain.Workspace) (*parser.BehavioralRTLModel, string, error) {
+	args := m.Called(workspace)
+	return args.Get(0).(*parser.BehavioralRTLModel), args.String(1), args.Error(2)
 }
 
 type MockProjectService struct{ mock.Mock }
