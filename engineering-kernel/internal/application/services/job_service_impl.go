@@ -557,6 +557,40 @@ New fields introduced / resolved:
 		return fmt.Errorf("Netlist verification failed: expected 0 decoder cells, got %d", netlistDecodersCount)
 	}
 
+	// Stage 6 — RTL Graph Generation
+	graphModel, reportGraph := parser.GenerateRTLGraph(netlistModel)
+
+	graphJSON, jsonErr := json.MarshalIndent(graphModel, "", "  ")
+	if jsonErr != nil {
+		return fmt.Errorf("failed to marshal Graph model: %w", jsonErr)
+	}
+
+	if art, recordErr := record("rtl_graph", "graph", "rtl_graph.json", graphJSON); recordErr == nil {
+		s.broadcaster.Broadcast("artifact.generated", art)
+	}
+	if art, recordErr := record("rtl_graph", "report", "rtl_graph_report.txt", []byte(reportGraph)); recordErr == nil {
+		s.broadcaster.Broadcast("artifact.generated", art)
+	}
+
+	// Print RTL Graph Report
+	fmt.Print(reportGraph)
+
+	// Verification
+	// Verify that the graph has no Decoder nodes (expected 0 decoders)
+	var graphDecodersCount = 0
+	for _, m := range graphModel.Modules {
+		for _, node := range m.Nodes {
+			if node.CellType == "Decoder" {
+				graphDecodersCount++
+			}
+		}
+	}
+
+	if caseStmtsCount > 0 && graphDecodersCount != 0 {
+		fmt.Println("\nFAIL: RTL Graph still contains Decoder node.")
+		return fmt.Errorf("RTL Graph verification failed: expected 0 decoder nodes, got %d", graphDecodersCount)
+	}
+
 	// Generate audit report showing SHA-256 hash and source filename for every generated artifact
 	var reportBuf strings.Builder
 	reportBuf.WriteString("==================================================\n")

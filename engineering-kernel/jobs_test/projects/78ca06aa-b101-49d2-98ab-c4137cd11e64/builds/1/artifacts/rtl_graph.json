@@ -1,0 +1,2274 @@
+{
+  "modules": [
+    {
+      "name": "top",
+      "nodes": [
+        {
+          "id": "sw",
+          "cellType": "INPUT",
+          "displayLabel": "sw",
+          "hierarchyPath": "",
+          "sourceLocation": {
+            "filePath": "",
+            "start": {
+              "line": 0,
+              "column": 0
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": null,
+          "outputs": {
+            "sw": {
+              "signal": "sw",
+              "width": 4
+            }
+          },
+          "boundingBox": {
+            "x": 50,
+            "y": 100,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_not_sw_0",
+          "cellType": "NOT",
+          "displayLabel": "NOT",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "A": {
+              "signal": "sw",
+              "width": 1,
+              "index": "0"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "not_sw_0",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 200,
+            "y": 100,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_not_sw_1",
+          "cellType": "NOT",
+          "displayLabel": "NOT",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "A": {
+              "signal": "sw",
+              "width": 1,
+              "index": "1"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "not_sw_1",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 200,
+            "y": 200,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_not_sw_2",
+          "cellType": "NOT",
+          "displayLabel": "NOT",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "A": {
+              "signal": "sw",
+              "width": 1,
+              "index": "2"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "not_sw_2",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 200,
+            "y": 300,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_not_sw_3",
+          "cellType": "NOT",
+          "displayLabel": "NOT",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "A": {
+              "signal": "sw",
+              "width": 1,
+              "index": "3"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "not_sw_3",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 200,
+            "y": 400,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_0",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "not_sw_0",
+              "width": 1
+            },
+            "in1": {
+              "signal": "not_sw_1",
+              "width": 1
+            },
+            "in2": {
+              "signal": "not_sw_2",
+              "width": 1
+            },
+            "in3": {
+              "signal": "not_sw_3",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_0",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 80,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_1",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "sw",
+              "width": 1,
+              "index": "0"
+            },
+            "in1": {
+              "signal": "not_sw_1",
+              "width": 1
+            },
+            "in2": {
+              "signal": "not_sw_2",
+              "width": 1
+            },
+            "in3": {
+              "signal": "not_sw_3",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_1",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 140,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_2",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "not_sw_0",
+              "width": 1
+            },
+            "in1": {
+              "signal": "sw",
+              "width": 1,
+              "index": "1"
+            },
+            "in2": {
+              "signal": "not_sw_2",
+              "width": 1
+            },
+            "in3": {
+              "signal": "not_sw_3",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_2",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 200,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_3",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "sw",
+              "width": 1,
+              "index": "0"
+            },
+            "in1": {
+              "signal": "sw",
+              "width": 1,
+              "index": "1"
+            },
+            "in2": {
+              "signal": "not_sw_2",
+              "width": 1
+            },
+            "in3": {
+              "signal": "not_sw_3",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_3",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 260,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_4",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "not_sw_0",
+              "width": 1
+            },
+            "in1": {
+              "signal": "not_sw_1",
+              "width": 1
+            },
+            "in2": {
+              "signal": "sw",
+              "width": 1,
+              "index": "2"
+            },
+            "in3": {
+              "signal": "not_sw_3",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_4",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 320,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_5",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "sw",
+              "width": 1,
+              "index": "0"
+            },
+            "in1": {
+              "signal": "not_sw_1",
+              "width": 1
+            },
+            "in2": {
+              "signal": "sw",
+              "width": 1,
+              "index": "2"
+            },
+            "in3": {
+              "signal": "not_sw_3",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_5",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 380,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_6",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "not_sw_0",
+              "width": 1
+            },
+            "in1": {
+              "signal": "sw",
+              "width": 1,
+              "index": "1"
+            },
+            "in2": {
+              "signal": "sw",
+              "width": 1,
+              "index": "2"
+            },
+            "in3": {
+              "signal": "not_sw_3",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_6",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 440,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_7",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "sw",
+              "width": 1,
+              "index": "0"
+            },
+            "in1": {
+              "signal": "sw",
+              "width": 1,
+              "index": "1"
+            },
+            "in2": {
+              "signal": "sw",
+              "width": 1,
+              "index": "2"
+            },
+            "in3": {
+              "signal": "not_sw_3",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_7",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 500,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_8",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "not_sw_0",
+              "width": 1
+            },
+            "in1": {
+              "signal": "not_sw_1",
+              "width": 1
+            },
+            "in2": {
+              "signal": "not_sw_2",
+              "width": 1
+            },
+            "in3": {
+              "signal": "sw",
+              "width": 1,
+              "index": "3"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_8",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 560,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_9",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "sw",
+              "width": 1,
+              "index": "0"
+            },
+            "in1": {
+              "signal": "not_sw_1",
+              "width": 1
+            },
+            "in2": {
+              "signal": "not_sw_2",
+              "width": 1
+            },
+            "in3": {
+              "signal": "sw",
+              "width": 1,
+              "index": "3"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_9",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 620,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_10",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "not_sw_0",
+              "width": 1
+            },
+            "in1": {
+              "signal": "sw",
+              "width": 1,
+              "index": "1"
+            },
+            "in2": {
+              "signal": "not_sw_2",
+              "width": 1
+            },
+            "in3": {
+              "signal": "sw",
+              "width": 1,
+              "index": "3"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_10",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 680,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_11",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "sw",
+              "width": 1,
+              "index": "0"
+            },
+            "in1": {
+              "signal": "sw",
+              "width": 1,
+              "index": "1"
+            },
+            "in2": {
+              "signal": "not_sw_2",
+              "width": 1
+            },
+            "in3": {
+              "signal": "sw",
+              "width": 1,
+              "index": "3"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_11",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 740,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_12",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "not_sw_0",
+              "width": 1
+            },
+            "in1": {
+              "signal": "not_sw_1",
+              "width": 1
+            },
+            "in2": {
+              "signal": "sw",
+              "width": 1,
+              "index": "2"
+            },
+            "in3": {
+              "signal": "sw",
+              "width": 1,
+              "index": "3"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_12",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 800,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_13",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "sw",
+              "width": 1,
+              "index": "0"
+            },
+            "in1": {
+              "signal": "not_sw_1",
+              "width": 1
+            },
+            "in2": {
+              "signal": "sw",
+              "width": 1,
+              "index": "2"
+            },
+            "in3": {
+              "signal": "sw",
+              "width": 1,
+              "index": "3"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_13",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 860,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_14",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "not_sw_0",
+              "width": 1
+            },
+            "in1": {
+              "signal": "sw",
+              "width": 1,
+              "index": "1"
+            },
+            "in2": {
+              "signal": "sw",
+              "width": 1,
+              "index": "2"
+            },
+            "in3": {
+              "signal": "sw",
+              "width": 1,
+              "index": "3"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_14",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 920,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_and_minterm_15",
+          "cellType": "AND",
+          "displayLabel": "AND",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "sw",
+              "width": 1,
+              "index": "0"
+            },
+            "in1": {
+              "signal": "sw",
+              "width": 1,
+              "index": "1"
+            },
+            "in2": {
+              "signal": "sw",
+              "width": 1,
+              "index": "2"
+            },
+            "in3": {
+              "signal": "sw",
+              "width": 1,
+              "index": "3"
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "minterm_15",
+              "width": 1
+            }
+          },
+          "boundingBox": {
+            "x": 400,
+            "y": 980,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_or_seg_0",
+          "cellType": "OR",
+          "displayLabel": "OR",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "minterm_1",
+              "width": 1
+            },
+            "in1": {
+              "signal": "minterm_4",
+              "width": 1
+            },
+            "in2": {
+              "signal": "minterm_11",
+              "width": 1
+            },
+            "in3": {
+              "signal": "minterm_13",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "seg",
+              "width": 1,
+              "index": "0"
+            }
+          },
+          "boundingBox": {
+            "x": 600,
+            "y": 100,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_or_seg_1",
+          "cellType": "OR",
+          "displayLabel": "OR",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "minterm_5",
+              "width": 1
+            },
+            "in1": {
+              "signal": "minterm_6",
+              "width": 1
+            },
+            "in2": {
+              "signal": "minterm_11",
+              "width": 1
+            },
+            "in3": {
+              "signal": "minterm_12",
+              "width": 1
+            },
+            "in4": {
+              "signal": "minterm_14",
+              "width": 1
+            },
+            "in5": {
+              "signal": "minterm_15",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "seg",
+              "width": 1,
+              "index": "1"
+            }
+          },
+          "boundingBox": {
+            "x": 600,
+            "y": 200,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_or_seg_2",
+          "cellType": "OR",
+          "displayLabel": "OR",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "minterm_2",
+              "width": 1
+            },
+            "in1": {
+              "signal": "minterm_12",
+              "width": 1
+            },
+            "in2": {
+              "signal": "minterm_14",
+              "width": 1
+            },
+            "in3": {
+              "signal": "minterm_15",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "seg",
+              "width": 1,
+              "index": "2"
+            }
+          },
+          "boundingBox": {
+            "x": 600,
+            "y": 300,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_or_seg_3",
+          "cellType": "OR",
+          "displayLabel": "OR",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "minterm_1",
+              "width": 1
+            },
+            "in1": {
+              "signal": "minterm_4",
+              "width": 1
+            },
+            "in2": {
+              "signal": "minterm_7",
+              "width": 1
+            },
+            "in3": {
+              "signal": "minterm_10",
+              "width": 1
+            },
+            "in4": {
+              "signal": "minterm_15",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "seg",
+              "width": 1,
+              "index": "3"
+            }
+          },
+          "boundingBox": {
+            "x": 600,
+            "y": 400,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_or_seg_4",
+          "cellType": "OR",
+          "displayLabel": "OR",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "minterm_1",
+              "width": 1
+            },
+            "in1": {
+              "signal": "minterm_3",
+              "width": 1
+            },
+            "in2": {
+              "signal": "minterm_4",
+              "width": 1
+            },
+            "in3": {
+              "signal": "minterm_5",
+              "width": 1
+            },
+            "in4": {
+              "signal": "minterm_7",
+              "width": 1
+            },
+            "in5": {
+              "signal": "minterm_9",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "seg",
+              "width": 1,
+              "index": "4"
+            }
+          },
+          "boundingBox": {
+            "x": 600,
+            "y": 500,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_or_seg_5",
+          "cellType": "OR",
+          "displayLabel": "OR",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "minterm_1",
+              "width": 1
+            },
+            "in1": {
+              "signal": "minterm_2",
+              "width": 1
+            },
+            "in2": {
+              "signal": "minterm_3",
+              "width": 1
+            },
+            "in3": {
+              "signal": "minterm_7",
+              "width": 1
+            },
+            "in4": {
+              "signal": "minterm_13",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "seg",
+              "width": 1,
+              "index": "5"
+            }
+          },
+          "boundingBox": {
+            "x": 600,
+            "y": 600,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "dec_0_or_seg_6",
+          "cellType": "OR",
+          "displayLabel": "OR",
+          "hierarchyPath": "/top",
+          "sourceLocation": {
+            "filePath": "hdl/top.v",
+            "start": {
+              "line": 6,
+              "column": 9
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "in0": {
+              "signal": "minterm_0",
+              "width": 1
+            },
+            "in1": {
+              "signal": "minterm_1",
+              "width": 1
+            },
+            "in2": {
+              "signal": "minterm_7",
+              "width": 1
+            },
+            "in3": {
+              "signal": "minterm_12",
+              "width": 1
+            }
+          },
+          "outputs": {
+            "Y": {
+              "signal": "seg",
+              "width": 1,
+              "index": "6"
+            }
+          },
+          "boundingBox": {
+            "x": 600,
+            "y": 700,
+            "width": 80,
+            "height": 40
+          }
+        },
+        {
+          "id": "seg",
+          "cellType": "OUTPUT",
+          "displayLabel": "seg",
+          "hierarchyPath": "",
+          "sourceLocation": {
+            "filePath": "",
+            "start": {
+              "line": 0,
+              "column": 0
+            },
+            "end": {
+              "line": 0,
+              "column": 0
+            }
+          },
+          "inputs": {
+            "seg": {
+              "signal": "seg",
+              "width": 7
+            }
+          },
+          "outputs": null,
+          "boundingBox": {
+            "x": 800,
+            "y": 100,
+            "width": 80,
+            "height": 40
+          }
+        }
+      ],
+      "edges": [
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_not_sw_0",
+          "destinationPin": "A",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "0"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_not_sw_1",
+          "destinationPin": "A",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "1"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_not_sw_2",
+          "destinationPin": "A",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "2"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_not_sw_3",
+          "destinationPin": "A",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "3"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_0",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_0",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_0",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_2",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_0",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_3",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_0",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_1",
+          "destinationPin": "in0",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "0"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_1",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_2",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_1",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_3",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_1",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_0",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_2",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_2",
+          "destinationPin": "in1",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "1"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_2",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_2",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_3",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_2",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_3",
+          "destinationPin": "in0",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "0"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_3",
+          "destinationPin": "in1",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "1"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_2",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_3",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_3",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_3",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_0",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_4",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_4",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_4",
+          "destinationPin": "in2",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "2"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_3",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_4",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_5",
+          "destinationPin": "in0",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "0"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_5",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_5",
+          "destinationPin": "in2",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "2"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_3",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_5",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_0",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_6",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_6",
+          "destinationPin": "in1",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "1"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_6",
+          "destinationPin": "in2",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "2"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_3",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_6",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_7",
+          "destinationPin": "in0",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "0"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_7",
+          "destinationPin": "in1",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "1"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_7",
+          "destinationPin": "in2",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "2"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_3",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_7",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_0",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_8",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_8",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_2",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_8",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_8",
+          "destinationPin": "in3",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "3"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_9",
+          "destinationPin": "in0",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "0"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_9",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_2",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_9",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_9",
+          "destinationPin": "in3",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "3"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_0",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_10",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_10",
+          "destinationPin": "in1",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "1"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_2",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_10",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_10",
+          "destinationPin": "in3",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "3"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_11",
+          "destinationPin": "in0",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "0"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_11",
+          "destinationPin": "in1",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "1"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_2",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_11",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_11",
+          "destinationPin": "in3",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "3"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_0",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_12",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_not_sw_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_12",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_12",
+          "destinationPin": "in2",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "2"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_12",
+          "destinationPin": "in3",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "3"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_13",
+          "destinationPin": "in0",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "0"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_13",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_13",
+          "destinationPin": "in2",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "2"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_13",
+          "destinationPin": "in3",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "3"
+        },
+        {
+          "sourceNode": "dec_0_not_sw_0",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_and_minterm_14",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_14",
+          "destinationPin": "in1",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "1"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_14",
+          "destinationPin": "in2",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "2"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_14",
+          "destinationPin": "in3",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "3"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_15",
+          "destinationPin": "in0",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "0"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_15",
+          "destinationPin": "in1",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "1"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_15",
+          "destinationPin": "in2",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "2"
+        },
+        {
+          "sourceNode": "sw",
+          "sourcePin": "sw",
+          "destinationNode": "dec_0_and_minterm_15",
+          "destinationPin": "in3",
+          "signalName": "sw",
+          "signalWidth": 1,
+          "bitRange": "3"
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_0",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_4",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_0",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_11",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_0",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_13",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_0",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_or_seg_0",
+          "sourcePin": "Y",
+          "destinationNode": "seg",
+          "destinationPin": "seg",
+          "signalName": "Y",
+          "signalWidth": 1,
+          "bitRange": "0"
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_5",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_1",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_6",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_1",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_11",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_1",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_12",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_1",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_14",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_1",
+          "destinationPin": "in4",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_15",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_1",
+          "destinationPin": "in5",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_or_seg_1",
+          "sourcePin": "Y",
+          "destinationNode": "seg",
+          "destinationPin": "seg",
+          "signalName": "Y",
+          "signalWidth": 1,
+          "bitRange": "1"
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_2",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_2",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_12",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_2",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_14",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_2",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_15",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_2",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_or_seg_2",
+          "sourcePin": "Y",
+          "destinationNode": "seg",
+          "destinationPin": "seg",
+          "signalName": "Y",
+          "signalWidth": 1,
+          "bitRange": "2"
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_3",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_4",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_3",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_7",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_3",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_10",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_3",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_15",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_3",
+          "destinationPin": "in4",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_or_seg_3",
+          "sourcePin": "Y",
+          "destinationNode": "seg",
+          "destinationPin": "seg",
+          "signalName": "Y",
+          "signalWidth": 1,
+          "bitRange": "3"
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_4",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_3",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_4",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_4",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_4",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_5",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_4",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_7",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_4",
+          "destinationPin": "in4",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_9",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_4",
+          "destinationPin": "in5",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_or_seg_4",
+          "sourcePin": "Y",
+          "destinationNode": "seg",
+          "destinationPin": "seg",
+          "signalName": "Y",
+          "signalWidth": 1,
+          "bitRange": "4"
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_5",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_2",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_5",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_3",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_5",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_7",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_5",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_13",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_5",
+          "destinationPin": "in4",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_or_seg_5",
+          "sourcePin": "Y",
+          "destinationNode": "seg",
+          "destinationPin": "seg",
+          "signalName": "Y",
+          "signalWidth": 1,
+          "bitRange": "5"
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_0",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_6",
+          "destinationPin": "in0",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_1",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_6",
+          "destinationPin": "in1",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_7",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_6",
+          "destinationPin": "in2",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_and_minterm_12",
+          "sourcePin": "Y",
+          "destinationNode": "dec_0_or_seg_6",
+          "destinationPin": "in3",
+          "signalName": "Y",
+          "signalWidth": 1
+        },
+        {
+          "sourceNode": "dec_0_or_seg_6",
+          "sourcePin": "Y",
+          "destinationNode": "seg",
+          "destinationPin": "seg",
+          "signalName": "Y",
+          "signalWidth": 1,
+          "bitRange": "6"
+        }
+      ]
+    }
+  ]
+}
