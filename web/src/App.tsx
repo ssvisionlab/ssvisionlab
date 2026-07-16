@@ -12,6 +12,7 @@ import {
 } from './ui/components/BoardSVGs';
 import EntryScreen from './ui/panels/EntryScreen';
 import { Simulator } from './ui/panels/Simulator';
+import { FeedbackWidget } from './ui/components/FeedbackWidget';
 import { InteractionValidation } from './dev/InteractionValidation';
 import { 
   Cpu, 
@@ -837,6 +838,7 @@ export default function App() {
                 </div>
               </footer>
             )}
+            <FeedbackWidget />
           </main>
         </div>
       </div>
