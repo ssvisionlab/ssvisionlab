@@ -328,7 +328,83 @@ export const RTLViewer: React.FC = () => {
     const file = buildOutputs.find(f => f.name === 'rtl_graph.json' || f.path.endsWith('rtl_graph.json'));
     if (!file || !file.content) return [];
     try {
-      return JSON.parse(file.content);
+      const parsed = JSON.parse(file.content);
+      let rawModules: any[] = [];
+      if (parsed && parsed.modules) {
+        if (Array.isArray(parsed.modules)) {
+          rawModules = parsed.modules;
+        } else {
+          rawModules = Object.entries(parsed.modules).map(([name, mod]: [string, any]) => ({
+            name,
+            ...mod
+          }));
+        }
+      } else {
+        rawModules = Array.isArray(parsed) ? parsed : [parsed];
+      }
+
+      return rawModules.map((m: any) => {
+        const ports = Array.isArray(m.ports) ? m.ports : Object.entries(m.ports || {}).map(([name, p]: [string, any]) => ({
+          name,
+          direction: p.direction || 'input',
+          width: p.bits?.length || 1
+        }));
+        
+        const gates: any[] = [];
+        const instances: any[] = [];
+        
+        const rawCells = m.nodes || m.cells || [];
+        
+        if (Array.isArray(rawCells)) {
+          rawCells.forEach((c: any) => {
+            const cellType = c.cellType || c.type || '';
+            const isGate = ['AND', 'OR', 'XOR', 'NOT', 'BUF', 'MUX', 'NAND', 'NOR', 'XNOR'].includes(cellType.toUpperCase());
+            
+            const inputs: Record<string, string> = {};
+            const outputs: Record<string, string> = {};
+            if (c.inputs) {
+              Object.entries(c.inputs).forEach(([pin, val]: [string, any]) => {
+                if (val && typeof val === 'object' && 'signal' in val) {
+                  inputs[pin] = val.signal;
+                } else {
+                  inputs[pin] = val as string;
+                }
+              });
+            }
+            if (c.outputs) {
+              Object.entries(c.outputs).forEach(([pin, val]: [string, any]) => {
+                if (val && typeof val === 'object' && 'signal' in val) {
+                  outputs[pin] = val.signal;
+                } else {
+                  outputs[pin] = val as string;
+                }
+              });
+            }
+
+            if (isGate) {
+              gates.push({
+                id: c.id,
+                type: cellType,
+                inputs: Object.values(inputs),
+                output: Object.values(outputs)[0] || ''
+              });
+            } else {
+              instances.push({
+                name: c.id,
+                type: cellType,
+                connections: { ...inputs, ...outputs }
+              });
+            }
+          });
+        }
+
+        return {
+          name: m.name || 'top',
+          ports,
+          instances,
+          gates: m.gates || gates
+        };
+      });
     } catch {
       return [];
     }
@@ -346,11 +422,81 @@ export const RTLViewer: React.FC = () => {
     const file = buildOutputs.find(f => f.name === 'netlist.json' || f.path.endsWith('netlist.json'));
     if (!file || !file.content) return null;
     try {
-      return JSON.parse(file.content);
+      const parsed = JSON.parse(file.content);
+      let m: any = null;
+      if (parsed && parsed.modules) {
+        const activeModuleName = (selectedRTLModule && parsed.modules[selectedRTLModule]) ? selectedRTLModule : Object.keys(parsed.modules)[0];
+        m = parsed.modules[activeModuleName];
+      } else {
+        m = parsed;
+      }
+
+      if (!m) return null;
+
+      const ports = Array.isArray(m.ports) ? m.ports : Object.entries(m.ports || {}).map(([name, p]: [string, any]) => ({
+        name,
+        direction: p.direction || 'input',
+        width: p.bits?.length || 1
+      }));
+
+      const rawCells = Array.isArray(m.cells) 
+        ? m.cells 
+        : Object.entries(m.cells || {}).map(([name, c]: [string, any]) => ({ id: name, ...c }));
+
+      const cells = rawCells.map((c: any) => {
+        const inputs: Record<string, string> = {};
+        const outputs: Record<string, string> = {};
+
+        if (c.inputs) {
+          Object.entries(c.inputs).forEach(([pin, val]: [string, any]) => {
+            if (val && typeof val === 'object' && 'signal' in val) {
+              inputs[pin] = val.signal;
+            } else {
+              inputs[pin] = val as string;
+            }
+          });
+        }
+
+        if (c.outputs) {
+          Object.entries(c.outputs).forEach(([pin, val]: [string, any]) => {
+            if (val && typeof val === 'object' && 'signal' in val) {
+              outputs[pin] = val.signal;
+            } else {
+              outputs[pin] = val as string;
+            }
+          });
+        }
+
+        if (c.connections && Object.keys(inputs).length === 0 && Object.keys(outputs).length === 0) {
+          Object.entries(c.connections).forEach(([pin, sig]) => {
+            const isOut = pin === 'Y' || pin === 'O' || pin === 'Q' || pin.toLowerCase().includes('out');
+            const extractedSig = (Array.isArray(sig) ? sig[0] : sig) as string;
+            if (isOut) {
+              outputs[pin] = extractedSig;
+            } else {
+              inputs[pin] = extractedSig;
+            }
+          });
+        }
+
+        return {
+          id: c.id || c.name || '',
+          name: c.id || c.name || '',
+          type: c.type || '',
+          inputs,
+          outputs,
+          connections: c.connections || {}
+        };
+      });
+
+      return {
+        ports,
+        cells
+      };
     } catch {
       return null;
     }
-  }, [project]);
+  }, [project, selectedRTLModule]);
 
   // Topological Layouts Generator for ALL 3 types of schematics
   const nodeLayouts = useMemo(() => {
