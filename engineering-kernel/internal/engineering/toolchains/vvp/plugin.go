@@ -86,15 +86,17 @@ func (p *Plugin) Execute(ctx context.Context, workingDir string, inputs map[stri
 		return result, logs, errors.NewValidation(fmt.Sprintf("vvp simulation failed with exit code %d", exitCode), err)
 	}
 
-	// Locate generated .vcd files in workspace
+	// Locate generated .vcd files recursively in workspace
 	var relVcdPath string
-	entries, _ := os.ReadDir(workingDir)
-	for _, entry := range entries {
-		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".vcd" {
-			relVcdPath = entry.Name()
-			break
+	_ = filepath.Walk(workingDir, func(path string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() && filepath.Ext(path) == ".vcd" {
+			rel, walkErr := filepath.Rel(workingDir, path)
+			if walkErr == nil {
+				relVcdPath = rel
+			}
 		}
-	}
+		return nil
+	})
 
 	result := map[string]interface{}{
 		"success":      true,

@@ -148,6 +148,10 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 		return err
 	}
 
+	for _, dir := range []string{"waveforms", "logs", "build", "constraints", "reports"} {
+		_ = os.MkdirAll(filepath.Join(workDir, dir), 0755)
+	}
+
 	var topModule string
 	if pm, ok := s.workspaceRepo.(*SessionProjectManager); ok {
 		pm.mutex.RLock()
