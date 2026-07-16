@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"ssvisionlab/engineering-kernel/internal/domain/errors"
 )
@@ -86,13 +87,17 @@ func (p *Plugin) Execute(ctx context.Context, workingDir string, inputs map[stri
 		return result, logs, errors.NewValidation(fmt.Sprintf("vvp simulation failed with exit code %d", exitCode), err)
 	}
 
-	// Locate generated .vcd files recursively in workspace
+	// Locate generated .vcd files recursively in workspace, selecting the most recently modified one
 	var relVcdPath string
+	var mostRecentModTime time.Time
 	_ = filepath.Walk(workingDir, func(path string, info os.FileInfo, err error) error {
 		if err == nil && !info.IsDir() && filepath.Ext(path) == ".vcd" {
 			rel, walkErr := filepath.Rel(workingDir, path)
 			if walkErr == nil {
-				relVcdPath = rel
+				if relVcdPath == "" || info.ModTime().After(mostRecentModTime) {
+					relVcdPath = rel
+					mostRecentModTime = info.ModTime()
+				}
 			}
 		}
 		return nil
