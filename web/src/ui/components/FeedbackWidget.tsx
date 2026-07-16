@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { MessageSquare, Star, X, Send, CheckCircle2, AlertCircle, Loader2, MessageCircle } from 'lucide-react';
 
 // Developer/User: Set your Google Apps Script Web App URL here
-const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz_K_FpM3n7R6uE4sO3b9x-R7j2C39W82P8yK5rB3v7E8_f7t8/exec';
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz16NTmC47FMeulcO4jbypN5SJ0V6jikq55oFwPBNGqT0VaklEYXRDy9QOfT-6teRF41A/exec';
 
 interface FeedbackItem {
   timestamp: string;
