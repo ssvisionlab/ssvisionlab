@@ -17,7 +17,7 @@ import {
   Network
 } from 'lucide-react';
 
-interface NodeLayout {
+export interface NodeLayout {
   id: string; // block id or port name
   label: string;
   type: 'port_in' | 'port_out' | 'block';
@@ -48,7 +48,7 @@ const formatBusWidth = (width: number): string => {
 };
 
 // Generates high-fidelity HDL Source Preview code for each block type (Vivado/Quartus style)
-const getHDLSource = (node: NodeLayout): string => {
+export const getHDLSource = (node: NodeLayout): string => {
   const blockType = node.blockType;
   const instName = node.id;
   const blockName = node.label;
@@ -239,7 +239,33 @@ const distanceToSegment = (px: number, py: number, x1: number, y1: number, x2: n
 };
 
 export const RTLViewer: React.FC = () => {
-  const { project, selectedSignal, setSelectedSignal, selectedRTLModule, setSelectedRTLModule } = useFPGAContext();
+  const { 
+    project, 
+    selectedSignal, 
+    setSelectedSignal, 
+    selectedRTLModule, 
+    setSelectedRTLModule, 
+    selectedNodeId, 
+    setSelectedNodeId, 
+    setSelectedBlock, 
+    setSelectedNetProperties 
+  } = useFPGAContext();
+
+  // Helper: compute net properties for a given signal name
+  const computeNetProperties = useCallback((signal: string | null) => {
+    if (!signal) return null;
+    const driver = netConnectionsRef.current.find((c: any) => c.signal === signal);
+    const loads = netConnectionsRef.current.filter((c: any) => c.signal === signal);
+    const bitWidth = driver ? driver.width : 1;
+    return {
+      name: signal,
+      width: bitWidth,
+      isBus: bitWidth > 1,
+      driverCell: driver ? driver.fromNode : null,
+      driverPort: driver ? driver.fromPort : null,
+      loadCells: loads.map((l: any) => ({ node: l.toNode, port: l.toPort }))
+    };
+  }, []);
   
   // Primary Tabs Mode Selection
   const [activeTab, setActiveTab] = useState<'behavioral' | 'rtl_graph' | 'netlist'>('behavioral');
@@ -247,7 +273,6 @@ export const RTLViewer: React.FC = () => {
   // View States
   const [scale, setScale] = useState(1.0);
   const [position, setPosition] = useState({ x: 50, y: 50 });
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showReport, setShowReport] = useState(false);
   
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1024,6 +1049,19 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
     };
   }, [selectedSignal, netConnections]);
 
+  // Keep a ref of netConnections for the click-time helper
+  const netConnectionsRef = useRef(netConnections);
+  useEffect(() => { netConnectionsRef.current = netConnections; }, [netConnections]);
+
+  // Sync block/net properties to context whenever the memos change
+  useEffect(() => {
+    setSelectedBlock(selectedBlock);
+  }, [selectedBlock]);
+
+  useEffect(() => {
+    setSelectedNetProperties(selectedNetProperties);
+  }, [selectedNetProperties]);
+
   // Graph Bounds for Mini Map calculations
   const graphBounds = useMemo(() => {
     if (nodeLayouts.length === 0) {
@@ -1198,6 +1236,11 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
       if (hit) {
         setSelectedNodeId(hit.id);
         setSelectedSignal(null); // Clear selected signal when block is clicked
+        // Directly push block data to context for right panel
+        if (hit.type === 'block') {
+          setSelectedBlock(hit);
+          setSelectedNetProperties(null);
+        }
         const matchingSig = hit.outputs[0] || hit.inputs[0];
         if (matchingSig) setSelectedSignal(matchingSig);
       } else {
@@ -1223,6 +1266,9 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
         if (wireHit) {
           setSelectedSignal(wireHit);
           setSelectedNodeId(null); // Clear selected block when wire is clicked
+          // Directly push net data to context for right panel
+          setSelectedBlock(null);
+          setSelectedNetProperties(computeNetProperties(wireHit));
         } else {
           // Pan-drag standard backdrop
           isDragging.current = true;
@@ -1250,6 +1296,8 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
       if (Math.sqrt(dx * dx + dy * dy) < 3) {
         setSelectedNodeId(null);
         setSelectedSignal(null);
+        setSelectedBlock(null);
+        setSelectedNetProperties(null);
       }
     }
   };
@@ -1297,6 +1345,8 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
         setSelectedRTLModule(subModuleName);
         setSelectedNodeId(null);
         setSelectedSignal(null);
+        setSelectedBlock(null);
+        setSelectedNetProperties(null);
       }
     }
   };
@@ -1823,19 +1873,19 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
             <span className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest mr-2">Schematic:</span>
             <div className="flex bg-slate-950/80 p-0.5 border border-slate-800/60 rounded">
               <button
-                onClick={() => { setActiveTab('behavioral'); setSelectedNodeId(null); setSelectedSignal(null); }}
+                onClick={() => { setActiveTab('behavioral'); setSelectedNodeId(null); setSelectedSignal(null); setSelectedBlock(null); setSelectedNetProperties(null); }}
                 className={`px-2.5 py-1 text-[9.5px] font-mono font-bold uppercase transition-all rounded-[3px] border-none cursor-pointer ${activeTab === 'behavioral' ? 'bg-sky-500/10 text-[#38bdf8]' : 'bg-transparent text-slate-400 hover:text-white'}`}
               >
                 Behavioral RTL
               </button>
               <button
-                onClick={() => { setActiveTab('rtl_graph'); setSelectedNodeId(null); setSelectedSignal(null); }}
+                onClick={() => { setActiveTab('rtl_graph'); setSelectedNodeId(null); setSelectedSignal(null); setSelectedBlock(null); setSelectedNetProperties(null); }}
                 className={`px-2.5 py-1 text-[9.5px] font-mono font-bold uppercase transition-all rounded-[3px] border-none cursor-pointer ${activeTab === 'rtl_graph' ? 'bg-sky-500/10 text-[#38bdf8]' : 'bg-transparent text-slate-400 hover:text-white'}`}
               >
                 RTL Graph
               </button>
               <button
-                onClick={() => { setActiveTab('netlist'); setSelectedNodeId(null); setSelectedSignal(null); }}
+                onClick={() => { setActiveTab('netlist'); setSelectedNodeId(null); setSelectedSignal(null); setSelectedBlock(null); setSelectedNetProperties(null); }}
                 className={`px-2.5 py-1 text-[9.5px] font-mono font-bold uppercase transition-all rounded-[3px] border-none cursor-pointer ${activeTab === 'netlist' ? 'bg-sky-500/10 text-[#38bdf8]' : 'bg-transparent text-slate-400 hover:text-white'}`}
               >
                 Netlist Map
@@ -1864,19 +1914,19 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
             <span className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest mr-2">Schematic:</span>
             <div className="flex bg-slate-950/80 p-0.5 border border-slate-800/60 rounded">
               <button
-                onClick={() => { setActiveTab('behavioral'); setSelectedNodeId(null); setSelectedSignal(null); }}
+                onClick={() => { setActiveTab('behavioral'); setSelectedNodeId(null); setSelectedSignal(null); setSelectedBlock(null); setSelectedNetProperties(null); }}
                 className={`px-2.5 py-1 text-[9.5px] font-mono font-bold uppercase transition-all rounded-[3px] border-none cursor-pointer ${activeTab === 'behavioral' ? 'bg-sky-500/10 text-[#38bdf8]' : 'bg-transparent text-slate-400 hover:text-white'}`}
               >
                 Behavioral RTL
               </button>
               <button
-                onClick={() => { setActiveTab('rtl_graph'); setSelectedNodeId(null); setSelectedSignal(null); }}
+                onClick={() => { setActiveTab('rtl_graph'); setSelectedNodeId(null); setSelectedSignal(null); setSelectedBlock(null); setSelectedNetProperties(null); }}
                 className={`px-2.5 py-1 text-[9.5px] font-mono font-bold uppercase transition-all rounded-[3px] border-none cursor-pointer ${activeTab === 'rtl_graph' ? 'bg-sky-500/10 text-[#38bdf8]' : 'bg-transparent text-slate-400 hover:text-white'}`}
               >
                 RTL Graph
               </button>
               <button
-                onClick={() => { setActiveTab('netlist'); setSelectedNodeId(null); setSelectedSignal(null); }}
+                onClick={() => { setActiveTab('netlist'); setSelectedNodeId(null); setSelectedSignal(null); setSelectedBlock(null); setSelectedNetProperties(null); }}
                 className={`px-2.5 py-1 text-[9.5px] font-mono font-bold uppercase transition-all rounded-[3px] border-none cursor-pointer ${activeTab === 'netlist' ? 'bg-sky-500/10 text-[#38bdf8]' : 'bg-transparent text-slate-400 hover:text-white'}`}
               >
                 Netlist Map
@@ -1942,6 +1992,8 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
         <div className="flex-1 w-full h-full relative overflow-hidden bg-[#060811] flex flex-col justify-center">
           <canvas 
             ref={canvasRef}
+            width={dimensions.width}
+            height={dimensions.height}
             className="w-full h-full block cursor-grab active:cursor-grabbing"
             onMouseDown={handleMouseDown}
             onDoubleClick={handleDoubleClick}
@@ -2029,192 +2081,7 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
 
       </div>
 
-      {/* RIGHT SIDEBAR - CELL & WIRE PROPERTY INSPECTOR */}
-      <div className="w-80 border-l border-slate-800 bg-[#090d16] flex flex-col h-full overflow-hidden shrink-0 font-mono text-[10px]">
-        <div className="p-3 border-b border-slate-800 flex justify-between items-center bg-slate-950/40">
-          <span className="font-extrabold text-[#f8fafc] uppercase tracking-wider text-[11px]">Properties Inspector</span>
-          {(selectedBlock || selectedNetProperties) && (
-            <button 
-              onClick={() => { setSelectedNodeId(null); setSelectedSignal(null); }} 
-              className="text-slate-500 hover:text-white border-none bg-transparent cursor-pointer p-0.5 flex items-center"
-            >
-              <X size={12} />
-            </button>
-          )}
-        </div>
-        
-        {/* Render cell properties if a block is clicked */}
-        {selectedBlock ? (
-          <div className="flex-1 overflow-y-auto p-3 space-y-4">
-            
-            <div className="space-y-1">
-              <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider flex items-center gap-1">
-                <Cpu size={10} className="text-sky-400" /> Instance Name
-              </div>
-              <div className="text-slate-200 text-xs font-bold bg-[#111827] px-2 py-1.5 border border-slate-800 rounded-none">
-                {selectedBlock.id}
-              </div>
-            </div>
 
-            <div className="space-y-1">
-              <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Block/Cell Type</div>
-              <div className="text-sky-400 text-xs font-bold bg-[#111827] px-2 py-1.5 border border-slate-800 rounded-none">
-                {selectedBlock.blockType || 'Generic Module'}
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Hierarchy Path</div>
-              <div className="text-slate-350 bg-[#111827] px-2 py-1.5 border border-slate-800 rounded-none truncate animate-fadeIn" title={`${activeModule?.name || 'top'} / ${selectedBlock.id}`}>
-                {activeModule?.name || 'top'} / {selectedBlock.id}
-              </div>
-            </div>
-
-            {/* Custom parameters/metadata display */}
-            {selectedBlock.metadata && Object.keys(selectedBlock.metadata).length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Parameters</div>
-                <div className="bg-[#111827] border border-slate-800 rounded-none p-2 space-y-1">
-                  {Object.entries(selectedBlock.metadata).map(([k, v]) => (
-                    <div key={k} className="flex justify-between text-slate-400 text-[9.5px]">
-                      <span>{k}:</span>
-                      <span className="text-amber-500 font-bold">{String(v)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Input Ports of Selected Block */}
-            <div className="space-y-1.5">
-              <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Input Connections</div>
-              <div className="bg-[#111827] border border-slate-800 rounded-none divide-y divide-slate-800/60 max-h-40 overflow-y-auto">
-                {selectedBlock.originalBlock?.inputs.map(i => (
-                  <div 
-                    key={i.name} 
-                    onClick={() => setSelectedSignal(i.signal)}
-                    className="p-1.5 flex justify-between items-center hover:bg-slate-800/30 cursor-pointer"
-                  >
-                    <span className="text-blue-400 font-bold">{i.name}</span>
-                    <span className="text-slate-400 font-semibold text-[8.5px] truncate max-w-[120px]" title={`Net: ${i.signal}`}>
-                      {i.signal} {i.width > 1 ? `[${i.width-1}:0]` : ''}
-                    </span>
-                  </div>
-                ))}
-                {(!selectedBlock.originalBlock?.inputs || selectedBlock.originalBlock.inputs.length === 0) && (
-                  <div className="p-2 text-slate-600 italic">No input connections</div>
-                )}
-              </div>
-            </div>
-
-            {/* Output Ports of Selected Block */}
-            <div className="space-y-1.5">
-              <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Output Connections</div>
-              <div className="bg-[#111827] border border-slate-800 rounded-none divide-y divide-slate-800/60 max-h-40 overflow-y-auto">
-                {selectedBlock.originalBlock?.outputs.map(o => (
-                  <div 
-                    key={o.name} 
-                    onClick={() => setSelectedSignal(o.signal)}
-                    className="p-1.5 flex justify-between items-center hover:bg-slate-800/30 cursor-pointer"
-                  >
-                    <span className="text-red-400 font-bold">{o.name}</span>
-                    <span className="text-slate-400 font-semibold text-[8.5px] truncate max-w-[120px]" title={`Net: ${o.signal}`}>
-                      {o.signal} {o.width > 1 ? `[${o.width-1}:0]` : ''}
-                    </span>
-                  </div>
-                ))}
-                {(!selectedBlock.originalBlock?.outputs || selectedBlock.originalBlock.outputs.length === 0) && (
-                  <div className="p-2 text-slate-600 italic">No output connections</div>
-                )}
-              </div>
-            </div>
-
-            {/* Live synthesized HDL Source Preview */}
-            <div className="space-y-1.5">
-              <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">HDL Source Representation</div>
-              <pre className="bg-slate-950 p-2 border border-slate-850 rounded-none text-[8px] font-mono text-emerald-400 overflow-x-auto whitespace-pre leading-relaxed select-text">
-                {getHDLSource(selectedBlock)}
-              </pre>
-            </div>
-
-          </div>
-        ) : selectedNetProperties ? (
-          // Render net/wire properties if a wire is clicked!
-          <div className="flex-1 overflow-y-auto p-3 space-y-4 animate-fadeIn">
-            
-            <div className="space-y-1">
-              <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider flex items-center gap-1">
-                <GitBranch size={10} className="text-sky-400" /> Signal Net Name
-              </div>
-              <div className="text-slate-200 text-xs font-bold bg-[#111827] px-2 py-1.5 border border-slate-800 rounded-none">
-                {selectedNetProperties.name}
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Bus Width / Type</div>
-              <div className="text-sky-400 text-xs font-bold bg-[#111827] px-2 py-1.5 border border-slate-800 rounded-none flex justify-between">
-                <span>{selectedNetProperties.isBus ? 'Bus Wire' : 'Scalar Wire'}</span>
-                <span className="text-amber-500">{selectedNetProperties.width}-bit</span>
-              </div>
-            </div>
-
-            {/* Net Source Driver Block */}
-            <div className="space-y-1.5">
-              <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Source Driver</div>
-              <div className="bg-[#111827] border border-slate-800 rounded-none p-2">
-                {selectedNetProperties.driverCell ? (
-                  <div className="space-y-1">
-                    <div className="flex justify-between font-bold text-slate-200">
-                      <span>Cell ID:</span>
-                      <span className="text-sky-400 hover:underline cursor-pointer" onClick={() => setSelectedNodeId(selectedNetProperties.driverCell!.id)}>
-                        {selectedNetProperties.driverCell.id}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-slate-400 text-[8.5px]">
-                      <span>Output Port:</span>
-                      <span className="text-red-400">{selectedNetProperties.driverPort}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="text-slate-500 italic">Driven by external input port</div>
-                )}
-              </div>
-            </div>
-
-            {/* Net Destination Loads List */}
-            <div className="space-y-1.5">
-              <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Destination Loads ({selectedNetProperties.loadCells.length})</div>
-              <div className="bg-[#111827] border border-slate-800 rounded-none divide-y divide-slate-800/60 max-h-48 overflow-y-auto">
-                {selectedNetProperties.loadCells.map((load, idx) => (
-                  <div key={idx} className="p-2 flex justify-between items-center hover:bg-slate-800/20">
-                    <span className="text-sky-400 hover:underline cursor-pointer font-bold" onClick={() => setSelectedNodeId(load.node.id)}>
-                      {load.node.id}
-                    </span>
-                    <span className="text-blue-400 font-bold text-[8.5px]">
-                      {load.port}
-                    </span>
-                  </div>
-                ))}
-                {selectedNetProperties.loadCells.length === 0 && (
-                  <div className="p-2 text-slate-600 italic">No active load connections (floating net)</div>
-                )}
-              </div>
-            </div>
-
-            <div className="bg-sky-500/5 border border-sky-500/20 p-2.5 rounded-none text-[8.5px] leading-relaxed text-slate-400">
-              <span className="text-[#38bdf8] font-bold">MANHATTAN TRACE:</span> This wire is highlighted in cyan across the schematic. Forward and backward signal paths are highlighted to trace propagation.
-            </div>
-
-          </div>
-        ) : (
-          <div className="flex-1 flex flex-col items-center justify-center p-4 text-center text-slate-600 select-none">
-            <Compass size={24} className="text-slate-700 mb-2" />
-            <div className="text-[9px] uppercase tracking-wider font-bold text-slate-500 mb-1">No Selection</div>
-            <div className="text-[8.5px] leading-relaxed max-w-[180px]">Select any component block or click directly on any net wire inside the schematic to inspect physical nets, load connections, driver pins, and synthesizable HDL.</div>
-          </div>
-        )}
-      </div>
 
       {/* 1:1 VERIFICATION REPORT MODAL */}
       {showReport && (

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { MessageSquare, Star, X, Send, CheckCircle2, AlertCircle, Loader2, MessageCircle } from 'lucide-react';
+import { usePerspectiveStore } from '../../core/state/usePerspectiveStore';
 
 // Developer/User: Set your Google Apps Script Web App URL here
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz16NTmC47FMeulcO4jbypN5SJ0V6jikq55oFwPBNGqT0VaklEYXRDy9QOfT-6teRF41A/exec';
@@ -12,7 +13,13 @@ interface FeedbackItem {
 }
 
 export const FeedbackWidget: React.FC = () => {
+  const { activeCanvasView } = usePerspectiveStore();
   const [isOpen, setIsOpen] = useState(false);
+
+  // Return null if not on the entry dashboard page
+  if (activeCanvasView !== 'dashboard') {
+    return null;
+  }
   const [activeTab, setActiveTab] = useState<'submit' | 'list'>('submit');
   const [name, setName] = useState('');
   const [rating, setRating] = useState(5);

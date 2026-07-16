@@ -46,6 +46,12 @@ export interface FPGAWorkbenchState {
   setSelectedRTLModule: (module: string | null) => void;
   selectedPin: string | null;
   setSelectedPin: (pin: string | null) => void;
+  selectedNodeId: string | null;
+  setSelectedNodeId: (id: string | null) => void;
+  selectedBlock: any | null;
+  setSelectedBlock: (block: any | null) => void;
+  selectedNetProperties: any | null;
+  setSelectedNetProperties: (net: any | null) => void;
 
   // Job Monitor State
   activeJob: JobState;
@@ -185,6 +191,9 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       setSelectedSignal(null);
       setSelectedModule(null);
       setSelectedPin(null);
+      setSelectedNodeId(null);
+      setSelectedBlock(null);
+      setSelectedNetProperties(null);
       setActiveJob({
         status: 'idle',
         progress: 0,
@@ -215,6 +224,9 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     setSelectedSignal(null);
     setSelectedModule(null);
     setSelectedPin(null);
+    setSelectedNodeId(null);
+    setSelectedBlock(null);
+    setSelectedNetProperties(null);
     setActiveJob({
       status: 'idle',
       progress: 0,
@@ -270,6 +282,9 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
   const [selectedModule, setSelectedModule] = useState<string | null>(null);
   const [selectedRTLModule, setSelectedRTLModule] = useState<string | null>(null);
   const [selectedPin, setSelectedPin] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedBlock, setSelectedBlock] = useState<any | null>(null);
+  const [selectedNetProperties, setSelectedNetProperties] = useState<any | null>(null);
 
   const [activeJob, setActiveJob] = useState<JobState>({
     status: 'idle',
@@ -680,6 +695,12 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     setSelectedRTLModule,
     selectedPin,
     setSelectedPin,
+    selectedNodeId,
+    setSelectedNodeId,
+    selectedBlock,
+    setSelectedBlock,
+    selectedNetProperties,
+    setSelectedNetProperties,
     activeJob,
     setActiveJob,
     appendLog,

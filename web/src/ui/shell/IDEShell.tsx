@@ -4,6 +4,7 @@ import { useBoardStore } from '../../core/state/useBoardStore';
 import { FPGAWorkbench } from '../workspaces/fpga/FPGAWorkbench';
 import { useSimulationStore } from '../../core/state/useSimulationStore';
 import { useFPGAContext } from '../workspaces/fpga/FPGAWorkbenchContext';
+import { getHDLSource } from '../panels/FPGAPlatform/RTLViewer';
 import { ProjectTree } from '../panels/FPGAPlatform/ProjectTree';
 import { ProjectConfigSidebar } from '../panels/FPGAPlatform/ProjectConfigSidebar';
 import { FloorplanExplorer } from '../panels/FPGAPlatform/FloorplanExplorer';
@@ -91,6 +92,11 @@ export const IDEShell: React.FC = () => {
     selectedPin,
     setSelectedPin,
     resources,
+    selectedNodeId,
+    setSelectedNodeId,
+    selectedBlock,
+    selectedNetProperties,
+    selectedRTLModule,
   } = useFPGAContext();
 
   const handleAutoFullFlow = useCallback(async () => {
@@ -370,7 +376,7 @@ export const IDEShell: React.FC = () => {
   }, [inputs, outputs]);
 
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
-  const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
+  const [isRailHovered, setIsRailHovered] = useState(false);
   
   // Dialog / Popover toggles
   const [showProfilePopover, setShowProfilePopover] = useState(false);
@@ -721,6 +727,7 @@ export const IDEShell: React.FC = () => {
   const prevSelectedPin = useRef<string | null>(null);
   const prevSelectedSignal = useRef<string | null>(null);
   const prevSelectedModule = useRef<string | null>(null);
+  const prevSelectedNodeId = useRef<string | null>(null);
 
   // 1. Show panels only when required (upon active selection change)
   useEffect(() => {
@@ -731,18 +738,25 @@ export const IDEShell: React.FC = () => {
   }, [selectedPin, activePerspective, setRightPanelOpen]);
 
   useEffect(() => {
-    if (selectedSignal && !prevSelectedSignal.current && (activePerspective === 'simulation' || activePerspective === 'board')) {
+    if (selectedSignal && !prevSelectedSignal.current && (activePerspective === 'simulation' || activePerspective === 'board' || activePerspective === 'schematic')) {
       setRightPanelOpen(true);
     }
     prevSelectedSignal.current = selectedSignal;
   }, [selectedSignal, activePerspective, setRightPanelOpen]);
 
   useEffect(() => {
-    if (selectedModule && !prevSelectedModule.current && (activePerspective === 'hdl' || activePerspective === 'schematic')) {
+    if (selectedModule && !prevSelectedModule.current && activePerspective === 'hdl') {
       setRightPanelOpen(true);
     }
     prevSelectedModule.current = selectedModule;
   }, [selectedModule, activePerspective, setRightPanelOpen]);
+
+  useEffect(() => {
+    if (selectedNodeId && !prevSelectedNodeId.current && activePerspective === 'schematic') {
+      setRightPanelOpen(true);
+    }
+    prevSelectedNodeId.current = selectedNodeId;
+  }, [selectedNodeId, activePerspective, setRightPanelOpen]);
 
   // 2. Collapse unused panels automatically when active perspective changes
   useEffect(() => {
@@ -752,14 +766,14 @@ export const IDEShell: React.FC = () => {
       setRightPanelOpen(false);
     } else if (activePerspective === 'hdl' && !selectedModule) {
       setRightPanelOpen(false);
-    } else if (activePerspective === 'schematic' && !selectedModule) {
+    } else if (activePerspective === 'schematic' && !selectedNodeId && !selectedSignal) {
       setRightPanelOpen(false);
     } else if (activePerspective === 'board' && !selectedSignal) {
       setRightPanelOpen(false);
     } else if (activePerspective === 'dashboard') {
       setRightPanelOpen(false);
     }
-  }, [activePerspective, selectedPin, selectedSignal, selectedModule, setRightPanelOpen]);
+  }, [activePerspective, selectedPin, selectedSignal, selectedModule, selectedNodeId, setRightPanelOpen]);
 
   // 3. Responsive Behavior: Smaller monitors hide inspector, collapse explorer, keep workspace large.
   // Larger monitors restore previous layout state.
@@ -1131,37 +1145,177 @@ export const IDEShell: React.FC = () => {
 
         {/* Context: Schematic RTL Netlist */}
         {activePerspective === 'schematic' && activeCanvasView === 'rtl_viewer' && (
-          <>
-            {selectedModule ? (
-              <>
-                <div className="space-y-1.5 animate-fadeIn">
-                  <span className="text-[8px] font-extrabold text-indigo-400 uppercase tracking-widest block">Design Hierarchy: {selectedModule}</span>
-                  <div className="bg-[#0D1117] border border-[#30363D]/40 rounded p-2 font-mono text-[8.5px] text-slate-400 space-y-1">
-                    <div className="text-indigo-400 font-bold">{selectedModule}</div>
-                    <div className="pl-3">• and_gate_inst</div>
-                    <div className="pl-3">• clk_div_inst</div>
-                    <div className="pl-3">• decoder_7seg</div>
+          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+            {selectedBlock ? (
+              <div className="flex-1 overflow-y-auto p-3.5 space-y-4 font-mono text-[10px]">
+                
+                <div className="space-y-1">
+                  <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider flex items-center gap-1">
+                    <LucideIcons.Cpu size={10} className="text-sky-400" /> Instance Name
+                  </div>
+                  <div className="text-slate-200 text-xs font-bold bg-[#111827] px-2 py-1.5 border border-slate-800 rounded-none">
+                    {selectedBlock.id}
                   </div>
                 </div>
-                <div className="space-y-1.5 animate-fadeIn">
-                  <span className="text-[8px] font-extrabold text-slate-500 uppercase tracking-widest block">Selected Cell</span>
-                  <div className="bg-[#0D1117] border border-slate-800 rounded p-2 text-[9px] space-y-1">
-                    <div className="font-bold text-slate-200 font-mono">U1/AND_gate</div>
-                    <div className="text-[8px] text-slate-500">LUT2 primitive cell</div>
-                    <div className="border-t border-slate-800/80 my-1 pt-1 space-y-1 font-mono text-[8px] text-slate-400">
-                      <div className="flex justify-between"><span>Delay:</span> <span>0.15 ns</span></div>
-                      <div className="flex justify-between"><span>Fan-In:</span> <span>2</span></div>
-                      <div className="flex justify-between"><span>Fan-Out:</span> <span>1</span></div>
+
+                <div className="space-y-1">
+                  <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Block/Cell Type</div>
+                  <div className="text-sky-400 text-xs font-bold bg-[#111827] px-2 py-1.5 border border-slate-800 rounded-none">
+                    {selectedBlock.blockType || 'Generic Module'}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Hierarchy Path</div>
+                  <div className="text-slate-350 bg-[#111827] px-2 py-1.5 border border-slate-800 rounded-none truncate animate-fadeIn" title={`${selectedRTLModule || 'top'} / ${selectedBlock.id}`}>
+                    {selectedRTLModule || 'top'} / {selectedBlock.id}
+                  </div>
+                </div>
+
+                {/* Custom parameters/metadata display */}
+                {selectedBlock.metadata && Object.keys(selectedBlock.metadata).length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Parameters</div>
+                    <div className="bg-[#111827] border border-slate-800 rounded-none p-2 space-y-1">
+                      {Object.entries(selectedBlock.metadata).map(([k, v]) => (
+                        <div key={k} className="flex justify-between text-slate-400 text-[9.5px]">
+                          <span>{k}:</span>
+                          <span className="text-amber-500 font-bold">{String(v)}</span>
+                        </div>
+                      ))}
                     </div>
                   </div>
+                )}
+
+                {/* Input Ports of Selected Block */}
+                <div className="space-y-1.5">
+                  <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Input Connections</div>
+                  <div className="bg-[#111827] border border-slate-800 rounded-none divide-y divide-slate-800/60 max-h-40 overflow-y-auto">
+                    {selectedBlock.originalBlock?.inputs.map((i: any) => (
+                      <div 
+                        key={i.name} 
+                        onClick={() => setSelectedSignal(i.signal)}
+                        className="p-1.5 flex justify-between items-center hover:bg-slate-800/30 cursor-pointer"
+                      >
+                        <span className="text-blue-400 font-bold">{i.name}</span>
+                        <span className="text-slate-400 font-semibold text-[8.5px] truncate max-w-[120px]" title={`Net: ${i.signal}`}>
+                          {i.signal} {i.width > 1 ? `[${i.width-1}:0]` : ''}
+                        </span>
+                      </div>
+                    ))}
+                    {(!selectedBlock.originalBlock?.inputs || selectedBlock.originalBlock.inputs.length === 0) && (
+                      <div className="p-2 text-slate-600 italic">No input connections</div>
+                    )}
+                  </div>
                 </div>
-              </>
+
+                {/* Output Ports of Selected Block */}
+                <div className="space-y-1.5">
+                  <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Output Connections</div>
+                  <div className="bg-[#111827] border border-slate-800 rounded-none divide-y divide-slate-800/60 max-h-40 overflow-y-auto">
+                    {selectedBlock.originalBlock?.outputs.map((o: any) => (
+                      <div 
+                        key={o.name} 
+                        onClick={() => setSelectedSignal(o.signal)}
+                        className="p-1.5 flex justify-between items-center hover:bg-slate-800/30 cursor-pointer"
+                      >
+                        <span className="text-red-400 font-bold">{o.name}</span>
+                        <span className="text-slate-400 font-semibold text-[8.5px] truncate max-w-[120px]" title={`Net: ${o.signal}`}>
+                          {o.signal} {o.width > 1 ? `[${o.width-1}:0]` : ''}
+                        </span>
+                      </div>
+                    ))}
+                    {(!selectedBlock.originalBlock?.outputs || selectedBlock.originalBlock.outputs.length === 0) && (
+                      <div className="p-2 text-slate-600 italic">No output connections</div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Live synthesized HDL Source Preview */}
+                <div className="space-y-1.5">
+                  <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">HDL Source Representation</div>
+                  <pre className="bg-slate-950 p-2 border border-slate-850 rounded-none text-[8px] font-mono text-emerald-400 overflow-x-auto whitespace-pre leading-relaxed select-text">
+                    {getHDLSource(selectedBlock)}
+                  </pre>
+                </div>
+
+              </div>
+            ) : selectedNetProperties ? (
+              <div className="flex-1 overflow-y-auto p-3.5 space-y-4 animate-fadeIn font-mono text-[10px]">
+                
+                <div className="space-y-1">
+                  <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider flex items-center gap-1">
+                    <LucideIcons.GitBranch size={10} className="text-sky-400" /> Signal Net Name
+                  </div>
+                  <div className="text-slate-200 text-xs font-bold bg-[#111827] px-2 py-1.5 border border-slate-800 rounded-none">
+                    {selectedNetProperties.name}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Bus Width / Type</div>
+                  <div className="text-sky-400 text-xs font-bold bg-[#111827] px-2 py-1.5 border border-slate-800 rounded-none flex justify-between">
+                    <span>{selectedNetProperties.isBus ? 'Bus Wire' : 'Scalar Wire'}</span>
+                    <span className="text-amber-500">{selectedNetProperties.width}-bit</span>
+                  </div>
+                </div>
+
+                {/* Net Source Driver Block */}
+                <div className="space-y-1.5">
+                  <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Source Driver</div>
+                  <div className="bg-[#111827] border border-slate-800 rounded-none p-2">
+                    {selectedNetProperties.driverCell ? (
+                      <div className="space-y-1">
+                        <div className="flex justify-between font-bold text-slate-200">
+                          <span>Cell ID:</span>
+                          <span className="text-sky-400 hover:underline cursor-pointer" onClick={() => setSelectedNodeId(selectedNetProperties.driverCell!.id)}>
+                            {selectedNetProperties.driverCell.id}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-450 text-[8.5px]">
+                          <span>Output Port:</span>
+                          <span className="text-red-400">{selectedNetProperties.driverPort}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-slate-500 italic">Driven by external input port</div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Net Destination Loads List */}
+                <div className="space-y-1.5">
+                  <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Destination Loads ({selectedNetProperties.loadCells.length})</div>
+                  <div className="bg-[#111827] border border-slate-800 rounded-none divide-y divide-slate-800/60 max-h-48 overflow-y-auto">
+                    {selectedNetProperties.loadCells.map((load: any, idx: number) => (
+                      <div key={idx} className="p-2 flex justify-between items-center hover:bg-slate-800/20">
+                        <span className="text-sky-400 hover:underline cursor-pointer font-bold" onClick={() => setSelectedNodeId(load.node.id)}>
+                          {load.node.id}
+                        </span>
+                        <span className="text-blue-400 font-bold text-[8.5px]">
+                          {load.port}
+                        </span>
+                      </div>
+                    ))}
+                    {selectedNetProperties.loadCells.length === 0 && (
+                      <div className="p-2 text-slate-600 italic">No active load connections (floating net)</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-sky-500/5 border border-sky-500/20 p-2.5 rounded-none text-[8.5px] leading-relaxed text-slate-400">
+                  <span className="text-[#38bdf8] font-bold">MANHATTAN TRACE:</span> This wire is highlighted in cyan across the schematic. Forward and backward signal paths are highlighted to trace propagation.
+                </div>
+
+              </div>
             ) : (
-              <div className="text-[8.5px] text-slate-500 italic px-1 py-4 text-center border border-dashed border-slate-800/60 rounded animate-fadeIn">
-                Select a module in the RTL Viewer diagram to inspect its hierarchy.
+              <div className="flex-1 flex flex-col items-center justify-center p-4 text-center text-slate-600 select-none">
+                <LucideIcons.Compass size={24} className="text-slate-700 mb-2" />
+                <div className="text-[9px] uppercase tracking-wider font-bold text-slate-500 mb-1">No component selected</div>
+                <div className="text-[8.5px] leading-relaxed max-w-[180px]">Select any component block or click directly on any net wire inside the schematic to inspect physical nets, load connections, driver pins, and synthesizable HDL.</div>
               </div>
             )}
-          </>
+          </div>
         )}
 
         {/* Context: Silicon Floorplan / Resource Utilization */}
@@ -1599,194 +1753,234 @@ export const IDEShell: React.FC = () => {
           </div>
         </aside>
 
-        {/* ==================== GMAIL RIGHT APP RAIL ==================== */}
-        <aside className="w-14 bg-[#161B22] border-l border-[#30363D] flex flex-col items-center justify-between py-4 shrink-0 z-40 select-none">
+        {/* ==================== RIGHT NAVIGATION RAIL ==================== */}
+        <aside 
+          className="bg-[#111620] border-l border-[#1e2736] flex flex-col justify-between py-3 shrink-0 z-40 select-none overflow-hidden"
+          style={{ 
+            width: isRailHovered ? 220 : 60, 
+            transition: 'width 220ms cubic-bezier(0.4, 0, 0.2, 1)' 
+          }}
+          onMouseEnter={() => setIsRailHovered(true)}
+          onMouseLeave={() => setIsRailHovered(false)}
+        >
           
-          {/* Top workspace icon circles */}
-          <div className="flex flex-col gap-2 items-center w-full">
+          {/* Top navigation items */}
+          <div className="flex flex-col gap-0.5 w-full">
             {navItems.map(item => {
               const isActive = activePerspective === item.id && activeCanvasView === item.canvasView;
-              const key = `${item.id}_${item.canvasView}`;
-              const isHovered = hoveredItemId === key;
 
-              // Compute bevelled class when active and hovered
-              const getBevelledStyle = (id: string, view: string, active: boolean) => {
-                const base = "border border-solid transform scale-110 transition-all duration-150 rounded-xl ";
-                if (!active) {
-                  return base + 'bg-[#1b2230]/95 text-slate-200 border-[#30363d]/80 shadow-[0_4px_12px_rgba(0,0,0,0.5)]';
+              // Contextual label for the active page
+              const getContextLabel = () => {
+                if (isActive && isRailHovered) {
+                  if (item.id === 'hdl') return 'Compile';
+                  if (item.id === 'simulation') return 'Simulate';
+                  if (item.id === 'schematic' && item.canvasView === 'rtl_viewer') return 'Synthesize';
+                  if (item.id === 'schematic' && item.canvasView === 'floorplan_studio') return 'Floorplan';
+                  if (item.id === 'programming' && item.canvasView === 'pin_planner') return 'Pin Plan';
+                  if (item.id === 'board') return 'Program';
+                  if (item.id === 'dashboard') return 'Home';
                 }
-                if (id === 'hdl') {
-                  return base + 'bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 text-slate-950 border-t-amber-100 border-b-amber-700 border-x-amber-400 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.6),0_3px_6px_rgba(0,0,0,0.3),0_0_12px_rgba(245,158,11,0.6)]';
-                }
-                if (id === 'simulation') {
-                  return base + 'bg-gradient-to-b from-emerald-300 via-emerald-400 to-emerald-500 text-slate-950 border-t-emerald-100 border-b-emerald-700 border-x-emerald-400 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.6),0_3px_6px_rgba(0,0,0,0.3),0_0_12px_rgba(16,185,129,0.6)]';
-                }
-                if (id === 'schematic' && view === 'rtl_viewer') {
-                  return base + 'bg-gradient-to-b from-pink-300 via-pink-400 to-pink-500 text-slate-950 border-t-pink-100 border-b-pink-700 border-x-pink-400 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.6),0_3px_6px_rgba(0,0,0,0.3),0_0_12px_rgba(236,72,153,0.6)]';
-                }
-                if (id === 'schematic' && view === 'floorplan_studio') {
-                  return base + 'bg-gradient-to-b from-rose-300 via-rose-400 to-rose-500 text-slate-950 border-t-rose-100 border-b-rose-700 border-x-rose-400 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.6),0_3px_6px_rgba(0,0,0,0.3),0_0_12px_rgba(244,63,94,0.6)]';
-                }
-                if (id === 'programming' && view === 'pin_planner') {
-                  return base + 'bg-gradient-to-b from-teal-300 via-teal-400 to-teal-500 text-slate-950 border-t-teal-100 border-b-teal-700 border-x-teal-400 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.6),0_3px_6px_rgba(0,0,0,0.3),0_0_12px_rgba(20,184,166,0.6)]';
-                }
-                if (id === 'board') {
-                  return base + 'bg-gradient-to-b from-cyan-300 via-cyan-400 to-cyan-500 text-slate-950 border-t-cyan-100 border-b-cyan-700 border-x-cyan-400 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.6),0_3px_6px_rgba(0,0,0,0.3),0_0_12px_rgba(6,182,212,0.6)]';
-                }
-                if (id === 'dashboard') {
-                  return base + 'bg-gradient-to-b from-indigo-300 via-indigo-400 to-indigo-500 text-slate-950 border-t-indigo-100 border-b-indigo-700 border-x-indigo-400 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.6),0_3px_6px_rgba(0,0,0,0.3),0_0_12px_rgba(99,102,241,0.6)]';
-                }
-                return '';
+
+                if (item.id === 'dashboard') return 'Home';
+                if (item.id === 'hdl') return 'HDL Editor';
+                if (item.id === 'simulation') return 'Waveforms';
+                if (item.id === 'schematic' && item.canvasView === 'rtl_viewer') return 'RTL Viewer';
+                if (item.id === 'schematic' && item.canvasView === 'floorplan_studio') return 'Floorplan';
+                if (item.id === 'programming' && item.canvasView === 'pin_planner') return 'Pin Planner';
+                if (item.id === 'board') return 'Board Studio';
+                return item.label;
               };
 
-              // Determine icon representation
-              let renderedIcon = item.icon;
-              if (isHovered) {
-                const iconColor = isActive ? "text-slate-950" : "text-slate-200";
-                if (item.id === 'hdl') {
-                  renderedIcon = <RotateCw size={18} className={`${iconColor} ${activeJob.status === 'running' && activeJob.stage === 'Compile' ? 'animate-spin' : ''}`} />;
-                } else if (item.id === 'simulation') {
-                  renderedIcon = <Activity size={18} className={`${iconColor} ${activeJob.status === 'running' && activeJob.stage === 'Simulation' ? 'animate-pulse' : ''}`} />;
-                } else if (item.id === 'schematic' && item.canvasView === 'rtl_viewer') {
-                  renderedIcon = <Layers size={18} className={`${iconColor} ${activeJob.status === 'running' && activeJob.stage === 'Synthesis' ? 'animate-pulse' : ''}`} />;
-                } else if (item.id === 'schematic' && item.canvasView === 'floorplan_studio') {
-                  renderedIcon = <LayoutGrid size={18} className={iconColor} />;
-                } else if (item.id === 'programming' && item.canvasView === 'pin_planner') {
-                  renderedIcon = <Grid size={18} className={iconColor} />;
-                } else if (item.id === 'board') {
-                  renderedIcon = <Cpu size={18} className={`${iconColor} ${activeJob.status === 'running' && activeJob.stage === 'Configure Twin' ? 'animate-spin' : 'animate-pulse'}`} />;
-                } else if (item.id === 'dashboard') {
-                  renderedIcon = <Home size={18} className={iconColor} />;
-                }
-              }
+              // Static icon — consistent in both collapsed and expanded states
+              const getIcon = () => {
+                const iconClass = isActive ? 'text-cyan-400' : 'text-slate-500 group-hover/item:text-slate-300';
+                const size = 18;
 
-              const getActionLabel = (id: string, view: string) => {
-                if (id === 'dashboard') return 'Home';
-                if (id === 'hdl') return 'Compile';
-                if (id === 'simulation') return 'Simulation';
-                if (id === 'schematic' && view === 'rtl_viewer') return 'Synthesize';
-                if (id === 'schematic' && view === 'floorplan_studio') return 'Floorplan';
-                if (id === 'programming' && view === 'pin_planner') return 'Pin Plan';
-                if (id === 'board') return 'Program';
-                return '';
+                if (isActive && item.id !== 'dashboard') {
+                  const isRunning = activeJob.status === 'running' && (
+                    (item.id === 'hdl' && activeJob.stage === 'Compile') ||
+                    (item.id === 'simulation' && activeJob.stage === 'Simulation') ||
+                    (item.id === 'schematic' && item.canvasView === 'rtl_viewer' && activeJob.stage === 'Synthesis') ||
+                    (item.id === 'board' && activeJob.stage === 'Configure Twin')
+                  );
+                  return <Play size={size} className={`text-cyan-400 fill-cyan-450/15 group-hover/item:text-cyan-300 group-hover/item:fill-cyan-400/35 transition-all ${isRunning ? 'animate-pulse scale-105' : ''}`} />;
+                }
+
+                if (item.id === 'dashboard') return <Home size={size} className={iconClass} />;
+                if (item.id === 'hdl') return <Code2 size={size} className={`${iconClass} ${activeJob.status === 'running' && activeJob.stage === 'Compile' ? 'animate-spin' : ''}`} />;
+                if (item.id === 'simulation') return <Activity size={size} className={`${iconClass} ${activeJob.status === 'running' && activeJob.stage === 'Simulation' ? 'animate-pulse' : ''}`} />;
+                if (item.id === 'schematic' && item.canvasView === 'rtl_viewer') return <Layers size={size} className={`${iconClass} ${activeJob.status === 'running' && activeJob.stage === 'Synthesis' ? 'animate-pulse' : ''}`} />;
+                if (item.id === 'schematic' && item.canvasView === 'floorplan_studio') return <LayoutGrid size={size} className={iconClass} />;
+                if (item.id === 'programming' && item.canvasView === 'pin_planner') return <Grid size={size} className={iconClass} />;
+                if (item.id === 'board') return <Cpu size={size} className={`${iconClass} ${activeJob.status === 'running' && activeJob.stage === 'Configure Twin' ? 'animate-spin' : 'animate-pulse'}`} />;
+                return <Home size={size} className={iconClass} />;
               };
 
               return (
-                <div key={`${item.id}_${item.canvasView}`} className="relative group flex justify-center w-full h-9">
-                  <button
-                    onMouseEnter={() => setHoveredItemId(key)}
-                    onMouseLeave={() => setHoveredItemId(null)}
-                    onClick={() => {
-                      if (isActive) {
-                        // Clicking an already active perspective triggers its primary action if applicable
-                        if (item.id === 'hdl') {
-                          handleCompile();
-                        } else if (item.id === 'simulation') {
-                          handleSimulate();
-                        } else if (item.id === 'schematic' && item.canvasView === 'rtl_viewer') {
-                          handleSynthesize();
-                        } else if (item.id === 'board') {
-                          handleProgram();
-                        } else if (item.id === 'programming' && item.canvasView === 'pin_planner') {
-                          handlePlaceAndRoute();
-                        }
-                        return;
-                      }
+                <button
+                  key={`${item.id}_${item.canvasView}`}
+                  onClick={() => {
+                    if (isActive) {
+                      // Clicking an already active perspective triggers its primary action
+                      if (item.id === 'hdl') handleCompile();
+                      else if (item.id === 'simulation') handleSimulate();
+                      else if (item.id === 'schematic' && item.canvasView === 'rtl_viewer') handleSynthesize();
+                      else if (item.id === 'board') handleProgram();
+                      else if (item.id === 'programming' && item.canvasView === 'pin_planner') handlePlaceAndRoute();
+                      return;
+                    }
 
-                      setActivePerspective(item.id);
-                      setActiveCanvasView(item.canvasView);
-                      
-                      // Auto hide left explorer on digital twin board as requested
-                      if (item.id === 'board') {
-                        setLeftSidebarOpen(false);
-                      } else {
-                        setLeftSidebarOpen(true);
-                      }
+                    setActivePerspective(item.id);
+                    setActiveCanvasView(item.canvasView);
+                    
+                    // Auto hide left explorer on digital twin board
+                    if (item.id === 'board') {
+                      setLeftSidebarOpen(false);
+                    } else {
+                      setLeftSidebarOpen(true);
+                    }
 
-                      // Auto open right panel for Pin Planner so the help text is clearly visible
-                      if (item.id === 'programming' && item.canvasView === 'pin_planner') {
-                        setRightPanelOpen(true);
-                      }
-                    }}
-                    className={`h-9 flex items-center justify-center transition-all duration-150 cursor-pointer outline-none ${
-                      isHovered
-                        ? `absolute right-[5px] top-0 w-max px-3.5 z-50 rounded-lg gap-1.5 ${getBevelledStyle(item.id, item.canvasView, isActive)}`
-                        : `relative w-9 rounded-full ${isActive ? item.activeClass : `bg-transparent text-slate-500 hover:text-slate-200 border border-transparent ${item.hoverClass}`}`
+                    // Auto open right panel for Pin Planner
+                    if (item.id === 'programming' && item.canvasView === 'pin_planner') {
+                      setRightPanelOpen(true);
+                    }
+                  }}
+                  className={`group/item relative flex items-center h-10 mx-1.5 rounded-lg border border-solid cursor-pointer outline-none transition-all duration-150 ${
+                    isActive 
+                      ? item.id === 'dashboard'
+                        ? 'bg-[#1a2335]/85 border-slate-700/40 text-slate-100'
+                        : 'bg-[#0a2332]/85 border-cyan-500/25 text-cyan-400 hover:bg-[#10354b] hover:border-cyan-400/50 hover:text-cyan-300 hover:shadow-[0_0_8px_rgba(6,182,212,0.15)]'
+                      : 'bg-transparent border-transparent hover:bg-slate-800/40 text-slate-400 hover:text-slate-200'
+                  }`}
+                  style={{ 
+                    paddingLeft: isRailHovered ? 14 : 0,
+                    paddingRight: isRailHovered ? 14 : 0,
+                    justifyContent: isRailHovered ? 'space-between' : 'center',
+                    transition: 'padding 220ms cubic-bezier(0.4, 0, 0.2, 1)'
+                  }}
+                >
+                  {/* Label — only visible when expanded */}
+                  <span 
+                    className={`text-[11px] font-semibold tracking-wide whitespace-nowrap font-sans ${
+                      isActive ? 'text-slate-100' : 'text-slate-400'
                     }`}
+                    style={{
+                      opacity: isRailHovered ? 1 : 0,
+                      transform: isRailHovered ? 'translateX(0)' : 'translateX(6px)',
+                      transition: 'opacity 180ms ease-out, transform 180ms ease-out',
+                      position: isRailHovered ? 'relative' : 'absolute',
+                      pointerEvents: isRailHovered ? 'auto' : 'none',
+                      width: isRailHovered ? 'auto' : 0,
+                      overflow: 'hidden',
+                    }}
                   >
-                    {isHovered ? (
-                      <>
-                        <span className={`font-sans font-extrabold text-[10.5px] uppercase tracking-wider select-none ${isActive ? 'text-slate-950' : 'text-slate-200'}`}>
-                          {getActionLabel(item.id, item.canvasView)}
-                        </span>
-                        {renderedIcon}
-                      </>
-                    ) : (
-                      renderedIcon
-                    )}
-                    {/* Active dynamic visual colored bar indicator like Gmail */}
-                    {isActive && !isHovered && (
-                      <div className={`absolute right-0 top-2.5 bottom-2.5 w-1 rounded-l ${item.colorClass.replace('text-', 'bg-')}`} />
-                    )}
-                  </button>
-                </div>
+                    {getContextLabel()}
+                  </span>
+
+                  {/* Icon — always visible, right-aligned when expanded */}
+                  <span className="flex items-center justify-center w-[22px] h-[22px] shrink-0">
+                    {getIcon()}
+                  </span>
+
+                  {/* Active accent bar — right edge */}
+                  {isActive && (
+                    <div className="absolute right-0 top-2 bottom-2 w-[2.5px] rounded-l-full bg-cyan-400" />
+                  )}
+                </button>
               );
             })}
           </div>
 
-          {/* Bottom Copilot Toggle & Extra Actions */}
-          <div className="flex flex-col gap-2 items-center w-full">
+          {/* Bottom section — AI Assistant, Divider, Settings */}
+          <div className="flex flex-col gap-0.5 w-full">
+            
             {/* AI Assistant Button */}
-            <div className="relative group flex justify-center w-full">
-              <button 
-                onClick={() => setAiPanelOpen(!aiPanelOpen)}
-                className={`w-9 h-9 rounded-full flex items-center justify-center transition-all duration-150 border-none cursor-pointer relative outline-none ${
-                  aiPanelOpen 
-                    ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shadow-md shadow-indigo-500/5 hover:bg-indigo-500/25 hover:border-indigo-500/40 hover:text-indigo-300 hover:shadow-[0_0_12px_rgba(99,102,241,0.45)] hover:scale-105 active:scale-95' 
-                    : 'bg-transparent text-slate-500 hover:text-slate-200 hover:bg-slate-800/10 hover:scale-105 active:scale-95'
+            <button 
+              onClick={() => setAiPanelOpen(!aiPanelOpen)}
+              className={`group/item relative flex items-center h-10 mx-1.5 rounded-lg border-none cursor-pointer outline-none transition-colors duration-150 ${
+                aiPanelOpen 
+                  ? 'bg-[#1a2335]/80' 
+                  : 'bg-transparent hover:bg-slate-800/40'
+              }`}
+              style={{ 
+                paddingLeft: isRailHovered ? 14 : 0,
+                paddingRight: isRailHovered ? 14 : 0,
+                justifyContent: isRailHovered ? 'space-between' : 'center',
+                transition: 'padding 220ms cubic-bezier(0.4, 0, 0.2, 1)'
+              }}
+            >
+              <span 
+                className={`text-[11px] font-semibold tracking-wide whitespace-nowrap font-sans ${
+                  aiPanelOpen ? 'text-slate-100' : 'text-slate-400'
                 }`}
+                style={{
+                  opacity: isRailHovered ? 1 : 0,
+                  transform: isRailHovered ? 'translateX(0)' : 'translateX(6px)',
+                  transition: 'opacity 180ms ease-out, transform 180ms ease-out',
+                  position: isRailHovered ? 'relative' : 'absolute',
+                  pointerEvents: isRailHovered ? 'auto' : 'none',
+                  width: isRailHovered ? 'auto' : 0,
+                  overflow: 'hidden',
+                }}
               >
-                <Sparkles size={18} className={aiPanelOpen ? "text-indigo-400" : ""} />
-                {aiPanelOpen && (
-                  <div className="absolute right-0 top-2.5 bottom-2.5 w-1 rounded-l bg-indigo-500" />
-                )}
-              </button>
-              
-              <div className="absolute right-12 top-1.5 bg-[#161B22] border border-[#30363D] text-[10px] text-slate-200 font-bold px-2 py-1.5 rounded-lg shadow-xl whitespace-nowrap pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity z-50 flex flex-col gap-0.5">
-                <div className="flex items-center gap-1.5">
-                  <span className="block font-sans">AI Assistant</span>
-                  <span className="text-[7.5px] bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 px-1 py-0.5 rounded uppercase font-black tracking-widest leading-none">Coming Soon</span>
-                </div>
-                <span className="block text-[8px] text-slate-500 font-normal font-sans">Collapsible intelligent helper drawer</span>
-              </div>
+                AI Assistant
+              </span>
+              <span className="flex items-center justify-center w-[22px] h-[22px] shrink-0">
+                <Sparkles size={18} className={aiPanelOpen ? 'text-indigo-400' : 'text-slate-500 group-hover/item:text-slate-300'} />
+              </span>
+              {aiPanelOpen && (
+                <div className="absolute right-0 top-2 bottom-2 w-[2.5px] rounded-l-full bg-indigo-400" />
+              )}
+            </button>
+
+            {/* Divider */}
+            <div className="mx-auto my-1" style={{ width: isRailHovered ? 190 : 24, transition: 'width 220ms cubic-bezier(0.4, 0, 0.2, 1)' }}>
+              <div className="h-px bg-slate-800/80" />
             </div>
 
-            <div className="w-6 border-b border-slate-800/85 my-1" />
-
-            {/* Project Settings Button moved from Header */}
-            <div className="relative group flex justify-center w-full">
+            {/* Settings Button */}
+            <div className="relative">
               <button 
                 onClick={() => setShowSettingsPopover(!showSettingsPopover)}
-                className={`w-9 h-9 rounded-full flex items-center justify-center transition-all duration-150 border-none cursor-pointer relative outline-none ${
+                className={`group/item relative flex items-center h-10 mx-1.5 rounded-lg border-none cursor-pointer outline-none transition-colors duration-150 w-[calc(100%-12px)] ${
                   showSettingsPopover 
-                    ? 'bg-slate-500/10 text-slate-300 border border-slate-500/20 shadow-md shadow-slate-500/5 hover:bg-slate-500/25 hover:border-slate-500/40 hover:text-slate-200 hover:shadow-[0_0_12px_rgba(255,255,255,0.15)] hover:scale-105 active:scale-95' 
-                    : 'bg-transparent text-slate-500 hover:text-slate-200 hover:bg-slate-800/10 hover:scale-105 active:scale-95'
+                    ? 'bg-[#1a2335]/80' 
+                    : 'bg-transparent hover:bg-slate-800/40'
                 }`}
+                style={{ 
+                  paddingLeft: isRailHovered ? 14 : 0,
+                  paddingRight: isRailHovered ? 14 : 0,
+                  justifyContent: isRailHovered ? 'space-between' : 'center',
+                  transition: 'padding 220ms cubic-bezier(0.4, 0, 0.2, 1)'
+                }}
               >
-                <Settings size={18} className={showSettingsPopover ? "text-slate-300" : ""} />
+                <span 
+                  className={`text-[11px] font-semibold tracking-wide whitespace-nowrap font-sans ${
+                    showSettingsPopover ? 'text-slate-100' : 'text-slate-400'
+                  }`}
+                  style={{
+                    opacity: isRailHovered ? 1 : 0,
+                    transform: isRailHovered ? 'translateX(0)' : 'translateX(6px)',
+                    transition: 'opacity 180ms ease-out, transform 180ms ease-out',
+                    position: isRailHovered ? 'relative' : 'absolute',
+                    pointerEvents: isRailHovered ? 'auto' : 'none',
+                    width: isRailHovered ? 'auto' : 0,
+                    overflow: 'hidden',
+                  }}
+                >
+                  Settings
+                </span>
+                <span className="flex items-center justify-center w-[22px] h-[22px] shrink-0">
+                  <Settings size={18} className={showSettingsPopover ? 'text-slate-300' : 'text-slate-500 group-hover/item:text-slate-300'} />
+                </span>
                 {showSettingsPopover && (
-                  <div className="absolute right-0 top-2.5 bottom-2.5 w-1 rounded-l bg-slate-400" />
+                  <div className="absolute right-0 top-2 bottom-2 w-[2.5px] rounded-l-full bg-slate-400" />
                 )}
               </button>
               
-              <div className="absolute right-12 top-1.5 bg-[#161B22] border border-[#30363D] text-[10px] text-slate-200 font-bold px-2 py-1 rounded shadow-xl whitespace-nowrap pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity z-50">
-                <span className="block">Workspace Settings</span>
-                <span className="block text-[8px] text-slate-500 font-normal">Manage board properties</span>
-              </div>
-
               {/* Floating Settings Popover */}
               {showSettingsPopover && (
-                <div className="absolute bottom-0 right-14 w-64 rounded-xl bg-[#161B22] border border-[#30363D] shadow-2xl p-4 z-50 animate-in fade-in slide-in-from-right-2 text-sans select-none text-slate-200">
+                <div className="absolute bottom-0 right-full mr-2 w-64 rounded-xl bg-[#161B22] border border-[#30363D] shadow-2xl p-4 z-50 text-sans select-none text-slate-200">
                   <div className="flex items-center justify-between border-b border-[#30363D] pb-2 mb-3">
                     <span className="text-[10px] font-black uppercase tracking-wider text-slate-200">Workspace Settings</span>
                     <button 
@@ -1828,6 +2022,7 @@ export const IDEShell: React.FC = () => {
         </aside>
 
       </div>
+
 
       {/* ==================== FLOATING RIGHT CONTEXT PANEL ==================== */}
       {rightPanelOpen && rightPanelFloating && (

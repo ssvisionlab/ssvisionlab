@@ -815,6 +815,8 @@ export const WaveformViewer: React.FC = () => {
           {/* Actual Canvas */}
           <canvas
             ref={canvasRef}
+            width={dimensions.width}
+            height={dimensions.height}
             style={{ transform: `translateY(${scrollTop}px)` }}
             className="absolute left-0 top-0 w-full h-full block cursor-ew-resize"
             onMouseDown={handleCanvasMouseDown}
