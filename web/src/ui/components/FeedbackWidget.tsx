@@ -86,9 +86,8 @@ export const FeedbackWidget: React.FC = () => {
 
       const response = await fetch(APPS_SCRIPT_URL, {
         method: 'POST',
-        mode: 'no-cors', // Standard Apps Script CORS requirement for direct post
         headers: {
-          'Content-Type': 'application/json',
+          'Content-Type': 'text/plain',
         },
         body: JSON.stringify(payload)
       });
