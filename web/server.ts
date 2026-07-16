@@ -133,12 +133,7 @@ const defaultProjectFiles: Record<string, ProjectFile> = {
   }
 };
 
-// Seed default projects
-mockProjects.set('ssvisionlab_default', {
-  id: 'ssvisionlab_default',
-  name: 'Default FPGA System',
-  files: { ...defaultProjectFiles }
-});
+
 
 // ── WebSocket Broadcaster (USER_MANUAL.md §2) ──────────────────────────────
 function broadcast(type: string, payload: any) {

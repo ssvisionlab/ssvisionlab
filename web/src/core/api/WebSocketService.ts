@@ -20,15 +20,7 @@ class WebSocketService {
   private intentionallyClosed: boolean = false;
 
   constructor(options: WebSocketServiceOptions = {}) {
-    if (options.url) {
-      this.url = options.url;
-    } else {
-      if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-        this.url = 'ws://localhost:8080/ws';
-      } else {
-        this.url = 'wss://ssvisionlab.onrender.com/ws';
-      }
-    }
+    this.url = options.url || 'wss://ssvisionlab.onrender.com/ws';
     this.reconnectInterval = options.reconnectInterval || 3000;
     this.maxReconnectAttempts = options.maxReconnectAttempts || 10;
   }

@@ -113,11 +113,7 @@ export class EngineeringAPI {
     if (baseUrl) {
       this.baseUrl = baseUrl;
     } else {
-      if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-        this.baseUrl = 'http://localhost:8080';
-      } else {
-        this.baseUrl = 'https://ssvisionlab.onrender.com';
-      }
+      this.baseUrl = 'https://ssvisionlab.onrender.com';
     }
     apiClient.setBaseUrl(this.baseUrl);
   }
@@ -174,79 +170,32 @@ export class EngineeringAPI {
 
   /** GET /api/v1/project/list */
   public async listProjects(): Promise<any[]> {
-    try {
-      return await this.request<void, any[]>('/api/v1/project/list', 'GET');
-    } catch {
-      const raw = localStorage.getItem('ssvisionlab_projects');
-      if (raw) {
-        try {
-          const list = JSON.parse(raw);
-          if (Array.isArray(list)) return list;
-        } catch { /* ignore */ }
-      }
-      return [];
-    }
+    return await this.request<void, any[]>('/api/v1/project/list', 'GET');
   }
 
   /** POST /api/v1/project/create  body: { name, example } */
   public async createProject(name: string, example?: string): Promise<any> {
-    try {
-      const proj = await this.request<{ name: string; example?: string }, any>(
-        '/api/v1/project/create', 'POST', { name, example }
-      );
-      // Mirror into localStorage for offline fallback
-      const raw = localStorage.getItem('ssvisionlab_projects');
-      let list: any[] = [];
-      try { list = raw ? JSON.parse(raw) : []; } catch { /* ignore */ }
-      if (!Array.isArray(list)) list = [];
-      list.push(proj);
-      localStorage.setItem('ssvisionlab_projects', JSON.stringify(list));
-      return proj;
-    } catch {
-      const id = 'local_' + Math.random().toString(36).substr(2, 9);
-      const proj = { id, name };
-      const raw = localStorage.getItem('ssvisionlab_projects');
-      let list: any[] = [];
-      try { list = raw ? JSON.parse(raw) : []; } catch { /* ignore */ }
-      if (!Array.isArray(list)) list = [];
-      list.push(proj);
-      localStorage.setItem('ssvisionlab_projects', JSON.stringify(list));
-      return proj;
-    }
+    return await this.request<{ name: string; example?: string }, any>(
+      '/api/v1/project/create', 'POST', { name, example }
+    );
   }
 
   /** POST /api/v1/project/open  body: { projectId } */
   public async loadProject(req: LoadProjectRequest): Promise<any> {
-    try {
-      return await this.request<{ projectId: string }, any>(
-        '/api/v1/project/open', 'POST', { projectId: req.projectId }
-      );
-    } catch (err) {
-      const raw = localStorage.getItem(`ssvisionlab_project_${req.projectId}`);
-      if (raw) {
-        try { return JSON.parse(raw); } catch { /* ignore */ }
-      }
-      throw err;
-    }
+    return await this.request<{ projectId: string }, any>(
+      '/api/v1/project/open', 'POST', { projectId: req.projectId }
+    );
   }
 
   /** POST /api/v1/project/save  body: { projectId, files[] } */
   public async saveProject(req: SaveProjectRequest): Promise<{ success: boolean; projectId: string }> {
-    try {
-      const proj = req.project;
-      const files: ProjectFile[] = proj?.files
-        ? Object.values(proj.files).map((f: any) => ({ path: f.path ?? f.name, content: f.content }))
-        : [];
-      return await this.request<{ projectId: string; files: ProjectFile[] }, { success: boolean; projectId: string }>(
-        '/api/v1/project/save', 'POST', { projectId: proj?.id, files }
-      );
-    } catch {
-      const proj = req.project;
-      if (proj?.id) {
-        localStorage.setItem(`ssvisionlab_project_${proj.id}`, JSON.stringify(proj));
-      }
-      return { success: true, projectId: proj?.id ?? 'local' };
-    }
+    const proj = req.project;
+    const files: ProjectFile[] = proj?.files
+      ? Object.values(proj.files).map((f: any) => ({ path: f.path ?? f.name, content: f.content }))
+      : [];
+    return await this.request<{ projectId: string; files: ProjectFile[] }, { success: boolean; projectId: string }>(
+      '/api/v1/project/save', 'POST', { projectId: proj?.id, files }
+    );
   }
 
   /** POST /api/v1/project/:id/rename */
