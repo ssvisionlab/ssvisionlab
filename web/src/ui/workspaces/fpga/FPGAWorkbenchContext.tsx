@@ -598,6 +598,15 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       if (res.vcdContent) {
         updateVirtualFile('waveforms/simulation.vcd', res.vcdContent, 'vcd');
       }
+      if (res.behavioralRTL) {
+        updateVirtualFile('build/BehavioralRTL.json', res.behavioralRTL, 'json');
+      }
+      if (res.netlist) {
+        updateVirtualFile('build/netlist.json', res.netlist, 'json');
+      }
+      if (res.rtlGraph) {
+        updateVirtualFile('build/rtl_graph.json', res.rtlGraph, 'json');
+      }
       if (res.logs && res.logs.length > 0) {
         const logText = res.logs.map(l => `[${l.timestamp}] [${l.type.toUpperCase()}] ${l.text}`).join('\n');
         updateVirtualFile('logs/simulation.log', logText, 'log');

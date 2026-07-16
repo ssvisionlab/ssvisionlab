@@ -3,6 +3,7 @@ import { EngineeringKernel } from '../kernel/EngineeringKernel';
 import { VCDParser } from './vcdParser';
 import { ProjectManager } from './ProjectManager';
 import { logAudit } from '../syncAudit';
+import { apiClient } from '../api/ApiClient';
 
 
 export interface CompilationResult {
@@ -10,6 +11,9 @@ export interface CompilationResult {
   logs: ConsoleLogEntry[];
   errors: ConsoleLogEntry[];
   diagnostics?: any[];
+  behavioralRTL?: string;
+  netlist?: string;
+  rtlGraph?: string;
 }
 
 export interface SimulationResult {
@@ -17,12 +21,18 @@ export interface SimulationResult {
   logs: ConsoleLogEntry[];
   vcdContent: string;
   signals: WaveformSignal[];
+  behavioralRTL?: string;
+  netlist?: string;
+  rtlGraph?: string;
 }
 
 export interface SynthesisResult {
   success: boolean;
   logs: ConsoleLogEntry[];
   metrics: ResourceMetrics;
+  behavioralRTL?: string;
+  netlist?: string;
+  rtlGraph?: string;
 }
 
 export interface PNRResult {
@@ -184,15 +194,28 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
     // Return from cache if we already mapped this local ID to a server ID
     const cached = FPGAToolchainAdapter._serverIdCache.get(localId);
-    if (cached) return cached;
+    if (cached) {
+      try {
+        await kernel.projectService.loadProject({ projectId: cached });
+        return cached;
+      } catch (e: any) {
+        if (e && e.message && e.message.includes('project not found or inactive in session')) {
+          console.warn('[FPGAToolchain] Cached server project was lost on server. Clearing cache mapping.', cached);
+          FPGAToolchainAdapter._serverIdCache.delete(localId);
+        } else {
+          return cached;
+        }
+      }
+    }
 
     // If the ID looks like a local placeholder, create a real project on the server
-    if (localId.startsWith('fpga_') || localId.startsWith('local_')) {
+    if (localId.startsWith('fpga_') || localId.startsWith('local_') || localId === 'ssvisionlab_default') {
       try {
         const serverProj = await kernel.projectService.createProject(project.name);
         const serverId = serverProj.id as string;
         // Cache the mapping so all subsequent pipeline steps use the same server project
         FPGAToolchainAdapter._serverIdCache.set(localId, serverId);
+        apiClient.registerProjectId(localId, serverId);
         return serverId;
       } catch {
         // Offline fallback — use the local id and hope for the best
@@ -335,11 +358,54 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
       const res = await this.pollJob(jobId);
       const success = res.status === 'Completed';
 
+      let behavioralRTL = '';
+      let netlist = '';
+      let rtlGraph = '';
+
+      if (success) {
+        try {
+          const builds = await kernel.api.request<void, any[]>(`/api/v1/project/${projectId}/builds`, 'GET');
+          if (builds && builds.length > 0) {
+            builds.sort((a, b) => b.buildNumber - a.buildNumber);
+            const latestBuild = builds[0];
+            const buildId = latestBuild.id;
+
+            const artifacts = await kernel.api.getBuildArtifacts(buildId);
+            
+            // Download BehavioralRTL.json
+            const behArt = artifacts.find(a => a.path === 'BehavioralRTL.json');
+            if (behArt) {
+              const blob = await kernel.api.downloadArtifact(behArt.id);
+              behavioralRTL = await blob.text();
+            }
+
+            // Download netlist.json
+            const netArt = artifacts.find(a => a.path === 'netlist.json');
+            if (netArt) {
+              const blob = await kernel.api.downloadArtifact(netArt.id);
+              netlist = await blob.text();
+            }
+
+            // Download rtl_graph.json
+            const graphArt = artifacts.find(a => a.path === 'rtl_graph.json');
+            if (graphArt) {
+              const blob = await kernel.api.downloadArtifact(graphArt.id);
+              rtlGraph = await blob.text();
+            }
+          }
+        } catch (e) {
+          console.warn('[FPGAToolchain] Failed to fetch compilation artifacts from builds:', e);
+        }
+      }
+
       return {
         success,
         logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Compilation succeeded.' : 'Compilation failed.', success ? 'success' : 'error')],
         errors: success ? [] : res.logs.filter(l => l.type === 'error'),
-        diagnostics: []
+        diagnostics: [],
+        behavioralRTL,
+        netlist,
+        rtlGraph
       };
     } catch (err: any) {
       return {
@@ -365,8 +431,11 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
       const res = await this.pollJob(jobId);
       const success = res.status === 'Completed';
 
-      // Extract VCD content from build artifacts of the latest project build
+      // Extract VCD content and schematic artifacts from build artifacts of the latest project build
       let vcdContent = '';
+      let behavioralRTL = '';
+      let netlist = '';
+      let rtlGraph = '';
       if (success) {
         try {
           const builds = await kernel.api.request<void, any[]>(`/api/v1/project/${projectId}/builds`, 'GET');
@@ -376,14 +445,36 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
             const buildId = latestBuild.id;
 
             const artifacts = await kernel.api.getBuildArtifacts(buildId);
+            
             const vcdArtifact = artifacts.find(a => (a.type as string) === 'waveform' || (a.type as string) === 'vcd' || a.path.endsWith('.vcd'));
             if (vcdArtifact) {
               const blob = await kernel.api.downloadArtifact(vcdArtifact.id);
               vcdContent = await blob.text();
             }
+
+            // Download BehavioralRTL.json
+            const behArt = artifacts.find(a => a.path === 'BehavioralRTL.json');
+            if (behArt) {
+              const blob = await kernel.api.downloadArtifact(behArt.id);
+              behavioralRTL = await blob.text();
+            }
+
+            // Download netlist.json
+            const netArt = artifacts.find(a => a.path === 'netlist.json');
+            if (netArt) {
+              const blob = await kernel.api.downloadArtifact(netArt.id);
+              netlist = await blob.text();
+            }
+
+            // Download rtl_graph.json
+            const graphArt = artifacts.find(a => a.path === 'rtl_graph.json');
+            if (graphArt) {
+              const blob = await kernel.api.downloadArtifact(graphArt.id);
+              rtlGraph = await blob.text();
+            }
           }
         } catch (e) {
-          console.warn('[FPGAToolchain] Failed to fetch simulation VCD from builds:', e);
+          console.warn('[FPGAToolchain] Failed to fetch simulation VCD or schematic artifacts from builds:', e);
         }
       }
 
@@ -403,7 +494,10 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
         success,
         logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Simulation completed.' : 'Simulation failed.', success ? 'success' : 'error')],
         vcdContent,
-        signals
+        signals,
+        behavioralRTL,
+        netlist,
+        rtlGraph
       };
     } catch (err: any) {
       return {
@@ -430,6 +524,46 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
       const res = await this.pollJob(jobId);
       const success = res.status === 'Completed';
 
+      let behavioralRTL = '';
+      let netlist = '';
+      let rtlGraph = '';
+
+      if (success) {
+        try {
+          const builds = await kernel.api.request<void, any[]>(`/api/v1/project/${projectId}/builds`, 'GET');
+          if (builds && builds.length > 0) {
+            builds.sort((a, b) => b.buildNumber - a.buildNumber);
+            const latestBuild = builds[0];
+            const buildId = latestBuild.id;
+
+            const artifacts = await kernel.api.getBuildArtifacts(buildId);
+            
+            // Download BehavioralRTL.json
+            const behArt = artifacts.find(a => a.path === 'BehavioralRTL.json');
+            if (behArt) {
+              const blob = await kernel.api.downloadArtifact(behArt.id);
+              behavioralRTL = await blob.text();
+            }
+
+            // Download netlist.json
+            const netArt = artifacts.find(a => a.path === 'netlist.json');
+            if (netArt) {
+              const blob = await kernel.api.downloadArtifact(netArt.id);
+              netlist = await blob.text();
+            }
+
+            // Download rtl_graph.json
+            const graphArt = artifacts.find(a => a.path === 'rtl_graph.json');
+            if (graphArt) {
+              const blob = await kernel.api.downloadArtifact(graphArt.id);
+              rtlGraph = await blob.text();
+            }
+          }
+        } catch (e) {
+          console.warn('[FPGAToolchain] Failed to fetch synthesis artifacts from builds:', e);
+        }
+      }
+
       return {
         success,
         logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Synthesis completed.' : 'Synthesis failed.', success ? 'success' : 'error')],
@@ -439,7 +573,10 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
           bramsUsed: 0, bramsTotal: 50,
           dspsUsed: 0, dspsTotal: 90,
           ioUsed: 0, ioTotal: 106
-        }
+        },
+        behavioralRTL,
+        netlist,
+        rtlGraph
       };
     } catch (err: any) {
       // Return failure result instead of re-throwing — keeps UI stable
