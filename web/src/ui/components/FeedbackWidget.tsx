@@ -25,7 +25,7 @@ export const FeedbackWidget: React.FC = () => {
   const [rating, setRating] = useState(5);
   const [hoveredRating, setHoveredRating] = useState<number | null>(null);
   const [message, setMessage] = useState('');
-  
+
   const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -103,7 +103,7 @@ export const FeedbackWidget: React.FC = () => {
       setName('');
       setRating(5);
       setMessage('');
-      
+
       // Auto switch to list tab after a brief delay to show submission
       setTimeout(() => {
         setSubmitSuccess(false);
@@ -143,14 +143,14 @@ export const FeedbackWidget: React.FC = () => {
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fade-in">
           <div className="relative w-full max-w-md bg-[#0f172a] border border-slate-800 rounded-xl shadow-2xl overflow-hidden text-slate-100 flex flex-col max-h-[85vh]">
-            
+
             {/* Header */}
             <div className="flex justify-between items-center px-5 py-4 border-b border-slate-800 bg-slate-900/50">
               <div className="flex items-center gap-2">
                 <MessageCircle size={18} className="text-blue-500" />
                 <h3 className="font-extrabold text-sm uppercase tracking-wider text-slate-100">Send Feedback</h3>
               </div>
-              <button 
+              <button
                 onClick={() => {
                   setIsOpen(false);
                   setSubmitSuccess(false);
@@ -166,17 +166,15 @@ export const FeedbackWidget: React.FC = () => {
             <div className="flex border-b border-slate-800 bg-slate-900/30">
               <button
                 onClick={() => { setActiveTab('submit'); setError(null); }}
-                className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider border-none bg-transparent cursor-pointer transition-colors ${
-                  activeTab === 'submit' ? 'text-blue-400 border-b-2 border-solid border-blue-500' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider border-none bg-transparent cursor-pointer transition-colors ${activeTab === 'submit' ? 'text-blue-400 border-b-2 border-solid border-blue-500' : 'text-slate-400 hover:text-slate-200'
+                  }`}
               >
                 Submit Form
               </button>
               <button
                 onClick={() => { setActiveTab('list'); setError(null); }}
-                className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider border-none bg-transparent cursor-pointer transition-colors ${
-                  activeTab === 'list' ? 'text-blue-400 border-b-2 border-solid border-blue-500' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider border-none bg-transparent cursor-pointer transition-colors ${activeTab === 'list' ? 'text-blue-400 border-b-2 border-solid border-blue-500' : 'text-slate-400 hover:text-slate-200'
+                  }`}
               >
                 View Ratings
               </button>
@@ -231,11 +229,10 @@ export const FeedbackWidget: React.FC = () => {
                           >
                             <Star
                               size={24}
-                              className={`${
-                                (hoveredRating !== null ? star <= hoveredRating : star <= rating)
+                              className={`${(hoveredRating !== null ? star <= hoveredRating : star <= rating)
                                   ? 'fill-amber-400 text-amber-400'
                                   : 'text-slate-600'
-                              } transition-colors duration-150`}
+                                } transition-colors duration-150`}
                             />
                           </button>
                         ))}
@@ -304,7 +301,7 @@ export const FeedbackWidget: React.FC = () => {
                             <span className="text-xs font-extrabold text-slate-200">{item.name}</span>
                             <span className="text-[9px] font-semibold text-slate-500">{formatDate(item.timestamp)}</span>
                           </div>
-                          
+
                           {/* Stars */}
                           <div className="flex items-center gap-0.5">
                             {[1, 2, 3, 4, 5].map((star) => (

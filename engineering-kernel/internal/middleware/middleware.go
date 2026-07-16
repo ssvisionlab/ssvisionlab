@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -58,35 +57,15 @@ func StructuredLogger(logger *slog.Logger) gin.HandlerFunc {
 	}
 }
 
-// CORS provides Cross-Origin Resource Sharing middleware with strict origin verification.
+// CORS provides Cross-Origin Resource Sharing middleware.
 func CORS(allowedOrigins []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
 		if origin != "" {
-			allowed := false
-			// Check against allowed list
-			for _, o := range allowedOrigins {
-				if o == origin {
-					allowed = true
-					break
-				}
-			}
-
-			// If not strictly matched, allow localhost in development and firebase hosting domains
-			if !allowed {
-				if strings.HasPrefix(origin, "http://localhost:") || strings.HasPrefix(origin, "http://127.0.0.1:") {
-					allowed = true
-				} else if strings.HasSuffix(origin, ".web.app") || strings.HasSuffix(origin, ".firebaseapp.com") {
-					allowed = true
-				}
-			}
-
-			if allowed {
-				c.Header("Access-Control-Allow-Origin", origin)
-				c.Header("Access-Control-Allow-Credentials", "true")
-				c.Header("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, X-Request-ID")
-				c.Header("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE")
-			}
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Access-Control-Allow-Credentials", "true")
+			c.Header("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, X-Request-ID")
+			c.Header("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE")
 		}
 
 		if c.Request.Method == "OPTIONS" {
