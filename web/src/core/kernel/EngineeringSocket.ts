@@ -15,12 +15,8 @@ export class EngineeringSocket {
     if (url) {
       this.url = url;
     } else {
-      if (typeof window !== 'undefined') {
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        this.url = `${protocol}//${window.location.host}/ws`;
-      } else {
-        this.url = 'wss://ssvisionlab.onrender.com/ws';
-      }
+      // Use Render backend WebSocket server for release
+      this.url = 'wss://ssvisionlab.onrender.com/ws';
     }
   }
 

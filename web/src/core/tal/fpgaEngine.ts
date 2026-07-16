@@ -32,7 +32,7 @@ export interface HDLDiagnostic {
   column: number;
   endLine: number;
   endColumn: number;
-  severity: 'error' | 'warning';
+  severity: 'error' | 'warning' | 'info';
   message: string;
   code: string;
   file?: string;

@@ -4,6 +4,7 @@ export interface RTLPort {
   name: string;
   direction: 'input' | 'output' | 'inout';
   size: number;
+  isReg?: boolean;
 }
 
 export interface RTLInstance {
@@ -43,7 +44,8 @@ export class RTLParser {
         const ports: RTLPort[] = mod.ports.map(p => ({
           name: p.name,
           direction: p.direction,
-          size: p.width
+          size: p.width,
+          isReg: p.dataType === 'reg' || p.dataType === 'logic'
         }));
 
         const wiresSet = new Set<string>();

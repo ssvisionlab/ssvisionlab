@@ -20,9 +20,7 @@ class WebSocketService {
   private intentionallyClosed: boolean = false;
 
   constructor(options: WebSocketServiceOptions = {}) {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.host;
-    this.url = options.url || `${protocol}//${host}/ws`;
+    this.url = options.url || 'wss://ssvisionlab.onrender.com/ws';
     this.reconnectInterval = options.reconnectInterval || 3000;
     this.maxReconnectAttempts = options.maxReconnectAttempts || 10;
   }

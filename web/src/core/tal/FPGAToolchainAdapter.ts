@@ -135,36 +135,7 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
     await this._uploadFiles(project, files);
   }
 
-  // ── Phase 1b: Upload only design files — no testbench (for synthesize/PnR) ─
-  // Yosys cannot handle $dumpfile/$dumpvars system tasks in testbenches
-  private async syncDesignFilesOnly(project: FPGAProject): Promise<void> {
-    ProjectManager.getInstance().setProject(project);
-    const model = ProjectManager.getInstance().getProjectModel();
-    const designFiles = model 
-      ? [...model.hdlFiles, ...model.constraints] as any[] as HDLFile[]
-      : Object.values(project.files ?? {}).filter(f => {
-          const isTb = f.isTestbench || f.path.includes('tb_') || f.path.includes('_tb') || f.content.includes('$dumpvars') || f.content.includes('$dumpfile');
-          return !isTb;
-        });
-    const testbenchFiles = model 
-      ? model.testbenches as any[] as HDLFile[]
-      : Object.values(project.files ?? {}).filter(f => {
-          const isTb = f.isTestbench || f.path.includes('tb_') || f.path.includes('_tb') || f.content.includes('$dumpvars') || f.content.includes('$dumpfile');
-          return isTb;
-        });
 
-    await this._uploadFiles(project, designFiles);
-
-    const kernel = EngineeringKernel.getInstance();
-    for (const file of testbenchFiles) {
-      const backendPath = file.path;
-      try {
-        await kernel.fileService.deleteFile(project.id, backendPath);
-      } catch (e) {
-        // Ignore if file not present
-      }
-    }
-  }
 
   // ── Shared upload helper ────────────────────────────────────────────────────
   private async _uploadFiles(project: FPGAProject, files: HDLFile[]): Promise<void> {
@@ -514,7 +485,7 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
     const kernel = EngineeringKernel.getInstance();
     try {
       const projectId = await this.ensureProject(project);
-      await this.syncDesignFilesOnly({ ...project, id: projectId });
+      await this.syncFilesToBackend({ ...project, id: projectId });
 
       const topModule = this.getTopModule(project);
       const raw = await kernel.api.request<any, any>('/api/v1/synthesize', 'POST', { projectId, topModule });

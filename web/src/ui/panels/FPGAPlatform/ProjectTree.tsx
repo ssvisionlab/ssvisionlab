@@ -1,12 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { 
-  Folder, 
-  FolderOpen, 
-  FileCode, 
-  File, 
-  Plus, 
-  Trash2, 
-  ChevronDown, 
+import {
+  Folder,
+  FolderOpen,
+  FileCode,
+  File,
+  Plus,
+  Trash2,
+  ChevronDown,
   ChevronRight,
   Sparkles,
   Copy,
@@ -64,14 +64,14 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     'waveforms': true,
     'logs': true
   });
-  
+
   const [showAddModal, setShowAddModal] = useState<string | null>(null); // folder name
   const [showAddRoot, setShowAddRoot] = useState(false);
   const [showFolderModal, setShowFolderModal] = useState(false);
   const [newFileName, setNewFileName] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('blank');
-  
+
   const [renameFilePath, setRenameFilePath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [deleteConfirmPath, setDeleteConfirmPath] = useState<string | null>(null);
@@ -127,7 +127,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   // Compile status evaluation from logs
   const compileStatus = useMemo(() => {
-    const logFile = model?.logs.find(f => f.path === 'logs/compile.log');
+    const logFile = model?.logs.find((f: any) => f.path === 'logs/compile.log');
     if (!logFile || !logFile.content.trim()) return 'idle';
     return logFile.content.toLowerCase().includes('error') ? 'failed' : 'success';
   }, [model]);
@@ -173,10 +173,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   const handleCreateFile = (folder: string) => {
     if (!newFileName.trim()) return;
-    
+
     let extension = '.v';
     let isTb = false;
-    
+
     if (folder === 'testbench') {
       isTb = true;
       const typed = newFileName.trim();
@@ -198,12 +198,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       extension = lastDot !== -1 ? newFileName.substring(lastDot) : '.v';
     }
 
-    const cleanName = newFileName.trim().endsWith(extension) 
-      ? newFileName.trim() 
+    const cleanName = newFileName.trim().endsWith(extension)
+      ? newFileName.trim()
       : `${newFileName.trim()}${extension}`;
 
     const path = folder ? `${folder}/${cleanName}` : cleanName;
-    
+
     let defaultContent = '';
     if (folder === 'hdl' || !folder) {
       const moduleName = cleanName.replace(/\..+$/, '');
@@ -290,25 +290,25 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   return (
     <div className="flex flex-col h-full bg-[#0b0f19] border-r border-slate-800 text-slate-300 w-full select-none">
-      
+
       {/* Explorer Header */}
       <div className="flex items-center justify-between px-3 py-2.5 border-b border-slate-800 bg-[#070b13] shrink-0">
         <div className="flex items-center gap-1.5">
           <Sparkles size={14} className="text-sky-400" />
           <span className="font-extrabold text-[10px] uppercase tracking-wider text-slate-200">FPGA Explorer</span>
         </div>
-        
+
         {/* Header Controls (F11) */}
         <div className="flex items-center gap-1">
-          <button 
-            onClick={() => setShowAddRoot(true)} 
+          <button
+            onClick={() => setShowAddRoot(true)}
             className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white border-none bg-transparent cursor-pointer"
             title="Create File at Root"
           >
             <Plus size={12} />
           </button>
-          <button 
-            onClick={() => setShowFolderModal(true)} 
+          <button
+            onClick={() => setShowFolderModal(true)}
             className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white border-none bg-transparent cursor-pointer"
             title="Create Custom Folder"
           >
@@ -335,13 +335,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
             autoFocus
           />
           <div className="flex justify-end gap-1.5">
-            <button 
+            <button
               onClick={() => setShowFolderModal(false)}
               className="px-2.5 py-1 text-[10px] rounded hover:bg-slate-800 text-slate-400 bg-transparent border-none cursor-pointer"
             >
               Cancel
             </button>
-            <button 
+            <button
               onClick={handleCreateFolder}
               className="px-2.5 py-1 text-[10px] rounded bg-sky-600 hover:bg-sky-500 text-white font-bold border-none cursor-pointer"
             >
@@ -368,13 +368,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
             autoFocus
           />
           <div className="flex justify-end gap-1.5">
-            <button 
+            <button
               onClick={() => { setShowAddRoot(false); setNewFileName(''); }}
               className="px-2.5 py-1 text-[10px] rounded hover:bg-slate-800 text-slate-400 bg-transparent border-none cursor-pointer"
             >
               Cancel
             </button>
-            <button 
+            <button
               onClick={() => handleCreateFile('')}
               className="px-2.5 py-1 text-[10px] rounded bg-sky-600 hover:bg-sky-500 text-white font-bold border-none cursor-pointer"
             >
@@ -393,7 +393,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           return (
             <div key={folder} className="flex flex-col">
               {/* Folder Row */}
-              <div 
+              <div
                 className="flex items-center justify-between group px-1 py-1 rounded hover:bg-slate-800/50 cursor-pointer"
                 onClick={() => toggleFolder(folder)}
               >
@@ -437,7 +437,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                     }}
                     autoFocus
                   />
-                  
+
                   {/* Verilog templates selector */}
                   {folder === 'hdl' && (
                     <div className="flex flex-col gap-0.5">
@@ -456,13 +456,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                   )}
 
                   <div className="flex justify-end gap-1.5 mt-1">
-                    <button 
+                    <button
                       onClick={() => setShowAddModal(null)}
                       className="px-2 py-0.5 text-[9px] rounded hover:bg-slate-800 text-slate-400 bg-transparent border-none cursor-pointer"
                     >
                       Cancel
                     </button>
-                    <button 
+                    <button
                       onClick={() => handleCreateFile(folder)}
                       className="px-2 py-0.5 text-[9px] rounded bg-sky-600 hover:bg-sky-500 text-white font-bold border-none cursor-pointer"
                     >
@@ -483,7 +483,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                       const fileExt = file.name.split('.').pop();
                       const isRenameMode = renameFilePath === file.path;
                       const isMoveMode = moveFilePath === file.path;
-                      
+
                       // Evaluate compilation status for Verilog files
                       const isVerilog = file.name.endsWith('.v');
                       const isTopModule = (() => {
@@ -492,7 +492,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         const moduleName = match ? match[1] : file.name.replace(/\.[^/.]+$/, "");
                         return moduleName === project.topModule;
                       })();
-                      
+
                       return (
                         <div
                           key={file.path}
@@ -546,7 +546,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                   <File size={12} className="text-emerald-400 shrink-0" />
                                 )}
                                 <span className="truncate text-[11px]">{file.name}</span>
-                                
+
                                 {/* Dirty dot indicator */}
                                 {file.isDirty && (
                                   <span className="w-1.5 h-1.5 rounded-full bg-amber-450 shrink-0 animate-pulse" title="Unsaved edits" />
@@ -675,7 +675,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                   const moduleName = match ? match[1] : file.name.replace(/\.[^/.]+$/, "");
                   return moduleName === project.topModule;
                 })();
-                
+
                 return (
                   <div
                     key={file.path}
@@ -729,7 +729,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                             <File size={12} className="text-emerald-400 shrink-0" />
                           )}
                           <span className="truncate text-[11px] font-mono">{file.name}</span>
-                          
+
                           {/* Dirty dot indicator */}
                           {file.isDirty && (
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-450 shrink-0 animate-pulse" title="Unsaved edits" />
@@ -828,13 +828,37 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
       {/* Custom Context Menu */}
       {contextMenu && (
-        <div 
+        <div
           className="fixed bg-[#121824] border border-slate-800 rounded-lg shadow-2xl py-1.5 z-[9999] min-w-[160px] text-xs text-slate-200"
           style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
           onClick={(e) => e.stopPropagation()}
         >
           {(() => {
-            const file = project.files[contextMenu.filePath];
+            let file: HDLFile | undefined = undefined;
+            if (model) {
+              const allFiles = [
+                ...model.hdlFiles,
+                ...model.testbenches,
+                ...model.constraints,
+                ...model.reports,
+                ...model.waveforms,
+                ...model.logs,
+                ...model.buildOutputs
+              ];
+              const found = allFiles.find(f => f.path === contextMenu.filePath);
+              if (found) {
+                file = {
+                  path: found.path,
+                  content: found.content,
+                  name: found.name,
+                  language: found.language as any,
+                  isDirty: found.isDirty
+                };
+              }
+            }
+            if (!file) {
+              file = project.files[contextMenu.filePath];
+            }
             if (!file) return null;
             const isVerilogFile = file.name.endsWith('.v');
             return (

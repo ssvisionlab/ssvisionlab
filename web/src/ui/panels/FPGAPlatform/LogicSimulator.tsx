@@ -108,7 +108,7 @@ export const LogicSimulator: React.FC = () => {
   const handleToggleInput = (id: string) => {
     setComponents(prev => prev.map(node => {
       if (node.id === id && node.type === 'input') {
-        return { ...node, value: node.value === 1 ? 0 : 0, ...{ value: node.value === 1 ? 0 : 1 } };
+        return { ...node, value: node.value === 1 ? 0 : 1 };
       }
       return node;
     }));
@@ -548,8 +548,9 @@ export const LogicSimulator: React.FC = () => {
                         strokeWidth="1"
                         onClick={(e) => handlePortClick(e, node.id, false)}
                         className="cursor-pointer hover:fill-sky-400"
-                        title="Input Pin A"
-                      />
+                      >
+                        <title>Input Pin A</title>
+                      </circle>
                       {/* Port 2 dot (only for AND/OR/XOR gates) */}
                       {(node.type === 'and' || node.type === 'or' || node.type === 'xor') && (
                         <circle
@@ -561,8 +562,9 @@ export const LogicSimulator: React.FC = () => {
                           strokeWidth="1"
                           onClick={(e) => handlePortClick(e, node.id, false)}
                           className="cursor-pointer hover:fill-sky-400"
-                          title="Input Pin B"
-                        />
+                        >
+                          <title>Input Pin B</title>
+                        </circle>
                       )}
                     </>
                   )}
@@ -578,8 +580,9 @@ export const LogicSimulator: React.FC = () => {
                       strokeWidth="1"
                       onClick={(e) => handlePortClick(e, node.id, true)}
                       className="cursor-pointer hover:fill-cyan-300"
-                      title="Route Output wire"
-                    />
+                    >
+                      <title>Route Output wire</title>
+                    </circle>
                   )}
 
                   {/* Toggle Switch Button overlay inside input switches */}

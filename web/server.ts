@@ -87,7 +87,7 @@ interface MockArtifact {
   id: string;
   buildId: string;
   tool: string;
-  type: 'log' | 'vcd' | 'waveform' | 'bitstream' | 'netlist';
+  type: 'log' | 'vcd' | 'waveform' | 'bitstream' | 'netlist' | 'model' | 'graph';
   path: string;
   content: string; // Plaintext or Base64
 }
@@ -257,13 +257,13 @@ function generateHexFromC(mainC: string): string {
   if (loopStatements.length > 0) {
     let currentStates: Record<string, number> = {};
     for (const stmt of loopStatements) {
-      if (stmt.type === 'write') {
+      if (stmt.type === 'write' && stmt.pin) {
         const pinIdx = pinNames.indexOf(stmt.pin);
         if (pinIdx !== -1) {
           instructions.push(0x10, pinIdx, stmt.value || 0);
           currentStates[stmt.pin] = stmt.value || 0;
         }
-      } else if (stmt.type === 'toggle') {
+      } else if (stmt.type === 'toggle' && stmt.pin) {
         const pinIdx = pinNames.indexOf(stmt.pin);
         if (pinIdx !== -1) {
           const nextVal = currentStates[stmt.pin] === 1 ? 0 : 1;
@@ -375,11 +375,29 @@ function launchJobPipeline(type: string, projectId: string, payload: any) {
       realResult = { success: realSuccess, netlist: netlistContent };
       
       extraArtifacts.push({
-        id: `art_netlist_${Math.random().toString(36).substring(2, 11)}`,
-        buildId: '', // Filled later
+        id: `art_beh_${Math.random().toString(36).substring(2, 11)}`,
+        buildId: '',
+        tool: 'iverilog',
+        type: 'model',
+        path: 'BehavioralRTL.json',
+        content: netlistContent
+      });
+
+      extraArtifacts.push({
+        id: `art_net_${Math.random().toString(36).substring(2, 11)}`,
+        buildId: '',
         tool: 'iverilog',
         type: 'netlist',
-        path: 'compiled_netlist.json',
+        path: 'netlist.json',
+        content: netlistContent
+      });
+
+      extraArtifacts.push({
+        id: `art_graph_${Math.random().toString(36).substring(2, 11)}`,
+        buildId: '',
+        tool: 'iverilog',
+        type: 'graph',
+        path: 'rtl_graph.json',
         content: netlistContent
       });
 
@@ -418,11 +436,29 @@ function launchJobPipeline(type: string, projectId: string, payload: any) {
       };
 
       extraArtifacts.push({
+        id: `art_beh_${Math.random().toString(36).substring(2, 11)}`,
+        buildId: '',
+        tool: 'yosys',
+        type: 'model',
+        path: 'BehavioralRTL.json',
+        content: JSON.stringify(synthRes.netlist, null, 2)
+      });
+
+      extraArtifacts.push({
         id: `art_net_${Math.random().toString(36).substring(2, 11)}`,
         buildId: '',
         tool: 'yosys',
         type: 'netlist',
-        path: 'schematic_netlist.json',
+        path: 'netlist.json',
+        content: JSON.stringify(synthRes.netlist, null, 2)
+      });
+
+      extraArtifacts.push({
+        id: `art_graph_${Math.random().toString(36).substring(2, 11)}`,
+        buildId: '',
+        tool: 'yosys',
+        type: 'graph',
+        path: 'rtl_graph.json',
         content: JSON.stringify(synthRes.netlist, null, 2)
       });
 

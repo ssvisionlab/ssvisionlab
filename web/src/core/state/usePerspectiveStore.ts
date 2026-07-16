@@ -6,7 +6,7 @@ export type PerspectiveType = 'dashboard' | 'hdl' | 'logic_simulator' | 'simulat
 interface PerspectiveState {
   activePerspective: PerspectiveType;
   setActivePerspective: (perspective: PerspectiveType) => void;
-  
+
   // The Engineering Canvas manages the active view (e.g. digital_twin, monaco, waveform)
   activeCanvasView: string;
   setActiveCanvasView: (viewId: string) => void;
@@ -16,17 +16,17 @@ export const usePerspectiveStore = create<PerspectiveState>()(
   persist(
     (set) => ({
       activePerspective: 'dashboard', // Project Summary Dashboard is default first page
-      
+
       setActivePerspective: (perspective) => {
         // Automatically switch canvas based on perspective
         const viewMap: Record<PerspectiveType, string> = {
-          dashboard:       'dashboard',
-          board:           'digital_twin',
-          hdl:             'monaco',
+          dashboard: 'dashboard',
+          board: 'digital_twin',
+          hdl: 'monaco',
           logic_simulator: 'logic_simulator',
-          simulation:      'waveform',
-          schematic:       'rtl_viewer',
-          programming:     'pin_planner',
+          simulation: 'waveform',
+          schematic: 'rtl_viewer',
+          programming: 'pin_planner',
         };
         set({ activePerspective: perspective, activeCanvasView: viewMap[perspective] ?? 'dashboard' });
       },

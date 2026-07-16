@@ -112,12 +112,10 @@ export class EngineeringAPI {
   constructor(baseUrl?: string) {
     if (baseUrl) {
       this.baseUrl = baseUrl;
-    } else if (typeof window !== 'undefined') {
-      // Always route through local server proxy to bypass CORS
-      this.baseUrl = window.location.origin;
     } else {
-      this.baseUrl = '';
+      this.baseUrl = 'https://ssvisionlab.onrender.com';
     }
+    apiClient.setBaseUrl(this.baseUrl);
   }
 
   public setBaseUrl(url: string): void {

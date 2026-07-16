@@ -730,7 +730,10 @@ New fields introduced / resolved:
 			var sourceFiles []string
 			for _, f := range workspace.Files {
 				if strings.HasSuffix(f.Path, ".v") {
-					sourceFiles = append(sourceFiles, f.Path)
+					isTb := strings.Contains(f.Path, "_tb") || strings.Contains(f.Path, "tb_") || strings.Contains(f.Path, "testbench")
+					if !isTb {
+						sourceFiles = append(sourceFiles, f.Path)
+					}
 				}
 			}
 			inputs["sourceFiles"] = sourceFiles

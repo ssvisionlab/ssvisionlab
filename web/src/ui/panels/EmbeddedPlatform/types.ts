@@ -2,7 +2,7 @@ export interface EmbeddedFile {
   name: string;
   path: string;
   content: string;
-  language: 'c' | 'h' | 'cpp' | 'json' | 'ini' | 'log' | 'makefile';
+  language: 'c' | 'h' | 'cpp' | 'json' | 'ini' | 'log' | 'makefile' | 'plaintext';
   isDirty?: boolean;
 }
 

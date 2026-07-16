@@ -7,7 +7,7 @@ import { HexLoader } from '../../electronics/mcu/McuFirmware';
 import { SignalState } from '../../electronics/simulation/SignalState';
 import { McuPinMode } from '../../electronics/mcu/McuPin';
 
-interface SimulationState {
+interface SimulationStoreState {
   isSimulating: boolean;
   activeSimulationId: string | null;
   waveformData: any | null; // Placeholder for VCD or waveform json
@@ -111,7 +111,7 @@ function findSessionSignal(pinName: string, signalsMap: Record<string, number>) 
   return null;
 }
 
-export const useSimulationStore = create<SimulationState>((set) => ({
+export const useSimulationStore = create<SimulationStoreState>((set) => ({
   isSimulating: false,
   activeSimulationId: null,
   waveformData: null,
