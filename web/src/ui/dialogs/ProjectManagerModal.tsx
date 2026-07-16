@@ -708,12 +708,26 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
         ? res.files 
         : (res.files ? Object.values(res.files) : []);
       
+      const decodeBase64 = (b64: string): string => {
+        try {
+          const binString = atob(b64);
+          const bytes = Uint8Array.from(binString, (m) => m.codePointAt(0)!);
+          return new TextDecoder().decode(bytes);
+        } catch {
+          try {
+            return atob(b64);
+          } catch {
+            return b64;
+          }
+        }
+      };
+
       filesArray.forEach((f: any) => {
         const ext = f.path.split('.').pop() || 'v';
         loadedFiles[f.path] = {
           name: f.path.split('/').pop() || f.path,
           path: f.path,
-          content: f.content,
+          content: decodeBase64(f.content),
           language: ext as any,
           isTestbench: f.isTestbench ?? f.path.includes('tb')
         };

@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, ReactNode, useCallback, useEffect, useRef } from 'react';
 import { EngineeringKernel } from '../../../core/kernel/EngineeringKernel';
 import { FPGAProject, HDLFile } from '../../panels/FPGAPlatform/types';
-import { usePerspectiveStore } from '../../../core/state/usePerspectiveStore';
+import { usePerspectiveStore, PerspectiveType } from '../../../core/state/usePerspectiveStore';
+import { apiClient } from '../../../core/api/ApiClient';
 import { useProjectStore } from '../../../core/state/useProjectStore';
 import { FPGAToolchainAdapter } from '../../../core/tal/FPGAToolchainAdapter';
 import { VCDParser } from '../../../core/tal/vcdParser';
@@ -115,6 +116,63 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     }
     ProjectManager.getInstance().setProject(project);
   }, [project]);
+
+  // Automatically register local placeholder project on the server when loaded
+  useEffect(() => {
+    if (project && (project.id === 'ssvisionlab_default' || project.id.startsWith('local_') || project.id.startsWith('fpga_'))) {
+      const initServerProject = async () => {
+        const kernel = EngineeringKernel.getInstance();
+        try {
+          const serverProj = await kernel.projectService.createProject(project.name);
+          const serverId = serverProj.id as string;
+          // Register in the API client cache
+          apiClient.registerProjectId(project.id, serverId);
+          
+          // Also sync files of the default project to the server so it has the files!
+          const filesArray = Object.values(project.files);
+          for (const file of filesArray) {
+            await kernel.fileService.createFile(serverId, file.path, file.content);
+          }
+
+          // Update project ID in our local state
+          setProject(prev => {
+            if (!prev || prev.id !== project.id) return prev;
+            return {
+              ...prev,
+              id: serverId
+            };
+          });
+        } catch (e) {
+          console.warn('[FPGAWorkbench] Failed to initialize project on server:', e);
+        }
+      };
+      initServerProject();
+    }
+  }, [project?.id]);
+
+  // Register active project data provider with ApiClient for transparent self-healing
+  useEffect(() => {
+    apiClient.registerProjectDataProvider(() => {
+      if (!project) return null;
+      return {
+        name: project.name,
+        files: project.files,
+        topModule: project.topModule
+      };
+    });
+  }, [project]);
+
+  useEffect(() => {
+    apiClient.onProjectIdChange((localId, serverId) => {
+      setProject(prev => {
+        if (!prev || prev.id !== localId) return prev;
+        return {
+          ...prev,
+          id: serverId
+        };
+      });
+    });
+  }, [setProject]);
 
   // Project loaded/switched lifecycle manager
   useEffect(() => {
@@ -268,13 +326,27 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         ? res.files 
         : (res.files ? Object.values(res.files) : []);
       
+      const decodeBase64 = (b64: string): string => {
+        try {
+          const binString = atob(b64);
+          const bytes = Uint8Array.from(binString, (m) => m.codePointAt(0)!);
+          return new TextDecoder().decode(bytes);
+        } catch {
+          try {
+            return atob(b64);
+          } catch {
+            return b64;
+          }
+        }
+      };
+
       filesArray.forEach((f: any) => {
         const ext = f.path.split('.').pop() || 'v';
         const stdPath = resolveStdPath(f.path);
         loadedFiles[stdPath] = {
           name: f.name || f.path.split('/').pop() || f.path,
           path: stdPath,
-          content: f.content,
+          content: decodeBase64(f.content),
           language: ext as any,
           isTestbench: f.isTestbench ?? stdPath.startsWith('testbench/')
         };
@@ -310,10 +382,44 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
           return { ...prev, files: mergedFiles };
         });
       }
-    } catch (e) {
-      console.warn('[FPGAWorkbench] Backend offline – using local project state.', e);
+    } catch (e: any) {
+      if (e && e.message && e.message.includes('project not found or inactive in session')) {
+        console.warn('[FPGAWorkbench] Project session lost on server. Re-registering...', project.id);
+        const initServerProject = async () => {
+          const kernel = EngineeringKernel.getInstance();
+          try {
+            const serverProj = await kernel.projectService.createProject(project.name);
+            const serverId = serverProj.id as string;
+            apiClient.registerProjectId(project.id, serverId);
+            
+            // Upload all current files
+            const filesArray = Object.values(project.files);
+            for (const file of filesArray) {
+              await kernel.fileService.createFile(serverId, file.path, file.content);
+            }
+
+            if (project.topModule) {
+              await apiClient.put(`/api/v1/project/${serverId}/top`, { topModule: project.topModule });
+            }
+
+            setProject(prev => {
+              if (!prev || prev.id !== project.id) return prev;
+              return {
+                ...prev,
+                id: serverId
+              };
+            });
+            console.log('[FPGAWorkbench] Re-registered project on server with ID:', serverId);
+          } catch (err) {
+            console.error('[FPGAWorkbench] Failed to re-register project:', err);
+          }
+        };
+        initServerProject();
+      } else {
+        console.warn('[FPGAWorkbench] Backend offline – using local project state.', e);
+      }
     }
-  }, [project]);
+  }, [project, setProject]);
 
   const initialSynced = useRef(false);
   useEffect(() => {
@@ -464,7 +570,17 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       const logText = res.logs.map(l => `[${l.timestamp}] [${l.type.toUpperCase()}] ${l.text}`).join('\n');
       updateVirtualFile('logs/compile.log', logText, 'log');
     }
-    // RC-2: Local artifact generation removed. Backend generates all artifacts.
+    if (res.success) {
+      if (res.behavioralRTL) {
+        updateVirtualFile('build/BehavioralRTL.json', res.behavioralRTL, 'json');
+      }
+      if (res.netlist) {
+        updateVirtualFile('build/netlist.json', res.netlist, 'json');
+      }
+      if (res.rtlGraph) {
+        updateVirtualFile('build/rtl_graph.json', res.rtlGraph, 'json');
+      }
+    }
     return res;
   }), [project, executeJob, setActivePerspective, updateVirtualFile]);
 
@@ -484,14 +600,24 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
   }), [project, executeJob, setActivePerspective, updateVirtualFile]);
 
   const handleSynthesize = useCallback(() => executeJob('Synthesis', async () => {
-    setActivePerspective('schematic');
+    setActivePerspective('schematic' as PerspectiveType);
     setActiveCanvasView('rtl_viewer');
     const res = await toolchain.synthesize(project!);
     if (res.logs && res.logs.length > 0) {
       const logText = res.logs.map(l => `[${l.timestamp}] [${l.type.toUpperCase()}] ${l.text}`).join('\n');
       updateVirtualFile('logs/synthesis.log', logText, 'log');
     }
-    // RC-2: Local artifact generation removed. Backend generates all artifacts.
+    if (res.success) {
+      if (res.behavioralRTL) {
+        updateVirtualFile('build/BehavioralRTL.json', res.behavioralRTL, 'json');
+      }
+      if (res.netlist) {
+        updateVirtualFile('build/netlist.json', res.netlist, 'json');
+      }
+      if (res.rtlGraph) {
+        updateVirtualFile('build/rtl_graph.json', res.rtlGraph, 'json');
+      }
+    }
     return res;
   }), [project, executeJob, setActivePerspective, setActiveCanvasView, updateVirtualFile]);
 
