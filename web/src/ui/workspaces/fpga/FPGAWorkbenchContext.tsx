@@ -211,22 +211,6 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     // Synchronize the simulation store
     useSimulationStore.getState().setRuntimeSession(session);
 
-    // Load waveforms if any, else clear to avoid leaking from other projects
-    const vcdFile = project.files['waveforms/simulation.vcd'];
-    if (vcdFile && vcdFile.content) {
-      setVcdContent(vcdFile.content);
-      try {
-        const parsed = VCDParser.parse(vcdFile.content);
-        setWaveformSignals(parsed.signals || []);
-      } catch (err) {
-        console.warn('Failed to parse VCD on project switch:', err);
-        setWaveformSignals([]);
-      }
-    } else {
-      setVcdContent('');
-      setWaveformSignals([]);
-    }
-
     // Reset other session specific UI states to avoid leaks
     setSelectedSignal(null);
     setSelectedModule(null);
@@ -239,6 +223,29 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     });
     
   }, [project?.id]);
+
+  // Synchronize and parse VCD waveform data when waveforms/simulation.vcd changes
+  useEffect(() => {
+    if (!project) {
+      setVcdContent('');
+      setWaveformSignals([]);
+      return;
+    }
+    const vcdFile = project.files['waveforms/simulation.vcd'];
+    if (vcdFile && vcdFile.content) {
+      setVcdContent(vcdFile.content);
+      try {
+        const parsed = VCDParser.parse(vcdFile.content);
+        setWaveformSignals(parsed.signals || []);
+      } catch (err) {
+        console.warn('Failed to parse VCD content:', err);
+        setWaveformSignals([]);
+      }
+    } else {
+      setVcdContent('');
+      setWaveformSignals([]);
+    }
+  }, [project?.files?.['waveforms/simulation.vcd']?.content]);
 
   // Synchronize runtime session files and trigger re-analysis when project files are modified
   useEffect(() => {
