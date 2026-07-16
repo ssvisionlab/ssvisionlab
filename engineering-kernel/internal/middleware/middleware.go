@@ -72,9 +72,11 @@ func CORS(allowedOrigins []string) gin.HandlerFunc {
 				}
 			}
 
-			// If not strictly matched, allow localhost in development
+			// If not strictly matched, allow localhost in development and firebase hosting domains
 			if !allowed {
 				if strings.HasPrefix(origin, "http://localhost:") || strings.HasPrefix(origin, "http://127.0.0.1:") {
+					allowed = true
+				} else if strings.HasSuffix(origin, ".web.app") || strings.HasSuffix(origin, ".firebaseapp.com") {
 					allowed = true
 				}
 			}
