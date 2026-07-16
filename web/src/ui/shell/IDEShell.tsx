@@ -310,7 +310,7 @@ export const IDEShell: React.FC = () => {
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
 
   // Workspace management state to allow switching back to other environments
-  const { activeWorkspace, setWorkspace, getWorkspaceLabel, workspace } = useWorkspaceManager();
+  const { activeWorkspace, setWorkspace, getWorkspaceLabel } = useWorkspaceManager();
   const [isWorkspaceDropdownOpen, setIsWorkspaceDropdownOpen] = useState(false);
 
   const workspaceOptions = useMemo(() => {
@@ -1610,8 +1610,11 @@ export const IDEShell: React.FC = () => {
               const isHovered = hoveredItemId === key;
 
               // Compute bevelled class when active and hovered
-              const getBevelledStyle = (id: string, view: string) => {
+              const getBevelledStyle = (id: string, view: string, active: boolean) => {
                 const base = "border border-solid transform scale-110 transition-all duration-150 rounded-xl ";
+                if (!active) {
+                  return base + 'bg-[#1b2230]/95 text-slate-200 border-[#30363d]/80 shadow-[0_4px_12px_rgba(0,0,0,0.5)]';
+                }
                 if (id === 'hdl') {
                   return base + 'bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 text-slate-950 border-t-amber-100 border-b-amber-700 border-x-amber-400 shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.6),0_3px_6px_rgba(0,0,0,0.3),0_0_12px_rgba(245,158,11,0.6)]';
                 }
@@ -1638,21 +1641,22 @@ export const IDEShell: React.FC = () => {
 
               // Determine icon representation
               let renderedIcon = item.icon;
-              if (isActive && isHovered) {
+              if (isHovered) {
+                const iconColor = isActive ? "text-slate-950" : "text-slate-200";
                 if (item.id === 'hdl') {
-                  renderedIcon = <RotateCw size={18} className={`text-slate-950 ${activeJob.status === 'running' && activeJob.stage === 'Compile' ? 'animate-spin' : ''}`} />;
+                  renderedIcon = <RotateCw size={18} className={`${iconColor} ${activeJob.status === 'running' && activeJob.stage === 'Compile' ? 'animate-spin' : ''}`} />;
                 } else if (item.id === 'simulation') {
-                  renderedIcon = <Activity size={18} className={`text-slate-950 ${activeJob.status === 'running' && activeJob.stage === 'Simulation' ? 'animate-pulse' : ''}`} />;
+                  renderedIcon = <Activity size={18} className={`${iconColor} ${activeJob.status === 'running' && activeJob.stage === 'Simulation' ? 'animate-pulse' : ''}`} />;
                 } else if (item.id === 'schematic' && item.canvasView === 'rtl_viewer') {
-                  renderedIcon = <Layers size={18} className={`text-slate-950 ${activeJob.status === 'running' && activeJob.stage === 'Synthesis' ? 'animate-pulse' : ''}`} />;
+                  renderedIcon = <Layers size={18} className={`${iconColor} ${activeJob.status === 'running' && activeJob.stage === 'Synthesis' ? 'animate-pulse' : ''}`} />;
                 } else if (item.id === 'schematic' && item.canvasView === 'floorplan_studio') {
-                  renderedIcon = <LayoutGrid size={18} className="text-slate-950" />;
+                  renderedIcon = <LayoutGrid size={18} className={iconColor} />;
                 } else if (item.id === 'programming' && item.canvasView === 'pin_planner') {
-                  renderedIcon = <Grid size={18} className="text-slate-950" />;
+                  renderedIcon = <Grid size={18} className={iconColor} />;
                 } else if (item.id === 'board') {
-                  renderedIcon = <Cpu size={18} className={`text-slate-950 ${activeJob.status === 'running' && activeJob.stage === 'Configure Twin' ? 'animate-spin' : 'animate-pulse'}`} />;
+                  renderedIcon = <Cpu size={18} className={`${iconColor} ${activeJob.status === 'running' && activeJob.stage === 'Configure Twin' ? 'animate-spin' : 'animate-pulse'}`} />;
                 } else if (item.id === 'dashboard') {
-                  renderedIcon = <Home size={18} className="text-slate-950" />;
+                  renderedIcon = <Home size={18} className={iconColor} />;
                 }
               }
 
@@ -1705,14 +1709,14 @@ export const IDEShell: React.FC = () => {
                       }
                     }}
                     className={`h-9 flex items-center justify-center transition-all duration-150 cursor-pointer outline-none ${
-                      isActive && isHovered
-                        ? `absolute right-[5px] top-0 w-max px-3.5 z-50 rounded-lg gap-1.5 ${getBevelledStyle(item.id, item.canvasView)}`
+                      isHovered
+                        ? `absolute right-[5px] top-0 w-max px-3.5 z-50 rounded-lg gap-1.5 ${getBevelledStyle(item.id, item.canvasView, isActive)}`
                         : `relative w-9 rounded-full ${isActive ? item.activeClass : `bg-transparent text-slate-500 hover:text-slate-200 border border-transparent ${item.hoverClass}`}`
                     }`}
                   >
-                    {isActive && isHovered ? (
+                    {isHovered ? (
                       <>
-                        <span className="font-sans font-extrabold text-[10.5px] uppercase tracking-wider text-slate-950 select-none">
+                        <span className={`font-sans font-extrabold text-[10.5px] uppercase tracking-wider select-none ${isActive ? 'text-slate-950' : 'text-slate-200'}`}>
                           {getActionLabel(item.id, item.canvasView)}
                         </span>
                         {renderedIcon}
@@ -1725,41 +1729,6 @@ export const IDEShell: React.FC = () => {
                       <div className={`absolute right-0 top-2.5 bottom-2.5 w-1 rounded-l ${item.colorClass.replace('text-', 'bg-')}`} />
                     )}
                   </button>
-                  
-                  {/* Premium Hover tooltip showing icon with name except for Home */}
-                  <div 
-                    className={`absolute right-14 top-1/2 -translate-y-1/2 bg-[#1b2230]/95 border border-[#30363D]/80 text-[10.5px] text-slate-200 font-extrabold px-3 py-1.5 rounded-lg shadow-2xl whitespace-nowrap opacity-0 group-hover:opacity-100 transition-all duration-200 ease-out transform translate-x-2 group-hover:translate-x-0 z-50 flex items-center gap-2.5 backdrop-blur-md pointer-events-none ${isActive ? 'hidden' : ''}`}
-                  >
-                    {item.id !== 'dashboard' ? (
-                      <>
-                        <div className={`p-1 rounded bg-slate-800/50 ${item.colorClass}`}>
-                          {item.id === 'hdl' ? <RotateCw size={12} className={activeJob.status === 'running' && activeJob.stage === 'Compile' ? 'animate-spin' : ''} /> :
-                           item.id === 'simulation' ? <Activity size={12} className={activeJob.status === 'running' && activeJob.stage === 'Simulation' ? 'animate-pulse' : ''} /> :
-                           item.id === 'schematic' && item.canvasView === 'rtl_viewer' ? <Layers size={12} className={activeJob.status === 'running' && activeJob.stage === 'Synthesis' ? 'animate-pulse' : ''} /> :
-                           item.id === 'board' ? <Cpu size={12} className={activeJob.status === 'running' && activeJob.stage === 'Configure Twin' ? 'animate-spin' : ''} /> :
-                           React.cloneElement(item.icon, { size: 12 })}
-                        </div>
-                        <div className="flex flex-col leading-none">
-                          <span className="font-sans font-bold text-slate-100">{item.label}</span>
-                          <span className="text-[8px] text-slate-500 font-normal font-sans mt-0.5">
-                            <span className="text-emerald-400 font-semibold uppercase tracking-wider">
-                              {item.id === 'hdl' && (project?.topModule ? 'Click to Compile' : 'No top module selected')}
-                              {item.id === 'simulation' && 'Click to Simulate'}
-                              {item.id === 'schematic' && item.canvasView === 'rtl_viewer' && 'Click to Synthesize'}
-                              {item.id === 'board' && 'Click to Configure Twin'}
-                              {item.id === 'programming' && 'Click to Place & Route'}
-                              {item.id === 'schematic' && item.canvasView === 'floorplan_studio' && 'Click to View Floorplan'}
-                            </span>
-                          </span>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="flex flex-col leading-none">
-                        <span className="font-sans font-bold text-slate-100">{item.label}</span>
-                        <span className="text-[8px] text-slate-500 font-normal font-sans mt-0.5">{item.desc}</span>
-                      </div>
-                    )}
-                  </div>
                 </div>
               );
             })}
