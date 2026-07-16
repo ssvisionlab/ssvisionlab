@@ -113,7 +113,11 @@ export class EngineeringAPI {
     if (baseUrl) {
       this.baseUrl = baseUrl;
     } else {
-      this.baseUrl = 'https://ssvisionlab.onrender.com';
+      if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+        this.baseUrl = 'http://localhost:8080';
+      } else {
+        this.baseUrl = 'https://ssvisionlab.onrender.com';
+      }
     }
     apiClient.setBaseUrl(this.baseUrl);
   }
