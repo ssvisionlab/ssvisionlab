@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { WorkspaceProvider } from './core/services';
 import { useWorkbenchStore } from './core/state/useWorkbenchStore';
+import { usePerspectiveStore } from './core/state/usePerspectiveStore';
 import { useProjectStore } from './core/state/useProjectStore';
 import { EngineeringKernel } from './core/kernel/EngineeringKernel';
 import { PLAYGROUND_PROJECTS } from './ui/components/CodeGenerator';
@@ -796,6 +797,7 @@ export default function App() {
                         setActiveProjectId('basys3_fpga');
                         setActiveView('playground');
                         useWorkbenchStore.getState().setActiveWorkspace('fpga_development');
+                        usePerspectiveStore.getState().setActivePerspective('dashboard');
                       }}
                       className="flex items-center gap-2 px-5 py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs uppercase tracking-wider transition-all cursor-pointer border-none shadow-md hover:shadow-blue-500/20"
                     >
@@ -811,6 +813,7 @@ export default function App() {
                 const isFPGA = projectId === 'basys3_fpga' || projectId.includes('basys3') || projectId.includes('fpga');
                 if (isFPGA) {
                   useWorkbenchStore.getState().setActiveWorkspace('fpga_development');
+                  usePerspectiveStore.getState().setActivePerspective('dashboard');
                   setActiveView('playground');
                 } else {
                   setActiveView('coming_soon');
