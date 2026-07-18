@@ -216,13 +216,37 @@ func (pm *SessionProjectManager) CreateProject(name string, example string) (*do
 	}, nil
 }
 
-// OpenProject retrieves the active session project.
+// OpenProject retrieves or initializes the active session project.
 func (pm *SessionProjectManager) OpenProject(id string) (*domain.Project, error) {
-	pm.mutex.RLock()
-	defer pm.mutex.RUnlock()
+	pm.mutex.Lock()
+	defer pm.mutex.Unlock()
 
 	if pm.activeProject == nil || pm.activeProject.ID != id {
-		return nil, fmt.Errorf("project not found or inactive in session")
+		pm.activeProject = &SessionProject{
+			ID: id,
+			Metadata: SessionProjectMetadata{
+				Name:             "Active Project",
+				Description:      "Session-based engineering project",
+				Version:          "1.0.0",
+				TargetBoard:      "basys3",
+				TargetFPGA:       "Artix-7",
+				HDLLanguage:      "Verilog",
+				ConstraintFormat: "XDC",
+				CreatedTime:      time.Now(),
+				LastModified:     time.Now(),
+			},
+			Assets: SessionProjectAssets{
+				HDLSources:    []domain.File{},
+				Testbenches:   []domain.File{},
+				Constraints:   []domain.File{},
+				Documentation: []domain.File{},
+			},
+			Artifacts: SessionProjectArtifacts{
+				Reports:   []domain.File{},
+				Waveforms: []domain.File{},
+				Logs:      []domain.File{},
+			},
+		}
 	}
 
 	return &domain.Project{
