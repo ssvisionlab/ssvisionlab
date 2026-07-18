@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { MessageSquare, Star, X, Send, CheckCircle2, AlertCircle, Loader2, MessageCircle } from 'lucide-react';
 import { usePerspectiveStore } from '../../core/state/usePerspectiveStore';
+import { useWorkbenchStore } from '../../core/state/useWorkbenchStore';
 
 // Developer/User: Set your Google Apps Script Web App URL here
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz16NTmC47FMeulcO4jbypN5SJ0V6jikq55oFwPBNGqT0VaklEYXRDy9QOfT-6teRF41A/exec';
@@ -13,7 +14,7 @@ interface FeedbackItem {
 }
 
 export const FeedbackWidget: React.FC = () => {
-  const { activeCanvasView } = usePerspectiveStore();
+  const { activeView } = useWorkbenchStore();
   const [isOpen, setIsOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<'submit' | 'list'>('submit');
@@ -124,7 +125,7 @@ export const FeedbackWidget: React.FC = () => {
     }
   };
 
-  if (activeCanvasView !== 'dashboard') {
+  if (activeView !== 'entry') {
     return null;
   }
 
