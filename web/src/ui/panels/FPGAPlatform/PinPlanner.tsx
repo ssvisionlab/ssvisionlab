@@ -86,34 +86,31 @@ export const PinPlanner: React.FC = () => {
   // 2. Parse active ports from top verilog file via AuthoritativeProjectManager
   const assignablePorts = useMemo(() => {
     const model = ProjectManager.getInstance().getProjectModel();
-    if (!model) return [];
-    const topFile = model.hdlFiles.find(f => f.path.endsWith('top.v') || f.name === 'top.v');
-    if (!topFile) return [];
-    try {
-      const parsed = RTLParser.parse(topFile.content);
-      if (parsed && parsed[0]) {
-        const list: { name: string; direction: string }[] = [];
-        parsed[0].ports.forEach(port => {
-          if (port.size > 1) {
-            for (let i = 0; i < port.size; i++) {
-              list.push({
-                name: `${port.name}[${i}]`,
-                direction: port.direction
-              });
-            }
-          } else {
-            list.push({
-              name: port.name,
-              direction: port.direction
-            });
-          }
+    if (!model || !model.modules) return [];
+    
+    // Find the module corresponding to the top module, or fallback to the first module
+    const topModuleName = project?.topModule || model.topModule;
+    const topModule = model.modules.find(m => m.name === topModuleName) || model.modules[0];
+    if (!topModule) return [];
+    
+    const list: { name: string; direction: string }[] = [];
+    topModule.ports.forEach(port => {
+      const size = port.width || 1;
+      if (size > 1) {
+        for (let i = 0; i < size; i++) {
+          list.push({
+            name: `${port.name}[${i}]`,
+            direction: port.direction
+          });
+        }
+      } else {
+        list.push({
+          name: port.name,
+          direction: port.direction
         });
-        return list;
       }
-    } catch (e) {
-      console.warn('[PinPlanner] Failed to parse top.v ports', e);
-    }
-    return [];
+    });
+    return list;
   }, [project]);
 
   // 3. Parse XDC constraints from files on load via AuthoritativeProjectManager
@@ -398,18 +395,7 @@ export const PinPlanner: React.FC = () => {
         {/* Right: Action Icon Buttons */}
         <div className="flex items-center gap-2">
           
-          <button 
-            onClick={handlePlaceAndRoute}
-            className={`h-[26px] px-2.5 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 hover:border-indigo-500/50 text-indigo-400 hover:text-white rounded-md flex items-center justify-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wide cursor-pointer transition-all ${
-              activeJob.status === 'running' && activeJob.stage === 'Place & Route' ? 'animate-pulse' : ''
-            }`}
-            title="Generate Device Bitstream (Place & Route)"
-          >
-            <Zap size={11} className={activeJob.status === 'running' && activeJob.stage === 'Place & Route' ? 'animate-bounce text-indigo-400' : 'text-slate-400'} />
-            <span>Generate Bitstream</span>
-          </button>
 
-          <div className="h-4 w-[1px] bg-slate-800 self-center mx-1" />
 
           {/* Action Icon Buttons */}
           <button 
