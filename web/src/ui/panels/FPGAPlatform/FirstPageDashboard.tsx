@@ -21,6 +21,7 @@ export const FirstPageDashboard: React.FC = () => {
   const { 
     project, 
     handleCompile, 
+    handleSimulate,
     handleSynthesize, 
     handlePlaceAndRoute,
     handleProgram,
@@ -45,25 +46,34 @@ export const FirstPageDashboard: React.FC = () => {
       
       // Delay for a natural, visual step-by-step transition
       await new Promise(resolve => setTimeout(resolve, 1500));
+
+      // 2. Simulation (run if testbenches are present in the project)
+      const model = ProjectManager.getInstance().getProjectModel();
+      const hasTestbench = model && model.testbenches && model.testbenches.length > 0;
+      if (hasTestbench) {
+        const simRes = await handleSimulate();
+        if (!simRes || !simRes.success) return;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
       
-      // 2. Synthesize
+      // 3. Synthesize
       const synthRes = await handleSynthesize();
       if (!synthRes || !synthRes.success) return;
       
       await new Promise(resolve => setTimeout(resolve, 1500));
       
-      // 3. Place & Route
+      // 4. Place & Route
       const pnrRes = await handlePlaceAndRoute();
       if (!pnrRes || !pnrRes.success) return;
       
       await new Promise(resolve => setTimeout(resolve, 1500));
       
-      // 4. Program Twin
+      // 5. Program Twin
       await handleProgram();
     } catch (err) {
       console.error('Auto Full Flow pipeline failed:', err);
     }
-  }, [handleCompile, handleSynthesize, handlePlaceAndRoute, handleProgram]);
+  }, [handleCompile, handleSimulate, handleSynthesize, handlePlaceAndRoute, handleProgram]);
 
   const wnsText = useMemo(() => {
     const model = ProjectManager.getInstance().getProjectModel();

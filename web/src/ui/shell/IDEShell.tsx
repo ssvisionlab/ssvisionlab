@@ -108,25 +108,34 @@ export const IDEShell: React.FC = () => {
       
       // Delay for a natural, visual step-by-step transition
       await new Promise(resolve => setTimeout(resolve, 1500));
+
+      // 2. Simulation (run if testbenches are present in the project)
+      const model = ProjectManager.getInstance().getProjectModel();
+      const hasTestbench = model && model.testbenches && model.testbenches.length > 0;
+      if (hasTestbench) {
+        const simRes = await handleSimulate();
+        if (!simRes || !simRes.success) return;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
       
-      // 2. Synthesize (automatically navigates to RTL Schematic page)
+      // 3. Synthesize (automatically navigates to RTL Schematic page)
       const synthRes = await handleSynthesize();
       if (!synthRes || !synthRes.success) return;
       
       await new Promise(resolve => setTimeout(resolve, 1500));
       
-      // 3. Place & Route (automatically navigates to IO Pin Planner page)
+      // 4. Place & Route (automatically navigates to IO Pin Planner page)
       const pnrRes = await handlePlaceAndRoute();
       if (!pnrRes || !pnrRes.success) return;
       
       await new Promise(resolve => setTimeout(resolve, 1500));
       
-      // 4. Program Twin (automatically navigates to Digital Twin Board virtual simulation page)
+      // 5. Program Twin (automatically navigates to Digital Twin Board virtual simulation page)
       await handleProgram();
     } catch (err) {
       console.error('Auto Full Flow pipeline failed:', err);
     }
-  }, [handleCompile, handleSynthesize, handlePlaceAndRoute, handleProgram]);
+  }, [handleCompile, handleSimulate, handleSynthesize, handlePlaceAndRoute, handleProgram]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
