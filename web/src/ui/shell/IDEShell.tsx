@@ -1418,37 +1418,6 @@ export const IDEShell: React.FC = () => {
         {/* Context: Pin Planner */}
         {activePerspective === 'programming' && activeCanvasView === 'pin_planner' && (
           <>
-            <div className="p-3 bg-indigo-950/20 rounded-lg border border-indigo-900/30 flex flex-col gap-2">
-              <div className="flex items-center gap-1.5 text-indigo-400 font-bold">
-                <Info size={13} />
-                <span className="text-[9.5px] font-black uppercase tracking-wider">What is Pin Mapping?</span>
-              </div>
-              <p className="text-[9px] text-slate-400 leading-relaxed font-sans">
-                On FPGAs, physical package pins (like <strong className="text-indigo-300 font-mono">V17</strong>, <strong className="text-emerald-300 font-mono">U16</strong>, or <strong className="text-amber-300 font-mono">W5</strong>) are hardwired to actual board components (slideswitches, LEDs, clock crystal).
-              </p>
-              <p className="text-[9px] text-slate-400 leading-relaxed font-sans">
-                Verilog ports like <code className="text-indigo-300 font-mono bg-[#0D1117] px-1 py-0.5 rounded">sw[0]</code> or <code className="text-emerald-300 font-mono bg-[#0D1117] px-1 py-0.5 rounded">led[0]</code> must be assigned to exact pins in your <code className="text-cyan-400 font-mono">.xdc</code> constraints file to route interactive board inputs and outputs correctly.
-              </p>
-            </div>
-
-            <div className="space-y-1.5 p-2.5 bg-[#0D1117]/60 border border-slate-800 rounded-lg">
-              <span className="text-[8px] font-extrabold text-slate-500 uppercase tracking-widest block font-sans">Pin Planner Statistics</span>
-              <div className="grid grid-cols-3 gap-1.5 font-mono text-[9px]">
-                <div className="bg-[#121826]/85 border border-slate-800/90 p-1.5 rounded text-center">
-                  <span className="block text-[7.5px] text-slate-500 font-bold uppercase mb-0.5">Total</span>
-                  <strong className="text-white font-bold text-[10.5px]">{pinStats.total}</strong>
-                </div>
-                <div className="bg-emerald-500/5 border border-emerald-500/20 p-1.5 rounded text-center">
-                  <span className="block text-[7.5px] text-emerald-500 font-bold uppercase mb-0.5">Assigned</span>
-                  <strong className="text-emerald-400 font-bold text-[10.5px]">{pinStats.assigned}</strong>
-                </div>
-                <div className="bg-indigo-500/5 border border-indigo-500/20 p-1.5 rounded text-center">
-                  <span className="block text-[7.5px] text-indigo-400 font-bold uppercase mb-0.5">Unassigned</span>
-                  <strong className="text-indigo-400 font-bold text-[10.5px]">{pinStats.unassigned}</strong>
-                </div>
-              </div>
-            </div>
-
             {selectedPin ? (
               <div className="space-y-1.5 p-2 bg-cyan-950/15 border border-cyan-950/40 rounded-lg animate-fadeIn">
                 <span className="text-[8px] font-extrabold text-cyan-400 uppercase tracking-widest block font-sans">Pin Inspector</span>
@@ -1465,21 +1434,6 @@ export const IDEShell: React.FC = () => {
                 Select a physical pin in the Pin Planner layout to view its electronic properties.
               </div>
             )}
-
-            <div className="p-3 bg-[#0D1117]/60 border border-slate-800 rounded-lg font-mono text-[9px] text-slate-400 space-y-1.5">
-              <span className="text-[8px] font-extrabold text-slate-500 uppercase tracking-widest block font-sans">Constraint Status</span>
-              <div className="flex items-center justify-between">
-                <span>Active Constraints:</span>
-                <span className="text-slate-200 font-bold">{pinStats.assigned} files</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Rule Check:</span>
-                <div className="flex items-center gap-1 text-emerald-450 font-bold">
-                  <CheckCircle size={10} className="text-emerald-500" />
-                  <span>Passed</span>
-                </div>
-              </div>
-            </div>
           </>
         )}
 
