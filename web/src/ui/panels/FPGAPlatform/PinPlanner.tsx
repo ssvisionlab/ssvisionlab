@@ -256,13 +256,53 @@ export const PinPlanner: React.FC = () => {
     const next: ParsedConstraint[] = [];
     assignablePorts.forEach(port => {
       const portLower = port.name.toLowerCase();
-      const standardPin = standardBasys3Pins[portLower] || standardBasys3Pins[port.name];
+      
+      // 1. Try exact match first
+      let standardPin = standardBasys3Pins[portLower] || standardBasys3Pins[port.name];
+      
+      // 2. Fuzzy match fallback
+      if (!standardPin) {
+        if (portLower === 'clk' || portLower === 'clock' || portLower.includes('clk')) {
+          standardPin = 'W5';
+        } else if (portLower.startsWith('led') || portLower.includes('led')) {
+          const match = portLower.match(/\d+/);
+          const index = match ? parseInt(match[0], 10) : 0;
+          standardPin = standardBasys3Pins[`led[${index}]`] || 'U16';
+        } else if (portLower.startsWith('sw') || portLower.includes('switch') || portLower.startsWith('btn') || portLower.includes('button')) {
+          if (portLower.startsWith('sw') || portLower.includes('switch')) {
+            const match = portLower.match(/\d+/);
+            const index = match ? parseInt(match[0], 10) : 0;
+            standardPin = standardBasys3Pins[`sw[${index}]`] || 'V17';
+          } else {
+            // Button mapping
+            if (portLower.includes('c') || portLower.includes('center')) standardPin = 'U18';
+            else if (portLower.includes('u') || portLower.includes('up')) standardPin = 'T18';
+            else if (portLower.includes('l') || portLower.includes('left')) standardPin = 'W19';
+            else if (portLower.includes('r') || portLower.includes('right')) standardPin = 'T17';
+            else if (portLower.includes('d') || portLower.includes('down')) standardPin = 'U17';
+            else standardPin = 'U18'; // default center button
+          }
+        } else if (portLower.startsWith('an')) {
+          const match = portLower.match(/\d+/);
+          const index = match ? parseInt(match[0], 10) : 0;
+          const anodes = ['U2', 'U4', 'V4', 'W4'];
+          standardPin = anodes[index] || 'U2';
+        } else if (portLower.startsWith('seg') || portLower.startsWith('ca') || portLower.startsWith('cb') || portLower.startsWith('cc')) {
+          const cathodes: Record<string, string> = {
+            'seg[0]': 'W7', 'seg[1]': 'W6', 'seg[2]': 'U8', 'seg[3]': 'V8',
+            'seg[4]': 'U5', 'seg[5]': 'V5', 'seg[6]': 'U7', 'dp': 'V7',
+            'ca': 'W7', 'cb': 'W6', 'cc': 'U8', 'cd': 'V8', 'ce': 'U5', 'cf': 'V5', 'cg': 'U7'
+          };
+          standardPin = cathodes[portLower] || cathodes[`seg[${portLower.match(/\d+/)?.[0] || '0'}]`];
+        }
+      }
+
       if (standardPin) {
         next.push({
           portName: port.name,
           packagePin: standardPin,
           ioStandard: 'LVCMOS33',
-          isClock: portLower.includes('clk')
+          isClock: portLower.includes('clk') || portLower.includes('clock')
         });
       }
     });

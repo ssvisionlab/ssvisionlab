@@ -591,8 +591,11 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         currentProj = { ...project, topModule: model.topModule };
         setProject(currentProj);
         try {
-          const apiClient = EngineeringKernel.getInstance().apiClient;
-          await apiClient.put(`/api/v1/project/${project.id}/top`, { topModule: model.topModule });
+          await EngineeringKernel.getInstance().api.request(
+            `/api/v1/project/${project.id}/top`,
+            'PUT',
+            { topModule: model.topModule }
+          );
         } catch (e) {
           console.warn('[handleCompile] Failed to set auto-detected top module on server', e);
         }

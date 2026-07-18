@@ -132,7 +132,7 @@ export const FPGAToolbar: React.FC = () => {
             <React.Fragment key={s.id}>
               {idx > 0 && <ChevronRight size={10} className="text-slate-800 shrink-0" />}
               <button 
-                onClick={isCompileDisabled ? undefined : s.action}
+                onClick={isCompileDisabled ? undefined : () => { s.action(); }}
                 disabled={isCompileDisabled}
                 className={`flex items-center gap-1.5 px-2 py-1 rounded transition-colors text-left border-none bg-transparent shrink-0 ${
                   isCompileDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
