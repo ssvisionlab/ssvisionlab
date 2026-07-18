@@ -7,6 +7,15 @@ interface EntryScreenProps {
 export default function EntryScreen({ onSelectProject }: EntryScreenProps) {
   const targets = [
     {
+      id: 'basys3_fpga',
+      name: 'FPGA Development',
+      core: 'Xilinx Artix-7',
+      desc: 'Create, simulate, synthesize, and debug Verilog designs for the Digilent Basys 3 FPGA.',
+      icon: Layers,
+      color: 'from-purple-500/20 to-pink-500/10 border-purple-500/30 text-purple-400',
+      badge: 'Logic Design'
+    },
+    {
       id: 'blinky_uno',
       name: 'Arduino Development',
       core: 'AVR ATmega328P',
@@ -32,15 +41,6 @@ export default function EntryScreen({ onSelectProject }: EntryScreenProps) {
       icon: Cpu,
       color: 'from-orange-500/20 to-amber-500/10 border-orange-500/30 text-orange-400',
       badge: 'Advanced'
-    },
-    {
-      id: 'basys3_fpga',
-      name: 'FPGA Development',
-      core: 'Xilinx Artix-7',
-      desc: 'Create, simulate, synthesize, and debug Verilog designs for the Digilent Basys 3 FPGA.',
-      icon: Layers,
-      color: 'from-purple-500/20 to-pink-500/10 border-purple-500/30 text-purple-400',
-      badge: 'Logic Design'
     },
     {
       id: 'custom_blank',
