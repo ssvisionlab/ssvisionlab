@@ -10,6 +10,7 @@ import { ProjectConfigSidebar } from '../panels/FPGAPlatform/ProjectConfigSideba
 import { FloorplanExplorer } from '../panels/FPGAPlatform/FloorplanExplorer';
 import { RTLExplorer } from '../panels/FPGAPlatform/RTLExplorer';
 import { PinExplorer } from '../panels/FPGAPlatform/PinExplorer';
+import { WaveformExplorer } from '../panels/FPGAPlatform/WaveformExplorer';
 import { ConstraintParser } from '../../core/tal/constraintParser';
 import { ProjectManager } from '../../core/tal/ProjectManager';
 import { EditorServices } from '../../core/compiler/CompilerFrontEnd';
@@ -1623,6 +1624,8 @@ export const IDEShell: React.FC = () => {
                 <RTLExplorer />
               ) : activeCanvasView === 'pin_planner' ? (
                 <PinExplorer />
+              ) : activePerspective === 'simulation' ? (
+                <WaveformExplorer />
               ) : (
                 filteredProject && (
                   <ProjectTree

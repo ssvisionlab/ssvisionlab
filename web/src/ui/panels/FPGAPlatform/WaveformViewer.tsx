@@ -711,71 +711,7 @@ export const WaveformViewer: React.FC = () => {
       {/* Main Studio Split Area */}
       <div className="flex-1 flex overflow-hidden">
         
-        {/* COLUMN 1: GTKWave-style Signal Tree Hierarchy */}
-        <div className="w-64 border-r border-slate-800/80 bg-[#030509]/40 flex flex-col shrink-0">
-          <div className="p-2 border-b border-slate-800 bg-[#030509] flex items-center bg-slate-900/10">
-            <Search size={11} className="text-slate-500 mr-1.5" />
-            <input 
-              type="text"
-              placeholder="Search Signal Tree..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="bg-transparent border-none outline-none text-[10px] text-slate-300 w-full"
-            />
-          </div>
-          
-          {/* Unified Explorer Tree with search support */}
-          <div className="flex-1 overflow-y-auto p-1.5 scrollbar-thin">
-            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-widest px-2 mb-1">
-              {searchQuery ? 'Search Results' : 'Module Scopes & Signals'}
-            </div>
-            
-            {searchQuery ? (
-              <div className="space-y-0.5">
-                {signals
-                  .filter(s => s.name.toLowerCase().includes(searchQuery.toLowerCase()))
-                  .map((sig, idx) => {
-                    const isChecked = sig.expanded !== false;
-                    const isFav = favorites.has(sig.name);
-                    return (
-                      <div 
-                        key={`search.${sig.name}_${idx}`}
-                        className="flex items-center justify-between py-1 px-2 hover:bg-slate-800/20 rounded text-[10px] font-mono group"
-                      >
-                        <label className="flex items-center gap-1.5 cursor-pointer truncate flex-1 min-w-0">
-                          <input 
-                            type="checkbox" 
-                            checked={isChecked}
-                            onChange={() => toggleSignalVisibility(sig.name)}
-                            className="rounded border-slate-700 bg-slate-950 accent-sky-500 cursor-pointer w-3 h-3 shrink-0"
-                          />
-                          <span className={`truncate text-[10px] ${isChecked ? 'text-slate-200' : 'text-slate-500'}`}>
-                            {sig.name} <span className="text-[8px] text-slate-500 font-sans">({sig.hierarchy})</span>
-                          </span>
-                        </label>
-                        
-                        <button 
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleFavorite(sig.name);
-                          }}
-                          className="p-0.5 bg-transparent border-none text-slate-550 hover:text-amber-400 cursor-pointer shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
-                        >
-                          <Star size={9} fill={isFav ? '#fbbf24' : 'none'} className={isFav ? 'text-amber-400' : 'text-slate-500'} />
-                        </button>
-                      </div>
-                    );
-                  })
-                }
-                {signals.filter(s => s.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
-                  <div className="text-[10px] text-slate-550 italic p-2">No matching signals found.</div>
-                )}
-              </div>
-            ) : (
-              renderScopeNode(scopeTree)
-            )}
-          </div>
-        </div>
+
 
         {/* COLUMN 2: Waveform Active List & Cursors Values */}
         <div className="w-48 border-r border-slate-850 bg-[#030509]/20 flex flex-col shrink-0">
