@@ -82,6 +82,12 @@ func (s *jobService) SubmitJob(projectID, pipelineID string) (*domain.Job, error
 		Ctx:    ctx,
 		Cancel: cancel,
 		Run: func(ctx context.Context) error {
+			defer func() {
+				if pm, ok := s.workspaceRepo.(*SessionProjectManager); ok {
+					_ = pm.sandbox.Remove(filepath.Join("projects", job.ProjectID))
+				}
+			}()
+
 			job.Status = domain.StatusRunning
 			s.jobRepo.Save(job)
 			jobRunningCopy := *job
