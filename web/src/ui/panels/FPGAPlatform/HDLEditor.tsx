@@ -190,13 +190,18 @@ export const HDLEditor: React.FC = () => {
     return 'plaintext';
   };
 
+  const handleSaveRef = useRef(handleSave);
+  useEffect(() => {
+    handleSaveRef.current = handleSave;
+  }, [handleSave]);
+
   const handleEditorDidMount = (editor: any, monaco: Monaco) => {
     editorRef.current = editor;
     monacoInstanceRef.current = monaco;
 
-    // Register Ctrl+S save command inside Monaco
+    // Register Ctrl+S save command inside Monaco using a fresh ref
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-       handleSave();
+       handleSaveRef.current();
     });
 
     // Register Language Server Providers using EditorServices

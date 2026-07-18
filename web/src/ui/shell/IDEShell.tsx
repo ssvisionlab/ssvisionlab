@@ -1755,7 +1755,7 @@ export const IDEShell: React.FC = () => {
 
         {/* ==================== RIGHT NAVIGATION RAIL ==================== */}
         <aside 
-          className="bg-[#111620] border-l border-[#1e2736] flex flex-col justify-between py-3 shrink-0 z-40 select-none overflow-hidden"
+          className="bg-slate-950/70 border-l border-slate-800/80 backdrop-blur-xl flex flex-col justify-between py-3 shrink-0 z-40 select-none overflow-hidden shadow-[0_0_20px_rgba(0,0,0,0.4)]"
           style={{ 
             width: isRailHovered ? 220 : 60, 
             transition: 'width 220ms cubic-bezier(0.4, 0, 0.2, 1)' 
@@ -1766,8 +1766,34 @@ export const IDEShell: React.FC = () => {
           
           {/* Top navigation items */}
           <div className="flex flex-col gap-0.5 w-full">
+            {/* Decorative header indicator */}
+            <div className="flex items-center justify-center py-2 mb-3 border-b border-slate-850/40 shrink-0">
+              {isRailHovered ? (
+                <div className="flex items-center gap-1.5 text-[9px] font-black text-slate-400 tracking-widest uppercase animate-fade-in">
+                  <Cpu size={12} className="text-cyan-500 animate-pulse" />
+                  <span>Workflow Rail</span>
+                </div>
+              ) : (
+                <Cpu size={13} className="text-slate-500 animate-pulse" />
+              )}
+            </div>
+
             {navItems.map(item => {
               const isActive = activePerspective === item.id && activeCanvasView === item.canvasView;
+
+              // Helper to map color theme variables dynamically
+              const getColorClasses = (itemId: string, canvasView: string) => {
+                if (itemId === 'dashboard') return { text: 'text-indigo-400', bar: 'bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.6)]', activeBg: 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300 hover:bg-indigo-500/20 hover:border-indigo-500/40 hover:text-indigo-200' };
+                if (itemId === 'hdl') return { text: 'text-amber-400', bar: 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.6)]', activeBg: 'bg-amber-500/10 border-amber-500/20 text-amber-300 hover:bg-amber-500/20 hover:border-amber-500/40 hover:text-amber-200' };
+                if (itemId === 'simulation') return { text: 'text-emerald-400', bar: 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]', activeBg: 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/20 hover:border-emerald-500/40 hover:text-emerald-200' };
+                if (itemId === 'schematic' && canvasView === 'rtl_viewer') return { text: 'text-pink-400', bar: 'bg-pink-500 shadow-[0_0_8px_rgba(236,72,153,0.6)]', activeBg: 'bg-pink-500/10 border-pink-500/20 text-pink-300 hover:bg-pink-500/20 hover:border-pink-500/40 hover:text-pink-200' };
+                if (itemId === 'schematic' && canvasView === 'floorplan_studio') return { text: 'text-rose-400', bar: 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.6)]', activeBg: 'bg-rose-500/10 border-rose-500/20 text-rose-300 hover:bg-rose-500/20 hover:border-rose-500/40 hover:text-rose-200' };
+                if (itemId === 'programming') return { text: 'text-teal-400', bar: 'bg-teal-500 shadow-[0_0_8px_rgba(20,184,166,0.6)]', activeBg: 'bg-teal-500/10 border-teal-500/20 text-teal-300 hover:bg-teal-500/20 hover:border-teal-500/40 hover:text-teal-200' };
+                if (itemId === 'board') return { text: 'text-cyan-400', bar: 'bg-cyan-500 shadow-[0_0_8px_rgba(6,182,212,0.6)]', activeBg: 'bg-cyan-500/10 border-cyan-500/20 text-cyan-300 hover:bg-cyan-500/20 hover:border-cyan-400/40 hover:text-cyan-200' };
+                return { text: 'text-slate-400', bar: 'bg-slate-400', activeBg: 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700/50' };
+              };
+
+              const theme = getColorClasses(item.id, item.canvasView);
 
               // Contextual label for the active page
               const getContextLabel = () => {
@@ -1793,7 +1819,7 @@ export const IDEShell: React.FC = () => {
 
               // Static icon — consistent in both collapsed and expanded states
               const getIcon = () => {
-                const iconClass = isActive ? 'text-cyan-400' : 'text-slate-500 group-hover/item:text-slate-300';
+                const iconClass = isActive ? theme.text : 'text-slate-500 group-hover/item:text-slate-300';
                 const size = 18;
 
                 if (isActive && item.id !== 'dashboard') {
@@ -1803,7 +1829,7 @@ export const IDEShell: React.FC = () => {
                     (item.id === 'schematic' && item.canvasView === 'rtl_viewer' && activeJob.stage === 'Synthesis') ||
                     (item.id === 'board' && activeJob.stage === 'Configure Twin')
                   );
-                  return <Play size={size} className={`text-cyan-400 fill-cyan-450/15 group-hover/item:text-cyan-300 group-hover/item:fill-cyan-400/35 transition-all ${isRunning ? 'animate-pulse scale-105' : ''}`} />;
+                  return <Play size={size} className={`${theme.text} fill-cyan-450/15 group-hover/item:text-cyan-300 group-hover/item:fill-cyan-400/35 transition-all ${isRunning ? 'animate-pulse scale-105' : ''}`} />;
                 }
 
                 if (item.id === 'dashboard') return <Home size={size} className={iconClass} />;
@@ -1845,12 +1871,10 @@ export const IDEShell: React.FC = () => {
                       setRightPanelOpen(true);
                     }
                   }}
-                  className={`group/item relative flex items-center h-10 mx-1.5 rounded-lg border border-solid cursor-pointer outline-none transition-all duration-150 ${
+                  className={`group/item relative flex items-center h-10 mx-1.5 rounded-lg border border-solid cursor-pointer outline-none transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] ${
                     isActive 
-                      ? item.id === 'dashboard'
-                        ? 'bg-[#1a2335]/85 border-slate-700/40 text-slate-100'
-                        : 'bg-[#0a2332]/85 border-cyan-500/25 text-cyan-400 hover:bg-[#10354b] hover:border-cyan-400/50 hover:text-cyan-300 hover:shadow-[0_0_8px_rgba(6,182,212,0.15)]'
-                      : 'bg-transparent border-transparent hover:bg-slate-800/40 text-slate-400 hover:text-slate-200'
+                      ? theme.activeBg
+                      : 'bg-transparent border-transparent hover:bg-slate-800/30 text-slate-400 hover:text-slate-200'
                   }`}
                   style={{ 
                     paddingLeft: isRailHovered ? 14 : 0,
@@ -1861,8 +1885,8 @@ export const IDEShell: React.FC = () => {
                 >
                   {/* Label — only visible when expanded */}
                   <span 
-                    className={`text-[11px] font-semibold tracking-wide whitespace-nowrap font-sans ${
-                      isActive ? 'text-slate-100' : 'text-slate-400'
+                    className={`text-[11px] font-bold tracking-wide whitespace-nowrap font-sans uppercase ${
+                      isActive ? 'text-slate-100 font-extrabold' : 'text-slate-400'
                     }`}
                     style={{
                       opacity: isRailHovered ? 1 : 0,
@@ -1882,9 +1906,9 @@ export const IDEShell: React.FC = () => {
                     {getIcon()}
                   </span>
 
-                  {/* Active accent bar — right edge */}
+                  {/* Active Indicator Bar (Left Side) */}
                   {isActive && (
-                    <div className="absolute right-0 top-2 bottom-2 w-[2.5px] rounded-l-full bg-cyan-400" />
+                    <div className={`absolute left-0 top-1.5 bottom-1.5 w-[3.5px] rounded-r-full ${theme.bar}`} />
                   )}
                 </button>
               );
@@ -1897,10 +1921,10 @@ export const IDEShell: React.FC = () => {
             {/* AI Assistant Button */}
             <button 
               onClick={() => setAiPanelOpen(!aiPanelOpen)}
-              className={`group/item relative flex items-center h-10 mx-1.5 rounded-lg border-none cursor-pointer outline-none transition-colors duration-150 ${
+              className={`group/item relative flex items-center h-10 mx-1.5 rounded-lg border-none cursor-pointer outline-none transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] ${
                 aiPanelOpen 
-                  ? 'bg-[#1a2335]/80' 
-                  : 'bg-transparent hover:bg-slate-800/40'
+                  ? 'bg-indigo-500/10 border border-solid border-indigo-500/25' 
+                  : 'bg-transparent hover:bg-slate-800/30'
               }`}
               style={{ 
                 paddingLeft: isRailHovered ? 14 : 0,
@@ -1910,8 +1934,8 @@ export const IDEShell: React.FC = () => {
               }}
             >
               <span 
-                className={`text-[11px] font-semibold tracking-wide whitespace-nowrap font-sans ${
-                  aiPanelOpen ? 'text-slate-100' : 'text-slate-400'
+                className={`text-[11px] font-bold tracking-wide whitespace-nowrap font-sans uppercase ${
+                  aiPanelOpen ? 'text-slate-100 font-extrabold' : 'text-slate-400'
                 }`}
                 style={{
                   opacity: isRailHovered ? 1 : 0,
@@ -1929,23 +1953,23 @@ export const IDEShell: React.FC = () => {
                 <Sparkles size={18} className={aiPanelOpen ? 'text-indigo-400' : 'text-slate-500 group-hover/item:text-slate-300'} />
               </span>
               {aiPanelOpen && (
-                <div className="absolute right-0 top-2 bottom-2 w-[2.5px] rounded-l-full bg-indigo-400" />
+                <div className="absolute left-0 top-1.5 bottom-1.5 w-[3.5px] rounded-r-full bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.6)]" />
               )}
             </button>
 
             {/* Divider */}
-            <div className="mx-auto my-1" style={{ width: isRailHovered ? 190 : 24, transition: 'width 220ms cubic-bezier(0.4, 0, 0.2, 1)' }}>
-              <div className="h-px bg-slate-800/80" />
+            <div className="mx-auto my-2" style={{ width: isRailHovered ? 190 : 24, transition: 'width 220ms cubic-bezier(0.4, 0, 0.2, 1)' }}>
+              <div className="h-px bg-slate-850/60" />
             </div>
 
             {/* Settings Button */}
             <div className="relative">
               <button 
                 onClick={() => setShowSettingsPopover(!showSettingsPopover)}
-                className={`group/item relative flex items-center h-10 mx-1.5 rounded-lg border-none cursor-pointer outline-none transition-colors duration-150 w-[calc(100%-12px)] ${
+                className={`group/item relative flex items-center h-10 mx-1.5 rounded-lg border-none cursor-pointer outline-none transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] w-[calc(100%-12px)] ${
                   showSettingsPopover 
-                    ? 'bg-[#1a2335]/80' 
-                    : 'bg-transparent hover:bg-slate-800/40'
+                    ? 'bg-slate-800/40 border border-solid border-slate-700/30' 
+                    : 'bg-transparent hover:bg-slate-800/30'
                 }`}
                 style={{ 
                   paddingLeft: isRailHovered ? 14 : 0,
@@ -1955,8 +1979,8 @@ export const IDEShell: React.FC = () => {
                 }}
               >
                 <span 
-                  className={`text-[11px] font-semibold tracking-wide whitespace-nowrap font-sans ${
-                    showSettingsPopover ? 'text-slate-100' : 'text-slate-400'
+                  className={`text-[11px] font-bold tracking-wide whitespace-nowrap font-sans uppercase ${
+                    showSettingsPopover ? 'text-slate-100 font-extrabold' : 'text-slate-400'
                   }`}
                   style={{
                     opacity: isRailHovered ? 1 : 0,
@@ -1974,7 +1998,7 @@ export const IDEShell: React.FC = () => {
                   <Settings size={18} className={showSettingsPopover ? 'text-slate-300' : 'text-slate-500 group-hover/item:text-slate-300'} />
                 </span>
                 {showSettingsPopover && (
-                  <div className="absolute right-0 top-2 bottom-2 w-[2.5px] rounded-l-full bg-slate-400" />
+                  <div className="absolute left-0 top-1.5 bottom-1.5 w-[3.5px] rounded-r-full bg-slate-400 shadow-[0_0_8px_rgba(148,163,184,0.5)]" />
                 )}
               </button>
               
