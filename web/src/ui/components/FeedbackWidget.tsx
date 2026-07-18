@@ -16,10 +16,6 @@ export const FeedbackWidget: React.FC = () => {
   const { activeCanvasView } = usePerspectiveStore();
   const [isOpen, setIsOpen] = useState(false);
 
-  // Return null if not on the entry dashboard page
-  if (activeCanvasView !== 'dashboard') {
-    return null;
-  }
   const [activeTab, setActiveTab] = useState<'submit' | 'list'>('submit');
   const [name, setName] = useState('');
   const [rating, setRating] = useState(5);
@@ -127,6 +123,10 @@ export const FeedbackWidget: React.FC = () => {
       return dateStr;
     }
   };
+
+  if (activeCanvasView !== 'dashboard') {
+    return null;
+  }
 
   return (
     <>
