@@ -70,11 +70,11 @@ export interface FPGAWorkbenchState {
   setResources: React.Dispatch<React.SetStateAction<ResourceSummary>>;
 
   // Action Handlers
-  handleCompile: () => Promise<any>;
-  handleSimulate: () => Promise<any>;
-  handleSynthesize: () => Promise<any>;
-  handlePlaceAndRoute: () => Promise<any>;
-  handleProgram: () => Promise<any>;
+  handleCompile: (skipNavigate?: boolean) => Promise<any>;
+  handleSimulate: (skipNavigate?: boolean) => Promise<any>;
+  handleSynthesize: (skipNavigate?: boolean) => Promise<any>;
+  handlePlaceAndRoute: (skipNavigate?: boolean) => Promise<any>;
+  handleProgram: (skipNavigate?: boolean) => Promise<any>;
   handleSave: () => Promise<void>;
   handleRename: (newName: string) => void;
   handleRunRegression: () => void;
@@ -581,7 +581,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     ProjectManager.getInstance().addGeneratedArtifact(artifact, content);
   }, [setProject]);
 
-  const handleCompile = useCallback(() => executeJob('Compile', async () => {
+  const handleCompile = useCallback((skipNavigate?: boolean) => executeJob('Compile', async () => {
     let currentProj = project;
     let topModuleToUse = project?.topModule;
     if (!topModuleToUse && project) {
@@ -603,7 +603,9 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       appendLog('Error: No top module selected. Please right-click a Verilog file and set it as Top Module before compiling.', 'error', 'system');
       return { success: false, logs: [{ text: 'No top module selected.', type: 'error', timestamp: new Date().toISOString() }] };
     }
-    setActivePerspective('hdl');
+    if (!skipNavigate) {
+      setActivePerspective('hdl');
+    }
     const res = await toolchain.compile(currentProj);
     if (res.logs && res.logs.length > 0) {
       const logText = res.logs.map(l => `[${l.timestamp}] [${l.type.toUpperCase()}] ${l.text}`).join('\n');
@@ -623,8 +625,10 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     return res;
   }), [project, executeJob, setActivePerspective, updateVirtualFile, setProject]);
 
-  const handleSimulate = useCallback(() => executeJob('Simulation', async () => {
-    setActivePerspective('simulation');
+  const handleSimulate = useCallback((skipNavigate?: boolean) => executeJob('Simulation', async () => {
+    if (!skipNavigate) {
+      setActivePerspective('simulation');
+    }
     const res = await toolchain.simulate(project!);
     if (res.success) {
       if (res.vcdContent) {
@@ -647,9 +651,11 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     return res;
   }), [project, executeJob, setActivePerspective, updateVirtualFile]);
 
-  const handleSynthesize = useCallback(() => executeJob('Synthesis', async () => {
-    setActivePerspective('schematic' as PerspectiveType);
-    setActiveCanvasView('rtl_viewer');
+  const handleSynthesize = useCallback((skipNavigate?: boolean) => executeJob('Synthesis', async () => {
+    if (!skipNavigate) {
+      setActivePerspective('schematic' as PerspectiveType);
+      setActiveCanvasView('rtl_viewer');
+    }
     const res = await toolchain.synthesize(project!);
     if (res.logs && res.logs.length > 0) {
       const logText = res.logs.map(l => `[${l.timestamp}] [${l.type.toUpperCase()}] ${l.text}`).join('\n');
@@ -669,9 +675,11 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     return res;
   }), [project, executeJob, setActivePerspective, setActiveCanvasView, updateVirtualFile]);
 
-  const handlePlaceAndRoute = useCallback(() => executeJob('Place & Route', async () => {
-    setActivePerspective('programming');
-    setActiveCanvasView('pin_planner');
+  const handlePlaceAndRoute = useCallback((skipNavigate?: boolean) => executeJob('Place & Route', async () => {
+    if (!skipNavigate) {
+      setActivePerspective('programming');
+      setActiveCanvasView('pin_planner');
+    }
     const res = await toolchain.placeAndRoute(project!);
     if (res.logs && res.logs.length > 0) {
       const logText = res.logs.map(l => `[${l.timestamp}] [${l.type.toUpperCase()}] ${l.text}`).join('\n');
@@ -680,8 +688,10 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     return res;
   }), [project, executeJob, setActivePerspective, setActiveCanvasView, updateVirtualFile]);
 
-  const handleProgram = useCallback(() => executeJob('Programming', async () => {
-    setActivePerspective('board');
+  const handleProgram = useCallback((skipNavigate?: boolean) => executeJob('Programming', async () => {
+    if (!skipNavigate) {
+      setActivePerspective('board');
+    }
     const res = await toolchain.program(project!, (p) => {
       setActiveJob(prev => ({ ...prev, progress: p }));
     });

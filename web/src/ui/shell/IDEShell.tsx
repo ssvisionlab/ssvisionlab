@@ -103,7 +103,7 @@ export const IDEShell: React.FC = () => {
   const handleAutoFullFlow = useCallback(async () => {
     try {
       // 1. Compile (automatically navigates to HDL page)
-      const compileRes = await handleCompile();
+      const compileRes = await handleCompile(true);
       if (!compileRes || !compileRes.success) return;
       
       // Delay for a natural, visual step-by-step transition
@@ -113,25 +113,25 @@ export const IDEShell: React.FC = () => {
       const model = ProjectManager.getInstance().getProjectModel();
       const hasTestbench = model && model.testbenches && model.testbenches.length > 0;
       if (hasTestbench) {
-        const simRes = await handleSimulate();
+        const simRes = await handleSimulate(true);
         if (!simRes || !simRes.success) return;
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
       
       // 3. Synthesize (automatically navigates to RTL Schematic page)
-      const synthRes = await handleSynthesize();
+      const synthRes = await handleSynthesize(true);
       if (!synthRes || !synthRes.success) return;
       
       await new Promise(resolve => setTimeout(resolve, 1500));
       
       // 4. Place & Route (automatically navigates to IO Pin Planner page)
-      const pnrRes = await handlePlaceAndRoute();
+      const pnrRes = await handlePlaceAndRoute(true);
       if (!pnrRes || !pnrRes.success) return;
       
       await new Promise(resolve => setTimeout(resolve, 1500));
       
       // 5. Program Twin (automatically navigates to Digital Twin Board virtual simulation page)
-      await handleProgram();
+      await handleProgram(false);
     } catch (err) {
       console.error('Auto Full Flow pipeline failed:', err);
     }
