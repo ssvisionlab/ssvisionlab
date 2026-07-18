@@ -232,9 +232,14 @@ func openProject(s services.ProjectService) gin.HandlerFunc {
 	}
 }
 
+type saveFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
 type saveRequest struct {
-	ProjectID string        `json:"projectId" binding:"required"`
-	Files     []domain.File `json:"files" binding:"required"`
+	ProjectID string     `json:"projectId" binding:"required"`
+	Files     []saveFile `json:"files" binding:"required"`
 }
 
 func saveProject(s services.ProjectService) gin.HandlerFunc {
@@ -245,7 +250,7 @@ func saveProject(s services.ProjectService) gin.HandlerFunc {
 			return
 		}
 		for _, f := range req.Files {
-			if err := s.WriteFile(req.ProjectID, f.Path, f.Content); err != nil {
+			if err := s.WriteFile(req.ProjectID, f.Path, []byte(f.Content)); err != nil {
 				handleError(c, err)
 				return
 			}
