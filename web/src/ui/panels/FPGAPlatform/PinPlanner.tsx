@@ -3,6 +3,7 @@ import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
 import { ConstraintParser, ParsedConstraint } from '../../../core/tal/constraintParser';
 import { RTLParser } from '../../../core/tal/rtlParser';
 import { ProjectManager } from '../../../core/tal/ProjectManager';
+import { EngineeringKernel } from '../../../core/kernel/EngineeringKernel';
 import { 
   AlertTriangle, 
   CheckCircle, 
@@ -13,7 +14,8 @@ import {
   Cpu, 
   Info, 
   Wand2,
-  Zap
+  Zap,
+  Save
 } from 'lucide-react';
 
 interface BGAPin {
@@ -25,11 +27,23 @@ interface BGAPin {
 }
 
 export const PinPlanner: React.FC = () => {
-  const { project, setProject, handlePlaceAndRoute, activeJob } = useFPGAContext();
+  const { project, setProject, handlePlaceAndRoute, activeJob, handleSave } = useFPGAContext();
   
   // Search and local states
   const [searchQuery, setSearchQuery] = useState('');
   const [localConstraints, setLocalConstraints] = useState<ParsedConstraint[]>([]);
+
+  // Add global Ctrl+S key listener for saving the project constraints
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSave();
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [handleSave]);
 
   const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K', 'L', 'M', 'N', 'P', 'R', 'T', 'U', 'V', 'W'];
   const COLS = Array.from({ length: 19 }, (_, i) => i + 1);
@@ -260,7 +274,7 @@ export const PinPlanner: React.FC = () => {
     saveConstraints(next);
   };
 
-  const saveConstraints = (nextList: ParsedConstraint[]) => {
+  const saveConstraints = async (nextList: ParsedConstraint[]) => {
     if (!project) return;
     const xdcContent = serializeConstraints(nextList);
     const model = ProjectManager.getInstance().getProjectModel();
@@ -275,7 +289,7 @@ export const PinPlanner: React.FC = () => {
       isDirty: false
     };
 
-    setProject({
+    const updatedProject = {
       ...project,
       files: {
         ...project.files,
@@ -285,7 +299,26 @@ export const PinPlanner: React.FC = () => {
           isDirty: true
         }
       }
-    });
+    };
+
+    setProject(updatedProject);
+
+    try {
+      const kernel = EngineeringKernel.getInstance();
+      await kernel.projectService.saveProject({ project: updatedProject });
+      setProject(prev => {
+        if (!prev) return null;
+        return {
+          ...prev,
+          files: {
+            ...prev.files,
+            [xdcPath]: { ...prev.files[xdcPath], isDirty: false }
+          }
+        };
+      });
+    } catch (e) {
+      console.error('[PinPlanner] Auto-save constraints failed:', e);
+    }
   };
 
   // Filter package pins sequence
@@ -379,6 +412,14 @@ export const PinPlanner: React.FC = () => {
           <div className="h-4 w-[1px] bg-slate-800 self-center mx-1" />
 
           {/* Action Icon Buttons */}
+          <button 
+            onClick={handleSave}
+            className="h-7 w-7 bg-[#111622]/50 hover:bg-[#1a2335] border border-slate-800 hover:border-sky-500 rounded-md flex items-center justify-center text-slate-350 hover:text-sky-400 cursor-pointer transition-colors"
+            title="Save Project Constraints (Ctrl+S)"
+          >
+            <Save size={11} />
+          </button>
+
           <button 
             onClick={handleAutoAssignBasys3}
             className="h-7 w-7 bg-gradient-to-r from-indigo-950 to-purple-950 hover:from-indigo-900 hover:to-purple-900 border border-indigo-700/60 hover:border-indigo-500 rounded-md flex items-center justify-center text-white cursor-pointer transition-all shadow-[0_0_8px_rgba(99,102,241,0.2)]"
