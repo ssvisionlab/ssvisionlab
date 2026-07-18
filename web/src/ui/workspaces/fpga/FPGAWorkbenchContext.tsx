@@ -582,12 +582,29 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
   }, [setProject]);
 
   const handleCompile = useCallback(() => executeJob('Compile', async () => {
-    if (!project || !project.topModule) {
+    let currentProj = project;
+    let topModuleToUse = project?.topModule;
+    if (!topModuleToUse && project) {
+      const model = ProjectManager.getInstance().getProjectModel();
+      if (model && model.topModule) {
+        topModuleToUse = model.topModule;
+        currentProj = { ...project, topModule: model.topModule };
+        setProject(currentProj);
+        try {
+          const apiClient = EngineeringKernel.getInstance().apiClient;
+          await apiClient.put(`/api/v1/project/${project.id}/top`, { topModule: model.topModule });
+        } catch (e) {
+          console.warn('[handleCompile] Failed to set auto-detected top module on server', e);
+        }
+      }
+    }
+
+    if (!currentProj || !topModuleToUse) {
       appendLog('Error: No top module selected. Please right-click a Verilog file and set it as Top Module before compiling.', 'error', 'system');
       return { success: false, logs: [{ text: 'No top module selected.', type: 'error', timestamp: new Date().toISOString() }] };
     }
     setActivePerspective('hdl');
-    const res = await toolchain.compile(project!);
+    const res = await toolchain.compile(currentProj);
     if (res.logs && res.logs.length > 0) {
       const logText = res.logs.map(l => `[${l.timestamp}] [${l.type.toUpperCase()}] ${l.text}`).join('\n');
       updateVirtualFile('logs/compile.log', logText, 'log');
@@ -604,7 +621,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       }
     }
     return res;
-  }), [project, executeJob, setActivePerspective, updateVirtualFile]);
+  }), [project, executeJob, setActivePerspective, updateVirtualFile, setProject]);
 
   const handleSimulate = useCallback(() => executeJob('Simulation', async () => {
     setActivePerspective('simulation');
