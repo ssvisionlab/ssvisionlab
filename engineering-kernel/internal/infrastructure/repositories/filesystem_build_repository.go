@@ -83,6 +83,9 @@ func (r *filesystemBuildRepository) findByProjectLocked(projectID string) ([]*do
 
 	dirs, err := os.ReadDir(buildsDir)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return []*domain.Build{}, nil
+		}
 		return nil, err
 	}
 

@@ -84,7 +84,7 @@ func (s *jobService) SubmitJob(projectID, pipelineID string) (*domain.Job, error
 		Run: func(ctx context.Context) error {
 			defer func() {
 				if pm, ok := s.workspaceRepo.(*SessionProjectManager); ok {
-					_ = pm.sandbox.Remove(filepath.Join("projects", job.ProjectID))
+					_ = pm.sandbox.Remove(filepath.Join("projects", job.ProjectID, "workspace"))
 				}
 			}()
 
