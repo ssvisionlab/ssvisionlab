@@ -12,7 +12,7 @@ class ApiClient {
   private defaultHeaders: Record<string, string>;
 
   constructor(options: ApiClientOptions = {}) {
-    this.baseUrl = options.baseUrl || '';
+    this.baseUrl = options.baseUrl || import.meta.env.VITE_API_URL || 'https://ssvisionlab.onrender.com';
     this.defaultHeaders = {
       'Content-Type': 'application/json',
       ...options.headers,

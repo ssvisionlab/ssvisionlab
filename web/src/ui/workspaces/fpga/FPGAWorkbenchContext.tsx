@@ -87,14 +87,119 @@ const FPGAWorkbenchContext = createContext<FPGAWorkbenchState | null>(null);
 // ── Default project created when the workbench first opens ───────────────────
 function makeDefaultProject(): FPGAProject {
   const id = 'ssvisionlab_default';
+
+  const designContent = `\`timescale 1ns / 1ps
+
+module top (
+    input  wire clk,
+    input  wire [15:0] sw,
+    output wire [15:0] led
+);
+
+  // Basic verification mapping
+  assign led = sw;
+
+endmodule
+`;
+
+  const testbenchContent = `\`timescale 1ns / 1ps
+
+module top_tb;
+  reg  clk = 0;
+  reg  [15:0] sw = 0;
+  wire [15:0] led;
+
+  top uut (
+    .clk (clk),
+    .sw  (sw),
+    .led (led)
+  );
+
+  always #5 clk = ~clk;  // 100 MHz
+
+  initial begin
+    $dumpfile("simulation.vcd");
+    $dumpvars(0, top_tb);
+    #10  sw = 16'hABCD;
+    #100 sw = 16'h0000;
+    #50  $finish;
+  end
+endmodule
+`;
+
+  const constraintsContent = `## Clock signal
+set_property -dict { PACKAGE_PIN W5   IOSTANDARD LVCMOS33 } [get_ports clk]
+create_clock -add -name sys_clk_pin -period 10.00 -waveform {0 5} [get_ports clk]
+
+## Switches
+set_property -dict { PACKAGE_PIN V17   IOSTANDARD LVCMOS33 } [get_ports {sw[0]}]
+set_property -dict { PACKAGE_PIN V16   IOSTANDARD LVCMOS33 } [get_ports {sw[1]}]
+set_property -dict { PACKAGE_PIN W16   IOSTANDARD LVCMOS33 } [get_ports {sw[2]}]
+set_property -dict { PACKAGE_PIN W17   IOSTANDARD LVCMOS33 } [get_ports {sw[3]}]
+set_property -dict { PACKAGE_PIN W15   IOSTANDARD LVCMOS33 } [get_ports {sw[4]}]
+set_property -dict { PACKAGE_PIN V15   IOSTANDARD LVCMOS33 } [get_ports {sw[5]}]
+set_property -dict { PACKAGE_PIN W14   IOSTANDARD LVCMOS33 } [get_ports {sw[6]}]
+set_property -dict { PACKAGE_PIN W13   IOSTANDARD LVCMOS33 } [get_ports {sw[7]}]
+set_property -dict { PACKAGE_PIN V2    IOSTANDARD LVCMOS33 } [get_ports {sw[8]}]
+set_property -dict { PACKAGE_PIN T3    IOSTANDARD LVCMOS33 } [get_ports {sw[9]}]
+set_property -dict { PACKAGE_PIN T2    IOSTANDARD LVCMOS33 } [get_ports {sw[10]}]
+set_property -dict { PACKAGE_PIN R3    IOSTANDARD LVCMOS33 } [get_ports {sw[11]}]
+set_property -dict { PACKAGE_PIN W2    IOSTANDARD LVCMOS33 } [get_ports {sw[12]}]
+set_property -dict { PACKAGE_PIN U1    IOSTANDARD LVCMOS33 } [get_ports {sw[13]}]
+set_property -dict { PACKAGE_PIN T1    IOSTANDARD LVCMOS33 } [get_ports {sw[14]}]
+set_property -dict { PACKAGE_PIN R2    IOSTANDARD LVCMOS33 } [get_ports {sw[15]}]
+
+## LEDs
+set_property -dict { PACKAGE_PIN U16   IOSTANDARD LVCMOS33 } [get_ports {led[0]}]
+set_property -dict { PACKAGE_PIN E19   IOSTANDARD LVCMOS33 } [get_ports {led[1]}]
+set_property -dict { PACKAGE_PIN U19   IOSTANDARD LVCMOS33 } [get_ports {led[2]}]
+set_property -dict { PACKAGE_PIN V19   IOSTANDARD LVCMOS33 } [get_ports {led[3]}]
+set_property -dict { PACKAGE_PIN W18   IOSTANDARD LVCMOS33 } [get_ports {led[4]}]
+set_property -dict { PACKAGE_PIN U15   IOSTANDARD LVCMOS33 } [get_ports {led[5]}]
+set_property -dict { PACKAGE_PIN U14   IOSTANDARD LVCMOS33 } [get_ports {led[6]}]
+set_property -dict { PACKAGE_PIN V14   IOSTANDARD LVCMOS33 } [get_ports {led[7]}]
+set_property -dict { PACKAGE_PIN V13   IOSTANDARD LVCMOS33 } [get_ports {led[8]}]
+set_property -dict { PACKAGE_PIN V3    IOSTANDARD LVCMOS33 } [get_ports {led[9]}]
+set_property -dict { PACKAGE_PIN W3    IOSTANDARD LVCMOS33 } [get_ports {led[10]}]
+set_property -dict { PACKAGE_PIN U3    IOSTANDARD LVCMOS33 } [get_ports {led[11]}]
+set_property -dict { PACKAGE_PIN P3    IOSTANDARD LVCMOS33 } [get_ports {led[12]}]
+set_property -dict { PACKAGE_PIN N3    IOSTANDARD LVCMOS33 } [get_ports {led[13]}]
+set_property -dict { PACKAGE_PIN P1    IOSTANDARD LVCMOS33 } [get_ports {led[14]}]
+set_property -dict { PACKAGE_PIN L1    IOSTANDARD LVCMOS33 } [get_ports {led[15]}]
+`;
+
   return {
     id,
     name: 'Untitled Project',
     boardId: 'basys3',
     componentId: '',
-    files: {},
-    activeFilePath: null,
-    openFilePaths: [],
+    topModule: 'top',
+    files: {
+      'hdl/top.v': {
+        name: 'top.v',
+        path: 'hdl/top.v',
+        content: designContent,
+        language: 'verilog',
+        isDirty: false,
+      },
+      'testbench/top_tb.v': {
+        name: 'top_tb.v',
+        path: 'testbench/top_tb.v',
+        content: testbenchContent,
+        language: 'verilog',
+        isDirty: false,
+        isTestbench: true,
+      },
+      'constraints/basys3.xdc': {
+        name: 'basys3.xdc',
+        path: 'constraints/basys3.xdc',
+        content: constraintsContent,
+        language: 'xdc',
+        isDirty: false,
+      },
+    },
+    activeFilePath: 'hdl/top.v',
+    openFilePaths: ['hdl/top.v', 'testbench/top_tb.v', 'constraints/basys3.xdc'],
     settings: {
       optimization: 'balanced',
       timescale: '1ns/1ps',
@@ -104,13 +209,20 @@ function makeDefaultProject(): FPGAProject {
   };
 }
 
+
 export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // Start with a default project so the workbench is never empty
   const [project, setProjectState] = useState<FPGAProject | null>(makeDefaultProject);
+  const projectRef = useRef<FPGAProject | null>(null);
+  projectRef.current = project;
 
   // Synchronous setProject wrapper to prevent stale intermediate renders
   const setProject = useCallback((val: FPGAProject | null | ((prev: FPGAProject | null) => FPGAProject | null)) => {
-    setProjectState(val);
+    setProjectState(prev => {
+      const next = typeof val === 'function' ? val(prev) : val;
+      projectRef.current = next;
+      return next;
+    });
   }, []);
 
   // Synchronize with the authoritative ProjectManager
@@ -249,6 +361,9 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       try {
         const parsed = VCDParser.parse(vcdFile.content);
         setWaveformSignals(parsed.signals || []);
+        if (parsed.durationNs) {
+          setWaveformDurationNs(parsed.durationNs);
+        }
       } catch (err) {
         console.warn('Failed to parse VCD content:', err);
         setWaveformSignals([]);
@@ -339,10 +454,11 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
   };
 
   const syncWorkspaceFiles = useCallback(async () => {
-    if (!project) return;
+    const currentProj = projectRef.current;
+    if (!currentProj) return;
     const kernel = EngineeringKernel.getInstance();
     try {
-      const res = await kernel.projectService.loadProject({ projectId: project.id });
+      const res = await kernel.projectService.loadProject({ projectId: currentProj.id });
       const loadedFiles: Record<string, HDLFile> = {};
       const filesArray = Array.isArray(res.files) 
         ? res.files 
@@ -441,15 +557,15 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         console.warn('[FPGAWorkbench] Backend offline – using local project state.', e);
       }
     }
-  }, [project, setProject]);
+  }, [setProject]);
 
-  const initialSynced = useRef(false);
+  const initialSynced = useRef<Record<string, boolean>>({});
   useEffect(() => {
-    if (project && !initialSynced.current) {
-      initialSynced.current = true;
+    if (project && !initialSynced.current[project.id]) {
+      initialSynced.current[project.id] = true;
       syncWorkspaceFiles();
     }
-  }, [project, syncWorkspaceFiles]);
+  }, [project?.id, syncWorkspaceFiles]);
 
   const handleRunRegression = useCallback(() => {
     try {
@@ -582,17 +698,29 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
   }, [setProject]);
 
   const handleCompile = useCallback((skipNavigate?: boolean) => executeJob('Compile', async () => {
-    let currentProj = project;
-    let topModuleToUse = project?.topModule;
-    if (!topModuleToUse && project) {
-      const model = ProjectManager.getInstance().getProjectModel();
+    let currentProj = projectRef.current;
+    let topModuleToUse = projectRef.current?.topModule;
+
+    // Auto-detect top module if not explicitly set
+    if (!topModuleToUse && projectRef.current) {
+      // Try 1: Check if ProjectManager already has a cached model
+      let model = ProjectManager.getInstance().getProjectModel();
+
+      // Try 2: If no cached model, force-build one from current project files
+      if (!model || !model.topModule) {
+        const analysis = ProjectManager.analyzeProject(projectRef.current.files, projectRef.current);
+        if (analysis && analysis.topModule) {
+          model = { ...model, topModule: analysis.topModule } as any;
+        }
+      }
+
       if (model && model.topModule) {
         topModuleToUse = model.topModule;
-        currentProj = { ...project, topModule: model.topModule };
+        currentProj = { ...projectRef.current, topModule: model.topModule };
         setProject(currentProj);
         try {
           await EngineeringKernel.getInstance().api.request(
-            `/api/v1/project/${project.id}/top`,
+            `/api/v1/project/${projectRef.current.id}/top`,
             'PUT',
             { topModule: model.topModule }
           );
@@ -626,13 +754,13 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       }
     }
     return res;
-  }), [project, executeJob, setActivePerspective, updateVirtualFile, setProject]);
+  }), [executeJob, setActivePerspective, updateVirtualFile, setProject]);
 
   const handleSimulate = useCallback((skipNavigate?: boolean) => executeJob('Simulation', async () => {
     if (!skipNavigate) {
       setActivePerspective('simulation');
     }
-    const res = await toolchain.simulate(project!);
+    const res = await toolchain.simulate(projectRef.current!);
     if (res.success) {
       if (res.vcdContent) {
         updateVirtualFile('waveforms/simulation.vcd', res.vcdContent, 'vcd');
@@ -652,14 +780,14 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       }
     }
     return res;
-  }), [project, executeJob, setActivePerspective, updateVirtualFile]);
+  }), [executeJob, setActivePerspective, updateVirtualFile]);
 
   const handleSynthesize = useCallback((skipNavigate?: boolean) => executeJob('Synthesis', async () => {
     if (!skipNavigate) {
       setActivePerspective('schematic' as PerspectiveType);
       setActiveCanvasView('rtl_viewer');
     }
-    const res = await toolchain.synthesize(project!);
+    const res = await toolchain.synthesize(projectRef.current!);
     if (res.logs && res.logs.length > 0) {
       const logText = res.logs.map(l => `[${l.timestamp}] [${l.type.toUpperCase()}] ${l.text}`).join('\n');
       updateVirtualFile('logs/synthesis.log', logText, 'log');
@@ -676,26 +804,26 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       }
     }
     return res;
-  }), [project, executeJob, setActivePerspective, setActiveCanvasView, updateVirtualFile]);
+  }), [executeJob, setActivePerspective, setActiveCanvasView, updateVirtualFile]);
 
   const handlePlaceAndRoute = useCallback((skipNavigate?: boolean) => executeJob('Place & Route', async () => {
     if (!skipNavigate) {
       setActivePerspective('programming');
       setActiveCanvasView('pin_planner');
     }
-    const res = await toolchain.placeAndRoute(project!);
+    const res = await toolchain.placeAndRoute(projectRef.current!);
     if (res.logs && res.logs.length > 0) {
       const logText = res.logs.map(l => `[${l.timestamp}] [${l.type.toUpperCase()}] ${l.text}`).join('\n');
       updateVirtualFile('logs/pnr.log', logText, 'log');
     }
     return res;
-  }), [project, executeJob, setActivePerspective, setActiveCanvasView, updateVirtualFile]);
+  }), [executeJob, setActivePerspective, setActiveCanvasView, updateVirtualFile]);
 
   const handleProgram = useCallback((skipNavigate?: boolean) => executeJob('Programming', async () => {
     if (!skipNavigate) {
       setActivePerspective('board');
     }
-    const res = await toolchain.program(project!, (p) => {
+    const res = await toolchain.program(projectRef.current!, (p) => {
       setActiveJob(prev => ({ ...prev, progress: p }));
     });
     if (res.success) {
@@ -706,7 +834,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       }
     }
     return res;
-  }), [project, executeJob, setActivePerspective, updateVirtualFile]);
+  }), [executeJob, setActivePerspective, updateVirtualFile]);
 
   const value: FPGAWorkbenchState = {
     project,

@@ -85,9 +85,13 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ isOpen, onCl
       name: projectName.trim() || 'my_fpga_project',
       boardId: board.id,
       componentId: '',
-      files: {},
-      activeFilePath: null,
-      openFilePaths: [],
+      topModule: 'top',
+      files: {
+        [topFile.path]: topFile,
+        [tbFile.path]: tbFile,
+      },
+      activeFilePath: topFile.path,
+      openFilePaths: [topFile.path, tbFile.path],
       settings: {
         optimization: 'balanced',
         timescale: '1ns/1ps',

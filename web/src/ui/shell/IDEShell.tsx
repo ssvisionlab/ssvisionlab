@@ -102,35 +102,35 @@ export const IDEShell: React.FC = () => {
 
   const handleAutoFullFlow = useCallback(async () => {
     try {
-      // 1. Compile (automatically navigates to HDL page)
-      const compileRes = await handleCompile(true);
+      // 1. Compile (navigates to HDL Editor page)
+      const compileRes = await handleCompile(false);
       if (!compileRes || !compileRes.success) return;
       
       // Delay for a natural, visual step-by-step transition
       await new Promise(resolve => setTimeout(resolve, 1500));
 
-      // 2. Simulation (run if testbenches are present in the project)
+      // 2. Simulation (navigates to Waveform Viewer page, run if testbenches are present)
       const model = ProjectManager.getInstance().getProjectModel();
       const hasTestbench = model && model.testbenches && model.testbenches.length > 0;
       if (hasTestbench) {
-        const simRes = await handleSimulate(true);
+        const simRes = await handleSimulate(false);
         if (!simRes || !simRes.success) return;
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
       
-      // 3. Synthesize (automatically navigates to RTL Schematic page)
-      const synthRes = await handleSynthesize(true);
+      // 3. Synthesize (navigates to RTL Schematic page)
+      const synthRes = await handleSynthesize(false);
       if (!synthRes || !synthRes.success) return;
       
       await new Promise(resolve => setTimeout(resolve, 1500));
       
-      // 4. Place & Route (automatically navigates to IO Pin Planner page)
-      const pnrRes = await handlePlaceAndRoute(true);
+      // 4. Place & Route (navigates to IO Pin Planner page)
+      const pnrRes = await handlePlaceAndRoute(false);
       if (!pnrRes || !pnrRes.success) return;
       
       await new Promise(resolve => setTimeout(resolve, 1500));
       
-      // 5. Program Twin (automatically navigates to Digital Twin Board virtual simulation page)
+      // 5. Program Twin (navigates to Digital Twin Board virtual simulation page)
       await handleProgram(false);
     } catch (err) {
       console.error('Auto Full Flow pipeline failed:', err);
@@ -1501,15 +1501,7 @@ export const IDEShell: React.FC = () => {
       {/* ==================== GMAIL TOP HEADER BAR ==================== */}
       <header className="w-full flex items-center justify-between h-14 px-5 bg-[#161B22] border-b border-[#30363D] shrink-0 z-50 relative">
         
-        {/* Dynamic progress bar under header (no text) */}
-        {activeJob.status === 'running' && (
-          <div className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-slate-850 overflow-hidden">
-            <div 
-              className="h-full bg-gradient-to-r from-indigo-500 via-cyan-400 to-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.8)] transition-all duration-300"
-              style={{ width: `${activeJob.progress}%` }}
-            />
-          </div>
-        )}
+
         
         {/* Left Area: Logo, Menu Toggle & Nav Buttons */}
         <div className="flex items-center gap-4 shrink-0">
@@ -1747,6 +1739,15 @@ export const IDEShell: React.FC = () => {
             {navItems.map(item => {
               const isActive = activePerspective === item.id && activeCanvasView === item.canvasView;
 
+              // Determine if a job is currently executing for this specific rail item
+              const isItemRunning = activeJob.status === 'running' && (
+                (item.id === 'hdl' && activeJob.stage === 'Compile') ||
+                (item.id === 'simulation' && activeJob.stage === 'Simulation') ||
+                (item.id === 'schematic' && item.canvasView === 'rtl_viewer' && activeJob.stage === 'Synthesis') ||
+                (item.id === 'programming' && item.canvasView === 'pin_planner' && activeJob.stage === 'Place & Route') ||
+                (item.id === 'board' && activeJob.stage === 'Programming')
+              );
+
               // Helper to map color theme variables dynamically
               const getColorClasses = (itemId: string, canvasView: string) => {
                 if (itemId === 'dashboard') return { text: 'text-indigo-400', bar: 'bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.6)]', activeBg: 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300 hover:bg-indigo-500/20 hover:border-indigo-500/40 hover:text-indigo-200' };
@@ -1763,6 +1764,14 @@ export const IDEShell: React.FC = () => {
 
               // Contextual label for the active page
               const getContextLabel = () => {
+                if (isItemRunning) {
+                  const baseLabel = item.id === 'hdl' ? 'Compile' :
+                                    item.id === 'simulation' ? 'Simulate' :
+                                    item.id === 'schematic' && item.canvasView === 'rtl_viewer' ? 'Synthesize' :
+                                    item.id === 'programming' ? 'Pin Plan' : 'Program';
+                  return `${baseLabel} (${activeJob.progress}%)`;
+                }
+
                 if (isActive && isRailHovered) {
                   if (item.id === 'hdl') return 'Compile';
                   if (item.id === 'simulation') return 'Simulate';
@@ -1788,23 +1797,21 @@ export const IDEShell: React.FC = () => {
                 const iconClass = isActive ? theme.text : 'text-slate-500 group-hover/item:text-slate-300';
                 const size = 18;
 
+                if (isItemRunning) {
+                  return <span className={`text-[10px] font-black font-mono tracking-tighter ${theme.text}`}>{activeJob.progress}%</span>;
+                }
+
                 if (isActive && item.id !== 'dashboard') {
-                  const isRunning = activeJob.status === 'running' && (
-                    (item.id === 'hdl' && activeJob.stage === 'Compile') ||
-                    (item.id === 'simulation' && activeJob.stage === 'Simulation') ||
-                    (item.id === 'schematic' && item.canvasView === 'rtl_viewer' && activeJob.stage === 'Synthesis') ||
-                    (item.id === 'board' && activeJob.stage === 'Configure Twin')
-                  );
-                  return <Play size={size} className={`${theme.text} fill-cyan-450/15 group-hover/item:text-cyan-300 group-hover/item:fill-cyan-400/35 transition-all ${isRunning ? 'animate-pulse scale-105' : ''}`} />;
+                  return <Play size={size} className={`${theme.text} fill-cyan-450/15 group-hover/item:text-cyan-300 group-hover/item:fill-cyan-400/35 transition-all`} />;
                 }
 
                 if (item.id === 'dashboard') return <Home size={size} className={iconClass} />;
-                if (item.id === 'hdl') return <Code2 size={size} className={`${iconClass} ${activeJob.status === 'running' && activeJob.stage === 'Compile' ? 'animate-spin' : ''}`} />;
-                if (item.id === 'simulation') return <Activity size={size} className={`${iconClass} ${activeJob.status === 'running' && activeJob.stage === 'Simulation' ? 'animate-pulse' : ''}`} />;
-                if (item.id === 'schematic' && item.canvasView === 'rtl_viewer') return <Layers size={size} className={`${iconClass} ${activeJob.status === 'running' && activeJob.stage === 'Synthesis' ? 'animate-pulse' : ''}`} />;
+                if (item.id === 'hdl') return <Code2 size={size} className={iconClass} />;
+                if (item.id === 'simulation') return <Activity size={size} className={iconClass} />;
+                if (item.id === 'schematic' && item.canvasView === 'rtl_viewer') return <Layers size={size} className={iconClass} />;
                 if (item.id === 'schematic' && item.canvasView === 'floorplan_studio') return <LayoutGrid size={size} className={iconClass} />;
                 if (item.id === 'programming' && item.canvasView === 'pin_planner') return <Grid size={size} className={iconClass} />;
-                if (item.id === 'board') return <Cpu size={size} className={`${iconClass} ${activeJob.status === 'running' && activeJob.stage === 'Configure Twin' ? 'animate-spin' : 'animate-pulse'}`} />;
+                if (item.id === 'board') return <Cpu size={size} className={iconClass} />;
                 return <Home size={size} className={iconClass} />;
               };
 
@@ -1875,6 +1882,16 @@ export const IDEShell: React.FC = () => {
                   {/* Active Indicator Bar (Left Side) */}
                   {isActive && (
                     <div className={`absolute left-0 top-1.5 bottom-1.5 w-[3.5px] rounded-r-full ${theme.bar}`} />
+                  )}
+
+                  {/* Mini bottom progress bar for active rail item */}
+                  {isItemRunning && (
+                    <div className="absolute bottom-0 left-1 right-1 h-[2px] bg-slate-800/50 rounded-full overflow-hidden">
+                      <div 
+                        className={`h-full ${theme.bar}`}
+                        style={{ width: `${activeJob.progress}%` }}
+                      />
+                    </div>
                   )}
                 </button>
               );

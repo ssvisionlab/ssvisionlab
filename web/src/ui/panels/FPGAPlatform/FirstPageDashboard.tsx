@@ -40,35 +40,35 @@ export const FirstPageDashboard: React.FC = () => {
 
   const handleAutoFullFlow = React.useCallback(async () => {
     try {
-      // 1. Compile
-      const compileRes = await handleCompile(true);
+      // 1. Compile (navigates to HDL Editor page)
+      const compileRes = await handleCompile(false);
       if (!compileRes || !compileRes.success) return;
       
       // Delay for a natural, visual step-by-step transition
       await new Promise(resolve => setTimeout(resolve, 1500));
 
-      // 2. Simulation (run if testbenches are present in the project)
+      // 2. Simulation (navigates to Waveform Viewer page, run if testbenches are present)
       const model = ProjectManager.getInstance().getProjectModel();
       const hasTestbench = model && model.testbenches && model.testbenches.length > 0;
       if (hasTestbench) {
-        const simRes = await handleSimulate(true);
+        const simRes = await handleSimulate(false);
         if (!simRes || !simRes.success) return;
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
       
-      // 3. Synthesize
-      const synthRes = await handleSynthesize(true);
+      // 3. Synthesize (navigates to RTL Schematic page)
+      const synthRes = await handleSynthesize(false);
       if (!synthRes || !synthRes.success) return;
       
       await new Promise(resolve => setTimeout(resolve, 1500));
       
-      // 4. Place & Route
-      const pnrRes = await handlePlaceAndRoute(true);
+      // 4. Place & Route (navigates to IO Pin Planner page)
+      const pnrRes = await handlePlaceAndRoute(false);
       if (!pnrRes || !pnrRes.success) return;
       
       await new Promise(resolve => setTimeout(resolve, 1500));
       
-      // 5. Program Twin (runs non-silently so it navigates to board twin at completion)
+      // 5. Program Twin (navigates to Digital Twin Board virtual simulation page)
       await handleProgram(false);
     } catch (err) {
       console.error('Auto Full Flow pipeline failed:', err);

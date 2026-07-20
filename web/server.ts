@@ -133,7 +133,12 @@ const defaultProjectFiles: Record<string, ProjectFile> = {
   }
 };
 
-
+// Seed default project to survive server restarts
+mockProjects.set('ssvisionlab_default', {
+  id: 'ssvisionlab_default',
+  name: 'Default Project',
+  files: { ...defaultProjectFiles }
+});
 
 // ── WebSocket Broadcaster (USER_MANUAL.md §2) ──────────────────────────────
 function broadcast(type: string, payload: any) {

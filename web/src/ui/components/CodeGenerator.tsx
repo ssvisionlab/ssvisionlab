@@ -103,7 +103,7 @@ export const PLAYGROUND_PROJECTS = [
   }
 ];
 
-const CODE_DATABASE = {
+export const CODE_DATABASE = {
   // Blank Custom Templates
   custom_uno: {
     main: `// Custom Arduino Uno sketch

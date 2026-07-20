@@ -20,7 +20,9 @@ class WebSocketService {
   private intentionallyClosed: boolean = false;
 
   constructor(options: WebSocketServiceOptions = {}) {
-    this.url = options.url || 'wss://ssvisionlab.onrender.com/ws';
+    // Default to the Render backend, but allow override via environment variables
+    const defaultUrl = import.meta.env.VITE_WS_URL || 'wss://ssvisionlab.onrender.com/ws';
+    this.url = options.url || defaultUrl;
     this.reconnectInterval = options.reconnectInterval || 3000;
     this.maxReconnectAttempts = options.maxReconnectAttempts || 10;
   }

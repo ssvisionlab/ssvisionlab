@@ -284,6 +284,14 @@ export const RTLViewer: React.FC = () => {
 
   const [isRefreshing, setIsRefreshing] = useState(false);
 
+  // Subscribe to authoritative ProjectManager changes to prevent race conditions on compile/synthesize updates
+  const [model, setModel] = useState<any>(null);
+  useEffect(() => {
+    return ProjectManager.getInstance().onProjectChanged((newModel) => {
+      setModel(newModel);
+    });
+  }, []);
+
   const handleRefresh = () => {
     setIsRefreshing(true);
     setTimeout(() => {
@@ -293,40 +301,42 @@ export const RTLViewer: React.FC = () => {
 
   // Check which compilation artifacts are present individually
   const hasBehavioralRtl = useMemo(() => {
-    const buildOutputs = ProjectManager.getInstance().getBuildOutputs();
-    const file = buildOutputs.find(f => f.name === 'BehavioralRTL.json' || f.path.endsWith('BehavioralRTL.json'));
+    const buildOutputs = model ? model.buildOutputs : ProjectManager.getInstance().getBuildOutputs();
+    console.log('[RTLViewer Debug] buildOutputs:', buildOutputs);
+    const file = buildOutputs.find((f: any) => f.name === 'BehavioralRTL.json' || f.path.endsWith('BehavioralRTL.json'));
+    console.log('[RTLViewer Debug] found file:', file);
     return !!(file && file.content);
-  }, [project]);
+  }, [project, model]);
 
   const hasRtlGraph = useMemo(() => {
-    const buildOutputs = ProjectManager.getInstance().getBuildOutputs();
-    const file = buildOutputs.find(f => f.name === 'rtl_graph.json' || f.path.endsWith('rtl_graph.json'));
+    const buildOutputs = model ? model.buildOutputs : ProjectManager.getInstance().getBuildOutputs();
+    const file = buildOutputs.find((f: any) => f.name === 'rtl_graph.json' || f.path.endsWith('rtl_graph.json'));
     return !!(file && file.content);
-  }, [project]);
+  }, [project, model]);
 
   const hasNetlist = useMemo(() => {
-    const buildOutputs = ProjectManager.getInstance().getBuildOutputs();
-    const file = buildOutputs.find(f => f.name === 'netlist.json' || f.path.endsWith('netlist.json'));
+    const buildOutputs = model ? model.buildOutputs : ProjectManager.getInstance().getBuildOutputs();
+    const file = buildOutputs.find((f: any) => f.name === 'netlist.json' || f.path.endsWith('netlist.json'));
     return !!(file && file.content);
-  }, [project]);
+  }, [project, model]);
 
   // Load Behavioral modules ONLY from the generated build/BehavioralRTL.json artifact
   const parsedModules = useMemo(() => {
-    const buildOutputs = ProjectManager.getInstance().getBuildOutputs();
-    const rtlFile = buildOutputs.find(f => f.name === 'BehavioralRTL.json' || f.path.endsWith('BehavioralRTL.json'));
+    const buildOutputs = model ? model.buildOutputs : ProjectManager.getInstance().getBuildOutputs();
+    const rtlFile = buildOutputs.find((f: any) => f.name === 'BehavioralRTL.json' || f.path.endsWith('BehavioralRTL.json'));
     
     if (!rtlFile || !rtlFile.content) {
       return [];
     }
 
     try {
-      const parsed = JSON.parse(rtlFile.content);
+      const parsed = typeof rtlFile.content === 'string' ? JSON.parse(rtlFile.content) : rtlFile.content;
       return normalizeBehavioralRTL(parsed);
     } catch (e) {
       console.error('[RTLViewer] Error parsing BehavioralRTL.json:', e);
       return [];
     }
-  }, [project]);
+  }, [project, model]);
 
   // Synchronize selectedRTLModule with first parsed module if not set
   useEffect(() => {
@@ -349,11 +359,11 @@ export const RTLViewer: React.FC = () => {
 
   // RTL Graph loader
   const rtlGraphModules = useMemo(() => {
-    const buildOutputs = ProjectManager.getInstance().getBuildOutputs();
-    const file = buildOutputs.find(f => f.name === 'rtl_graph.json' || f.path.endsWith('rtl_graph.json'));
+    const buildOutputs = model ? model.buildOutputs : ProjectManager.getInstance().getBuildOutputs();
+    const file = buildOutputs.find((f: any) => f.name === 'rtl_graph.json' || f.path.endsWith('rtl_graph.json'));
     if (!file || !file.content) return [];
     try {
-      const parsed = JSON.parse(file.content);
+      const parsed = typeof file.content === 'string' ? JSON.parse(file.content) : file.content;
       let rawModules: any[] = [];
       if (parsed && parsed.modules) {
         if (Array.isArray(parsed.modules)) {
@@ -379,9 +389,32 @@ export const RTLViewer: React.FC = () => {
         const instances: any[] = [];
         
         const rawCells = m.nodes || m.cells || [];
-        
+        let cellsArray: any[] = [];
         if (Array.isArray(rawCells)) {
-          rawCells.forEach((c: any) => {
+          cellsArray = rawCells;
+        } else if (rawCells && typeof rawCells === 'object') {
+          cellsArray = Object.entries(rawCells).map(([name, c]: [string, any]) => {
+            const inputs: Record<string, any> = {};
+            const outputs: Record<string, any> = {};
+            if (c.connections) {
+              Object.entries(c.connections).forEach(([pin, val]) => {
+                if (pin === 'Y' || pin === 'Q' || pin === 'out' || pin === 'output') {
+                  outputs[pin] = val;
+                } else {
+                  inputs[pin] = val;
+                }
+              });
+            }
+            return {
+              id: name,
+              cellType: c.type || '',
+              inputs: c.inputs || inputs,
+              outputs: c.outputs || outputs
+            };
+          });
+        }
+        
+        cellsArray.forEach((c: any) => {
             const cellType = c.cellType || c.type || '';
             const isGate = ['AND', 'OR', 'XOR', 'NOT', 'BUF', 'MUX', 'NAND', 'NOR', 'XNOR'].includes(cellType.toUpperCase());
             
@@ -421,7 +454,6 @@ export const RTLViewer: React.FC = () => {
               });
             }
           });
-        }
 
         return {
           name: m.name || 'top',
@@ -433,7 +465,7 @@ export const RTLViewer: React.FC = () => {
     } catch {
       return [];
     }
-  }, [project]);
+  }, [project, model]);
 
   const activeRtlGraphModule = useMemo(() => {
     if (rtlGraphModules.length === 0) return null;
@@ -443,11 +475,11 @@ export const RTLViewer: React.FC = () => {
 
   // Netlist map loader
   const netlistData = useMemo(() => {
-    const buildOutputs = ProjectManager.getInstance().getBuildOutputs();
-    const file = buildOutputs.find(f => f.name === 'netlist.json' || f.path.endsWith('netlist.json'));
+    const buildOutputs = model ? model.buildOutputs : ProjectManager.getInstance().getBuildOutputs();
+    const file = buildOutputs.find((f: any) => f.name === 'netlist.json' || f.path.endsWith('netlist.json'));
     if (!file || !file.content) return null;
     try {
-      const parsed = JSON.parse(file.content);
+      const parsed = typeof file.content === 'string' ? JSON.parse(file.content) : file.content;
       let m: any = null;
       if (parsed && parsed.modules) {
         const activeModuleName = (selectedRTLModule && parsed.modules[selectedRTLModule]) ? selectedRTLModule : Object.keys(parsed.modules)[0];
@@ -521,7 +553,7 @@ export const RTLViewer: React.FC = () => {
     } catch {
       return null;
     }
-  }, [project, selectedRTLModule]);
+  }, [project, selectedRTLModule, model]);
 
   // Topological Layouts Generator for ALL 3 types of schematics
   const nodeLayouts = useMemo(() => {
@@ -831,8 +863,8 @@ export const RTLViewer: React.FC = () => {
       }
     });
 
-    const colWidth = activeTab === 'netlist' ? 240 : 320;
-    const rowGap = activeTab === 'netlist' ? 120 : 160;
+    const colWidth = activeTab === 'netlist' ? 180 : 260;
+    const rowGap = activeTab === 'netlist' ? 90 : 120;
     const centerY = (maxNodesInLevel * rowGap) / 2;
 
     levelsMap.forEach((nodes, level) => {
@@ -1257,7 +1289,7 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
             if (dist < minDistance) minDistance = dist;
           }
           
-          if (minDistance < 6) { // 6 pixel distance tolerance in graph space
+          if (minDistance < 10) { // 10 pixel distance tolerance (CAD-style picking)
             wireHit = conn.signal;
             break;
           }
@@ -1339,6 +1371,17 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
       clickY >= n.y && clickY <= n.y + n.height
     );
 
+    if (hit) {
+      // Zoom to selection and center
+      const targetScale = 1.5;
+      const targetX = dimensions.width / 2 - (hit.x + hit.width / 2) * targetScale;
+      const targetY = dimensions.height / 2 - (hit.y + hit.height / 2) * targetScale;
+      
+      // Animated transition (simple interpolation in state could be done, but instant set for now to avoid React animation loop overhead)
+      setScale(targetScale);
+      setPosition({ x: targetX, y: targetY });
+    }
+    
     if (hit && hit.type === 'block' && hit.blockType === 'Module Instance') {
       const subModuleName = hit.originalBlock?.name;
       if (subModuleName) {
@@ -1441,8 +1484,8 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
 
     if (nodeLayouts.length === 0) return;
 
-    // High Contrast Orthogonal Grid (Square layout grids)
-    ctx.strokeStyle = '#111827';
+    // Low Contrast Orthogonal Grid (Square layout grids)
+    ctx.strokeStyle = 'rgba(17, 24, 39, 0.4)';
     ctx.lineWidth = 0.5;
     const gridSize = 30;
     const startX = Math.floor((-position.x / scale) / gridSize) * gridSize;
@@ -1469,11 +1512,30 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
     // ==========================================
     netConnections.forEach(conn => {
       const isHighlighted = tracedSignalFlow.nets.has(conn.signal) || selectedSignal === conn.signal;
-      ctx.strokeStyle = isHighlighted ? '#38bdf8' : '#334155';
       
-      // Buses display thicker! Standard wire = 1px, Bus = 2px
-      const baseWidth = conn.width > 1 ? 2.4 : 1.1;
-      ctx.lineWidth = isHighlighted ? baseWidth + 0.8 : baseWidth;
+      const sigLow = conn.signal.toLowerCase();
+      const isClock = sigLow.includes('clk') || sigLow.includes('clock');
+      const isReset = sigLow.includes('rst') || sigLow.includes('reset') || sigLow.includes('clear');
+
+      let wireColor = '#475569';
+      if (isClock) wireColor = '#3b82f6';
+      else if (isReset) wireColor = '#ef4444';
+
+      if (isHighlighted) wireColor = '#06b6d4'; // Cyan glow for highlighted
+      
+      ctx.strokeStyle = wireColor;
+      
+      // Shadow glow for selected/highlighted nets
+      if (isHighlighted) {
+        ctx.shadowColor = wireColor;
+        ctx.shadowBlur = 6;
+      } else {
+        ctx.shadowBlur = 0;
+      }
+
+      // Base width 2px, selected 3px, bus 3.5px
+      const baseWidth = conn.width > 1 ? 3.5 : 2.0;
+      ctx.lineWidth = isHighlighted ? baseWidth + 1.0 : baseWidth;
 
       const pin1 = getPortPinCoords(conn.fromNode, false, conn.fromPort, conn.signal);
       const pin2 = getPortPinCoords(conn.toNode, true, conn.toPort, conn.signal);
@@ -1487,6 +1549,8 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
         ctx.lineTo(route[i].x, route[i].y);
       }
       ctx.stroke();
+      
+      ctx.shadowBlur = 0; // reset shadow
 
       // Bus slash width marker & label ([7:0], [15:0])
       if (conn.width > 1) {
@@ -1515,21 +1579,37 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
         );
       }
 
-      // Hardware Arrowhead terminal pointing directly to destination pin
-      ctx.fillStyle = isHighlighted ? '#38bdf8' : '#334155';
+      // 1. Source Connection Pin (Circle)
+      ctx.fillStyle = wireColor;
       ctx.beginPath();
-      
+      ctx.arc(pin1.x, pin1.y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. Hardware Arrowhead terminal pointing directly to destination pin
+      ctx.beginPath();
       const ax = pin2.x;
       const ay = pin2.y;
       
       if (pin2.dx === -1) {
+        // Pointing Right into a left-side port
         ctx.moveTo(ax, ay);
-        ctx.lineTo(ax - 5, ay - 3);
-        ctx.lineTo(ax - 5, ay + 3);
+        ctx.lineTo(ax - 5, ay - 3.5);
+        ctx.lineTo(ax - 5, ay + 3.5);
+      } else if (pin2.dx === 1) {
+        // Pointing Left into a right-side port
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(ax + 5, ay - 3.5);
+        ctx.lineTo(ax + 5, ay + 3.5);
       } else if (pin2.dy === 1) {
+        // Pointing up into a bottom-side port
         ctx.moveTo(ax, ay);
-        ctx.lineTo(ax - 3, ay + 5);
-        ctx.lineTo(ax + 3, ay + 5);
+        ctx.lineTo(ax - 3.5, ay + 5);
+        ctx.lineTo(ax + 3.5, ay + 5);
+      } else if (pin2.dy === -1) {
+        // Pointing down into a top-side port
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(ax - 3.5, ay - 5);
+        ctx.lineTo(ax + 3.5, ay - 5);
       }
       ctx.fill();
     });
@@ -1548,27 +1628,37 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
       if (node.type === 'port_in') {
         ctx.fillStyle = '#064e3b';
         ctx.beginPath();
-        ctx.rect(node.x, node.y, node.width, node.height);
+        ctx.moveTo(node.x, node.y);
+        ctx.lineTo(node.x + node.width - 6, node.y);
+        ctx.lineTo(node.x + node.width, node.y + node.height / 2);
+        ctx.lineTo(node.x + node.width - 6, node.y + node.height);
+        ctx.lineTo(node.x, node.y + node.height);
+        ctx.closePath();
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = '#34d399';
         ctx.font = 'bold 8.5px monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(node.label, node.x + node.width / 2, node.y + 15);
+        ctx.fillText(node.label, node.x + (node.width - 6) / 2, node.y + 15);
       } 
       // 2.2 OUTPUT PORT PIN CHEVRON
       else if (node.type === 'port_out') {
         ctx.fillStyle = '#7c2d12';
         ctx.beginPath();
-        ctx.rect(node.x, node.y, node.width, node.height);
+        ctx.moveTo(node.x, node.y);
+        ctx.lineTo(node.x + node.width, node.y);
+        ctx.lineTo(node.x + node.width, node.y + node.height);
+        ctx.lineTo(node.x, node.y + node.height);
+        ctx.lineTo(node.x + 6, node.y + node.height / 2);
+        ctx.closePath();
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = '#fb923c';
         ctx.font = 'bold 8.5px monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(node.label, node.x + node.width / 2, node.y + 15);
+        ctx.fillText(node.label, node.x + node.width / 2 + 3, node.y + 15);
       } 
       // 2.3 BEHAVIORAL / PRIMITIVE LOGIC BLOCKS
       else if (node.type === 'block') {
@@ -1597,18 +1687,25 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
           headerColor = '#111827'; accentColor = '#64748b'; title = node.label;
         }
 
-        ctx.fillStyle = bodyColor;
-        ctx.strokeStyle = isSelected ? '#38bdf8' : isTraced ? '#22d3ee' : accentColor;
-        ctx.lineWidth = isSelected ? 1.8 : 1.0;
+        ctx.fillStyle = isSelected ? '#04060c' : bodyColor;
+        ctx.strokeStyle = isSelected ? '#06b6d4' : isTraced ? '#22d3ee' : accentColor;
+        ctx.lineWidth = isSelected ? 2.0 : 1.0;
+
+        if (isSelected) {
+          ctx.shadowColor = '#06b6d4';
+          ctx.shadowBlur = 10;
+        }
 
         // Draw flat block container
         ctx.beginPath();
         ctx.rect(node.x, node.y, node.width, node.height);
         ctx.fill();
         ctx.stroke();
+        
+        ctx.shadowBlur = 0; // reset shadow
 
         // Draw header box
-        ctx.fillStyle = headerColor;
+        ctx.fillStyle = isSelected ? '#0f172a' : headerColor;
         ctx.beginPath();
         ctx.rect(node.x, node.y, node.width, 24);
         ctx.fill();
@@ -1903,10 +2000,10 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
   }
 
   return (
-    <div className="flex-1 flex bg-[#060811] text-slate-350 h-full overflow-hidden select-none border border-slate-800 rounded-none relative">
+    <div className="flex-1 flex bg-[#060811] text-slate-350 h-full overflow-auto select-none border border-slate-800 rounded-none relative">
       
       {/* SCHEMATIC GRAPH WINDOW */}
-      <div className="flex-1 flex flex-col overflow-hidden relative bg-[#060811]">
+      <div className="flex-1 flex flex-col overflow-hidden relative bg-[#060811] min-h-[520px]">
         
         {/* Top Header / Tab Selector */}
         <div className="h-10 border-b border-slate-800/80 bg-[#090d16]/95 flex items-center justify-between px-4 z-10 shrink-0">
@@ -2019,6 +2116,34 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
           </div>
           
           <div className="relative w-full h-[82px] bg-[#020408] overflow-hidden border border-slate-900 pointer-events-none">
+            {netConnections.filter(c => tracedSignalFlow.nets.has(c.signal) || selectedSignal === c.signal).map((conn, idx) => {
+              const n1 = conn.fromNode;
+              const n2 = conn.toNode;
+              if (!n1 || !n2) return null;
+              const rx1 = graphBounds.width > 0 ? (n1.x + n1.width/2 - graphBounds.minX) / graphBounds.width * 132 : 0;
+              const ry1 = graphBounds.height > 0 ? (n1.y + n1.height/2 - graphBounds.minY) / graphBounds.height * 78 : 0;
+              const rx2 = graphBounds.width > 0 ? (n2.x + n2.width/2 - graphBounds.minX) / graphBounds.width * 132 : 0;
+              const ry2 = graphBounds.height > 0 ? (n2.y + n2.height/2 - graphBounds.minY) / graphBounds.height * 78 : 0;
+              
+              const len = Math.hypot(rx2 - rx1, ry2 - ry1);
+              const angle = Math.atan2(ry2 - ry1, rx2 - rx1);
+              
+              return (
+                <div 
+                  key={`mm-net-${idx}`}
+                  className="absolute bg-[#06b6d4] shadow-[0_0_4px_#06b6d4]"
+                  style={{
+                    left: `${rx1}px`,
+                    top: `${ry1}px`,
+                    width: `${len}px`,
+                    height: '1px',
+                    transformOrigin: '0 0',
+                    transform: `rotate(${angle}rad)`
+                  }}
+                />
+              );
+            })}
+            
             {nodeLayouts.map(node => {
               const rx = graphBounds.width > 0 ? (node.x - graphBounds.minX) / graphBounds.width * 132 : 0;
               const ry = graphBounds.height > 0 ? (node.y - graphBounds.minY) / graphBounds.height * 78 : 0;
@@ -2026,9 +2151,11 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
               const rh = graphBounds.height > 0 ? node.height / graphBounds.height * 78 : 0;
               
               let color = '#38bdf8';
+              let zIndex = 1;
+              let isSel = false;
               if (node.type === 'port_in') color = '#10b981';
               else if (node.type === 'port_out') color = '#f97316';
-              else if (node.id === selectedNodeId) color = '#f43f5e';
+              else if (node.id === selectedNodeId) { color = '#06b6d4'; zIndex = 10; isSel = true; }
 
               return (
                 <div 
@@ -2040,7 +2167,9 @@ backend JSON behavioral element. Verilog parsing is completely bypassed, and zer
                     width: `${Math.max(1.5, rw)}px`,
                     height: `${Math.max(1.5, rh)}px`,
                     backgroundColor: color,
-                    opacity: 0.7
+                    opacity: isSel ? 1 : 0.7,
+                    zIndex,
+                    boxShadow: isSel ? '0 0 6px #06b6d4' : 'none'
                   }}
                 />
               );

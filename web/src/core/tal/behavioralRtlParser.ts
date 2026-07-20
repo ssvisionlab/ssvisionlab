@@ -32,8 +32,22 @@ export function parseSignalAndWidth(sig: string): { name: string; width: number 
 export function normalizeBehavioralRTL(parsed: any): BehavioralModule[] {
   if (!parsed) return [];
   
-  const rawModules = Array.isArray(parsed) ? parsed : (parsed.modules || [parsed]);
-  
+  let rawModules: any[] = [];
+  if (Array.isArray(parsed)) {
+    rawModules = parsed;
+  } else if (parsed && parsed.modules) {
+    if (Array.isArray(parsed.modules)) {
+      rawModules = parsed.modules;
+    } else {
+      rawModules = Object.entries(parsed.modules).map(([name, mod]: [string, any]) => ({
+        name,
+        ...mod
+      }));
+    }
+  } else if (parsed) {
+    rawModules = [parsed];
+  }
+
   return rawModules.map((m: any) => {
     const name = m.name || m.moduleName || 'top';
     
@@ -51,7 +65,16 @@ export function normalizeBehavioralRTL(parsed: any): BehavioralModule[] {
 
     // Normalize blocks/cells/instances
     const rawBlocks = m.blocks || m.components || m.cells || m.gates || m.instances || [];
-    const blocks: BehavioralBlock[] = rawBlocks.map((b: any, index: number) => {
+    let blocksArray: any[] = [];
+    if (Array.isArray(rawBlocks)) {
+      blocksArray = rawBlocks;
+    } else if (rawBlocks && typeof rawBlocks === 'object') {
+      blocksArray = Object.entries(rawBlocks).map(([name, b]: [string, any]) => ({
+        name,
+        ...b
+      }));
+    }
+    const blocks: BehavioralBlock[] = blocksArray.map((b: any, index: number) => {
       const id = b.id || b.name || `block_${index}`;
       const blockName = b.name || b.label || id;
       

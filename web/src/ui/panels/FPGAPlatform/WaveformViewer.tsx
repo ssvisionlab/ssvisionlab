@@ -281,21 +281,30 @@ export const WaveformViewer: React.FC = () => {
     ctx.fillStyle = '#64748b';
 
     const tickInterval = zoom > 15 ? 10 : zoom > 5 ? 50 : zoom > 1 ? 100 : 500;
-    const startTick = Math.floor(scrollOffset / (zoom * tickInterval)) * tickInterval;
-    const endTick = Math.ceil((scrollOffset + width) / (zoom * tickInterval)) * tickInterval;
+    
+    if (zoom > 0 && isFinite(zoom)) {
+      const startTick = Math.floor(scrollOffset / (zoom * tickInterval)) * tickInterval;
+      const endTick = Math.ceil((scrollOffset + width) / (zoom * tickInterval)) * tickInterval;
 
-    for (let t = startTick; t <= endTick; t += tickInterval) {
-      if (t > durationNs) break;
-      const x = t * zoom - scrollOffset;
-      
-      // Grid line
-      ctx.beginPath();
-      ctx.moveTo(x, HEADER_HEIGHT);
-      ctx.lineTo(x, height);
-      ctx.stroke();
+      let loopCount = 0;
+      for (let t = startTick; t <= endTick; t += tickInterval) {
+        loopCount++;
+        if (loopCount > 1000) {
+          console.warn('[WaveformViewer] Loop count exceeded 1000. Breaking to prevent freeze.');
+          break;
+        }
+        if (t > durationNs) break;
+        const x = t * zoom - scrollOffset;
+        
+        // Grid line
+        ctx.beginPath();
+        ctx.moveTo(x, HEADER_HEIGHT);
+        ctx.lineTo(x, height);
+        ctx.stroke();
 
-      // Tick Text
-      ctx.fillText(`${t} ns`, x + 3, 16);
+        // Tick Text
+        ctx.fillText(`${t} ns`, x + 3, 16);
+      }
     }
 
     // Render Bookmarks

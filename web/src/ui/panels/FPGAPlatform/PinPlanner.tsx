@@ -121,7 +121,7 @@ export const PinPlanner: React.FC = () => {
       const parsed = ConstraintParser.parse(xdcFile.content);
       setLocalConstraints(parsed);
     }
-  }, [project]);
+  }, [project?.id]);
 
   // 4. Live Validation Engine
   const validationErrors = useMemo(() => {
