@@ -237,7 +237,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
 
   // Automatically register local placeholder project on the server when loaded
   useEffect(() => {
-    if (project && (project.id === 'ssvisionlab_default' || project.id.startsWith('local_') || project.id.startsWith('fpga_'))) {
+    if (project && project.id && (project.id === 'ssvisionlab_default' || project.id.startsWith('local_') || project.id.startsWith('fpga_'))) {
       const initServerProject = async () => {
         const kernel = EngineeringKernel.getInstance();
         try {

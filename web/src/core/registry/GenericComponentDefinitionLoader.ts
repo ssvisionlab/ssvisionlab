@@ -495,7 +495,7 @@ export class GenericComponentDefinitionLoader {
    */
   private async fetchFile(folderPath: string, fileName: string, isJson: boolean): Promise<any> {
     const base = folderPath.endsWith('/') ? folderPath : folderPath + '/';
-    const url = `${base}${fileName}`;
+    const url = `${base}${fileName}?v=1.0`;
     const response = await fetch(url);
     if (!response.ok) {
       throw new Error(`HTTP status ${response.status} ${response.statusText}`);

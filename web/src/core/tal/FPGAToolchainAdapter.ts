@@ -395,7 +395,7 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
       return {
         success,
-        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Compilation succeeded.' : 'Compilation failed.', success ? 'success' : 'error')],
+        logs: res.logs || [],
         errors: success ? [] : res.logs.filter((l: any) => l.type === 'error'),
         diagnostics: [],
         behavioralRTL,
@@ -473,7 +473,7 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
       return {
         success,
-        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Simulation completed.' : 'Simulation failed.', success ? 'success' : 'error')],
+        logs: res.logs || [],
         vcdContent,
         signals,
         behavioralRTL,
@@ -535,7 +535,7 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
       return {
         success,
-        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Synthesis completed.' : 'Synthesis failed.', success ? 'success' : 'error')],
+        logs: res.logs || [],
         metrics: {
           lutsUsed: 0, lutsTotal: 20800,
           ffsUsed: 0, ffsTotal: 41600,
@@ -578,7 +578,7 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
       return {
         success,
-        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Place & Route completed.' : 'Place & Route failed.', success ? 'success' : 'error')],
+        logs: res.logs || [],
         metrics: {
           lutsUsed: 0, lutsTotal: 20800,
           ffsUsed: 0, ffsTotal: 41600,

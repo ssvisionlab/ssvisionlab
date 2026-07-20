@@ -113,11 +113,7 @@ export class EngineeringAPI {
     if (baseUrl) {
       this.baseUrl = baseUrl;
     } else {
-      let defaultUrl = 'https://ssvisionlab.onrender.com';
-      if (typeof window !== 'undefined' && window.location) {
-        defaultUrl = window.location.origin;
-      }
-      this.baseUrl = defaultUrl;
+      this.baseUrl = 'https://ssvisionlab.onrender.com';
     }
     apiClient.setBaseUrl(this.baseUrl);
   }

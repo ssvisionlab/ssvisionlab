@@ -15,14 +15,7 @@ export class EngineeringSocket {
     if (url) {
       this.url = url;
     } else {
-      let defaultUrl = 'wss://ssvisionlab.onrender.com/ws';
-      if (import.meta.env.VITE_WS_URL) {
-        defaultUrl = import.meta.env.VITE_WS_URL;
-      } else if (typeof window !== 'undefined' && window.location) {
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        defaultUrl = `${protocol}//${window.location.host}/ws`;
-      }
-      this.url = defaultUrl;
+      this.url = 'wss://ssvisionlab.onrender.com/ws';
     }
   }
 
