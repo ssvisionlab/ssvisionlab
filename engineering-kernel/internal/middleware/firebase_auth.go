@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -49,8 +50,11 @@ func NewFirebaseIDTokenVerifier(ctx context.Context, projectID, serviceAccountJS
 
 func (v *firebaseAdminVerifier) VerifyIDToken(ctx context.Context, idToken string) (string, error) {
 	token, err := v.client.VerifyIDToken(ctx, idToken)
-	if err != nil || token.UID == "" {
-		return "", errors.New("invalid Firebase ID token")
+	if err != nil {
+		return "", err
+	}
+	if token.UID == "" {
+		return "", errors.New("verified Firebase ID token has no UID")
 	}
 	return token.UID, nil
 }
@@ -85,7 +89,11 @@ func FirebaseAuthentication(verifier FirebaseIDTokenVerifier) gin.HandlerFunc {
 		}
 
 		uid, err := verifier.VerifyIDToken(c.Request.Context(), token)
-		if err != nil || uid == "" {
+		if err == nil && uid == "" {
+			err = errors.New("verified Firebase ID token has no UID")
+		}
+		if err != nil {
+			slog.Warn("firebase auth failed", "err", err)
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid Firebase ID token"})
 			return
 		}
