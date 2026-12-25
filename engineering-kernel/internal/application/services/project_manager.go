@@ -63,22 +63,26 @@ type SessionProject struct {
 
 // SessionProjectManager implements ProjectService and repositories.WorkspaceRepository.
 type SessionProjectManager struct {
-	mutex            sync.RWMutex
-	activeProject    *SessionProject
-	sandbox          *filesystem.Sandbox
-	broadcaster      Broadcaster
+	mutex           sync.RWMutex
+	projects        map[string]*SessionProject
+	projectOwners   map[string]string
+	activeProjectID string
+	sandbox         *filesystem.Sandbox
+	broadcaster     Broadcaster
 
-	BuildManager     *BuildManager
-	LogManager       *LogManager
-	ReportManager    *ReportManager
-	WaveformManager  *WaveformManager
+	BuildManager    *BuildManager
+	LogManager      *LogManager
+	ReportManager   *ReportManager
+	WaveformManager *WaveformManager
 }
 
 // NewSessionProjectManager initializes the SessionProjectManager.
 func NewSessionProjectManager(sandbox *filesystem.Sandbox, broadcaster Broadcaster) *SessionProjectManager {
 	pm := &SessionProjectManager{
-		sandbox:     sandbox,
-		broadcaster: broadcaster,
+		projects:      make(map[string]*SessionProject),
+		projectOwners: make(map[string]string),
+		sandbox:       sandbox,
+		broadcaster:   broadcaster,
 	}
 	pm.BuildManager = &BuildManager{pm: pm}
 	pm.LogManager = &LogManager{pm: pm}
@@ -91,7 +95,13 @@ func NewSessionProjectManager(sandbox *filesystem.Sandbox, broadcaster Broadcast
 func (pm *SessionProjectManager) GetActiveProject() *SessionProject {
 	pm.mutex.RLock()
 	defer pm.mutex.RUnlock()
-	return pm.activeProject
+	return pm.projects[pm.activeProjectID]
+}
+
+func (pm *SessionProjectManager) GetProject(id string) *SessionProject {
+	pm.mutex.RLock()
+	defer pm.mutex.RUnlock()
+	return pm.projects[id]
 }
 
 func (pm *SessionProjectManager) findExamplesDir() (string, error) {
@@ -169,7 +179,7 @@ func (pm *SessionProjectManager) CreateProject(name string, example string) (*do
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	pm.activeProject = &SessionProject{
+	project := &SessionProject{
 		ID: uuid.New().String(),
 		Metadata: SessionProjectMetadata{
 			Name:             name,
@@ -195,24 +205,26 @@ func (pm *SessionProjectManager) CreateProject(name string, example string) (*do
 			Logs:      []domain.File{},
 		},
 	}
+	pm.projects[project.ID] = project
+	pm.activeProjectID = project.ID
 
-	pm.broadcaster.Broadcast("project.created", pm.activeProject.ID)
+	pm.broadcaster.Broadcast("project.created", project.ID)
 
 	// Write files to disk if we loaded an example design
 	if example != "" {
-		_ = pm.sandbox.Remove(filepath.Join("projects", pm.activeProject.ID, "workspace"))
+		_ = pm.sandbox.Remove(filepath.Join("projects", project.ID, "workspace"))
 		for _, f := range append(hdlSources, testbenches...) {
-			subPath := filepath.Join("projects", pm.activeProject.ID, "workspace", f.Path)
+			subPath := filepath.Join("projects", project.ID, "workspace", f.Path)
 			_ = pm.sandbox.WriteFile(subPath, f.Content)
 		}
 	}
 
 	return &domain.Project{
-		ID:        pm.activeProject.ID,
-		Name:      pm.activeProject.Metadata.Name,
-		TopModule: pm.activeProject.Metadata.TopModule,
-		CreatedAt: pm.activeProject.Metadata.CreatedTime,
-		UpdatedAt: pm.activeProject.Metadata.LastModified,
+		ID:        project.ID,
+		Name:      project.Metadata.Name,
+		TopModule: project.Metadata.TopModule,
+		CreatedAt: project.Metadata.CreatedTime,
+		UpdatedAt: project.Metadata.LastModified,
 	}, nil
 }
 
@@ -221,8 +233,9 @@ func (pm *SessionProjectManager) OpenProject(id string) (*domain.Project, error)
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != id {
-		pm.activeProject = &SessionProject{
+	project := pm.projects[id]
+	if project == nil {
+		project = &SessionProject{
 			ID: id,
 			Metadata: SessionProjectMetadata{
 				Name:             "Active Project",
@@ -247,14 +260,16 @@ func (pm *SessionProjectManager) OpenProject(id string) (*domain.Project, error)
 				Logs:      []domain.File{},
 			},
 		}
+		pm.projects[id] = project
 	}
+	pm.activeProjectID = id
 
 	return &domain.Project{
-		ID:        pm.activeProject.ID,
-		Name:      pm.activeProject.Metadata.Name,
-		TopModule: pm.activeProject.Metadata.TopModule,
-		CreatedAt: pm.activeProject.Metadata.CreatedTime,
-		UpdatedAt: pm.activeProject.Metadata.LastModified,
+		ID:        project.ID,
+		Name:      project.Metadata.Name,
+		TopModule: project.Metadata.TopModule,
+		CreatedAt: project.Metadata.CreatedTime,
+		UpdatedAt: project.Metadata.LastModified,
 	}, nil
 }
 
@@ -262,13 +277,14 @@ func (pm *SessionProjectManager) SetTopModule(id, topModule string) error {
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != id {
+	project := pm.projects[id]
+	if project == nil {
 		return fmt.Errorf("project not found or inactive in session")
 	}
 
-	pm.activeProject.Metadata.TopModule = topModule
-	pm.activeProject.Metadata.LastModified = time.Now()
-	pm.broadcaster.Broadcast("project.modified", pm.activeProject.ID)
+	project.Metadata.TopModule = topModule
+	project.Metadata.LastModified = time.Now()
+	pm.broadcaster.Broadcast("project.modified", project.ID)
 	return nil
 }
 
@@ -277,14 +293,15 @@ func (pm *SessionProjectManager) RenameProject(id, newName string) error {
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != id {
+	project := pm.projects[id]
+	if project == nil {
 		return fmt.Errorf("project not found or inactive in session")
 	}
 
-	pm.activeProject.Metadata.Name = newName
-	pm.activeProject.Metadata.LastModified = time.Now()
+	project.Metadata.Name = newName
+	project.Metadata.LastModified = time.Now()
 
-	pm.broadcaster.Broadcast("project.renamed", pm.activeProject.ID)
+	pm.broadcaster.Broadcast("project.renamed", project.ID)
 	return nil
 }
 
@@ -293,14 +310,20 @@ func (pm *SessionProjectManager) DeleteProject(id string) error {
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != id {
+	if pm.projects[id] == nil {
 		return fmt.Errorf("project not found or inactive in session")
 	}
 
 	// Wipe sandbox storage
-	_ = pm.sandbox.Remove(filepath.Join("projects", id))
+	if err := pm.sandbox.Remove(filepath.Join("projects", id)); err != nil {
+		return err
+	}
 
-	pm.activeProject = nil
+	delete(pm.projects, id)
+	delete(pm.projectOwners, id)
+	if pm.activeProjectID == id {
+		pm.activeProjectID = ""
+	}
 	return nil
 }
 
@@ -309,7 +332,8 @@ func (pm *SessionProjectManager) CloneProject(sourceID, newName string) (*domain
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != sourceID {
+	source := pm.projects[sourceID]
+	if source == nil {
 		return nil, fmt.Errorf("source project not found or inactive in session")
 	}
 
@@ -318,43 +342,45 @@ func (pm *SessionProjectManager) CloneProject(sourceID, newName string) (*domain
 		ID: clonedID,
 		Metadata: SessionProjectMetadata{
 			Name:             newName,
-			Description:      pm.activeProject.Metadata.Description,
-			Version:          pm.activeProject.Metadata.Version,
-			TargetBoard:      pm.activeProject.Metadata.TargetBoard,
-			TargetFPGA:       pm.activeProject.Metadata.TargetFPGA,
-			HDLLanguage:      pm.activeProject.Metadata.HDLLanguage,
-			ConstraintFormat: pm.activeProject.Metadata.ConstraintFormat,
+			Description:      source.Metadata.Description,
+			Version:          source.Metadata.Version,
+			TargetBoard:      source.Metadata.TargetBoard,
+			TargetFPGA:       source.Metadata.TargetFPGA,
+			HDLLanguage:      source.Metadata.HDLLanguage,
+			ConstraintFormat: source.Metadata.ConstraintFormat,
+			TopModule:        source.Metadata.TopModule,
 			CreatedTime:      time.Now(),
 			LastModified:     time.Now(),
 		},
 		Assets: SessionProjectAssets{
-			HDLSources:    append([]domain.File{}, pm.activeProject.Assets.HDLSources...),
-			Testbenches:   append([]domain.File{}, pm.activeProject.Assets.Testbenches...),
-			Constraints:   append([]domain.File{}, pm.activeProject.Assets.Constraints...),
-			Documentation: append([]domain.File{}, pm.activeProject.Assets.Documentation...),
+			HDLSources:    append([]domain.File{}, source.Assets.HDLSources...),
+			Testbenches:   append([]domain.File{}, source.Assets.Testbenches...),
+			Constraints:   append([]domain.File{}, source.Assets.Constraints...),
+			Documentation: append([]domain.File{}, source.Assets.Documentation...),
 		},
 		Artifacts: SessionProjectArtifacts{
-			CompilerDiagnostics: pm.activeProject.Artifacts.CompilerDiagnostics,
-			SimulationOutputs:   pm.activeProject.Artifacts.SimulationOutputs,
-			BehavioralRTL:       pm.activeProject.Artifacts.BehavioralRTL,
-			Netlists:            pm.activeProject.Artifacts.Netlists,
-			RTLGraph:            pm.activeProject.Artifacts.RTLGraph,
-			Reports:             append([]domain.File{}, pm.activeProject.Artifacts.Reports...),
-			Waveforms:           append([]domain.File{}, pm.activeProject.Artifacts.Waveforms...),
-			Logs:                append([]domain.File{}, pm.activeProject.Artifacts.Logs...),
+			CompilerDiagnostics: source.Artifacts.CompilerDiagnostics,
+			SimulationOutputs:   source.Artifacts.SimulationOutputs,
+			BehavioralRTL:       source.Artifacts.BehavioralRTL,
+			Netlists:            source.Artifacts.Netlists,
+			RTLGraph:            source.Artifacts.RTLGraph,
+			Reports:             append([]domain.File{}, source.Artifacts.Reports...),
+			Waveforms:           append([]domain.File{}, source.Artifacts.Waveforms...),
+			Logs:                append([]domain.File{}, source.Artifacts.Logs...),
 		},
 	}
 
-	pm.activeProject = cloned
-	pm.syncAssetsToDisk()
+	pm.projects[clonedID] = cloned
+	pm.activeProjectID = clonedID
+	pm.syncAssetsToDisk(cloned)
 
-	pm.broadcaster.Broadcast("project.created", pm.activeProject.ID)
+	pm.broadcaster.Broadcast("project.created", cloned.ID)
 
 	return &domain.Project{
-		ID:        pm.activeProject.ID,
-		Name:      pm.activeProject.Metadata.Name,
-		CreatedAt: pm.activeProject.Metadata.CreatedTime,
-		UpdatedAt: pm.activeProject.Metadata.LastModified,
+		ID:        cloned.ID,
+		Name:      cloned.Metadata.Name,
+		CreatedAt: cloned.Metadata.CreatedTime,
+		UpdatedAt: cloned.Metadata.LastModified,
 	}, nil
 }
 
@@ -363,13 +389,58 @@ func (pm *SessionProjectManager) ListProjects() ([]*domain.Project, error) {
 	pm.mutex.RLock()
 	defer pm.mutex.RUnlock()
 
-	var projects []*domain.Project
-	if pm.activeProject != nil {
+	projects := make([]*domain.Project, 0, len(pm.projects))
+	for _, project := range pm.projects {
 		projects = append(projects, &domain.Project{
-			ID:        pm.activeProject.ID,
-			Name:      pm.activeProject.Metadata.Name,
-			CreatedAt: pm.activeProject.Metadata.CreatedTime,
-			UpdatedAt: pm.activeProject.Metadata.LastModified,
+			ID:        project.ID,
+			Name:      project.Metadata.Name,
+			TopModule: project.Metadata.TopModule,
+			CreatedAt: project.Metadata.CreatedTime,
+			UpdatedAt: project.Metadata.LastModified,
+		})
+	}
+	return projects, nil
+}
+
+func (pm *SessionProjectManager) SetProjectOwner(projectID, userID string) error {
+	pm.mutex.Lock()
+	defer pm.mutex.Unlock()
+
+	if pm.projects[projectID] == nil {
+		return fmt.Errorf("project not found or inactive in session")
+	}
+	if owner, exists := pm.projectOwners[projectID]; exists && owner != userID {
+		return fmt.Errorf("project owner cannot be changed")
+	}
+	pm.projectOwners[projectID] = userID
+	return nil
+}
+
+func (pm *SessionProjectManager) CanAccessProject(projectID, userID string) bool {
+	pm.mutex.RLock()
+	defer pm.mutex.RUnlock()
+
+	if pm.projects[projectID] == nil {
+		return false
+	}
+	return pm.projectOwners[projectID] == userID
+}
+
+func (pm *SessionProjectManager) ListProjectsForOwner(userID string) ([]*domain.Project, error) {
+	pm.mutex.RLock()
+	defer pm.mutex.RUnlock()
+
+	projects := make([]*domain.Project, 0)
+	for id, project := range pm.projects {
+		if pm.projectOwners[id] != userID {
+			continue
+		}
+		projects = append(projects, &domain.Project{
+			ID:        project.ID,
+			Name:      project.Metadata.Name,
+			TopModule: project.Metadata.TopModule,
+			CreatedAt: project.Metadata.CreatedTime,
+			UpdatedAt: project.Metadata.LastModified,
 		})
 	}
 	return projects, nil
@@ -380,15 +451,16 @@ func (pm *SessionProjectManager) GetWorkspace(projectID string) (*domain.Workspa
 	pm.mutex.RLock()
 	defer pm.mutex.RUnlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != projectID {
+	project := pm.projects[projectID]
+	if project == nil {
 		return nil, fmt.Errorf("project not found or inactive in session")
 	}
 
 	var files []domain.File
-	files = append(files, pm.activeProject.Assets.HDLSources...)
-	files = append(files, pm.activeProject.Assets.Testbenches...)
-	files = append(files, pm.activeProject.Assets.Constraints...)
-	files = append(files, pm.activeProject.Assets.Documentation...)
+	files = append(files, project.Assets.HDLSources...)
+	files = append(files, project.Assets.Testbenches...)
+	files = append(files, project.Assets.Constraints...)
+	files = append(files, project.Assets.Documentation...)
 
 	return &domain.Workspace{
 		ProjectID: projectID,
@@ -401,20 +473,21 @@ func (pm *SessionProjectManager) SaveWorkspace(workspace *domain.Workspace) erro
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != workspace.ProjectID {
+	project := pm.projects[workspace.ProjectID]
+	if project == nil {
 		return fmt.Errorf("project not found or inactive in session")
 	}
 
-	pm.activeProject.Assets.HDLSources = []domain.File{}
-	pm.activeProject.Assets.Testbenches = []domain.File{}
-	pm.activeProject.Assets.Constraints = []domain.File{}
-	pm.activeProject.Assets.Documentation = []domain.File{}
+	project.Assets.HDLSources = []domain.File{}
+	project.Assets.Testbenches = []domain.File{}
+	project.Assets.Constraints = []domain.File{}
+	project.Assets.Documentation = []domain.File{}
 
 	for _, file := range workspace.Files {
-		pm.categorizeFile(file.Path, file.Content)
+		pm.categorizeFile(project, file.Path, file.Content)
 	}
 
-	pm.syncAssetsToDisk()
+	pm.syncAssetsToDisk(project)
 	return nil
 }
 
@@ -423,14 +496,15 @@ func (pm *SessionProjectManager) ReadFile(projectID, path string) ([]byte, error
 	pm.mutex.RLock()
 	defer pm.mutex.RUnlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != projectID {
+	project := pm.projects[projectID]
+	if project == nil {
 		return nil, fmt.Errorf("project not found or inactive in session")
 	}
 
-	all := append([]domain.File{}, pm.activeProject.Assets.HDLSources...)
-	all = append(all, pm.activeProject.Assets.Testbenches...)
-	all = append(all, pm.activeProject.Assets.Constraints...)
-	all = append(all, pm.activeProject.Assets.Documentation...)
+	all := append([]domain.File{}, project.Assets.HDLSources...)
+	all = append(all, project.Assets.Testbenches...)
+	all = append(all, project.Assets.Constraints...)
+	all = append(all, project.Assets.Documentation...)
 
 	for _, f := range all {
 		if f.Path == path {
@@ -445,16 +519,17 @@ func (pm *SessionProjectManager) WriteFile(projectID, path string, content []byt
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != projectID {
+	project := pm.projects[projectID]
+	if project == nil {
 		return fmt.Errorf("project not found or inactive in session")
 	}
 
-	pm.categorizeFile(path, content)
+	pm.categorizeFile(project, path, content)
 
 	subPath := filepath.Join("projects", projectID, "workspace", path)
 	err := pm.sandbox.WriteFile(subPath, content)
 	if err == nil {
-		pm.broadcaster.Broadcast("project.modified", pm.activeProject.ID)
+		pm.broadcaster.Broadcast("project.modified", project.ID)
 	}
 	return err
 }
@@ -464,16 +539,17 @@ func (pm *SessionProjectManager) DeleteFile(projectID, path string) error {
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != projectID {
+	project := pm.projects[projectID]
+	if project == nil {
 		return fmt.Errorf("project not found or inactive in session")
 	}
 
-	pm.removeFileFromAssets(path)
+	pm.removeFileFromAssets(project, path)
 
 	subPath := filepath.Join("projects", projectID, "workspace", path)
 	err := pm.sandbox.Remove(subPath)
 	if err == nil {
-		pm.broadcaster.Broadcast("project.modified", pm.activeProject.ID)
+		pm.broadcaster.Broadcast("project.modified", project.ID)
 	}
 	return err
 }
@@ -483,17 +559,18 @@ func (pm *SessionProjectManager) MoveFile(projectID, oldPath, newPath string) er
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != projectID {
+	project := pm.projects[projectID]
+	if project == nil {
 		return fmt.Errorf("project not found or inactive in session")
 	}
 
-	content, err := pm.readAssetContentNoLock(oldPath)
+	content, err := pm.readAssetContentNoLock(project, oldPath)
 	if err != nil {
 		return err
 	}
 
-	pm.removeFileFromAssets(oldPath)
-	pm.categorizeFile(newPath, content)
+	pm.removeFileFromAssets(project, oldPath)
+	pm.categorizeFile(project, newPath, content)
 
 	absOld, err1 := pm.sandbox.ResolvePath(filepath.Join("projects", projectID, "workspace", oldPath))
 	absNew, err2 := pm.sandbox.ResolvePath(filepath.Join("projects", projectID, "workspace", newPath))
@@ -502,7 +579,7 @@ func (pm *SessionProjectManager) MoveFile(projectID, oldPath, newPath string) er
 		_ = os.Rename(absOld, absNew)
 	}
 
-	pm.broadcaster.Broadcast("project.modified", pm.activeProject.ID)
+	pm.broadcaster.Broadcast("project.modified", project.ID)
 	return nil
 }
 
@@ -511,16 +588,17 @@ func (pm *SessionProjectManager) CopyFile(projectID, srcPath, destPath string) e
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil || pm.activeProject.ID != projectID {
+	project := pm.projects[projectID]
+	if project == nil {
 		return fmt.Errorf("project not found or inactive in session")
 	}
 
-	content, err := pm.readAssetContentNoLock(srcPath)
+	content, err := pm.readAssetContentNoLock(project, srcPath)
 	if err != nil {
 		return err
 	}
 
-	pm.categorizeFile(destPath, content)
+	pm.categorizeFile(project, destPath, content)
 
 	absSrc, err1 := pm.sandbox.ResolvePath(filepath.Join("projects", projectID, "workspace", srcPath))
 	absDest, err2 := pm.sandbox.ResolvePath(filepath.Join("projects", projectID, "workspace", destPath))
@@ -532,23 +610,24 @@ func (pm *SessionProjectManager) CopyFile(projectID, srcPath, destPath string) e
 		}
 	}
 
-	pm.broadcaster.Broadcast("project.modified", pm.activeProject.ID)
+	pm.broadcaster.Broadcast("project.modified", project.ID)
 	return nil
 }
 
 // ExportProject packs the active project files into a downloadable ZIP archive.
-func (pm *SessionProjectManager) ExportProject(incBuild, incReports, incWaveforms, incLogs bool) ([]byte, error) {
+func (pm *SessionProjectManager) ExportProject(projectID string, incBuild, incReports, incWaveforms, incLogs bool) ([]byte, error) {
 	pm.mutex.RLock()
 	defer pm.mutex.RUnlock()
 
-	if pm.activeProject == nil {
-		return nil, fmt.Errorf("no active project")
+	project := pm.projects[projectID]
+	if project == nil {
+		return nil, fmt.Errorf("project not found or inactive in session")
 	}
 
 	var buf bytes.Buffer
 	zipWriter := zip.NewWriter(&buf)
 
-	exportedProject := *pm.activeProject
+	exportedProject := *project
 	exportedProject.Artifacts = SessionProjectArtifacts{
 		Reports:   []domain.File{},
 		Waveforms: []domain.File{},
@@ -556,21 +635,21 @@ func (pm *SessionProjectManager) ExportProject(incBuild, incReports, incWaveform
 	}
 
 	if incBuild {
-		exportedProject.Artifacts.CompilerDiagnostics = pm.activeProject.Artifacts.CompilerDiagnostics
-		exportedProject.Artifacts.SimulationOutputs = pm.activeProject.Artifacts.SimulationOutputs
-		exportedProject.Artifacts.BehavioralRTL = pm.activeProject.Artifacts.BehavioralRTL
-		exportedProject.Artifacts.Netlists = pm.activeProject.Artifacts.Netlists
-		exportedProject.Artifacts.RTLGraph = pm.activeProject.Artifacts.RTLGraph
+		exportedProject.Artifacts.CompilerDiagnostics = project.Artifacts.CompilerDiagnostics
+		exportedProject.Artifacts.SimulationOutputs = project.Artifacts.SimulationOutputs
+		exportedProject.Artifacts.BehavioralRTL = project.Artifacts.BehavioralRTL
+		exportedProject.Artifacts.Netlists = project.Artifacts.Netlists
+		exportedProject.Artifacts.RTLGraph = project.Artifacts.RTLGraph
 	}
 
 	if incReports {
-		exportedProject.Artifacts.Reports = pm.activeProject.Artifacts.Reports
+		exportedProject.Artifacts.Reports = project.Artifacts.Reports
 	}
 	if incWaveforms {
-		exportedProject.Artifacts.Waveforms = pm.activeProject.Artifacts.Waveforms
+		exportedProject.Artifacts.Waveforms = project.Artifacts.Waveforms
 	}
 	if incLogs {
-		exportedProject.Artifacts.Logs = pm.activeProject.Artifacts.Logs
+		exportedProject.Artifacts.Logs = project.Artifacts.Logs
 	}
 
 	projectJSON, err := json.MarshalIndent(exportedProject, "", "  ")
@@ -598,16 +677,16 @@ func (pm *SessionProjectManager) ExportProject(incBuild, incReports, incWaveform
 		return nil
 	}
 
-	if err := writeFilesToZip(pm.activeProject.Assets.HDLSources, "hdl"); err != nil {
+	if err := writeFilesToZip(project.Assets.HDLSources, "hdl"); err != nil {
 		return nil, err
 	}
-	if err := writeFilesToZip(pm.activeProject.Assets.Testbenches, "tb"); err != nil {
+	if err := writeFilesToZip(project.Assets.Testbenches, "tb"); err != nil {
 		return nil, err
 	}
-	if err := writeFilesToZip(pm.activeProject.Assets.Constraints, "constraints"); err != nil {
+	if err := writeFilesToZip(project.Assets.Constraints, "constraints"); err != nil {
 		return nil, err
 	}
-	if err := writeFilesToZip(pm.activeProject.Assets.Documentation, "docs"); err != nil {
+	if err := writeFilesToZip(project.Assets.Documentation, "docs"); err != nil {
 		return nil, err
 	}
 
@@ -615,7 +694,7 @@ func (pm *SessionProjectManager) ExportProject(incBuild, incReports, incWaveform
 		return nil, err
 	}
 
-	pm.broadcaster.Broadcast("project.exported", pm.activeProject.ID)
+	pm.broadcaster.Broadcast("project.exported", project.ID)
 	return buf.Bytes(), nil
 }
 
@@ -655,11 +734,15 @@ func (pm *SessionProjectManager) ImportProject(zipData []byte) (*SessionProject,
 	}
 
 	pm.mutex.Lock()
-	pm.activeProject = &importedProject
-	pm.activeProject.Metadata.LastModified = time.Now()
+	if importedProject.ID == "" || pm.projects[importedProject.ID] != nil {
+		importedProject.ID = uuid.New().String()
+	}
+	importedProject.Metadata.LastModified = time.Now()
+	pm.projects[importedProject.ID] = &importedProject
+	pm.activeProjectID = importedProject.ID
 	pm.mutex.Unlock()
 
-	pm.syncAssetsToDisk()
+	pm.syncAssetsToDisk(&importedProject)
 
 	pm.broadcaster.Broadcast("project.imported", importedProject.ID)
 	return &importedProject, nil
@@ -673,31 +756,32 @@ type ProjectDiagnostic struct {
 }
 
 // ValidateProject checks active project assets for common design anomalies.
-func (pm *SessionProjectManager) ValidateProject() ([]ProjectDiagnostic, error) {
+func (pm *SessionProjectManager) ValidateProject(projectID string) ([]ProjectDiagnostic, error) {
 	pm.mutex.RLock()
 	defer pm.mutex.RUnlock()
 
-	if pm.activeProject == nil {
-		return nil, fmt.Errorf("no active project")
+	project := pm.projects[projectID]
+	if project == nil {
+		return nil, fmt.Errorf("project not found or inactive in session")
 	}
 
 	var diagnostics []ProjectDiagnostic
 
-	if len(pm.activeProject.Assets.HDLSources) == 0 {
+	if len(project.Assets.HDLSources) == 0 {
 		diagnostics = append(diagnostics, ProjectDiagnostic{
 			Severity: "error",
 			Message:  "Missing HDL source files in the project",
 		})
 	}
 
-	if len(pm.activeProject.Assets.Testbenches) == 0 {
+	if len(project.Assets.Testbenches) == 0 {
 		diagnostics = append(diagnostics, ProjectDiagnostic{
 			Severity: "warning",
 			Message:  "Missing testbench files in the project",
 		})
 	}
 
-	if len(pm.activeProject.Assets.Constraints) == 0 {
+	if len(project.Assets.Constraints) == 0 {
 		diagnostics = append(diagnostics, ProjectDiagnostic{
 			Severity: "warning",
 			Message:  "Missing constraint files (XDC/UCF) in the project",
@@ -705,10 +789,10 @@ func (pm *SessionProjectManager) ValidateProject() ([]ProjectDiagnostic, error) 
 	}
 
 	filenameMap := make(map[string]string)
-	allFiles := append([]domain.File{}, pm.activeProject.Assets.HDLSources...)
-	allFiles = append(allFiles, pm.activeProject.Assets.Testbenches...)
-	allFiles = append(allFiles, pm.activeProject.Assets.Constraints...)
-	allFiles = append(allFiles, pm.activeProject.Assets.Documentation...)
+	allFiles := append([]domain.File{}, project.Assets.HDLSources...)
+	allFiles = append(allFiles, project.Assets.Testbenches...)
+	allFiles = append(allFiles, project.Assets.Constraints...)
+	allFiles = append(allFiles, project.Assets.Documentation...)
 
 	for _, f := range allFiles {
 		base := filepath.Base(f.Path)
@@ -723,7 +807,7 @@ func (pm *SessionProjectManager) ValidateProject() ([]ProjectDiagnostic, error) 
 		}
 	}
 
-	for _, f := range pm.activeProject.Assets.Constraints {
+	for _, f := range project.Assets.Constraints {
 		ext := strings.ToLower(filepath.Ext(f.Path))
 		if ext != ".xdc" && ext != ".ucf" {
 			diagnostics = append(diagnostics, ProjectDiagnostic{
@@ -738,7 +822,7 @@ func (pm *SessionProjectManager) ValidateProject() ([]ProjectDiagnostic, error) 
 	moduleFiles := make(map[string]string)
 	var parseErrors []string
 
-	for _, file := range pm.activeProject.Assets.HDLSources {
+	for _, file := range project.Assets.HDLSources {
 		model, err := parser.ElaborateSource(string(file.Content), file.Path)
 		if err != nil {
 			parseErrors = append(parseErrors, fmt.Sprintf("%s: %v", file.Path, err))
@@ -793,11 +877,12 @@ func (pm *SessionProjectManager) ValidateProject() ([]ProjectDiagnostic, error) 
 }
 
 // RecordSessionArtifact handles incoming build/compilation artifacts.
-func (pm *SessionProjectManager) RecordSessionArtifact(path string, content []byte) {
+func (pm *SessionProjectManager) RecordSessionArtifact(projectID, path string, content []byte) {
 	pm.mutex.Lock()
 	defer pm.mutex.Unlock()
 
-	if pm.activeProject == nil {
+	project := pm.projects[projectID]
+	if project == nil {
 		return
 	}
 
@@ -806,100 +891,100 @@ func (pm *SessionProjectManager) RecordSessionArtifact(path string, content []by
 	case "elaborated.json":
 		var model interface{}
 		if err := json.Unmarshal(content, &model); err == nil {
-			pm.activeProject.Artifacts.CompilerDiagnostics = model
+			project.Artifacts.CompilerDiagnostics = model
 		}
 	case "BehavioralRTL.json":
 		var model interface{}
 		if err := json.Unmarshal(content, &model); err == nil {
-			pm.activeProject.Artifacts.BehavioralRTL = model
+			project.Artifacts.BehavioralRTL = model
 		}
 	case "netlist.json":
 		var model interface{}
 		if err := json.Unmarshal(content, &model); err == nil {
-			pm.activeProject.Artifacts.Netlists = model
+			project.Artifacts.Netlists = model
 		}
 	case "rtl_graph.json":
 		var model interface{}
 		if err := json.Unmarshal(content, &model); err == nil {
-			pm.activeProject.Artifacts.RTLGraph = model
+			project.Artifacts.RTLGraph = model
 		}
 	case "compile.log", "simulation.log", "synthesis.log":
 		found := false
-		for idx, f := range pm.activeProject.Artifacts.Logs {
+		for idx, f := range project.Artifacts.Logs {
 			if f.Path == name {
-				pm.activeProject.Artifacts.Logs[idx].Content = content
+				project.Artifacts.Logs[idx].Content = content
 				found = true
 				break
 			}
 		}
 		if !found {
-			pm.activeProject.Artifacts.Logs = append(pm.activeProject.Artifacts.Logs, domain.File{
+			project.Artifacts.Logs = append(project.Artifacts.Logs, domain.File{
 				Path:    name,
 				Content: content,
 			})
 		}
-		pm.broadcaster.Broadcast("logs.updated", pm.activeProject.ID)
+		pm.broadcaster.Broadcast("logs.updated", project.ID)
 	case "behavioral_rtl_report.txt", "elaboration_report.txt", "drc_report.txt":
 		found := false
-		for idx, f := range pm.activeProject.Artifacts.Reports {
+		for idx, f := range project.Artifacts.Reports {
 			if f.Path == name {
-				pm.activeProject.Artifacts.Reports[idx].Content = content
+				project.Artifacts.Reports[idx].Content = content
 				found = true
 				break
 			}
 		}
 		if !found {
-			pm.activeProject.Artifacts.Reports = append(pm.activeProject.Artifacts.Reports, domain.File{
+			project.Artifacts.Reports = append(project.Artifacts.Reports, domain.File{
 				Path:    name,
 				Content: content,
 			})
 		}
-		pm.broadcaster.Broadcast("reports.updated", pm.activeProject.ID)
+		pm.broadcaster.Broadcast("reports.updated", project.ID)
 	case "simulation.vcd":
 		found := false
-		for idx, f := range pm.activeProject.Artifacts.Waveforms {
+		for idx, f := range project.Artifacts.Waveforms {
 			if f.Path == name {
-				pm.activeProject.Artifacts.Waveforms[idx].Content = content
+				project.Artifacts.Waveforms[idx].Content = content
 				found = true
 				break
 			}
 		}
 		if !found {
-			pm.activeProject.Artifacts.Waveforms = append(pm.activeProject.Artifacts.Waveforms, domain.File{
+			project.Artifacts.Waveforms = append(project.Artifacts.Waveforms, domain.File{
 				Path:    name,
 				Content: content,
 			})
 		}
-		pm.broadcaster.Broadcast("waveforms.updated", pm.activeProject.ID)
+		pm.broadcaster.Broadcast("waveforms.updated", project.ID)
 	}
 
-	pm.broadcaster.Broadcast("artifacts.updated", pm.activeProject.ID)
+	pm.broadcaster.Broadcast("artifacts.updated", project.ID)
 }
 
-func (pm *SessionProjectManager) categorizeFile(path string, content []byte) {
+func (pm *SessionProjectManager) categorizeFile(project *SessionProject, path string, content []byte) {
 	lowerPath := strings.ToLower(path)
 	file := domain.File{Path: path, Content: content}
 
-	pm.removeFileFromAssets(path)
+	pm.removeFileFromAssets(project, path)
 
 	if strings.HasSuffix(lowerPath, ".v") || strings.HasSuffix(lowerPath, ".sv") {
 		if strings.Contains(lowerPath, "tb") || strings.Contains(lowerPath, "testbench") || strings.Contains(lowerPath, "_tb") || strings.HasPrefix(lowerPath, "tb_") {
-			pm.activeProject.Assets.Testbenches = append(pm.activeProject.Assets.Testbenches, file)
+			project.Assets.Testbenches = append(project.Assets.Testbenches, file)
 		} else {
-			pm.activeProject.Assets.HDLSources = append(pm.activeProject.Assets.HDLSources, file)
+			project.Assets.HDLSources = append(project.Assets.HDLSources, file)
 		}
 	} else if strings.HasSuffix(lowerPath, ".xdc") || strings.HasSuffix(lowerPath, ".ucf") {
-		pm.activeProject.Assets.Constraints = append(pm.activeProject.Assets.Constraints, file)
+		project.Assets.Constraints = append(project.Assets.Constraints, file)
 	} else if strings.HasSuffix(lowerPath, ".txt") || strings.HasSuffix(lowerPath, ".md") || strings.HasSuffix(lowerPath, ".pdf") {
-		pm.activeProject.Assets.Documentation = append(pm.activeProject.Assets.Documentation, file)
+		project.Assets.Documentation = append(project.Assets.Documentation, file)
 	} else {
-		pm.activeProject.Assets.HDLSources = append(pm.activeProject.Assets.HDLSources, file)
+		project.Assets.HDLSources = append(project.Assets.HDLSources, file)
 	}
 
-	pm.activeProject.Metadata.LastModified = time.Now()
+	project.Metadata.LastModified = time.Now()
 }
 
-func (pm *SessionProjectManager) removeFileFromAssets(path string) {
+func (pm *SessionProjectManager) removeFileFromAssets(project *SessionProject, path string) {
 	removeFromList := func(list []domain.File) []domain.File {
 		var newList []domain.File
 		for _, f := range list {
@@ -910,17 +995,17 @@ func (pm *SessionProjectManager) removeFileFromAssets(path string) {
 		return newList
 	}
 
-	pm.activeProject.Assets.HDLSources = removeFromList(pm.activeProject.Assets.HDLSources)
-	pm.activeProject.Assets.Testbenches = removeFromList(pm.activeProject.Assets.Testbenches)
-	pm.activeProject.Assets.Constraints = removeFromList(pm.activeProject.Assets.Constraints)
-	pm.activeProject.Assets.Documentation = removeFromList(pm.activeProject.Assets.Documentation)
+	project.Assets.HDLSources = removeFromList(project.Assets.HDLSources)
+	project.Assets.Testbenches = removeFromList(project.Assets.Testbenches)
+	project.Assets.Constraints = removeFromList(project.Assets.Constraints)
+	project.Assets.Documentation = removeFromList(project.Assets.Documentation)
 }
 
-func (pm *SessionProjectManager) readAssetContentNoLock(path string) ([]byte, error) {
-	all := append([]domain.File{}, pm.activeProject.Assets.HDLSources...)
-	all = append(all, pm.activeProject.Assets.Testbenches...)
-	all = append(all, pm.activeProject.Assets.Constraints...)
-	all = append(all, pm.activeProject.Assets.Documentation...)
+func (pm *SessionProjectManager) readAssetContentNoLock(project *SessionProject, path string) ([]byte, error) {
+	all := append([]domain.File{}, project.Assets.HDLSources...)
+	all = append(all, project.Assets.Testbenches...)
+	all = append(all, project.Assets.Constraints...)
+	all = append(all, project.Assets.Documentation...)
 
 	for _, f := range all {
 		if f.Path == path || filepath.Base(f.Path) == filepath.Base(path) {
@@ -930,19 +1015,16 @@ func (pm *SessionProjectManager) readAssetContentNoLock(path string) ([]byte, er
 	return nil, fmt.Errorf("file %q not found", path)
 }
 
-func (pm *SessionProjectManager) syncAssetsToDisk() {
-	if pm.activeProject == nil {
-		return
-	}
-	_ = pm.sandbox.Remove(filepath.Join("projects", pm.activeProject.ID, "workspace"))
+func (pm *SessionProjectManager) syncAssetsToDisk(project *SessionProject) {
+	_ = pm.sandbox.Remove(filepath.Join("projects", project.ID, "workspace"))
 
-	allFiles := append([]domain.File{}, pm.activeProject.Assets.HDLSources...)
-	allFiles = append(allFiles, pm.activeProject.Assets.Testbenches...)
-	allFiles = append(allFiles, pm.activeProject.Assets.Constraints...)
-	allFiles = append(allFiles, pm.activeProject.Assets.Documentation...)
+	allFiles := append([]domain.File{}, project.Assets.HDLSources...)
+	allFiles = append(allFiles, project.Assets.Testbenches...)
+	allFiles = append(allFiles, project.Assets.Constraints...)
+	allFiles = append(allFiles, project.Assets.Documentation...)
 
 	for _, f := range allFiles {
-		subPath := filepath.Join("projects", pm.activeProject.ID, "workspace", f.Path)
+		subPath := filepath.Join("projects", project.ID, "workspace", f.Path)
 		_ = pm.sandbox.WriteFile(subPath, f.Content)
 	}
 }
@@ -957,18 +1039,19 @@ func (bm *BuildManager) ClearPrevious(projectID string) {
 	bm.pm.mutex.Lock()
 	defer bm.pm.mutex.Unlock()
 
-	if bm.pm.activeProject == nil || bm.pm.activeProject.ID != projectID {
+	project := bm.pm.projects[projectID]
+	if project == nil {
 		return
 	}
 
-	bm.pm.activeProject.Artifacts.Reports = []domain.File{}
-	bm.pm.activeProject.Artifacts.Waveforms = []domain.File{}
-	bm.pm.activeProject.Artifacts.Logs = []domain.File{}
-	bm.pm.activeProject.Artifacts.CompilerDiagnostics = nil
-	bm.pm.activeProject.Artifacts.SimulationOutputs = nil
-	bm.pm.activeProject.Artifacts.BehavioralRTL = nil
-	bm.pm.activeProject.Artifacts.Netlists = nil
-	bm.pm.activeProject.Artifacts.RTLGraph = nil
+	project.Artifacts.Reports = []domain.File{}
+	project.Artifacts.Waveforms = []domain.File{}
+	project.Artifacts.Logs = []domain.File{}
+	project.Artifacts.CompilerDiagnostics = nil
+	project.Artifacts.SimulationOutputs = nil
+	project.Artifacts.BehavioralRTL = nil
+	project.Artifacts.Netlists = nil
+	project.Artifacts.RTLGraph = nil
 
 	// Remove physical dirs inside sandbox
 	_ = bm.pm.sandbox.Remove(filepath.Join("projects", projectID, "build"))
@@ -985,42 +1068,44 @@ type LogManager struct {
 }
 
 // ReplaceLog updates the log in-memory.
-func (lm *LogManager) ReplaceLog(name string, content []byte) {
+func (lm *LogManager) ReplaceLog(projectID, name string, content []byte) {
 	lm.pm.mutex.Lock()
 	defer lm.pm.mutex.Unlock()
 
-	if lm.pm.activeProject == nil {
+	project := lm.pm.projects[projectID]
+	if project == nil {
 		return
 	}
 
 	found := false
-	for idx, f := range lm.pm.activeProject.Artifacts.Logs {
+	for idx, f := range project.Artifacts.Logs {
 		if f.Path == name {
-			lm.pm.activeProject.Artifacts.Logs[idx].Content = content
+			project.Artifacts.Logs[idx].Content = content
 			found = true
 			break
 		}
 	}
 	if !found {
-		lm.pm.activeProject.Artifacts.Logs = append(lm.pm.activeProject.Artifacts.Logs, domain.File{
+		project.Artifacts.Logs = append(project.Artifacts.Logs, domain.File{
 			Path:    name,
 			Content: content,
 		})
 	}
-	lm.pm.broadcaster.Broadcast("logs.updated", lm.pm.activeProject.ID)
+	lm.pm.broadcaster.Broadcast("logs.updated", project.ID)
 }
 
 // ClearAllLogs clears all session logs.
-func (lm *LogManager) ClearAllLogs() {
+func (lm *LogManager) ClearAllLogs(projectID string) {
 	lm.pm.mutex.Lock()
 	defer lm.pm.mutex.Unlock()
 
-	if lm.pm.activeProject == nil {
+	project := lm.pm.projects[projectID]
+	if project == nil {
 		return
 	}
 
-	lm.pm.activeProject.Artifacts.Logs = []domain.File{}
-	lm.pm.broadcaster.Broadcast("logs.updated", lm.pm.activeProject.ID)
+	project.Artifacts.Logs = []domain.File{}
+	lm.pm.broadcaster.Broadcast("logs.updated", project.ID)
 }
 
 // ReportManager controls report documents.
@@ -1029,29 +1114,30 @@ type ReportManager struct {
 }
 
 // ReplaceReport updates a report file.
-func (rm *ReportManager) ReplaceReport(name string, content []byte) {
+func (rm *ReportManager) ReplaceReport(projectID, name string, content []byte) {
 	rm.pm.mutex.Lock()
 	defer rm.pm.mutex.Unlock()
 
-	if rm.pm.activeProject == nil {
+	project := rm.pm.projects[projectID]
+	if project == nil {
 		return
 	}
 
 	found := false
-	for idx, f := range rm.pm.activeProject.Artifacts.Reports {
+	for idx, f := range project.Artifacts.Reports {
 		if f.Path == name {
-			rm.pm.activeProject.Artifacts.Reports[idx].Content = content
+			project.Artifacts.Reports[idx].Content = content
 			found = true
 			break
 		}
 	}
 	if !found {
-		rm.pm.activeProject.Artifacts.Reports = append(rm.pm.activeProject.Artifacts.Reports, domain.File{
+		project.Artifacts.Reports = append(project.Artifacts.Reports, domain.File{
 			Path:    name,
 			Content: content,
 		})
 	}
-	rm.pm.broadcaster.Broadcast("reports.updated", rm.pm.activeProject.ID)
+	rm.pm.broadcaster.Broadcast("reports.updated", project.ID)
 }
 
 // WaveformManager controls simulation waveform outputs.
@@ -1060,27 +1146,28 @@ type WaveformManager struct {
 }
 
 // ReplaceWaveform updates a waveform file.
-func (wm *WaveformManager) ReplaceWaveform(name string, content []byte) {
+func (wm *WaveformManager) ReplaceWaveform(projectID, name string, content []byte) {
 	wm.pm.mutex.Lock()
 	defer wm.pm.mutex.Unlock()
 
-	if wm.pm.activeProject == nil {
+	project := wm.pm.projects[projectID]
+	if project == nil {
 		return
 	}
 
 	found := false
-	for idx, f := range wm.pm.activeProject.Artifacts.Waveforms {
+	for idx, f := range project.Artifacts.Waveforms {
 		if f.Path == name {
-			wm.pm.activeProject.Artifacts.Waveforms[idx].Content = content
+			project.Artifacts.Waveforms[idx].Content = content
 			found = true
 			break
 		}
 	}
 	if !found {
-		wm.pm.activeProject.Artifacts.Waveforms = append(wm.pm.activeProject.Artifacts.Waveforms, domain.File{
+		project.Artifacts.Waveforms = append(project.Artifacts.Waveforms, domain.File{
 			Path:    name,
 			Content: content,
 		})
 	}
-	wm.pm.broadcaster.Broadcast("waveforms.updated", wm.pm.activeProject.ID)
+	wm.pm.broadcaster.Broadcast("waveforms.updated", project.ID)
 }

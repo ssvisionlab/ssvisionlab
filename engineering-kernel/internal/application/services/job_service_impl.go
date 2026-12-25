@@ -82,12 +82,6 @@ func (s *jobService) SubmitJob(projectID, pipelineID string) (*domain.Job, error
 		Ctx:    ctx,
 		Cancel: cancel,
 		Run: func(ctx context.Context) error {
-			defer func() {
-				if pm, ok := s.workspaceRepo.(*SessionProjectManager); ok {
-					_ = pm.sandbox.Remove(filepath.Join("projects", job.ProjectID, "workspace"))
-				}
-			}()
-
 			job.Status = domain.StatusRunning
 			s.jobRepo.Save(job)
 			jobRunningCopy := *job
@@ -160,11 +154,9 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 
 	var topModule string
 	if pm, ok := s.workspaceRepo.(*SessionProjectManager); ok {
-		pm.mutex.RLock()
-		if pm.activeProject != nil {
-			topModule = pm.activeProject.Metadata.TopModule
+		if project := pm.GetProject(job.ProjectID); project != nil {
+			topModule = project.Metadata.TopModule
 		}
-		pm.mutex.RUnlock()
 	}
 
 	if topModule == "" {
@@ -242,7 +234,7 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 	var generatedArtifacts []GeneratedArtifact
 
 	record := func(tool, artType, filename string, content []byte) (*domain.Artifact, error) {
-		art, err := s.artifactService.RecordArtifact(build.ID, tool, artType, filename, content)
+		art, err := s.artifactService.RecordArtifact(job.ProjectID, build.ID, tool, artType, filename, content)
 		if err == nil && art != nil {
 			generatedArtifacts = append(generatedArtifacts, GeneratedArtifact{
 				Filename: filename,
@@ -329,7 +321,7 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 		paramsCount += len(mod.Parameters) + len(mod.LocalParams)
 		alwaysBlocksCount += len(mod.AlwaysBlocks)
 		instancesCount += len(mod.Instances)
-		
+
 		for _, p := range mod.Ports {
 			if p.Width > 1 {
 				resolvedWidthsCount++
@@ -591,7 +583,7 @@ New fields introduced / resolved:
 	for _, mod := range rtlModel.Modules {
 		for _, block := range mod.Blocks {
 			fmt.Printf("\nBlock Type: %s\n", block.Type)
-			
+
 			fmt.Println("\nInputs:")
 			for name, conn := range block.Inputs {
 				sliceStr := ""
@@ -602,7 +594,7 @@ New fields introduced / resolved:
 				}
 				fmt.Printf("  %s: %s%s (Width: %d)\n", name, conn.Signal, sliceStr, conn.Width)
 			}
-			
+
 			fmt.Println("\nOutputs:")
 			for name, conn := range block.Outputs {
 				sliceStr := ""
@@ -635,7 +627,7 @@ New fields introduced / resolved:
 		return fmt.Errorf("failed to marshal Netlist model: %w", jsonErr)
 	}
 
-	if art, recordErr := record("yosys", "netlist", "netlist.json", netlistJSON); recordErr == nil {
+	if art, recordErr := record("native-netlist", "netlist", "netlist.json", netlistJSON); recordErr == nil {
 		s.broadcaster.Broadcast("artifact.generated", art)
 	}
 	if art, recordErr := record("netlist", "report", "netlist_report.txt", []byte(reportNetlist)); recordErr == nil {
@@ -1081,7 +1073,7 @@ func printProceduralAssignments(stmt *parser.Statement) {
 			fmt.Println("\nAssignments")
 			fmt.Println("\nDestination")
 			fmt.Println("\nExpression")
-			
+
 			// Recurse into item body to print assignments
 			printAssignmentsRecursive(&item.Body)
 		}

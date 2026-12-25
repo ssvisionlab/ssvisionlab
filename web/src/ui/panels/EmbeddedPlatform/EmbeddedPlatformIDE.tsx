@@ -96,7 +96,7 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
   const handleReconnectKernel = async () => {
     appendLog('toolchain', 'Attempting to reconnect to Engineering Kernel WebSocket...', 'info');
     try {
-      await EngineeringKernel.getInstance().connect();
+      await EngineeringKernel.getInstance().connect(project?.id);
       const connected = EngineeringKernel.getInstance().isConnected();
       setIsKernelConnected(connected);
       if (connected) {

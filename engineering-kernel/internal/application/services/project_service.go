@@ -17,4 +17,7 @@ type ProjectService interface {
 	CopyFile(projectID, srcPath, destPath string) error
 	GetWorkspace(projectID string) (*domain.Workspace, error)
 	SetTopModule(id, topModule string) error
+	SetProjectOwner(projectID, userID string) error
+	CanAccessProject(projectID, userID string) bool
+	ListProjectsForOwner(userID string) ([]*domain.Project, error)
 }

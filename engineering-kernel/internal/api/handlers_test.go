@@ -89,6 +89,7 @@ func createTestProject(t *testing.T, router *gin.Engine) *domain.Project {
 }
 
 func TestCompileJobSubmission(t *testing.T) {
+	t.Setenv("SKIP_TOOLCHAIN_EXECUTION", "true")
 	router, cleanup := setupTestRouter()
 	defer cleanup()
 

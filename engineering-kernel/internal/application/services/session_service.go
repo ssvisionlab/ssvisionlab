@@ -21,6 +21,7 @@ type Session struct {
 
 type SessionService interface {
 	CreateSession(projectID string, projectService ProjectService) (*Session, error)
+	GetSessionProjectID(id string) (string, error)
 	KeepAlive(id string) error
 	ToggleInputs(id string, inputs map[string]int, projectService ProjectService) (*Session, error)
 	DestroySession(id string) error
@@ -88,6 +89,17 @@ func (s *sessionService) CreateSession(projectID string, projectService ProjectS
 
 	s.sessions[sess.ID] = sess
 	return sess, nil
+}
+
+func (s *sessionService) GetSessionProjectID(id string) (string, error) {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+
+	sess, ok := s.sessions[id]
+	if !ok {
+		return "", fmt.Errorf("session not found")
+	}
+	return sess.ProjectID, nil
 }
 
 func (s *sessionService) KeepAlive(id string) error {

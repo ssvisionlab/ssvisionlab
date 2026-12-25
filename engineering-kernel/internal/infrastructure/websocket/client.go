@@ -22,10 +22,11 @@ var (
 
 // Client is a middleman between the websocket connection and the hub.
 type Client struct {
-	hub  *Hub
-	conn *websocket.Conn
-	send chan []byte
-	log  *slog.Logger
+	hub       *Hub
+	conn      *websocket.Conn
+	send      chan []byte
+	log       *slog.Logger
+	projectID string
 }
 
 func (c *Client) readPump() {

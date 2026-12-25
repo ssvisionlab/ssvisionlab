@@ -5,20 +5,12 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
-
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	CheckOrigin: func(r *http.Request) bool {
-		// Enforce safety; in production, this should match CORS config.
-		return true
-	},
-}
 
 // EventPacket defines the standard, versioned WebSocket payload structure.
 type EventPacket struct {
@@ -29,24 +21,30 @@ type EventPacket struct {
 
 // Hub maintains the set of active clients and broadcasts events.
 type Hub struct {
-	clients    map[*Client]bool
-	broadcast  chan EventPacket
-	register   chan *Client
-	unregister chan *Client
-	mu         sync.RWMutex
-	log        *slog.Logger
-	stop       chan struct{}
+	clients        map[*Client]bool
+	broadcast      chan EventPacket
+	register       chan *Client
+	unregister     chan *Client
+	mu             sync.RWMutex
+	log            *slog.Logger
+	stop           chan struct{}
+	allowedOrigins map[string]struct{}
 }
 
 // NewHub creates a new Hub.
-func NewHub(log *slog.Logger) *Hub {
+func NewHub(log *slog.Logger, allowedOrigins ...string) *Hub {
+	originSet := make(map[string]struct{}, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		originSet[origin] = struct{}{}
+	}
 	return &Hub{
-		broadcast:  make(chan EventPacket, 256),
-		register:   make(chan *Client),
-		unregister: make(chan *Client),
-		clients:    make(map[*Client]bool),
-		log:        log,
-		stop:       make(chan struct{}),
+		broadcast:      make(chan EventPacket, 256),
+		register:       make(chan *Client),
+		unregister:     make(chan *Client),
+		clients:        make(map[*Client]bool),
+		log:            log,
+		stop:           make(chan struct{}),
+		allowedOrigins: originSet,
 	}
 }
 
@@ -77,7 +75,11 @@ func (h *Hub) Run() {
 			}
 
 			h.mu.RLock()
+			projectID := packetProjectID(packet)
 			for client := range h.clients {
+				if projectID != "" && client.projectID != projectID {
+					continue
+				}
 				select {
 				case client.send <- jsonBytes:
 				default:
@@ -120,6 +122,12 @@ func (h *Hub) Broadcast(eventType string, payload interface{}) {
 
 // ServeWs handles WS upgrade and client registration.
 func (h *Hub) ServeWs(c *gin.Context) {
+	upgrader := websocket.Upgrader{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 1024,
+		Subprotocols:    []string{"ek-auth"},
+		CheckOrigin:     h.checkOrigin,
+	}
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		h.log.Error("failed to upgrade websocket connection", "error", err)
@@ -127,14 +135,45 @@ func (h *Hub) ServeWs(c *gin.Context) {
 	}
 
 	client := &Client{
-		hub:  h,
-		conn: conn,
-		send: make(chan []byte, 256),
-		log:  h.log,
+		hub:       h,
+		conn:      conn,
+		send:      make(chan []byte, 256),
+		log:       h.log,
+		projectID: c.Query("projectId"),
 	}
 
 	h.register <- client
 
 	go client.writePump()
 	go client.readPump()
+}
+
+func (h *Hub) checkOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	if _, ok := h.allowedOrigins[origin]; ok {
+		return true
+	}
+	return len(h.allowedOrigins) == 0 && origin == "http://"+r.Host
+}
+
+func packetProjectID(packet EventPacket) string {
+	if strings.HasPrefix(packet.Type, "project.") {
+		if id, ok := packet.Payload.(string); ok {
+			return id
+		}
+	}
+	encoded, err := json.Marshal(packet.Payload)
+	if err != nil {
+		return ""
+	}
+	var payload struct {
+		ProjectID string `json:"projectId"`
+	}
+	if err := json.Unmarshal(encoded, &payload); err != nil {
+		return ""
+	}
+	return payload.ProjectID
 }

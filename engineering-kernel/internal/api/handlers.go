@@ -18,6 +18,7 @@ import (
 	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
+	"ssvisionlab/engineering-kernel/internal/middleware"
 )
 
 // RegisterRoutes sets up all stable REST and WebSocket endpoints under /api/v1/.
@@ -37,6 +38,11 @@ func RegisterRoutes(
 ) {
 	// WebSocket upgrade endpoint
 	router.GET("/ws", func(c *gin.Context) {
+		projectID := c.Query("projectId")
+		if projectID == "" || !projectService.CanAccessProject(projectID, middleware.FirebaseUID(c)) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+			return
+		}
 		hub.ServeWs(c)
 	})
 
@@ -47,6 +53,7 @@ func RegisterRoutes(
 
 		// Project Management
 		projectGroup := v1.Group("/project")
+		projectGroup.Use(middleware.ProjectAccess(projectService))
 		{
 			projectGroup.POST("/create", createProject(projectService))
 			projectGroup.POST("/open", openProject(projectService))
@@ -77,22 +84,23 @@ func RegisterRoutes(
 		// Session Management
 		sessionGroup := v1.Group("/session")
 		{
-			sessionGroup.POST("/create", createSession(sessionService, projectService))
-			sessionGroup.POST("/:id/keep-alive", keepAliveSession(sessionService))
-			sessionGroup.POST("/:id/toggle-inputs", toggleInputs(sessionService, projectService))
-			sessionGroup.DELETE("/:id", destroySession(sessionService))
+			sessionGroup.POST("/create", middleware.ProjectAccess(projectService), createSession(sessionService, projectService))
+			sessionGroup.POST("/:id/keep-alive", middleware.SessionAccess(sessionService, projectService), keepAliveSession(sessionService))
+			sessionGroup.POST("/:id/toggle-inputs", middleware.SessionAccess(sessionService, projectService), toggleInputs(sessionService, projectService))
+			sessionGroup.DELETE("/:id", middleware.SessionAccess(sessionService, projectService), destroySession(sessionService))
 		}
 
 		// Engineering Actions
-		v1.POST("/compile", compileHandler(jobService, projectService))
-		v1.POST("/simulate", simulateHandler(jobService, projectService))
-		v1.POST("/diagnostics", getDiagnostics(hdlParserService, sandbox, toolchainService))
-		v1.POST("/synthesize", synthesizeHandler(jobService))
-		v1.POST("/place-route", pnrHandler(jobService))
-		v1.POST("/program", programHandler(jobService))
+		v1.POST("/compile", middleware.ProjectAccess(projectService), compileHandler(jobService, projectService))
+		v1.POST("/simulate", middleware.ProjectAccess(projectService), simulateHandler(jobService, projectService))
+		v1.POST("/diagnostics", middleware.ProjectAccess(projectService), getDiagnostics(hdlParserService, sandbox, toolchainService))
+		v1.POST("/synthesize", middleware.ProjectAccess(projectService), synthesizeHandler(jobService))
+		v1.POST("/place-route", middleware.ProjectAccess(projectService), pnrHandler(jobService))
+		v1.POST("/program", middleware.ProjectAccess(projectService), programHandler(jobService))
 
 		// Build & Artifacts
 		buildGroup := v1.Group("/build")
+		buildGroup.Use(middleware.BuildAccess(buildService, projectService))
 		{
 			buildGroup.GET("/:id", getBuildStatus(buildService))
 			buildGroup.GET("/:id/artifacts", getArtifactsForBuild(artifactService))
@@ -100,20 +108,21 @@ func RegisterRoutes(
 
 		// Artifacts Group
 		artifactGroup := v1.Group("/artifact")
+		artifactGroup.Use(middleware.ArtifactAccess(artifactService, projectService))
 		{
 			artifactGroup.GET("/:id/download", downloadArtifact(artifactService))
 		}
 
 		// Waveform API
-		v1.GET("/waveform/:buildId", getWaveform(artifactService))
+		v1.GET("/waveform/:buildId", middleware.BuildAccess(buildService, projectService), getWaveform(artifactService))
 
 		// Job Control
 		jobGroup := v1.Group("/job")
+		jobGroup.Use(middleware.JobAccess(jobService, projectService))
 		{
 			jobGroup.GET("/:id", getJobStatus(jobService))
 			jobGroup.POST("/:id/cancel", cancelJob(jobService))
 		}
-
 
 		// Metrics and Plugins
 		v1.GET("/metrics", getMetrics(jobService, sessionService))
@@ -180,6 +189,11 @@ func createProject(s services.ProjectService) gin.HandlerFunc {
 		}
 		p, err := s.CreateProject(req.Name, req.Example)
 		if err != nil {
+			handleError(c, err)
+			return
+		}
+		if err := s.SetProjectOwner(p.ID, middleware.FirebaseUID(c)); err != nil {
+			_ = s.DeleteProject(p.ID)
 			handleError(c, err)
 			return
 		}
@@ -261,7 +275,7 @@ func saveProject(s services.ProjectService) gin.HandlerFunc {
 
 func listProjects(s services.ProjectService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		list, err := s.ListProjects()
+		list, err := s.ListProjectsForOwner(middleware.FirebaseUID(c))
 		if err != nil {
 			handleError(c, err)
 			return
@@ -315,6 +329,11 @@ func cloneProject(s services.ProjectService) gin.HandlerFunc {
 		}
 		p, err := s.CloneProject(id, req.Name)
 		if err != nil {
+			handleError(c, err)
+			return
+		}
+		if err := s.SetProjectOwner(p.ID, middleware.FirebaseUID(c)); err != nil {
+			_ = s.DeleteProject(p.ID)
 			handleError(c, err)
 			return
 		}
@@ -917,7 +936,7 @@ func validateProject(projectService services.ProjectService) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Session project manager is not active"})
 			return
 		}
-		diagnostics, err := pm.ValidateProject()
+		diagnostics, err := pm.ValidateProject(c.Param("id"))
 		if err != nil {
 			handleError(c, err)
 			return
@@ -938,13 +957,14 @@ func exportProject(projectService services.ProjectService) gin.HandlerFunc {
 		incWaveforms := c.Query("includeWaveforms") == "true"
 		incLogs := c.Query("includeLogs") == "true"
 
-		data, err := pm.ExportProject(incBuild, incReports, incWaveforms, incLogs)
+		projectID := c.Param("id")
+		data, err := pm.ExportProject(projectID, incBuild, incReports, incWaveforms, incLogs)
 		if err != nil {
 			handleError(c, err)
 			return
 		}
 
-		proj := pm.GetActiveProject()
+		proj := pm.GetProject(projectID)
 		name := "session-project"
 		if proj != nil {
 			name = proj.Metadata.Name
@@ -997,9 +1017,9 @@ func getProjectLogs(projectService services.ProjectService) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Session project manager is not active"})
 			return
 		}
-		project := pm.GetActiveProject()
+		project := pm.GetProject(c.Param("id"))
 		if project == nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "No active project found"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "Project not found"})
 			return
 		}
 		c.JSON(http.StatusOK, project.Artifacts.Logs)
@@ -1013,7 +1033,7 @@ func clearProjectLogs(projectService services.ProjectService) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Session project manager is not active"})
 			return
 		}
-		pm.LogManager.ClearAllLogs()
+		pm.LogManager.ClearAllLogs(c.Param("id"))
 		c.JSON(http.StatusOK, gin.H{"status": "logs cleared"})
 	}
 }

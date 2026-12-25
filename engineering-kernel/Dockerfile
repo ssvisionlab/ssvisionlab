@@ -1,7 +1,7 @@
 # Stage 1: Builder
 # Use the official Golang image as a base.
 # The 'alpine' variant is a lightweight version.
-FROM golang:1.24-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 # Install build dependencies (git is needed for fetching modules from VCS).
 RUN apk add --no-cache git
@@ -64,6 +64,7 @@ EXPOSE 8080
 
 # Enable Production Mode for Gin
 ENV GIN_MODE=release
+ENV ENV=production
 
 # Set the entrypoint for the container.
 ENTRYPOINT ["engineering-kernel"]

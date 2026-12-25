@@ -23,11 +23,12 @@ func NewArtifactService(artifactRepo repositories.ArtifactRepository, pm *Sessio
 	}
 }
 
-func (s *artifactService) RecordArtifact(buildID, tool, artifactType, path string, content []byte) (*domain.Artifact, error) {
+func (s *artifactService) RecordArtifact(projectID, buildID, tool, artifactType, path string, content []byte) (*domain.Artifact, error) {
 	hash := fmt.Sprintf("%x", sha256.Sum256(content))
 
 	artifact := &domain.Artifact{
 		ID:        uuid.New().String(),
+		ProjectID: projectID,
 		BuildID:   buildID,
 		Tool:      tool,
 		Type:      artifactType,
@@ -37,7 +38,7 @@ func (s *artifactService) RecordArtifact(buildID, tool, artifactType, path strin
 	}
 
 	if s.pm != nil {
-		s.pm.RecordSessionArtifact(path, content)
+		s.pm.RecordSessionArtifact(projectID, path, content)
 	}
 
 	return artifact, s.artifactRepo.Save(artifact, content)

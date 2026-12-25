@@ -15,7 +15,7 @@ export class EngineeringSocket {
     if (url) {
       this.url = url;
     } else {
-      this.url = 'wss://ssvisionlab.onrender.com/ws';
+      this.url = import.meta.env.VITE_WS_URL || 'wss://ssvisionlab.onrender.com/ws';
     }
   }
 
@@ -31,7 +31,7 @@ export class EngineeringSocket {
     return this.connected;
   }
 
-  public connect(): Promise<void> {
+  public connect(projectId?: string): Promise<void> {
     return new Promise((resolve) => {
       // Connect event handlers to bridge EventBus -> KernelEvents
       this.unsubscribers.forEach(unsub => unsub());
@@ -64,14 +64,39 @@ export class EngineeringSocket {
       }));
 
       if (webSocketService.isConnected()) {
-        this.connected = true;
-        resolve();
+        if (projectId) {
+          const targetUrl = this.projectUrl(projectId);
+          if (webSocketService.getUrl() === targetUrl) {
+            this.connected = true;
+            resolve();
+            return;
+          }
+          this.connectToProject(projectId);
+        } else {
+          this.connected = true;
+          resolve();
+        }
       } else {
-        // We do not override webSocketService URL here, but we assume it's configured
-        // or we can initialize it here:
-        webSocketService.connect();
+        this.connectToProject(projectId);
       }
     });
+  }
+
+  private connectToProject(projectId?: string): void {
+    webSocketService.setUrl(this.projectUrl(projectId));
+    if (!webSocketService.isConnected()) {
+      webSocketService.connect();
+    }
+  }
+
+  private projectUrl(projectId?: string): string {
+    const url = new URL(this.url);
+    if (projectId) {
+      url.searchParams.set('projectId', projectId);
+    } else {
+      url.searchParams.delete('projectId');
+    }
+    return url.toString();
   }
 
   public disconnect(): void {

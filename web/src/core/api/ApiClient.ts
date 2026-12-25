@@ -1,3 +1,5 @@
+import { getFirebaseIdToken } from '../services/firebase';
+
 export interface ApiClientOptions {
   baseUrl?: string;
   headers?: Record<string, string>;
@@ -98,7 +100,11 @@ class ApiClient {
     }
 
     const url = `${this.baseUrl}${resolvedEndpoint.startsWith('/') ? resolvedEndpoint : '/' + resolvedEndpoint}`;
-    const headers = { ...this.defaultHeaders, ...customHeaders };
+    const headers = {
+      ...this.defaultHeaders,
+      ...customHeaders,
+      Authorization: `Bearer ${await getFirebaseIdToken()}`,
+    };
 
     const options: RequestInit = {
       method,
@@ -123,7 +129,7 @@ class ApiClient {
             // 1. Create project on server
             const createRes = await fetch(`${this.baseUrl}/api/v1/project/create`, {
               method: 'POST',
-              headers: this.defaultHeaders,
+              headers,
               body: JSON.stringify({ name: projectData.name })
             });
             
@@ -138,7 +144,7 @@ class ApiClient {
               for (const file of Object.values(projectData.files)) {
                 await fetch(`${this.baseUrl}/api/v1/project/${serverId}/file`, {
                   method: 'POST',
-                  headers: this.defaultHeaders,
+                  headers,
                   body: JSON.stringify({ path: file.path, content: file.content })
                 });
               }
@@ -147,7 +153,7 @@ class ApiClient {
               if (projectData.topModule) {
                 await fetch(`${this.baseUrl}/api/v1/project/${serverId}/top`, {
                   method: 'PUT',
-                  headers: this.defaultHeaders,
+                  headers,
                   body: JSON.stringify({ topModule: projectData.topModule })
                 });
               }

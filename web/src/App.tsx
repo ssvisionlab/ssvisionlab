@@ -212,12 +212,16 @@ export default function App() {
   const setActiveGuideId = useWorkbenchStore((state) => state.setActiveGuideId);
 
   useEffect(() => {
-    EngineeringKernel.getInstance().connect();
     setActiveView('entry');
+    if (activeProjectId) {
+      EngineeringKernel.getInstance().connect(activeProjectId);
+    } else {
+      EngineeringKernel.getInstance().disconnect();
+    }
     return () => {
       EngineeringKernel.getInstance().disconnect();
     };
-  }, []);
+  }, [activeProjectId, setActiveView]);
   const sidebarOpen = true;
 
   // Sidebar tree expanding states

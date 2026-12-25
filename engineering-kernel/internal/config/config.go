@@ -9,10 +9,12 @@ import (
 
 // Config holds the application configuration.
 type Config struct {
-	Port           string
-	Env            string
-	WorkspaceRoot  string
-	AllowedOrigins []string
+	Port                       string
+	Env                        string
+	WorkspaceRoot              string
+	AllowedOrigins             []string
+	FirebaseProjectID          string
+	FirebaseServiceAccountJSON string
 }
 
 // New creates a new Config struct and loads values from environment variables.
@@ -47,10 +49,12 @@ func New() *Config {
 	}
 
 	return &Config{
-		Port:           port,
-		Env:            env,
-		WorkspaceRoot:  workspaceRoot,
-		AllowedOrigins: allowedOrigins,
+		Port:                       port,
+		Env:                        env,
+		WorkspaceRoot:              workspaceRoot,
+		AllowedOrigins:             allowedOrigins,
+		FirebaseProjectID:          getEnv("FIREBASE_PROJECT_ID", ""),
+		FirebaseServiceAccountJSON: getEnv("FIREBASE_SERVICE_ACCOUNT_JSON", ""),
 	}
 }
 

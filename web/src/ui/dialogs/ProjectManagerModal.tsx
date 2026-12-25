@@ -8,6 +8,8 @@ import { EngineeringKernel } from '../../core/kernel/EngineeringKernel';
 import { FPGAProject, HDLFile } from '../panels/FPGAPlatform/types';
 import { useProjectStore } from '../../core/state/useProjectStore';
 import { usePerspectiveStore } from '../../core/state/usePerspectiveStore';
+import { googleDriveProjects } from '../../core/services/GoogleDriveProjects';
+import { getGoogleDriveAccessToken, onFirebaseUserChanged, signInWithGoogleDrive } from '../../core/services/firebase';
 
 const BOARD_OPTIONS = [
   { id: 'basys3',   name: 'Digilent Basys 3',   device: 'XC7A35T-1CPG236',  vendor: 'Xilinx', family: 'Artix-7' },
@@ -555,6 +557,9 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
 }) => {
   const [projects, setProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [driveConnected, setDriveConnected] = useState(Boolean(getGoogleDriveAccessToken()));
+  const [googleUser, setGoogleUser] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   
@@ -576,15 +581,22 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
   const kernel = EngineeringKernel.getInstance();
 
   useEffect(() => {
+    return onFirebaseUserChanged(user => setGoogleUser(user?.email ?? null));
+  }, []);
+
+  useEffect(() => {
     if (isOpen) {
       loadProjects();
     }
-  }, [isOpen]);
+  }, [isOpen, driveConnected]);
 
   const loadProjects = async () => {
     setLoading(true);
+    setErrorMessage(null);
     try {
-      const list = await kernel.projectService.listProjects();
+      const list = driveConnected
+        ? await googleDriveProjects.list()
+        : await kernel.projectService.listProjects();
       setProjects(list || []);
       if (list && list.length > 0) {
         // Default select current project if it exists in the list, otherwise select first
@@ -596,6 +608,7 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
       }
     } catch (e) {
       console.error('[ProjectManager] Failed to fetch projects list', e);
+      setErrorMessage(e instanceof Error ? e.message : 'Failed to load projects.');
     } finally {
       setLoading(false);
     }
@@ -603,8 +616,20 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
 
   if (!isOpen) return null;
 
+  const handleConnectDrive = async () => {
+    setErrorMessage(null);
+    try {
+      await signInWithGoogleDrive();
+      setDriveConnected(true);
+    } catch (e) {
+      console.error('[ProjectManager] Google Drive connection failed', e);
+      setErrorMessage(e instanceof Error ? e.message : 'Failed to connect Google Drive.');
+    }
+  };
+
   const handleCreateProject = async () => {
     if (!newProjName.trim()) return;
+    setErrorMessage(null);
     try {
       const name = newProjName.trim();
       let example: string | undefined;
@@ -686,8 +711,14 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
         },
       };
 
-      // Save initial project structure on backend
+      // Keep the backend workspace for builds, while Drive remains the durable project store.
       await kernel.projectService.saveProject({ project: initialProject });
+      if (driveConnected) {
+        const driveProject = await googleDriveProjects.create(initialProject);
+        kernel.api.registerProjectId(driveProject.id, res.id);
+        initialProject.id = driveProject.id;
+        await kernel.projectService.saveProject({ project: initialProject });
+      }
       
       // Load and switch
       setProjectNameStore(initialProject.name);
@@ -695,12 +726,27 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
       onClose();
     } catch (e) {
       console.error('[ProjectManager] Error creating project', e);
+      setErrorMessage(e instanceof Error ? e.message : 'Failed to create project.');
     }
   };
 
   const handleOpenProject = async (projectId: string) => {
+    setErrorMessage(null);
     try {
-      const res = await kernel.projectService.loadProject({ projectId });
+      let res: any;
+      if (driveConnected) {
+        const driveProject = await googleDriveProjects.load(projectId);
+        const backendProject = await kernel.projectService.createProject(driveProject.name);
+        kernel.api.registerProjectId(projectId, backendProject.id);
+        await kernel.projectService.saveProject({ project: driveProject });
+        res = {
+          ...driveProject,
+          id: projectId,
+          files: Object.values(driveProject.files),
+        };
+      } else {
+        res = await kernel.projectService.loadProject({ projectId });
+      }
       
       // Reconstruct file structure nicely
       const loadedFiles: Record<string, HDLFile> = {};
@@ -727,7 +773,7 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
         loadedFiles[f.path] = {
           name: f.path.split('/').pop() || f.path,
           path: f.path,
-          content: decodeBase64(f.content),
+          content: driveConnected ? f.content : decodeBase64(f.content),
           language: ext as any,
           isTestbench: f.isTestbench ?? f.path.includes('tb')
         };
@@ -756,43 +802,65 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
       onClose();
     } catch (e) {
       console.error('[ProjectManager] Error loading project', e);
+      setErrorMessage(e instanceof Error ? e.message : 'Failed to load project.');
     }
   };
 
   const handleRenameProject = async (projectId: string) => {
     if (!editingName.trim()) return;
     try {
-      await kernel.projectService.renameProject(projectId, editingName.trim());
+      if (driveConnected) {
+        await googleDriveProjects.rename(projectId, editingName.trim());
+      } else {
+        await kernel.projectService.renameProject(projectId, editingName.trim());
+      }
       setRenamingId(null);
       setEditingName('');
       loadProjects();
     } catch (e) {
       console.error('[ProjectManager] Error renaming project', e);
+      setErrorMessage(e instanceof Error ? e.message : 'Failed to rename project.');
     }
   };
 
   const handleCloneProject = async (projectId: string) => {
     if (!cloneName.trim()) return;
     try {
-      await kernel.projectService.cloneProject(projectId, cloneName.trim());
+      if (driveConnected) {
+        const source = await googleDriveProjects.load(projectId);
+        const backendProject = await kernel.projectService.createProject(cloneName.trim());
+        const clone = { ...source, id: backendProject.id, name: cloneName.trim() };
+        await kernel.projectService.saveProject({ project: clone });
+        const driveClone = await googleDriveProjects.create(clone);
+        kernel.api.registerProjectId(driveClone.id, backendProject.id);
+        await kernel.projectService.saveProject({ project: { ...clone, id: driveClone.id } });
+      } else {
+        await kernel.projectService.cloneProject(projectId, cloneName.trim());
+      }
       setCloningId(null);
       setCloneName('');
       loadProjects();
     } catch (e) {
       console.error('[ProjectManager] Error cloning project', e);
+      setErrorMessage(e instanceof Error ? e.message : 'Failed to clone project.');
     }
   };
 
   const handleDeleteProject = async (projectId: string) => {
     if (confirm('Are you absolutely sure you want to delete this project? This action is irreversible.')) {
       try {
-        await kernel.projectService.deleteProject(projectId);
+        if (driveConnected) {
+          await googleDriveProjects.delete(projectId);
+        } else {
+          await kernel.projectService.deleteProject(projectId);
+        }
         if (selectedProjectId === projectId) {
           setSelectedProjectId(null);
         }
         loadProjects();
       } catch (e) {
         console.error('[ProjectManager] Error deleting project', e);
+        setErrorMessage(e instanceof Error ? e.message : 'Failed to delete project.');
       }
     }
   };
@@ -835,6 +903,16 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
             
             {/* Search and Create Buttons */}
             <div className="p-4 border-b border-slate-800/40 space-y-3 shrink-0">
+              <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                <span className="truncate text-slate-500">
+                  {driveConnected ? `Drive: ${googleUser ?? 'Connected'}` : 'Guest projects: temporary backend storage'}
+                </span>
+                {!driveConnected && (
+                  <button onClick={handleConnectDrive} className="shrink-0 text-sky-400 hover:text-sky-300">
+                    Connect Google Drive
+                  </button>
+                )}
+              </div>
               <div className="relative">
                 <Search size={13} className="absolute left-3 top-2.5 text-slate-500" />
                 <input
@@ -896,7 +974,6 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
                         <Folder size={14} className={isSelected ? 'text-sky-400' : 'text-slate-500'} />
                         <span className="font-semibold text-xs truncate max-w-[160px]">{proj.name}</span>
                       </div>
-
                       <div className="flex items-center gap-1.5 text-[9px] text-slate-500 font-mono mt-1">
                         <span>ID: {proj.id.replace('p_', '')}</span>
                         <span>•</span>
@@ -939,6 +1016,11 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
                 })
               )}
             </div>
+            {errorMessage && (
+              <div role="alert" className="border-t border-rose-500/20 bg-rose-500/5 px-3 py-2 text-[10px] text-rose-300">
+                {errorMessage}
+              </div>
+            )}
           </div>
 
           {/* RIGHT SIDE: Action details pane */}

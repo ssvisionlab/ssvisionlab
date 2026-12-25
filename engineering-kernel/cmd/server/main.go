@@ -14,15 +14,15 @@ import (
 
 	"ssvisionlab/engineering-kernel/internal/api"
 	"ssvisionlab/engineering-kernel/internal/application/services"
-	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/config"
+	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/cleanup"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/repositories"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 	"ssvisionlab/engineering-kernel/internal/logger"
 	"ssvisionlab/engineering-kernel/internal/middleware"
-	"ssvisionlab/engineering-kernel/internal/infrastructure/repositories"
 
 	"github.com/gin-gonic/gin"
 )
@@ -46,7 +46,7 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize sandbox directory: %w", err)
 	}
-	hub := websocket.NewHub(log)
+	hub := websocket.NewHub(log, cfg.AllowedOrigins...)
 	go hub.Run()
 
 	// 2. Repositories
@@ -100,6 +100,21 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	router.Use(middleware.StructuredLogger(log))
 	router.Use(middleware.Recovery(log))
 	router.Use(middleware.CORS(cfg.AllowedOrigins))
+	if cfg.FirebaseProjectID != "" || cfg.FirebaseServiceAccountJSON != "" {
+		firebaseVerifier, err := middleware.NewFirebaseIDTokenVerifier(
+			rootCtx,
+			cfg.FirebaseProjectID,
+			cfg.FirebaseServiceAccountJSON,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to configure Firebase authentication: %w", err)
+		}
+		router.Use(middleware.FirebaseAuthentication(firebaseVerifier))
+	} else if cfg.Env == "production" {
+		return fmt.Errorf("FIREBASE_PROJECT_ID and FIREBASE_SERVICE_ACCOUNT_JSON are required in production")
+	} else {
+		log.Warn("Firebase authentication is disabled outside production")
+	}
 	router.Use(middleware.VersionHeader("1.0.0", "release-build-1", "a1b2c3d4", "iverilog-11.0"))
 
 	// 8. Register REST API routers

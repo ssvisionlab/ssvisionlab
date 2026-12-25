@@ -1,8 +1,10 @@
 package services
 
 import (
+	"fmt"
 	"ssvisionlab/engineering-kernel/internal/application/repositories"
 	"ssvisionlab/engineering-kernel/internal/domain"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,12 +13,15 @@ import (
 type projectService struct {
 	projectRepo   repositories.ProjectRepository
 	workspaceRepo repositories.WorkspaceRepository
+	ownerMu       sync.RWMutex
+	projectOwners map[string]string
 }
 
 func NewProjectService(projectRepo repositories.ProjectRepository, workspaceRepo repositories.WorkspaceRepository) ProjectService {
 	return &projectService{
 		projectRepo:   projectRepo,
 		workspaceRepo: workspaceRepo,
+		projectOwners: make(map[string]string),
 	}
 }
 
@@ -68,6 +73,45 @@ func (s *projectService) CloneProject(sourceID, newName string) (*domain.Project
 
 func (s *projectService) ListProjects() ([]*domain.Project, error) {
 	return s.projectRepo.List()
+}
+
+func (s *projectService) SetProjectOwner(projectID, userID string) error {
+	if _, err := s.projectRepo.FindByID(projectID); err != nil {
+		return err
+	}
+	s.ownerMu.Lock()
+	defer s.ownerMu.Unlock()
+	if owner, exists := s.projectOwners[projectID]; exists && owner != userID {
+		return fmt.Errorf("project owner cannot be changed")
+	}
+	s.projectOwners[projectID] = userID
+	return nil
+}
+
+func (s *projectService) CanAccessProject(projectID, userID string) bool {
+	if _, err := s.projectRepo.FindByID(projectID); err != nil {
+		return false
+	}
+	s.ownerMu.RLock()
+	defer s.ownerMu.RUnlock()
+	return s.projectOwners[projectID] == userID
+}
+
+func (s *projectService) ListProjectsForOwner(userID string) ([]*domain.Project, error) {
+	projects, err := s.projectRepo.List()
+	if err != nil {
+		return nil, err
+	}
+	s.ownerMu.RLock()
+	defer s.ownerMu.RUnlock()
+
+	owned := make([]*domain.Project, 0, len(projects))
+	for _, project := range projects {
+		if s.projectOwners[project.ID] == userID {
+			owned = append(owned, project)
+		}
+	}
+	return owned, nil
 }
 
 func (s *projectService) ReadFile(projectID, path string) ([]byte, error) {

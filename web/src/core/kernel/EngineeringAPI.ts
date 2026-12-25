@@ -18,6 +18,7 @@ import {
   EmbeddedFlashResult
 } from './ResponseTypes';
 import { apiClient } from '../api/ApiClient';
+import { getFirebaseIdToken } from '../services/firebase';
 
 // ── Diagnostic types (matches POST /api/v1/diagnostics response) ─────────────
 export interface DiagnosticMarker {
@@ -113,7 +114,7 @@ export class EngineeringAPI {
     if (baseUrl) {
       this.baseUrl = baseUrl;
     } else {
-      this.baseUrl = 'https://ssvisionlab.onrender.com';
+      this.baseUrl = import.meta.env.VITE_API_URL || 'https://ssvisionlab.onrender.com';
     }
     apiClient.setBaseUrl(this.baseUrl);
   }
@@ -125,6 +126,14 @@ export class EngineeringAPI {
 
   public getBaseUrl(): string {
     return this.baseUrl;
+  }
+
+  public resolveProjectId(projectId: string): string {
+    return apiClient.getProjectId(projectId);
+  }
+
+  public registerProjectId(localId: string, serverId: string): void {
+    apiClient.registerProjectId(localId, serverId);
   }
 
   /**
@@ -296,7 +305,8 @@ export class EngineeringAPI {
   public async downloadArtifact(artifactId: string): Promise<Blob> {
     // Raw fetch for binary download (not routed through apiClient json helper)
     const url = `${this.baseUrl}/api/v1/artifact/${artifactId}/download`;
-    const res = await fetch(url);
+    const token = await getFirebaseIdToken();
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
     if (!res.ok) throw new Error(`Download failed: ${res.statusText}`);
     return res.blob();
   }

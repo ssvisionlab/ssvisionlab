@@ -100,7 +100,7 @@ func TestSessionProjectLifecycle(t *testing.T) {
 	}
 
 	// 5. Validation
-	diags, err := pm.ValidateProject()
+	diags, err := pm.ValidateProject(proj.ID)
 	if err != nil {
 		t.Fatalf("validation failed: %v", err)
 	}
@@ -118,10 +118,10 @@ func TestSessionProjectLifecycle(t *testing.T) {
 	_ = pm.DeleteFile(proj.ID, "top_copy.v")
 
 	// 6. Record Artifacts & Build Cleanup
-	pm.RecordSessionArtifact("elaborated.json", []byte(`{"modules": []}`))
-	pm.LogManager.ReplaceLog("compile.log", []byte("Compilation logs"))
-	pm.ReportManager.ReplaceReport("elaboration_report.txt", []byte("Elaborated details"))
-	pm.WaveformManager.ReplaceWaveform("simulation.vcd", []byte("VCD waveform"))
+	pm.RecordSessionArtifact(proj.ID, "elaborated.json", []byte(`{"modules": []}`))
+	pm.LogManager.ReplaceLog(proj.ID, "compile.log", []byte("Compilation logs"))
+	pm.ReportManager.ReplaceReport(proj.ID, "elaboration_report.txt", []byte("Elaborated details"))
+	pm.WaveformManager.ReplaceWaveform(proj.ID, "simulation.vcd", []byte("VCD waveform"))
 
 	if active.Artifacts.CompilerDiagnostics == nil || len(active.Artifacts.Logs) != 1 || len(active.Artifacts.Reports) != 1 || len(active.Artifacts.Waveforms) != 1 {
 		t.Errorf("failed to record artifacts correctly: %+v", active.Artifacts)
@@ -135,8 +135,8 @@ func TestSessionProjectLifecycle(t *testing.T) {
 
 	// 7. Export Project
 	_ = pm.WriteFile(proj.ID, "top.v", []byte("module top; endmodule"))
-	pm.RecordSessionArtifact("compile.log", []byte("Compilation logs"))
-	zipBytes, err := pm.ExportProject(true, true, true, true)
+	pm.RecordSessionArtifact(proj.ID, "compile.log", []byte("Compilation logs"))
+	zipBytes, err := pm.ExportProject(proj.ID, true, true, true, true)
 	if err != nil {
 		t.Fatalf("export failed: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestProjectValidationDiagnostics(t *testing.T) {
 	proj, _ := pm.CreateProject("validate_test", "")
 
 	// Missing files check
-	diags, _ := pm.ValidateProject()
+	diags, _ := pm.ValidateProject(proj.ID)
 	hasMissingHDL := false
 	hasMissingTB := false
 	hasMissingConstraints := false
@@ -236,7 +236,7 @@ endmodule
 	_ = pm.WriteFile(proj.ID, "tb_design.v", []byte("module tb; endmodule"))
 	_ = pm.WriteFile(proj.ID, "pinout.xdc", []byte(""))
 
-	diags, _ = pm.ValidateProject()
+	diags, _ = pm.ValidateProject(proj.ID)
 	hasBrokenReference := false
 	for _, d := range diags {
 		if strings.Contains(d.Message, "Broken module reference") {
@@ -245,5 +245,98 @@ endmodule
 	}
 	if !hasBrokenReference {
 		t.Errorf("expected broken reference diagnostic error, got: %+v", diags)
+	}
+}
+
+func TestProjectsRemainIsolatedByID(t *testing.T) {
+	sandbox, err := filesystem.NewSandbox(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pm := NewSessionProjectManager(sandbox, &mockBroadcaster{})
+
+	first, err := pm.CreateProject("first", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := pm.CreateProject("second", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := pm.WriteFile(first.ID, "top.v", []byte("module first; endmodule")); err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.WriteFile(second.ID, "top.v", []byte("module second; endmodule")); err != nil {
+		t.Fatal(err)
+	}
+
+	firstWorkspace, err := pm.GetWorkspace(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondWorkspace, err := pm.GetWorkspace(second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(firstWorkspace.Files[0].Content); got != "module first; endmodule" {
+		t.Fatalf("first project's content changed: %q", got)
+	}
+	if got := string(secondWorkspace.Files[0].Content); got != "module second; endmodule" {
+		t.Fatalf("second project's content changed: %q", got)
+	}
+
+	pm.RecordSessionArtifact(first.ID, "netlist.json", []byte(`{"project":"first"}`))
+	if pm.GetProject(second.ID).Artifacts.Netlists != nil {
+		t.Fatal("artifact from first project leaked to second project")
+	}
+
+	if err := pm.DeleteProject(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pm.GetWorkspace(second.ID); err != nil {
+		t.Fatalf("deleting first project affected second: %v", err)
+	}
+}
+
+func TestProjectOwnershipIsScopedToFirebaseUID(t *testing.T) {
+	sandbox, err := filesystem.NewSandbox(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := NewSessionProjectManager(sandbox, &mockBroadcaster{})
+
+	aliceProject, err := pm.CreateProject("alice-project", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.SetProjectOwner(aliceProject.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	bobProject, err := pm.CreateProject("bob-project", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.SetProjectOwner(bobProject.ID, "bob"); err != nil {
+		t.Fatal(err)
+	}
+
+	if !pm.CanAccessProject(aliceProject.ID, "alice") {
+		t.Fatal("owner should be able to access their project")
+	}
+	if pm.CanAccessProject(aliceProject.ID, "bob") {
+		t.Fatal("another user must not access the project")
+	}
+
+	aliceProjects, err := pm.ListProjectsForOwner("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aliceProjects) != 1 || aliceProjects[0].ID != aliceProject.ID {
+		t.Fatalf("unexpected Alice project list: %+v", aliceProjects)
+	}
+	if err := pm.SetProjectOwner(aliceProject.ID, "bob"); err == nil {
+		t.Fatal("project ownership must not be reassigned")
 	}
 }

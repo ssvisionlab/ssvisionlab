@@ -1,4 +1,5 @@
 import { eventBus } from '../events/EventBus';
+import { getFirebaseIdToken } from '../services/firebase';
 
 export interface WebSocketServiceOptions {
   url?: string;
@@ -18,6 +19,8 @@ class WebSocketService {
   private reconnectAttempts: number = 0;
   private reconnectTimer: any = null;
   private intentionallyClosed: boolean = false;
+  private connecting: boolean = false;
+  private connectionGeneration: number = 0;
 
   constructor(options: WebSocketServiceOptions = {}) {
     // Default to the Render backend, but allow override via environment variables
@@ -28,13 +31,30 @@ class WebSocketService {
   }
 
   public connect(): void {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (this.connecting || (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING))) {
       return;
     }
 
     this.intentionallyClosed = false;
-    this.ws = new WebSocket(this.url);
+    this.connecting = true;
+    const generation = ++this.connectionGeneration;
+    const targetUrl = this.url;
+    void getFirebaseIdToken().then(token => {
+      if (generation !== this.connectionGeneration || this.intentionallyClosed || targetUrl !== this.url) {
+        return;
+      }
+      this.ws = new WebSocket(targetUrl, ['ek-auth', token]);
+      this.connecting = false;
+      this.attachHandlers();
+    }).catch(error => {
+      if (generation !== this.connectionGeneration) return;
+      this.connecting = false;
+      eventBus.emit('ws:error', error);
+    });
+  }
 
+  private attachHandlers(): void {
+    if (!this.ws) return;
     this.ws.onopen = () => {
       if (process.env.NODE_ENV !== 'production') {
         console.log(`[WebSocketService] Connected to ${this.url}`);
@@ -79,8 +99,21 @@ class WebSocketService {
     };
   }
 
+  public setUrl(url: string): void {
+    if (this.url === url) return;
+    this.disconnect();
+    this.url = url;
+    this.connect();
+  }
+
+  public getUrl(): string {
+    return this.url;
+  }
+
   public disconnect(): void {
     this.intentionallyClosed = true;
+    this.connectionGeneration++;
+    this.connecting = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
