@@ -40,6 +40,7 @@ FROM debian:bookworm-slim
 # --no-install-recommends avoids installing unnecessary packages.
 # We clean up the apt cache to keep the image small.
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
     iverilog \
     yosys \
     graphviz \
