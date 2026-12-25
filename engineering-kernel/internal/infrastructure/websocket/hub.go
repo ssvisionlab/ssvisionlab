@@ -156,6 +156,9 @@ func (h *Hub) checkOrigin(r *http.Request) bool {
 	if _, ok := h.allowedOrigins[origin]; ok {
 		return true
 	}
+	if _, ok := h.allowedOrigins["*"]; ok {
+		return true
+	}
 	return len(h.allowedOrigins) == 0 && origin == "http://"+r.Host
 }
 

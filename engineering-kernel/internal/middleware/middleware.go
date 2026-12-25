@@ -67,7 +67,9 @@ func CORS(allowedOrigins []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
 		if origin != "" {
-			if _, ok := allowed[origin]; !ok {
+			_, allowedOrigin := allowed[origin]
+			_, allowAllOrigins := allowed["*"]
+			if !allowedOrigin && !allowAllOrigins {
 				c.AbortWithStatus(http.StatusForbidden)
 				return
 			}

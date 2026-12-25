@@ -126,3 +126,19 @@ func TestCORSAllowsConfiguredOrigin(t *testing.T) {
 	require.Equal(t, "https://app.example", res.Header().Get("Access-Control-Allow-Origin"))
 	require.Equal(t, "true", res.Header().Get("Access-Control-Allow-Credentials"))
 }
+
+func TestCORSAllowsAnyOriginWhenWildcardConfigured(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(CORS([]string{"*"}))
+	router.GET("/health", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req.Header.Set("Origin", "https://preview.example")
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+
+	require.Equal(t, http.StatusOK, res.Code)
+	require.Equal(t, "https://preview.example", res.Header().Get("Access-Control-Allow-Origin"))
+	require.Equal(t, "true", res.Header().Get("Access-Control-Allow-Credentials"))
+}

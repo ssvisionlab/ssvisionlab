@@ -20,6 +20,14 @@ func TestWebSocketOriginMustBeAllowed(t *testing.T) {
 	require.False(t, hub.checkOrigin(unlisted))
 }
 
+func TestWebSocketAllowsAnyOriginWhenWildcardConfigured(t *testing.T) {
+	hub := NewHub(slog.Default(), "*")
+
+	req := httptest.NewRequest("GET", "http://backend.example/ws", nil)
+	req.Header.Set("Origin", "https://preview.example")
+	require.True(t, hub.checkOrigin(req))
+}
+
 func TestProjectEventsCarryProjectScope(t *testing.T) {
 	require.Equal(t, "project-1", packetProjectID(EventPacket{Type: "project.modified", Payload: "project-1"}))
 	require.Equal(t, "project-2", packetProjectID(EventPacket{Type: "job.running", Payload: map[string]string{"projectId": "project-2"}}))
