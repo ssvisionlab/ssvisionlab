@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -37,11 +38,11 @@ func NewFirebaseIDTokenVerifier(ctx context.Context, projectID, serviceAccountJS
 	app, err := firebase.NewApp(ctx, &firebase.Config{ProjectID: projectID},
 		option.WithCredentialsJSON([]byte(serviceAccountJSON)))
 	if err != nil {
-		return nil, errors.New("failed to initialize Firebase Admin SDK")
+		return nil, fmt.Errorf("failed to initialize Firebase Admin SDK: %w", err)
 	}
 	client, err := app.Auth(ctx)
 	if err != nil {
-		return nil, errors.New("failed to initialize Firebase Auth verifier")
+		return nil, fmt.Errorf("failed to initialize Firebase Auth verifier: %w", err)
 	}
 	return &firebaseAdminVerifier{client: client}, nil
 }
