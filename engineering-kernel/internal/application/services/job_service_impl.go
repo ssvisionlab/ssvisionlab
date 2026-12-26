@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"ssvisionlab/engineering-kernel/internal/application/repositories"
 	"ssvisionlab/engineering-kernel/internal/domain"
@@ -62,12 +64,112 @@ func NewJobService(
 	}
 }
 
+const maxInlineArtifactBytes = 2 * 1024 * 1024
+
+func isVerilogSource(path string) bool {
+	lower := strings.ToLower(path)
+	return strings.HasSuffix(lower, ".v") || strings.HasSuffix(lower, ".sv")
+}
+
+func isTestbenchPath(path string) bool {
+	lower := strings.ToLower(path)
+	return strings.Contains(lower, "_tb") || strings.Contains(lower, "tb_") || strings.Contains(lower, "testbench")
+}
+
+func logTypeForLine(line string) string {
+	lower := strings.ToLower(line)
+	switch {
+	case strings.Contains(lower, "error") || strings.Contains(lower, "fatal") || strings.Contains(lower, "fail"):
+		return "error"
+	case strings.Contains(lower, "warning") || strings.Contains(lower, "warn"):
+		return "warning"
+	case strings.Contains(lower, "success") || strings.Contains(lower, "completed"):
+		return "success"
+	default:
+		return "info"
+	}
+}
+
+func (s *jobService) appendJobLog(mu *sync.Mutex, job *domain.Job, text, logType string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	entry := domain.JobLogEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Text:      text,
+		Type:      logType,
+	}
+	mu.Lock()
+	job.Logs = append(job.Logs, entry)
+	_ = s.jobRepo.Save(job)
+	mu.Unlock()
+
+	if s.broadcaster != nil {
+		s.broadcaster.Broadcast("job.log", map[string]interface{}{
+			"jobId":     job.ID,
+			"projectId": job.ProjectID,
+			"entry":     entry,
+		})
+	}
+}
+
+func (s *jobService) setJobProgress(mu *sync.Mutex, job *domain.Job, progress int) {
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 100 {
+		progress = 100
+	}
+	mu.Lock()
+	job.Progress = progress
+	status := job.Status
+	_ = s.jobRepo.Save(job)
+	mu.Unlock()
+
+	if s.broadcaster != nil {
+		s.broadcaster.Broadcast("job.progress", map[string]interface{}{
+			"id":         job.ID,
+			"jobId":      job.ID,
+			"projectId":  job.ProjectID,
+			"pipelineId": job.PipelineID,
+			"status":     status,
+			"progress":   progress,
+		})
+	}
+}
+
+func (s *jobService) attachJobArtifact(mu *sync.Mutex, job *domain.Job, art *domain.Artifact, content []byte) {
+	if art == nil {
+		return
+	}
+	item := domain.JobArtifact{
+		ID:      art.ID,
+		BuildID: art.BuildID,
+		Tool:    art.Tool,
+		Type:    art.Type,
+		Path:    art.Path,
+	}
+	if len(content) > 0 && len(content) <= maxInlineArtifactBytes &&
+		(art.Type == "log" || art.Type == "vcd" || art.Type == "waveform" || art.Type == "netlist" || art.Type == "report") {
+		item.Content = string(content)
+	}
+	mu.Lock()
+	job.Artifacts = append(job.Artifacts, item)
+	_ = s.jobRepo.Save(job)
+	mu.Unlock()
+}
+
 func (s *jobService) SubmitJob(projectID, pipelineID string) (*domain.Job, error) {
+	return s.SubmitJobWithOptions(projectID, pipelineID, JobOptions{})
+}
+
+func (s *jobService) SubmitJobWithOptions(projectID, pipelineID string, opts JobOptions) (*domain.Job, error) {
 	job := &domain.Job{
 		ID:         uuid.New().String(),
 		ProjectID:  projectID,
 		PipelineID: pipelineID,
 		Status:     domain.StatusQueued,
+		Progress:   0,
 	}
 	if err := s.jobRepo.Save(job); err != nil {
 		return nil, err
@@ -77,48 +179,71 @@ func (s *jobService) SubmitJob(projectID, pipelineID string) (*domain.Job, error
 
 	ctx, cancel := context.WithCancel(context.Background())
 	jobForScheduler := *job
+	var jobMu sync.Mutex
 	task := &scheduler.Task{
 		Job:    &jobForScheduler,
 		Ctx:    ctx,
 		Cancel: cancel,
 		Run: func(ctx context.Context) error {
+			jobMu.Lock()
 			job.Status = domain.StatusRunning
-			s.jobRepo.Save(job)
+			job.Progress = 5
+			_ = s.jobRepo.Save(job)
 			jobRunningCopy := *job
+			jobMu.Unlock()
 			s.broadcaster.Broadcast("job.running", &jobRunningCopy)
+			s.appendJobLog(&jobMu, job, fmt.Sprintf("[SYSTEM] Started %s pipeline.", job.PipelineID), "info")
 
 			build, err := s.buildService.CreateBuild(job.ProjectID)
 			if err != nil {
+				jobMu.Lock()
 				job.Status = domain.StatusFailed
-				s.jobRepo.Save(job)
+				job.Error = fmt.Sprintf("failed to create build: %v", err)
+				_ = s.jobRepo.Save(job)
+				jobMu.Unlock()
+				s.appendJobLog(&jobMu, job, job.Error, "error")
 				s.broadcaster.Broadcast("job.failed", map[string]interface{}{
-					"jobId": job.ID,
-					"error": fmt.Sprintf("failed to create build: %v", err),
+					"jobId":     job.ID,
+					"projectId": job.ProjectID,
+					"error":     job.Error,
 				})
 				return err
 			}
 
-			err = s.runJobWork(ctx, job, build)
+			result, err := s.runJobWork(ctx, &jobMu, job, build, opts)
 			if err != nil {
 				if ctx.Err() != nil {
+					jobMu.Lock()
 					job.Status = domain.StatusCancelled
-					s.jobRepo.Save(job)
+					_ = s.jobRepo.Save(job)
 					jobCancelledCopy := *job
+					jobMu.Unlock()
+					s.appendJobLog(&jobMu, job, "[SYSTEM] Job cancelled.", "warning")
 					s.broadcaster.Broadcast("job.cancelled", &jobCancelledCopy)
 				} else {
+					jobMu.Lock()
 					job.Status = domain.StatusFailed
-					s.jobRepo.Save(job)
+					job.Error = err.Error()
+					_ = s.jobRepo.Save(job)
+					jobMu.Unlock()
+					s.appendJobLog(&jobMu, job, fmt.Sprintf("[ERROR] %s", err.Error()), "error")
 					s.broadcaster.Broadcast("job.failed", map[string]interface{}{
-						"jobId": job.ID,
-						"error": err.Error(),
+						"jobId":     job.ID,
+						"projectId": job.ProjectID,
+						"error":     err.Error(),
 					})
 				}
 				return err
 			}
 
+			jobMu.Lock()
 			job.Status = domain.StatusCompleted
-			s.jobRepo.Save(job)
+			job.Progress = 100
+			job.Result = result
+			_ = s.jobRepo.Save(job)
 			jobCompletedCopy := *job
+			jobMu.Unlock()
+			s.appendJobLog(&jobMu, job, fmt.Sprintf("[SYSTEM] %s pipeline completed.", job.PipelineID), "success")
 			s.broadcaster.Broadcast("job.completed", &jobCompletedCopy)
 			return nil
 		},
@@ -128,15 +253,20 @@ func (s *jobService) SubmitJob(projectID, pipelineID string) (*domain.Job, error
 	return &returnedJob, nil
 }
 
-func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *domain.Build) error {
+func (s *jobService) runJobWork(ctx context.Context, jobMu *sync.Mutex, job *domain.Job, build *domain.Build, opts JobOptions) (map[string]interface{}, error) {
+	resultMap := map[string]interface{}{
+		"success": true,
+		"buildId": build.ID,
+	}
+
 	pipeline, err := s.pipelineService.GetPipeline(job.PipelineID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	workspace, err := s.workspaceRepo.GetWorkspace(job.ProjectID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if pm, ok := s.workspaceRepo.(*SessionProjectManager); ok {
@@ -145,7 +275,7 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 
 	workDir, err := s.sandbox.ResolvePath(filepath.Join("projects", job.ProjectID, "workspace"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	for _, dir := range []string{"waveforms", "logs", "build", "constraints", "reports"} {
@@ -160,34 +290,38 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 	}
 
 	if topModule == "" {
-		return fmt.Errorf("No top module selected.")
+		return nil, fmt.Errorf("No top module selected.")
 	}
 
-	// 1. Identify the main Verilog file containing the top module definition
-	var mainFile *domain.File
-	var moduleFound = false
-	for _, f := range workspace.Files {
-		if strings.HasSuffix(f.Path, ".v") || strings.HasSuffix(f.Path, ".sv") {
-			lexer := parser.NewLexer(string(f.Content), f.Path)
-			p := parser.NewParser(lexer)
-			fileAst, err := p.ParseDesign()
-			if err == nil && fileAst != nil {
-				for _, m := range fileAst.Modules {
-					if m.Name == topModule {
-						mainFile = &f
-						moduleFound = true
-						break
-					}
-				}
-			}
-		}
-		if moduleFound {
+	s.setJobProgress(jobMu, job, 10)
+
+	// 1. Parse Verilog/SystemVerilog files ONCE to raw AST (eliminates redundant pre-parse).
+	ast, parseErr := s.hdlParser.ParseProject(workspace)
+	if parseErr != nil {
+		return nil, fmt.Errorf("parsing failed: %w", parseErr)
+	}
+
+	// Identify the main file containing the top module definition from the single AST pass.
+	var mainFilePath string
+	var moduleFound bool
+	for _, m := range ast.Modules {
+		if m.Name == topModule {
+			mainFilePath = m.SourceLocation.FilePath
+			moduleFound = true
 			break
 		}
 	}
 
 	if !moduleFound {
-		return fmt.Errorf("Top module '%s' not found.", topModule)
+		return nil, fmt.Errorf("Top module '%s' not found.", topModule)
+	}
+
+	var mainFile *domain.File
+	for i := range workspace.Files {
+		if workspace.Files[i].Path == mainFilePath {
+			mainFile = &workspace.Files[i]
+			break
+		}
 	}
 
 	if mainFile != nil {
@@ -200,7 +334,7 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 		diskPath := filepath.Join(workDir, mainFile.Path)
 		diskHDL, err := os.ReadFile(diskPath)
 		if err != nil {
-			return fmt.Errorf("failed to read workspace file on disk %s: %w", diskPath, err)
+			return nil, fmt.Errorf("failed to read workspace file on disk %s: %w", diskPath, err)
 		}
 		diskHashBytes := sha256.Sum256(diskHDL)
 		diskHash := hex.EncodeToString(diskHashBytes[:])
@@ -220,9 +354,10 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 		if uploadedHash != diskHash || uploadedHash != parserHash {
 			errStr := fmt.Sprintf("AUDIT FAILURE: SHA-256 hashes differ!\nUploaded: %s\nDisk (%s): %s\nParser: %s\nAbort compilation to prevent stale artifacts.", uploadedHash, diskPath, diskHash, parserHash)
 			fmt.Println("[AUDIT] " + errStr)
-			return fmt.Errorf("%s", errStr)
+			return nil, fmt.Errorf("%s", errStr)
 		}
 		fmt.Println("[AUDIT] Verification Success: All SHA-256 hashes are identical.")
+		s.appendJobLog(jobMu, job, fmt.Sprintf("[AUDIT] Verified source integrity for %s (top: %s).", mainFile.Path, topModule), "info")
 	}
 
 	fmt.Println("[AUDIT] Verifying no cache/memoization is used for ast.json, elaborated.json, BehavioralRTL.json, netlist.json, and rtl_graph.json.")
@@ -240,32 +375,29 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 				Filename: filename,
 				Hash:     art.Hash,
 			})
+			s.attachJobArtifact(jobMu, job, art, content)
 		}
 		return art, err
 	}
 
-	// 1. Parse Verilog files to raw AST
-	ast, parseErr := s.hdlParser.ParseProject(workspace)
-	if parseErr != nil {
-		return fmt.Errorf("parsing failed: %w", parseErr)
-	}
+	s.setJobProgress(jobMu, job, 20)
 
 	// 2. Generate ast.json directly from AST object
 	astJSON, jsonErr := json.MarshalIndent(ast, "", "  ")
 	if jsonErr != nil {
-		return fmt.Errorf("failed to generate raw AST JSON: %w", jsonErr)
+		return nil, fmt.Errorf("failed to generate raw AST JSON: %w", jsonErr)
 	}
 
 	// 3. Run Elaboration on the parsed AST
 	elaboratedModel, report, elabErr := s.hdlParser.Elaborate(ast)
 	if elabErr != nil {
-		return fmt.Errorf("elaboration failed: %w", elabErr)
+		return nil, fmt.Errorf("elaboration failed: %w", elabErr)
 	}
 
 	// 4. Generate elaborated.json
 	elaboratedJSON, jsonErr := json.MarshalIndent(elaboratedModel, "", "  ")
 	if jsonErr != nil {
-		return fmt.Errorf("failed to marshal elaborated model: %w", jsonErr)
+		return nil, fmt.Errorf("failed to marshal elaborated model: %w", jsonErr)
 	}
 
 	// Compute hashes (Task 4 Verification)
@@ -274,7 +406,7 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 
 	elabInputJSON, jsonErr := json.MarshalIndent(ast, "", "  ")
 	if jsonErr != nil {
-		return fmt.Errorf("failed to marshal elaboration input: %w", jsonErr)
+		return nil, fmt.Errorf("failed to marshal elaboration input: %w", jsonErr)
 	}
 	elabInputHashBytes := sha256.Sum256(elabInputJSON)
 	elabInputHash := hex.EncodeToString(elabInputHashBytes[:])
@@ -295,7 +427,7 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 	fmt.Printf("Hashes Match: %s\n", hashesMatch)
 
 	if hashesMatch != "YES" {
-		return fmt.Errorf("elaboration verification failed: AST hash and Elaboration input hash do not match")
+		return nil, fmt.Errorf("elaboration verification failed: AST hash and Elaboration input hash do not match")
 	}
 
 	elaboratedHashBytes := sha256.Sum256(elaboratedJSON)
@@ -428,7 +560,7 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 		astCaseItemsCount != elabCaseItemsCount ||
 		astProcAssignsCount != elabProcAssignsCount {
 		fmt.Println("Verification: FAIL")
-		return fmt.Errorf("compiler integrity failure: Elaboration did not preserve AST parser output")
+		return nil, fmt.Errorf("compiler integrity failure: Elaboration did not preserve AST parser output")
 	}
 	fmt.Println("Verification: PASS")
 
@@ -460,7 +592,7 @@ func (s *jobService) runJobWork(ctx context.Context, job *domain.Job, build *dom
 
 	if hashesIdentical == "YES" && (portsCount > 0 || signalsCount > 0 || alwaysBlocksCount > 0) {
 		fmt.Println("\nSTOP. Elaboration produced no additional engineering information.")
-		return fmt.Errorf("elaboration integrity failure: ast.json and elaborated.json are identical")
+		return nil, fmt.Errorf("elaboration integrity failure: ast.json and elaborated.json are identical")
 	}
 
 	// PART 4 — DIFFERENCE REPORT
@@ -493,12 +625,12 @@ New fields introduced / resolved:
 
 	rtlModel, rtlErr := s.hdlParser.GenerateBehavioralRTL(elaboratedModel)
 	if rtlErr != nil {
-		return fmt.Errorf("Behavioral RTL generation failed: %w", rtlErr)
+		return nil, fmt.Errorf("Behavioral RTL generation failed: %w", rtlErr)
 	}
 
 	modelRTLJSON, jsonErr := json.MarshalIndent(rtlModel, "", "  ")
 	if jsonErr != nil {
-		return fmt.Errorf("failed to marshal Behavioral RTL model: %w", jsonErr)
+		return nil, fmt.Errorf("failed to marshal Behavioral RTL model: %w", jsonErr)
 	}
 
 	// Calculate hash of the generated Behavioral RTL model (Task 3 Verification)
@@ -624,7 +756,7 @@ New fields introduced / resolved:
 
 	netlistJSON, jsonErr := json.MarshalIndent(netlistModel, "", "  ")
 	if jsonErr != nil {
-		return fmt.Errorf("failed to marshal Netlist model: %w", jsonErr)
+		return nil, fmt.Errorf("failed to marshal Netlist model: %w", jsonErr)
 	}
 
 	if art, recordErr := record("native-netlist", "netlist", "netlist.json", netlistJSON); recordErr == nil {
@@ -653,7 +785,7 @@ New fields introduced / resolved:
 
 	graphJSON, jsonErr := json.MarshalIndent(graphModel, "", "  ")
 	if jsonErr != nil {
-		return fmt.Errorf("failed to marshal Graph model: %w", jsonErr)
+		return nil, fmt.Errorf("failed to marshal Graph model: %w", jsonErr)
 	}
 
 	if art, recordErr := record("rtl_graph", "graph", "rtl_graph.json", graphJSON); recordErr == nil {
@@ -700,27 +832,37 @@ New fields introduced / resolved:
 	// Configurable pipeline execution flag to bypass external toolchains (default: skip if SKIP_TOOLCHAIN_EXECUTION=true)
 	if os.Getenv("SKIP_TOOLCHAIN_EXECUTION") == "true" {
 		fmt.Println("[AUDIT] Skipping toolchain execution loop as SKIP_TOOLCHAIN_EXECUTION is enabled.")
-		return nil
+		s.appendJobLog(jobMu, job, "[AUDIT] External toolchain execution skipped (SKIP_TOOLCHAIN_EXECUTION=true).", "warning")
+		s.setJobProgress(jobMu, job, 100)
+		return resultMap, nil
 	}
 
-	for _, stage := range pipeline.Stages {
+	s.setJobProgress(jobMu, job, 45)
+	stageCount := len(pipeline.Stages)
+	if stageCount == 0 {
+		stageCount = 1
+	}
+
+	for stageIdx, stage := range pipeline.Stages {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		default:
 		}
 
 		plugin, ok := s.registry.Get(stage.Tool)
 		if !ok {
-			return fmt.Errorf("toolchain plugin %s not found", stage.Tool)
+			return nil, fmt.Errorf("toolchain plugin %s not found", stage.Tool)
 		}
+
+		s.appendJobLog(jobMu, job, fmt.Sprintf("[%s] Running stage '%s'...", strings.ToUpper(stage.Tool), stage.Name), "info")
 
 		inputs := make(map[string]interface{})
 		switch stage.Tool {
 		case "iverilog":
 			var sourceFiles []string
 			for _, f := range workspace.Files {
-				if strings.HasSuffix(f.Path, ".v") {
+				if isVerilogSource(f.Path) {
 					sourceFiles = append(sourceFiles, f.Path)
 				}
 			}
@@ -731,27 +873,59 @@ New fields introduced / resolved:
 		case "yosys":
 			var sourceFiles []string
 			for _, f := range workspace.Files {
-				if strings.HasSuffix(f.Path, ".v") {
-					isTb := strings.Contains(f.Path, "_tb") || strings.Contains(f.Path, "tb_") || strings.Contains(f.Path, "testbench")
-					if !isTb {
-						sourceFiles = append(sourceFiles, f.Path)
-					}
+				if isVerilogSource(f.Path) && !isTestbenchPath(f.Path) {
+					sourceFiles = append(sourceFiles, f.Path)
 				}
 			}
 			inputs["sourceFiles"] = sourceFiles
 			inputs["topModule"] = topModule
 			inputs["outputPath"] = "yosys_netlist.json"
 		case "nextpnr":
-			inputs["netlistPath"] = "yosys_netlist.json"
+			netlistPath := "yosys_netlist.json"
+			if opts.NetlistPath != "" && opts.NetlistPath != "netlist.json" {
+				cleaned := filepath.Clean(opts.NetlistPath)
+				if !filepath.IsAbs(cleaned) && !strings.HasPrefix(cleaned, "..") {
+					netlistPath = cleaned
+				}
+			} else if _, err := os.Stat(filepath.Join(workDir, "yosys_netlist.json")); os.IsNotExist(err) {
+				if opts.NetlistPath != "" {
+					cleaned := filepath.Clean(opts.NetlistPath)
+					if !filepath.IsAbs(cleaned) && !strings.HasPrefix(cleaned, "..") {
+						netlistPath = cleaned
+					}
+				}
+			}
+			inputs["netlistPath"] = netlistPath
+			if opts.ConstraintPath != "" {
+				inputs["constraintPath"] = opts.ConstraintPath
+			}
+			if opts.Device != "" {
+				inputs["device"] = opts.Device
+			}
+			if opts.Package != "" {
+				inputs["package"] = opts.Package
+			}
 		case "openFPGALoader":
 			bitstreamPath := "pnr.asc"
 			if _, err := os.Stat(filepath.Join(workDir, "pnr.config")); err == nil {
 				bitstreamPath = "pnr.config"
 			}
 			inputs["bitstreamPath"] = bitstreamPath
+			if opts.BoardID != "" {
+				inputs["boardId"] = opts.BoardID
+			}
 		}
 
 		result, logs, execErr := plugin.Execute(ctx, workDir, inputs)
+
+		// Stream tool logs into job.Logs so polling clients see full output.
+		if strings.TrimSpace(logs) != "" {
+			for _, line := range strings.Split(logs, "\n") {
+				if trimmed := strings.TrimSpace(line); trimmed != "" {
+					s.appendJobLog(jobMu, job, fmt.Sprintf("[%s] %s", strings.ToUpper(stage.Tool), trimmed), logTypeForLine(trimmed))
+				}
+			}
+		}
 
 		// Record stage logs
 		logFilename := fmt.Sprintf("%s.log", stage.Name)
@@ -775,8 +949,11 @@ New fields introduced / resolved:
 					if waveformPath, ok := resMap["waveformPath"].(string); ok && waveformPath != "" {
 						vcdPath := filepath.Join(workDir, waveformPath)
 						if content, readErr := os.ReadFile(vcdPath); readErr == nil {
-							if art, recordErr := record("vvp", "waveform", waveformPath, content); recordErr == nil {
+							if art, recordErr := record("vvp", "vcd", waveformPath, content); recordErr == nil {
 								s.broadcaster.Broadcast("artifact.generated", art)
+							}
+							if len(content) <= maxInlineArtifactBytes {
+								resultMap["vcdContent"] = string(content)
 							}
 						}
 					}
@@ -787,6 +964,12 @@ New fields introduced / resolved:
 					if art, recordErr := record("yosys", "netlist", "yosys_netlist.json", content); recordErr == nil {
 						s.broadcaster.Broadcast("artifact.generated", art)
 					}
+					resultMap["netlistPath"] = "yosys_netlist.json"
+				}
+				if resMap, ok := result.(map[string]interface{}); ok {
+					if metrics, ok := resMap["resourceReport"]; ok {
+						resultMap["metrics"] = metrics
+					}
 				}
 			case "nextpnr":
 				for _, fName := range []string{"pnr.asc", "pnr.config"} {
@@ -795,10 +978,19 @@ New fields introduced / resolved:
 						if art, recordErr := record("nextpnr", "bitstream", fName, content); recordErr == nil {
 							s.broadcaster.Broadcast("artifact.generated", art)
 						}
+						resultMap["bitstreamPath"] = fName
+					}
+				}
+				if resMap, ok := result.(map[string]interface{}); ok {
+					resultMap["timingReport"] = map[string]interface{}{
+						"criticalPath":     resMap["criticalPath"],
+						"maximumFrequency": resMap["maximumFrequency"],
 					}
 				}
 			}
 		}
+
+		s.setJobProgress(jobMu, job, 45+((stageIdx+1)*50)/stageCount)
 
 		s.broadcaster.Broadcast("stage.completed", map[string]interface{}{
 			"jobId":     job.ID,
@@ -809,11 +1001,11 @@ New fields introduced / resolved:
 		})
 
 		if execErr != nil {
-			return execErr
+			return nil, execErr
 		}
 	}
 
-	return nil
+	return resultMap, nil
 }
 
 func (s *jobService) GetJobStatus(id string) (*domain.Job, error) {

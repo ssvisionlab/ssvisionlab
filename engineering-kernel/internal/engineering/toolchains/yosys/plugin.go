@@ -75,7 +75,12 @@ func (p *Plugin) Execute(ctx context.Context, workingDir string, inputs map[stri
 
 	var ysCmds []string
 	for _, sf := range sourceFiles {
-		ysCmds = append(ysCmds, fmt.Sprintf("read_verilog %s", filepath.Join(workingDir, sf)))
+		fullPath := filepath.Join(workingDir, sf)
+		if strings.HasSuffix(strings.ToLower(sf), ".sv") {
+			ysCmds = append(ysCmds, fmt.Sprintf("read_verilog -sv %s", fullPath))
+		} else {
+			ysCmds = append(ysCmds, fmt.Sprintf("read_verilog %s", fullPath))
+		}
 	}
 	ysCmds = append(ysCmds, fmt.Sprintf("hierarchy -check -top %s", topModule))
 	ysCmds = append(ysCmds, "proc")

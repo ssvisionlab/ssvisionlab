@@ -19,6 +19,22 @@ func NewInMemoryJobRepository() repositories.JobRepository {
 	}
 }
 
+func cloneJob(job *domain.Job) *domain.Job {
+	if job == nil {
+		return nil
+	}
+	jobCopy := *job
+	if job.Logs != nil {
+		jobCopy.Logs = make([]domain.JobLogEntry, len(job.Logs))
+		copy(jobCopy.Logs, job.Logs)
+	}
+	if job.Artifacts != nil {
+		jobCopy.Artifacts = make([]domain.JobArtifact, len(job.Artifacts))
+		copy(jobCopy.Artifacts, job.Artifacts)
+	}
+	return &jobCopy
+}
+
 func (r *inMemoryJobRepository) FindByID(id string) (*domain.Job, error) {
 	r.mutex.RLock()
 	defer r.mutex.RUnlock()
@@ -27,15 +43,13 @@ func (r *inMemoryJobRepository) FindByID(id string) (*domain.Job, error) {
 	if !ok {
 		return nil, fmt.Errorf("job with ID %s not found", id)
 	}
-	jobCopy := *job
-	return &jobCopy, nil
+	return cloneJob(job), nil
 }
 
 func (r *inMemoryJobRepository) Save(job *domain.Job) error {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 
-	jobCopy := *job
-	r.jobs[job.ID] = &jobCopy
+	r.jobs[job.ID] = cloneJob(job)
 	return nil
 }

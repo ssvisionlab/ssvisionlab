@@ -107,7 +107,7 @@ func (s *hdlParserService) GetSymbols(workspace *domain.Workspace, filePath stri
 		if filePath != "" && file.Path != filePath {
 			continue
 		}
-		if !strings.HasSuffix(file.Path, ".v") {
+		if !strings.HasSuffix(strings.ToLower(file.Path), ".v") && !strings.HasSuffix(strings.ToLower(file.Path), ".sv") {
 			continue
 		}
 
@@ -205,7 +205,7 @@ func (s *hdlParserService) ParseProject(workspace *domain.Workspace) (*parser.AS
 	ast.Modules = []parser.ElaboratedModule{}
 
 	for _, file := range workspace.Files {
-		if strings.HasSuffix(file.Path, ".v") {
+		if strings.HasSuffix(strings.ToLower(file.Path), ".v") || strings.HasSuffix(strings.ToLower(file.Path), ".sv") {
 			lexer := parser.NewLexer(string(file.Content), file.Path)
 			p := parser.NewParser(lexer)
 			fileAst, err := p.ParseDesign()

@@ -110,17 +110,24 @@ func TestCompileJobSubmission(t *testing.T) {
 	assert.NotEmpty(t, job.ID)
 	assert.Equal(t, domain.StatusQueued, job.Status)
 
-	// Wait for the job to complete
-	time.Sleep(100 * time.Millisecond)
-
-	// Check the job status
-	w = httptest.NewRecorder()
-	req, _ = http.NewRequest("GET", "/api/v1/job/"+job.ID, nil)
-	router.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusOK, w.Code)
+	// Wait for the job to complete (poll up to 2s to avoid flakiness under Windows I/O)
 	var finalJob domain.Job
-	json.Unmarshal(w.Body.Bytes(), &finalJob)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		w = httptest.NewRecorder()
+		req, _ = http.NewRequest("GET", "/api/v1/job/"+job.ID, nil)
+		router.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusOK, w.Code)
+		_ = json.Unmarshal(w.Body.Bytes(), &finalJob)
+		if finalJob.Status != domain.StatusQueued && finalJob.Status != domain.StatusRunning {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	assert.Equal(t, domain.StatusCompleted, finalJob.Status)
+	assert.Equal(t, 100, finalJob.Progress)
+	assert.NotEmpty(t, finalJob.Logs)
+	assert.NotEmpty(t, finalJob.Artifacts)
 }
 
 func TestCompileValidationErrors(t *testing.T) {

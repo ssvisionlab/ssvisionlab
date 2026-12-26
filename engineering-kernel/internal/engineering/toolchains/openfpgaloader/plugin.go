@@ -8,9 +8,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"ssvisionlab/engineering-kernel/internal/domain/errors"
 )
+
+var safeBoardPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
+var boardAliases = map[string]string{
+	"upduino_v3": "upduino3",
+	"arty_a7":    "arty_a7_35t",
+	"ice40_hx8k": "ice40_hx8k",
+	"basys3":     "basys3",
+}
 
 // Plugin implements domain/interfaces.ToolchainPlugin for openFPGALoader.
 type Plugin struct{}
@@ -53,7 +64,21 @@ func (p *Plugin) Execute(ctx context.Context, workingDir string, inputs map[stri
 		return nil, "", errors.NewNotFound(fmt.Sprintf("bitstream file %s not found", bitstreamPath), err)
 	}
 
-	cmd := exec.CommandContext(ctx, "openFPGALoader", absBitstreamPath)
+	args := []string{}
+	if boardVal, ok := inputs["boardId"]; ok {
+		if boardStr, ok := boardVal.(string); ok {
+			boardStr = strings.TrimSpace(boardStr)
+			if boardStr != "" && safeBoardPattern.MatchString(boardStr) {
+				if mapped, exists := boardAliases[strings.ToLower(boardStr)]; exists {
+					boardStr = mapped
+				}
+				args = append(args, "-b", boardStr)
+			}
+		}
+	}
+	args = append(args, absBitstreamPath)
+
+	cmd := exec.CommandContext(ctx, "openFPGALoader", args...)
 	cmd.Dir = workingDir
 
 	var stdout, stderr bytes.Buffer

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
@@ -94,9 +95,9 @@ func RegisterRoutes(
 		v1.POST("/compile", middleware.ProjectAccess(projectService), compileHandler(jobService, projectService))
 		v1.POST("/simulate", middleware.ProjectAccess(projectService), simulateHandler(jobService, projectService))
 		v1.POST("/diagnostics", middleware.ProjectAccess(projectService), getDiagnostics(hdlParserService, sandbox, toolchainService))
-		v1.POST("/synthesize", middleware.ProjectAccess(projectService), synthesizeHandler(jobService))
-		v1.POST("/place-route", middleware.ProjectAccess(projectService), pnrHandler(jobService))
-		v1.POST("/program", middleware.ProjectAccess(projectService), programHandler(jobService))
+		v1.POST("/synthesize", middleware.ProjectAccess(projectService), synthesizeHandler(jobService, projectService))
+		v1.POST("/place-route", middleware.ProjectAccess(projectService), pnrHandler(jobService, projectService))
+		v1.POST("/program", middleware.ProjectAccess(projectService), programHandler(jobService, projectService))
 
 		// Build & Artifacts
 		buildGroup := v1.Group("/build")
@@ -130,6 +131,9 @@ func RegisterRoutes(
 		v1.GET("/plugins/toolchains", getPluginToolchains(toolchainService))
 		v1.GET("/plugins", getPlugins(toolchainService))
 	}
+
+	// Optional embedded firmware routes (non-v1 paths expected by frontend)
+	registerEmbeddedRoutes(router, projectService, jobService)
 }
 
 func getBuildHistory(s services.BuildService) gin.HandlerFunc {
@@ -170,6 +174,13 @@ func getToolsStatus(registry *toolchains.Registry) gin.HandlerFunc {
 			} else {
 				status[name] = false
 			}
+		}
+		for _, optTool := range []string{"ngspice", "arduino-cli", "avr-gcc", "avrdude", "arm-none-eabi-gcc", "esptool"} {
+			_, err := exec.LookPath(optTool)
+			if err != nil && optTool == "esptool" {
+				_, err = exec.LookPath("esptool.py")
+			}
+			status[optTool] = (err == nil)
 		}
 		c.JSON(http.StatusOK, status)
 	}
@@ -238,11 +249,22 @@ func openProject(s services.ProjectService) gin.HandlerFunc {
 			return
 		}
 		workspace, err := s.GetWorkspace(req.ProjectID)
-		files := []domain.File{}
+		fileList := []saveFile{}
 		if err == nil && workspace != nil {
-			files = workspace.Files
+			for _, f := range workspace.Files {
+				fileList = append(fileList, saveFile{
+					Path:    f.Path,
+					Content: string(f.Content),
+				})
+			}
 		}
-		c.JSON(http.StatusOK, gin.H{"project": p, "files": files})
+		c.JSON(http.StatusOK, gin.H{
+			"id":        p.ID,
+			"name":      p.Name,
+			"topModule": p.TopModule,
+			"project":   p,
+			"files":     fileList,
+		})
 	}
 }
 
@@ -269,7 +291,11 @@ func saveProject(s services.ProjectService) gin.HandlerFunc {
 				return
 			}
 		}
-		c.JSON(http.StatusOK, gin.H{"status": "project files saved"})
+		c.JSON(http.StatusOK, gin.H{
+			"success":   true,
+			"projectId": req.ProjectID,
+			"status":    "project files saved",
+		})
 	}
 }
 
@@ -366,94 +392,79 @@ func cancelJob(s services.JobService) gin.HandlerFunc {
 }
 
 type jobSubmissionRequest struct {
-	ProjectID string `json:"projectId" binding:"required"`
-	TopModule string `json:"topModule"`
+	ProjectID   string     `json:"projectId" binding:"required"`
+	TopModule   string     `json:"topModule"`
+	Files       []saveFile `json:"files"`
+	NetlistPath string     `json:"netlistPath"`
+	BoardID     string     `json:"boardId"`
+}
+
+func syncRequestFilesAndTop(ps services.ProjectService, req jobSubmissionRequest) error {
+	for _, f := range req.Files {
+		if f.Path == "" {
+			continue
+		}
+		if err := ps.WriteFile(req.ProjectID, f.Path, []byte(f.Content)); err != nil {
+			return err
+		}
+	}
+	if req.TopModule != "" {
+		if err := ps.SetTopModule(req.ProjectID, req.TopModule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func submitPipelineJob(s services.JobService, ps services.ProjectService, pipeline string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req jobSubmissionRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if err := syncRequestFilesAndTop(ps, req); err != nil {
+			handleError(c, err)
+			return
+		}
+		var (
+			job *domain.Job
+			err error
+		)
+		if req.NetlistPath != "" || req.BoardID != "" {
+			job, err = s.SubmitJobWithOptions(req.ProjectID, pipeline, services.JobOptions{
+				NetlistPath: req.NetlistPath,
+				BoardID:     req.BoardID,
+			})
+		} else {
+			job, err = s.SubmitJob(req.ProjectID, pipeline)
+		}
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+		c.JSON(http.StatusAccepted, job)
+	}
 }
 
 func compileHandler(s services.JobService, ps services.ProjectService) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req jobSubmissionRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		if req.TopModule != "" {
-			_ = ps.SetTopModule(req.ProjectID, req.TopModule)
-		}
-		job, err := s.SubmitJob(req.ProjectID, "compile")
-		if err != nil {
-			handleError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, job)
-	}
+	return submitPipelineJob(s, ps, "compile")
 }
 
 func simulateHandler(s services.JobService, ps services.ProjectService) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req jobSubmissionRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		if req.TopModule != "" {
-			_ = ps.SetTopModule(req.ProjectID, req.TopModule)
-		}
-		job, err := s.SubmitJob(req.ProjectID, "simulate")
-		if err != nil {
-			handleError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, job)
-	}
+	return submitPipelineJob(s, ps, "simulate")
 }
 
-func synthesizeHandler(s services.JobService) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req jobSubmissionRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		job, err := s.SubmitJob(req.ProjectID, "synthesize")
-		if err != nil {
-			handleError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, job)
-	}
+func synthesizeHandler(s services.JobService, ps services.ProjectService) gin.HandlerFunc {
+	return submitPipelineJob(s, ps, "synthesize")
 }
 
-func pnrHandler(s services.JobService) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req jobSubmissionRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		job, err := s.SubmitJob(req.ProjectID, "place-route")
-		if err != nil {
-			handleError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, job)
-	}
+func pnrHandler(s services.JobService, ps services.ProjectService) gin.HandlerFunc {
+	return submitPipelineJob(s, ps, "place-route")
 }
 
-func programHandler(s services.JobService) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req jobSubmissionRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		job, err := s.SubmitJob(req.ProjectID, "program")
-		if err != nil {
-			handleError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, job)
-	}
+func programHandler(s services.JobService, ps services.ProjectService) gin.HandlerFunc {
+	return submitPipelineJob(s, ps, "program")
 }
 
 func handleError(c *gin.Context, err error) {

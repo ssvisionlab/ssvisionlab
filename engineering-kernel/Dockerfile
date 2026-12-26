@@ -36,7 +36,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -mod=vendor -a -ldflags="-w -s" -o /engine
 # Use a slim Debian image which allows us to install toolchains.
 FROM debian:bookworm-slim
 
-# Install required open-source EDA toolchains (e.g., iverilog, yosys).
+# Install required open-source EDA toolchains (FPGA + optional MCU & SPICE).
 # --no-install-recommends avoids installing unnecessary packages.
 # We clean up the apt cache to keep the image small.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -46,6 +46,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     graphviz \
     nextpnr-ice40 \
     openfpgaloader \
+    gcc-avr \
+    avr-libc \
+    binutils-avr \
+    avrdude \
+    gcc-arm-none-eabi \
+    binutils-arm-none-eabi \
+    esptool \
+    ngspice \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user for security best practices.
