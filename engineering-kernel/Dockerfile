@@ -52,8 +52,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     avrdude \
     gcc-arm-none-eabi \
     binutils-arm-none-eabi \
-    esptool \
     ngspice \
+    python3 \
+    python3-pip \
+    && pip3 install --no-cache-dir --break-system-packages --prefer-binary esptool \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user for security best practices.
