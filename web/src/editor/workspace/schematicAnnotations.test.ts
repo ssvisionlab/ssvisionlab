@@ -83,6 +83,18 @@ describe('schematicAnnotations', () => {
     assert.deepEqual(proj.point, { x: 42, y: 0 });
     assert.equal(proj.distance, 5);
 
+    const beforeSegment = projectPointToPolyline({ x: -12, y: 4 }, [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+    ]);
+    assert.deepEqual(beforeSegment.point, { x: 0, y: 0 });
+
+    const afterSegment = projectPointToPolyline({ x: 112, y: -4 }, [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+    ]);
+    assert.deepEqual(afterSegment.point, { x: 100, y: 0 });
+
     const movedCorner = computeMovedCornerBendPoints(poly, 1, { x: 120, y: -20 });
     assert.deepEqual(movedCorner, [{ x: 120, y: -20 }]);
 

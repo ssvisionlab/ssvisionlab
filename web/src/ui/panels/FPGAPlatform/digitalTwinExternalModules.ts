@@ -478,6 +478,47 @@ export function normalizeWireEndpoints(
   return null;
 }
 
+export function splitTwinExternalWireAtJunction(
+  wire: TwinExternalWire,
+  endpoints: { from: WireEndpoint; to: WireEndpoint },
+  junctionModuleId: string,
+  branchFrom: WireEndpoint,
+  beforeBends: Array<{ x: number; y: number }>,
+  afterBends: Array<{ x: number; y: number }>,
+  ids: { first: string; second: string; branch: string }
+): { first: TwinExternalWire; second: TwinExternalWire; branch: TwinExternalWire } {
+  const junctionEndpoint: WireEndpoint = {
+    kind: 'module_pin',
+    moduleId: junctionModuleId,
+    pinId: 'NODE',
+  };
+  const color = wire.color;
+
+  return {
+    first: {
+      id: ids.first,
+      from: endpoints.from,
+      to: junctionEndpoint,
+      color,
+      bendPoints: beforeBends.map((point) => ({ ...point })),
+    },
+    second: {
+      id: ids.second,
+      from: junctionEndpoint,
+      to: endpoints.to,
+      color,
+      bendPoints: afterBends.map((point) => ({ ...point })),
+    },
+    branch: {
+      id: ids.branch,
+      from: branchFrom,
+      to: junctionEndpoint,
+      color,
+      bendPoints: [],
+    },
+  };
+}
+
 export function wireTouchesModule(wire: TwinExternalWire, moduleId: string): boolean {
   if (wire.moduleId === moduleId) return true;
   if (wire.from?.kind === 'module_pin' && wire.from.moduleId === moduleId) return true;
@@ -1014,20 +1055,39 @@ export function solveDigitalTwinCircuit(
         const vIn = nodeVoltages[makeModulePinNodeKey(mod.id, 'IN')] ?? 0;
         const vVcc = nodeVoltages[makeModulePinNodeKey(mod.id, 'VCC')] ?? 0;
         const vGnd = nodeVoltages[makeModulePinNodeKey(mod.id, 'GND')] ?? 0;
+        const vccKey = makeModulePinNodeKey(mod.id, 'VCC');
+        const gndKey = makeModulePinNodeKey(mod.id, 'GND');
         const hasVccWire = normalizedWires.some(
           (w) =>
-            w.fromKey === makeModulePinNodeKey(mod.id, 'VCC') ||
-            w.toKey === makeModulePinNodeKey(mod.id, 'VCC')
+            w.fromKey === vccKey ||
+            w.toKey === vccKey
         );
         const hasGndWire = normalizedWires.some(
           (w) =>
-            w.fromKey === makeModulePinNodeKey(mod.id, 'GND') ||
-            w.toKey === makeModulePinNodeKey(mod.id, 'GND')
+            w.fromKey === gndKey ||
+            w.toKey === gndKey
         );
-        const vccValid = !hasVccWire || vVcc >= coilTarget * 0.55;
-        const gndValid = !hasGndWire || vGnd <= 0.8;
-        const coilTriggered = vIn >= 1.6 && vccValid && gndValid;
-        relayEnergizedMap.set(mod.id, Boolean(mod.on) || coilTriggered);
+        const gndComponentIndex = compMap.get(gndKey);
+        const gndReferenced =
+          gndComponentIndex !== undefined &&
+          (components[gndComponentIndex] || []).some((node) => fixedGroundNodes.has(node));
+        const vccValid = hasVccWire && vVcc >= coilTarget * 0.55;
+        const gndValid = hasGndWire && gndReferenced && vGnd <= 0.8;
+        const coilPowerValid = vccValid && gndValid;
+        const coilTriggered = vIn >= 1.6 && coilPowerValid;
+        relayEnergizedMap.set(
+          mod.id,
+          coilPowerValid && (Boolean(mod.on) || coilTriggered)
+        );
+        if (vIn >= 1.6 && !coilPowerValid) {
+          pushIssue({
+            id: `relay_coil_return_${mod.id}`,
+            severity: 'warning',
+            code: 'RELAY_COIL_OPEN',
+            targetId: mod.id,
+            message: `${mod.label} coil needs powered VCC and a wired GND return; it remains de-energized.`,
+          });
+        }
       }
     }
 
@@ -1130,6 +1190,14 @@ export function solveDigitalTwinCircuit(
       wiredToMod.some(
         (nw) => nw.fromKey === makeModulePinNodeKey(mod.id, pid) || nw.toKey === makeModulePinNodeKey(mod.id, pid)
       );
+
+    const isPinGroundReferenced = (pid: string) => {
+      const compIdx = nodeToCompIdx.get(makeModulePinNodeKey(mod.id, pid));
+      return (
+        compIdx !== undefined &&
+        (finalComponents[compIdx] || []).some((node) => fixedGroundNodes.has(node))
+      );
+    };
 
     const hasDirectGpioConnection = (pid: string): { boardId: string; pinName: string } | null => {
       const k = makeModulePinNodeKey(mod.id, pid);
@@ -1395,16 +1463,30 @@ export function solveDigitalTwinCircuit(
 
     if (mod.type === 'dc_motor') {
       const vp = pinVoltages['+'] ?? 0;
-      const vn = isPinWired('-') ? pinVoltages['-'] ?? 0 : 0;
-      const vDiff = vp - vn;
+      const hasClosedReturn =
+        isPinWired('+') &&
+        isPinWired('-') &&
+        (isPinGroundReferenced('+') || isPinGroundReferenced('-'));
+      const vn = pinVoltages['-'] ?? 0;
+      const vDiff = hasClosedReturn ? vp - vn : 0;
       const absV = Math.abs(vDiff);
       const rated = Math.max(3, mod.ratedVolts ?? 12);
       const spinning = absV >= 1.2;
       const overVoltage = absV > rated * 1.35;
-      const stalled = wiredToMod.length > 0 && absV > 0.4 && absV < 1.2;
+      const stalled = hasClosedReturn && absV > 0.4 && absV < 1.2;
       const spinDirection: 'CW' | 'CCW' = vDiff >= 0 ? 'CW' : 'CCW';
       const rpm = spinning ? Math.round(absV * 950 * (12 / rated)) : 0;
       const currentMa = spinning ? Number((80 + absV * 28).toFixed(1)) : stalled ? 120 : 0;
+
+      if (!hasClosedReturn && wiredToMod.length > 0) {
+        pushIssue({
+          id: `motor_return_${mod.id}`,
+          severity: 'warning',
+          code: 'MOTOR_RETURN',
+          targetId: mod.id,
+          message: `${mod.label} has no complete ground return. Connect its − terminal to GND or the supply negative.`,
+        });
+      }
 
       if (overVoltage) {
         pushIssue({
@@ -1445,7 +1527,7 @@ export function solveDigitalTwinCircuit(
         brightness: spinning ? Math.min(1, absV / rated) : 0,
         overVoltage,
         statusTag:
-          wiredToMod.length === 0
+          !hasClosedReturn
             ? 'OPEN'
             : overVoltage
               ? 'OV!'

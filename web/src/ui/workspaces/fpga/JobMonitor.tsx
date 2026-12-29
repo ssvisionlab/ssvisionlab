@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useFPGAContext } from './FPGAWorkbenchContext';
 import { usePerspectiveStore } from '../../../core/state/usePerspectiveStore';
+import { useWindowMouseDrag } from '../../hooks/useWindowMouseDrag';
 
 export type FPGAConsoleTab =
   | 'job'
@@ -75,6 +76,7 @@ export const JobMonitor: React.FC<JobMonitorProps> = ({
   const [activeTab, setActiveTab] = useState<FPGAConsoleTab>(defaultTab);
   const [copied, setCopied] = useState(false);
   const consoleEndRef = useRef<HTMLDivElement>(null);
+  const attachResizeListeners = useWindowMouseDrag();
 
   useEffect(() => {
     setActiveTab(defaultTab);
@@ -163,12 +165,7 @@ export const JobMonitor: React.FC<JobMonitorProps> = ({
         const dx = startX - moveEvent.clientX;
         onResizeWidth?.(Math.max(300, Math.min(600, startWidth + dx)));
       };
-      const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
+      attachResizeListeners(onMove);
       return;
     }
 
@@ -178,12 +175,7 @@ export const JobMonitor: React.FC<JobMonitorProps> = ({
       const dy = moveEvent.clientY - startY;
       onResize?.(Math.max(130, Math.min(520, startHeight - dy)));
     };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    attachResizeListeners(onMove);
   };
 
   const tabClass = (tab: FPGAConsoleTab) =>

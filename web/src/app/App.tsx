@@ -23,7 +23,6 @@ import { renderDigitalTwinBoard } from '../ui/components/BoardSVGs';
 import EntryScreen from '../ui/panels/EntryScreen';
 import { Simulator } from '../ui/panels/Simulator';
 import { SignInDialog } from '../ui/dialogs/SignInDialog';
-import { InteractionValidation } from '../dev/InteractionValidation';
 import { 
   Cpu, 
   Code, 
@@ -36,7 +35,6 @@ import {
   ArrowLeft, 
   Sparkles,
   Terminal,
-  CheckSquare,
   Menu,
   X,
   UserRound,
@@ -308,7 +306,7 @@ export default function App() {
     if (projectId) {
       pendingProjectIdRef.current = projectId;
       const label = getTargetDisplayLabel(projectId);
-      setSignInPrompt(`Sign in with Google or start a Guest / Trial session to open ${label}.`);
+      setSignInPrompt(`Choose Google for Drive access or continue anonymously for a local workspace to open ${label}.`);
     } else {
       pendingProjectIdRef.current = null;
       setSignInPrompt(null);
@@ -316,7 +314,7 @@ export default function App() {
     setShowSignInDialog(true);
   }, []);
 
-  // Track Google / Guest Trial (Anonymous) auth state at the app shell level to enforce no login, no open.
+  // Track Google and anonymous sessions at the app shell level to prevent unauthenticated workspace access.
   useEffect(() => {
     const unsub = initGoogleAuth(
       (signedInUser) => {
@@ -439,6 +437,10 @@ export default function App() {
   const overviewObj = PROJECT_OVERVIEWS[activeProjectId || 'blinky_f103'] || PROJECT_OVERVIEWS['blinky_f103'];
 
   const selectProject = (id: string) => {
+    if (!isAuthenticatedRef.current) {
+      openSignInForTarget(id);
+      return;
+    }
     applyRouteState({ view: 'project_overview', projectId: id, guideId: null });
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setSidebarOpen(false);
@@ -477,8 +479,8 @@ export default function App() {
     setIsAuthBusy(true);
     setAuthError(null);
     try {
-      const anonUser = await signInAnonymouslySession();
-      setAuthUser(anonUser);
+      const user = await signInAnonymouslySession();
+      setAuthUser(user);
       setAuthMode('anonymous');
       setShowSignInDialog(false);
       const pending = pendingProjectIdRef.current;
@@ -488,7 +490,7 @@ export default function App() {
         applyRouteState({ view: 'playground', projectId: pending, guideId: null });
       }
     } catch (err: any) {
-      setAuthError(err?.message || 'Guest / Trial sign-in failed. Please try again.');
+      setAuthError(err?.message || 'Anonymous sign-in failed. Please try again.');
     } finally {
       setIsAuthBusy(false);
     }
@@ -562,16 +564,6 @@ export default function App() {
 
           {/* Right Side: Responsive Action Buttons */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => applyRouteState({ view: 'validation' })}
-              title="Interaction Validation"
-              aria-label="Interaction Validation"
-              className={`flex items-center gap-1.5 h-9 px-2.5 sm:px-3.5 rounded-lg border font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap ${activeView === 'validation' ? 'bg-sky-500/20 border-sky-400/50 text-sky-200' : 'bg-[#0e1525] hover:bg-[#162038] border-[#202d47] text-slate-300'}`}
-            >
-              <CheckSquare size={14} className="shrink-0" />
-              <span className="hidden sm:inline">Validation</span>
-            </button>
             {activeView !== 'home' && (
               <button
                 type="button"
@@ -617,17 +609,17 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => openSignInForTarget(null)}
-                  title="Guest / Trial session (deleted when you leave). Click to switch to Google."
+                  title="Anonymous session. Projects stay in this browser; click to connect Google Drive."
                   className="h-9 px-2.5 sm:px-3 rounded-lg bg-[#11192b] hover:bg-[#19243d] border border-[#24324f] text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
                 >
                   <UserRound size={13} className="text-slate-300 shrink-0" />
-                  <span className="hidden sm:inline">Guest / Trial</span>
+                  <span className="hidden sm:inline">Anonymous · Local</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleEntrySignOut()}
-                  title="End session and delete Guest / Trial account"
-                  aria-label="Sign out and delete Guest / Trial account"
+                  title="End anonymous session"
+                  aria-label="End anonymous session"
                   className="w-9 h-9 rounded-lg bg-[#0e1525] hover:bg-rose-500/15 border border-[#202d47] hover:border-rose-400/50 text-slate-300 hover:text-rose-200 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
                 >
                   <LogOut size={14} />
@@ -911,6 +903,19 @@ export default function App() {
                 })}
               </section>
             </div>
+          ) : activeView === 'project_overview' && (!authReady || !isAuthenticated) ? (
+            !authReady ? (
+              <div className="flex-1 flex flex-col items-center justify-center gap-3 text-slate-300 text-xs">
+                <Loader2 size={20} className="animate-spin text-sky-400" />
+                <span>Checking session...</span>
+              </div>
+            ) : (
+              <EntryScreen
+                isAuthenticated={false}
+                onRequestSignIn={() => openSignInForTarget(activeProjectId)}
+                onSelectProject={(projectId) => enterConsolePlayground(projectId)}
+              />
+            )
           ) : activeView === 'project_overview' ? (
             /* ------------------ PROJECT DETAILS PAGE ------------------ */
             <div className="max-w-6xl mx-auto w-full flex flex-col gap-8 py-6 px-6 md:px-12 relative z-10">
@@ -1010,7 +1015,7 @@ export default function App() {
                 <div className="flex flex-col gap-3 text-xs text-slate-400 leading-relaxed font-sans">
                   <div>
                     <h2 className="text-slate-200 font-semibold mb-1">1. What we collect</h2>
-                    <p>As a guest, we don’t ask for your name or email. If you sign in with Google, we only receive your basic profile info (name, email, and avatar) to show who is signed in.</p>
+                    <p>When you sign in with Google, we receive your basic profile info (name, email, and avatar) to show who is signed in.</p>
                   </div>
                   <div>
                     <h2 className="text-slate-200 font-semibold mb-1">2. Google Drive access</h2>
@@ -1133,8 +1138,6 @@ export default function App() {
                   : undefined
               }
             />
-          ) : activeView === 'validation' ? (
-            <InteractionValidation />
           ) : !authReady ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-3 text-slate-300 text-xs">
               <Loader2 size={20} className="animate-spin text-sky-400" />

@@ -93,7 +93,7 @@ export default function EntryScreen({
           <p className="text-slate-400 text-xs sm:text-sm max-w-md mx-auto leading-relaxed">
             {isAuthenticated
               ? 'Build, wire, and test circuits live in one workspace.'
-              : 'Sign in with Google or start a Guest / Trial session to create or open any project.'}
+              : 'Sign in with Google for Drive projects, or continue anonymously for a local workspace.'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2.5 mt-1">
             {!isAuthenticated && onRequestSignIn && (
@@ -103,7 +103,7 @@ export default function EntryScreen({
                 className="inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-lg bg-[#f8fafc] hover:bg-white text-[#0f172a] border border-slate-300 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Lock size={13} className="shrink-0" />
-                <span>Sign in or Try as Guest</span>
+                <span>Choose sign-in option</span>
               </button>
             )}
             {lastSession && onResumeLastSession && isAuthenticated && (

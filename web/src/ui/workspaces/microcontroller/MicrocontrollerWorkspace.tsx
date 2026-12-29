@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cpu,
   Zap,
@@ -22,7 +22,10 @@ import { CodeEditor } from '../../panels/EmbeddedPlatform/CodeEditor';
 import { SerialMonitor } from '../../panels/EmbeddedPlatform/SerialMonitor';
 import { ConsolePanel } from '../../panels/EmbeddedPlatform/ConsolePanel';
 import { DigitalTwinStudio } from '../../panels/FPGAPlatform/DigitalTwinStudio';
-import { EmbeddedToolchainAdapter } from '../../../core/tal/EmbeddedToolchainAdapter';
+import {
+  createEmbeddedBuildFingerprint,
+  EmbeddedToolchainAdapter,
+} from '../../../core/tal/EmbeddedToolchainAdapter';
 import {
   DEFAULT_DEVICES,
   DEFAULT_PROGRAMMERS,
@@ -117,10 +120,13 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
   const [isFlashing, setIsFlashing] = useState(false);
   const [isErasing, setIsErasing] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
-  const [isBuilt, setIsBuilt] = useState(false);
-  const [isProgrammed, setIsProgrammed] = useState(false);
+  const [builtOutput, setBuiltOutput] = useState<{
+    fingerprint: string;
+    size: number;
+    percent: number;
+  } | null>(null);
+  const [programmedFingerprint, setProgrammedFingerprint] = useState<string | null>(null);
   const [flashProgress, setFlashProgress] = useState(0);
-  const [buildSizeInfo, setBuildSizeInfo] = useState<{ size: number; percent: number } | null>(null);
 
   // Inner Slides: Left (Files / Presets / Devices), Right (Target Inspector), Bottom (ConsolePanel)
   const [localDesktopBottomOpen, setLocalDesktopBottomOpen] = useState(true);
@@ -152,6 +158,19 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
     () => DEFAULT_PROGRAMMERS.find((p) => p.id === project.settings.programmerId) || DEFAULT_PROGRAMMERS[0],
     [project.settings.programmerId]
   );
+
+  const buildFingerprint = useMemo(
+    () => createEmbeddedBuildFingerprint(project, device),
+    [project, device]
+  );
+  const buildFingerprintRef = useRef(buildFingerprint);
+  buildFingerprintRef.current = buildFingerprint;
+  const isBuilt = builtOutput?.fingerprint === buildFingerprint;
+  const isProgrammed = programmedFingerprint === buildFingerprint;
+  const buildSizeInfo =
+    isBuilt && builtOutput
+      ? { size: builtOutput.size, percent: builtOutput.percent }
+      : null;
 
   useEffect(() => {
     if (!onActivityChange) return;
@@ -259,6 +278,8 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
       openFilePaths: prev.openFilePaths.includes(path) ? prev.openFilePaths : [...prev.openFilePaths, path],
       activeFilePath: path,
     }));
+    setBuiltOutput(null);
+    setProgrammedFingerprint(null);
     appendLog('build', `Created file ${path}`, 'success');
   };
 
@@ -274,6 +295,8 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
         activeFilePath: prev.activeFilePath === path ? nextOpen[0] ?? null : prev.activeFilePath,
       };
     });
+    setBuiltOutput(null);
+    setProgrammedFingerprint(null);
     appendLog('build', `Deleted file ${path}`, 'warning');
   };
 
@@ -289,10 +312,6 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
         },
       };
     });
-    if (path.endsWith('.c') || path.endsWith('.h')) {
-      setIsBuilt(false);
-      setIsProgrammed(false);
-    }
   };
 
   const handleCloseFile = (path: string) => {
@@ -306,34 +325,51 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
     });
   };
 
-  const handleBuild = async () => {
+  const handleBuild = async (): Promise<boolean> => {
+    const fingerprintAtStart = buildFingerprint;
     setIsBuilding(true);
     openConsoleToTab('build');
     appendLog('build', `Building firmware for ${device.name}...`, 'info');
     try {
       const res = await toolchain.build(project, device, programmer);
       res.logs.forEach((l) => appendLog('build', l.text, l.type));
-      setIsBuilt(res.success);
       if (res.success) {
-        setBuildSizeInfo({ size: res.binarySize, percent: res.flashPercentage });
+        setBuiltOutput({
+          fingerprint: fingerprintAtStart,
+          size: res.binarySize,
+          percent: res.flashPercentage,
+        });
+        if (buildFingerprintRef.current !== fingerprintAtStart) {
+          onNotify('Project or target changed during build. Build the current version before flashing.', 'warning');
+          return false;
+        }
         onNotify('Firmware build completed.', 'success');
+        return true;
       } else {
-        setBuildSizeInfo(null);
+        setBuiltOutput(null);
         setConsoleDefaultTab('error');
         onNotify('Firmware build failed — inspect issues console.', 'error');
+        return false;
       }
     } catch (err: any) {
+      setBuiltOutput(null);
       appendLog('build', `Build error: ${err?.message || err}`, 'error');
       setConsoleDefaultTab('error');
       onNotify(err?.message || 'Build backend offline.', 'error');
+      return false;
     } finally {
       setIsBuilding(false);
     }
   };
 
   const handleFlash = async () => {
-    if (!isBuilt) {
-      await handleBuild();
+    const fingerprintAtStart = buildFingerprint;
+    if (!isBuilt && !(await handleBuild())) {
+      return;
+    }
+    if (buildFingerprintRef.current !== fingerprintAtStart) {
+      onNotify('Project or target changed before flashing. Build the current version first.', 'warning');
+      return;
     }
     setIsFlashing(true);
     setFlashProgress(0);
@@ -342,7 +378,7 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
     try {
       const res = await toolchain.flash(project, device, programmer, (p) => setFlashProgress(p));
       res.logs.forEach((l) => appendLog('programming', l.text, l.type));
-      setIsProgrammed(res.success);
+      setProgrammedFingerprint(res.success ? fingerprintAtStart : null);
       if (res.success) {
         onNotify('Device flashed successfully.', 'success');
       } else {
@@ -364,7 +400,9 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
     try {
       const res = await toolchain.erase(project, device, programmer);
       res.logs.forEach((l) => appendLog('programming', l.text, l.type));
-      setIsProgrammed(false);
+      if (res.success) {
+        setProgrammedFingerprint(null);
+      }
       onNotify(res.success ? 'Flash memory erased.' : 'Erase failed.', res.success ? 'success' : 'error');
     } catch (err: any) {
       appendLog('programming', `Erase error: ${err?.message || err}`, 'error');

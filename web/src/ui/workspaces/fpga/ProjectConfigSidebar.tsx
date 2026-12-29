@@ -6,8 +6,6 @@ import {
   Box,
   Clock,
   Wrench,
-  FileCode2,
-  FileText,
   ChevronDown,
   HardDrive,
   Loader2,
@@ -18,8 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useFPGAContext } from './FPGAWorkbenchContext';
-import { usePerspectiveStore } from '../../../core/state/usePerspectiveStore';
-import { useWorkspaceManager } from '../../../core/services/WorkspaceContext';
+import { useWindowMouseDrag } from '../../hooks/useWindowMouseDrag';
 import {
   SIMULATOR_OPTIONS,
   formatFrequencyMHz,
@@ -32,7 +29,6 @@ interface ProjectConfigSidebarProps {
 export const ProjectConfigSidebar: React.FC<ProjectConfigSidebarProps> = ({ isOpen }) => {
   const {
     project,
-    setProject,
     projectMeta,
     updateProjectMeta,
     updateFrequencyMHz,
@@ -47,9 +43,8 @@ export const ProjectConfigSidebar: React.FC<ProjectConfigSidebarProps> = ({ isOp
     exportProjectJson,
     deleteProject,
   } = useFPGAContext();
-  const { setActivePerspective, setActiveCanvasView, activeCanvasView } = usePerspectiveStore();
-  const { activeWorkspace, setWorkspace } = useWorkspaceManager();
 
+  const [sidebarWidth, setSidebarWidth] = useState(272);
   const [nameDraft, setNameDraft] = useState(project?.name ?? 'Untitled Project');
   const [topDraft, setTopDraft] = useState(projectMeta.topModule);
   const [freqDraft, setFreqDraft] = useState(
@@ -58,6 +53,7 @@ export const ProjectConfigSidebar: React.FC<ProjectConfigSidebarProps> = ({ isOp
   const [freqError, setFreqError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const importInputRef = React.useRef<HTMLInputElement>(null);
+  const attachResizeListeners = useWindowMouseDrag();
 
   useEffect(() => {
     setNameDraft(project?.name ?? 'Untitled Project');
@@ -107,25 +103,24 @@ export const ProjectConfigSidebar: React.FC<ProjectConfigSidebarProps> = ({ isOp
     setFreqError(null);
   };
 
-  const projectFiles = Object.values(project.files);
-
-  const openFileInEditor = (path: string) => {
-    setProject((prev) => (prev ? { ...prev, activeFilePath: path } : prev));
-    if (activeWorkspace !== 'fpga_development') {
-      setWorkspace('fpga_development');
-    }
-    setActivePerspective('hdl');
-    setActiveCanvasView('monaco');
+  const handleResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    attachResizeListeners((moveEvent) => {
+      setSidebarWidth(Math.max(220, Math.min(520, startWidth + moveEvent.clientX - startX)));
+    });
   };
 
   return (
     <aside
       aria-label="Project Config Sidebar"
-      className={`shrink-0 h-full bg-[#0b111e] border-r border-[#1b2438] overflow-hidden transition-[width] duration-200 ease-out flex flex-col absolute md:static inset-y-0 left-0 z-40 shadow-2xl md:shadow-none ${
-        isOpen ? 'w-[272px] max-w-[85vw]' : 'w-0 border-r-0'
+      className={`shrink-0 h-full max-w-[85vw] bg-[#0b111e] border-r border-[#1b2438] overflow-hidden transition-[width] duration-200 ease-out flex flex-col absolute md:relative inset-y-0 left-0 z-40 shadow-2xl md:shadow-none ${
+        isOpen ? '' : 'w-0 border-r-0'
       }`}
+      style={{ width: isOpen ? sidebarWidth : 0 }}
     >
-      <div className="w-[272px] h-full flex flex-col overflow-y-auto scrollbar-thin">
+      <div className="w-full h-full flex flex-col overflow-y-auto scrollbar-thin">
         {/* Header */}
         <div className="h-12 px-4 border-b border-[#182235] flex items-center gap-2 shrink-0">
           <SlidersHorizontal size={14} className="text-indigo-400" />
@@ -275,38 +270,6 @@ export const ProjectConfigSidebar: React.FC<ProjectConfigSidebarProps> = ({ isOp
             </div>
           </section>
 
-          {/* Project Sources Quick Jump */}
-          <section className="flex flex-col gap-1.5 pt-2 border-t border-[#182235]">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-              Project Files
-            </span>
-            <div className="flex flex-col gap-0.5">
-              {projectFiles.map((file) => {
-                const isConstraint = file.name.endsWith('.xdc') || file.name.endsWith('.pcf');
-                const isActive = project.activeFilePath === file.path && activeCanvasView === 'monaco';
-                return (
-                  <button
-                    key={file.path}
-                    type="button"
-                    onClick={() => openFileInEditor(file.path)}
-                    className={`w-full px-2.5 py-1.5 rounded-md text-left flex items-center gap-2 text-[11px] font-mono transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-indigo-500/15 text-indigo-200 border border-indigo-500/30'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-[#131d32] border border-transparent'
-                    }`}
-                  >
-                    {isConstraint ? (
-                      <FileText size={12} className="text-cyan-400 shrink-0" />
-                    ) : (
-                      <FileCode2 size={12} className="text-indigo-400 shrink-0" />
-                    )}
-                    <span className="truncate">{file.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
           {/* Storage & Google Drive (shared across all 3 workspaces) */}
           <section className="flex flex-col gap-2 pt-3 border-t border-[#182235]">
             <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">
@@ -424,6 +387,15 @@ export const ProjectConfigSidebar: React.FC<ProjectConfigSidebarProps> = ({ isOp
           </section>
         </div>
       </div>
+      {isOpen && (
+        <div
+          onMouseDown={handleResize}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize project configuration sidebar"
+          className="hidden md:block absolute right-0 top-0 h-full w-1 cursor-col-resize hover:bg-indigo-400/60 z-10"
+        />
+      )}
     </aside>
   );
 };

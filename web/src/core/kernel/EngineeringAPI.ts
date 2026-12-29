@@ -121,6 +121,25 @@ export interface LogicGateInput {
 }
 
 export interface SolveCircuitPayload {
+  netlist?: {
+    components: Array<{
+      id: string;
+      name: string;
+      type: 'R' | 'C' | 'L' | 'V' | 'I';
+      n1: string;
+      n2: string;
+      value: number;
+      phase_deg?: number;
+      realWorld?: { r_int?: number; esr?: number; dcr?: number };
+    }>;
+    wires?: Array<{
+      id: string;
+      n1: string;
+      n2: string;
+      resistance_ohm: number;
+      length_m: number;
+    }>;
+  };
   project?: Record<string, any>;
   analysis: SolveCircuitAnalysis;
   freq_hz?: number;
@@ -170,6 +189,20 @@ export interface SolveCircuitResponse extends SolveMnaResult {
   values?: Record<string, number>;
   // Shared derivations
   steps?: string[];
+}
+
+// ── AI Tutor Circuit Explanation (POST /api/explain-circuit) ──────────────
+export interface ExplainCircuitPayload {
+  analysis: SolveCircuitAnalysis;
+  project?: Record<string, any>;
+  solverOutput: SolveCircuitResponse;
+  studentQuestion?: string;
+}
+
+export interface ExplainCircuitResponse {
+  explanation: string;
+  provider: 'gemini' | 'groq' | string;
+  keyTakeaways: string[];
 }
 
 // ── System metrics (GET /api/v1/metrics) ─────────────────────────────────────
@@ -658,6 +691,13 @@ export class EngineeringAPI {
   public async solveCircuit(payload: SolveCircuitPayload): Promise<SolveCircuitResponse> {
     return this.request<SolveCircuitPayload, SolveCircuitResponse>(
       '/api/solve-circuit', 'POST', payload
+    );
+  }
+
+  /** POST /api/explain-circuit — plain-English AI tutor explanation of exact solverOutput */
+  public async explainCircuit(payload: ExplainCircuitPayload): Promise<ExplainCircuitResponse> {
+    return this.request<ExplainCircuitPayload, ExplainCircuitResponse>(
+      '/api/explain-circuit', 'POST', payload
     );
   }
 

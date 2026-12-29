@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Play,
   Square,
@@ -12,8 +13,6 @@ import {
   Cpu,
   SlidersHorizontal,
   Settings,
-  PanelRightOpen,
-  PanelRightClose,
   X,
   HardDrive,
   Terminal,
@@ -27,6 +26,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Lock,
+  Sparkles,
 } from 'lucide-react';
 import type { CircuitVerificationStatus } from '../../../electronics/electrical/circuitVerification';
 import { usePerspectiveStore, PerspectiveType } from '../../../core/state/usePerspectiveStore';
@@ -35,8 +35,55 @@ import { useWorkspaceManager } from '../../../core/services/WorkspaceContext';
 import { getWorkspaceFamily, type WorkspaceFamily } from '../../../core/services/workspaceRouting';
 import { ActiveRunActionDescriptor } from './workbenchRunAction';
 import type { Workspace } from '../../../editor/workspace/Workspace';
+import { SolveAndLearnPanel } from '../../panels/SolveAndLearnPanel';
 
-type DrawerMode = 'copilot' | 'settings' | null;
+type DrawerMode = 'settings' | null;
+
+interface FloatingPanelRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface FloatingPanelInteraction {
+  pointerId: number;
+  mode: 'drag' | 'resize';
+  startX: number;
+  startY: number;
+  rect: FloatingPanelRect;
+}
+
+const getInitialFloatingPanelRect = (): FloatingPanelRect => {
+  const viewportWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
+  const viewportHeight = typeof window === 'undefined' ? 800 : window.innerHeight;
+  const width = Math.min(640, Math.max(1, viewportWidth - 24));
+  const height = Math.min(680, Math.max(1, viewportHeight - 144));
+  return {
+    left: Math.max(8, viewportWidth - width - 72),
+    top: Math.min(72, Math.max(8, viewportHeight - height - 8)),
+    width,
+    height,
+  };
+};
+
+const constrainFloatingPanelRect = (rect: FloatingPanelRect): FloatingPanelRect => {
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const maxWidth = Math.max(1, viewportWidth - 16);
+  const maxHeight = Math.max(1, viewportHeight - 80);
+  const minWidth = Math.min(320, maxWidth);
+  const minHeight = Math.min(240, maxHeight);
+  const width = Math.min(maxWidth, Math.max(minWidth, rect.width));
+  const height = Math.min(maxHeight, Math.max(minHeight, rect.height));
+
+  return {
+    left: Math.min(Math.max(8, rect.left), Math.max(8, viewportWidth - width - 8)),
+    top: Math.min(Math.max(8, rect.top), Math.max(8, viewportHeight - height - 8)),
+    width,
+    height,
+  };
+};
 
 export interface RailStudioItem {
   id: string;
@@ -114,6 +161,9 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
   const { preferences, updatePreferences, handleSave, showToast, authStatus, signInWithGoogle } = useFPGAContext();
   const { activeWorkspace } = useWorkspaceManager();
   const [drawerMode, setDrawerMode] = useState<DrawerMode>(null);
+  const [isSolverOpen, setIsSolverOpen] = useState(false);
+  const [solverRect, setSolverRect] = useState<FloatingPanelRect>(getInitialFloatingPanelRect);
+  const solverInteractionRef = useRef<FloatingPanelInteraction | null>(null);
   const [tooltip, setTooltip] = useState<HoverTooltipState | null>(null);
   const [, setDesignTick] = useState(0);
 
@@ -128,6 +178,26 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
 
   const accentTone: 'indigo' | 'cyan' | 'amber' =
     family === 'fpga' ? 'indigo' : family === 'microcontroller' ? 'amber' : 'cyan';
+
+  const canShowSolver =
+    Boolean(circuitWorkspace) &&
+    (
+      (family === 'circuit' && ['schematic', 'logic', 'analysis'].includes(activeInnerTab)) ||
+      (family === 'fpga' && ['digital_twin', 'board'].includes(activeCanvasView)) ||
+      (family === 'microcontroller' && ['board', 'sim'].includes(activeInnerTab))
+    );
+
+  useEffect(() => {
+    if (!canShowSolver && isSolverOpen) {
+      setIsSolverOpen(false);
+    }
+  }, [canShowSolver, isSolverOpen]);
+
+  useEffect(() => {
+    const constrainOnResize = () => setSolverRect(constrainFloatingPanelRect);
+    window.addEventListener('resize', constrainOnResize);
+    return () => window.removeEventListener('resize', constrainOnResize);
+  }, []);
 
   const isVerifyAction = activeRunAction.id === 'verify_circuit';
   const activeRunClasses = activeRunAction.isStopAction
@@ -172,9 +242,52 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
     setDrawerMode((prev) => (prev === target ? null : target));
   };
 
-  const handleEdgeToggle = () => {
-    hideTooltip();
-    setDrawerMode((prev) => (prev ? null : 'copilot'));
+  const beginSolverInteraction = (
+    event: React.PointerEvent<HTMLElement>,
+    mode: FloatingPanelInteraction['mode']
+  ) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    solverInteractionRef.current = {
+      pointerId: event.pointerId,
+      mode,
+      startX: event.clientX,
+      startY: event.clientY,
+      rect: solverRect,
+    };
+  };
+
+  const moveSolverInteraction = (event: React.PointerEvent<HTMLElement>) => {
+    const interaction = solverInteractionRef.current;
+    if (!interaction || interaction.pointerId !== event.pointerId) return;
+
+    const deltaX = event.clientX - interaction.startX;
+    const deltaY = event.clientY - interaction.startY;
+    const nextRect =
+      interaction.mode === 'drag'
+        ? { ...interaction.rect, left: interaction.rect.left + deltaX, top: interaction.rect.top + deltaY }
+        : { ...interaction.rect, width: interaction.rect.width + deltaX, height: interaction.rect.height + deltaY };
+    setSolverRect(constrainFloatingPanelRect(nextRect));
+  };
+
+  const endSolverInteraction = (event: React.PointerEvent<HTMLElement>) => {
+    if (solverInteractionRef.current?.pointerId === event.pointerId) {
+      solverInteractionRef.current = null;
+    }
+  };
+
+  const resizeSolverWithKeyboard = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const resizeBy = 24;
+    const changes: Partial<FloatingPanelRect> = {
+      ...(event.key === 'ArrowLeft' ? { width: solverRect.width - resizeBy } : {}),
+      ...(event.key === 'ArrowRight' ? { width: solverRect.width + resizeBy } : {}),
+      ...(event.key === 'ArrowUp' ? { height: solverRect.height - resizeBy } : {}),
+      ...(event.key === 'ArrowDown' ? { height: solverRect.height + resizeBy } : {}),
+    };
+    if (Object.keys(changes).length === 0) return;
+    event.preventDefault();
+    setSolverRect(constrainFloatingPanelRect({ ...solverRect, ...changes }));
   };
 
   const handleStudioButtonClick = (studio: RailStudioItem) => {
@@ -232,21 +345,10 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
         <div className="w-[288px] max-w-[calc(100vw-48px)] h-full flex flex-col">
           <div className="h-12 px-4 border-b border-[#182235] flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2">
-              {drawerMode === 'settings' ? (
-                <>
-                  <Settings size={14} className="text-cyan-400" />
-                  <span className="text-[11px] font-bold uppercase tracking-[0.09em] text-white">
-                    Settings
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Compass size={14} className="text-indigo-400" />
-                  <span className="text-[11px] font-bold uppercase tracking-[0.09em] text-white">
-                    Studios
-                  </span>
-                </>
-              )}
+              <Settings size={14} className="text-cyan-400" />
+              <span className="text-[11px] font-bold uppercase tracking-[0.09em] text-white">
+                Settings
+              </span>
             </div>
             <button
               type="button"
@@ -257,36 +359,6 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
               <X size={15} />
             </button>
           </div>
-
-          {drawerMode === 'copilot' && (
-            <div className="p-4 flex flex-col gap-3 flex-1 overflow-y-auto">
-
-              {topTabs.length > 0 && (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400 px-1">
-                    Inner Tabs
-                  </span>
-                  {topTabs.map((studio) => {
-                    const Icon = studio.icon;
-                    return (
-                      <button
-                        key={studio.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectInnerTab(studio);
-                          setDrawerMode(null);
-                        }}
-                        className="w-full min-h-[44px] md:min-h-0 px-3 py-2 rounded-lg bg-[#0e1526] hover:bg-[#152039] border border-[#1d2942] text-left flex items-center gap-2.5 text-[12px] text-slate-200 transition-colors cursor-pointer"
-                      >
-                        <Icon size={14} className="text-sky-300 shrink-0" />
-                        <span className="truncate">{studio.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
 
           {drawerMode === 'settings' && (
             <div className="p-4 flex flex-col gap-4 flex-1 overflow-y-auto">
@@ -584,49 +656,35 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
 
         {/* Utility Actions (inline at right end on mobile bottom bar, pinned at bottom on desktop rail) */}
         <div className="flex flex-row md:flex-col items-center gap-1.5 md:w-full md:pt-2 shrink-0 pl-2 md:pl-0 border-l border-[#1b2438] md:border-l-0">
-          {family !== 'circuit' && (
-            <>
-              <button
-                type="button"
-                aria-label={drawerMode ? 'Collapse Drawer' : 'Expand Drawer'}
-                onClick={handleEdgeToggle}
-                onMouseEnter={(e) =>
-                  showTooltip(e, {
-                    label: drawerMode ? 'Collapse' : 'Expand',
-                    tone: 'slate',
-                  })
-                }
-                onMouseLeave={hideTooltip}
-                onBlur={hideTooltip}
-                className="hidden md:flex w-10 h-10 rounded-xl items-center justify-center transition-colors cursor-pointer border bg-transparent border-transparent text-slate-400 hover:text-slate-100 hover:bg-[#121a2d]"
-              >
-                {drawerMode ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
-              </button>
-
-              <button
-                type="button"
-                aria-label="Studios"
-                onClick={() => toggleDrawer('copilot')}
-                onMouseEnter={(e) =>
-                  showTooltip(e, {
-                    label: 'Studios',
-                    tone: 'indigo',
-                  })
-                }
-                onMouseLeave={hideTooltip}
-                onBlur={hideTooltip}
-                className={`min-w-[44px] h-11 w-11 md:w-10 md:h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer border shrink-0 ${
-                  drawerMode === 'copilot'
-                    ? 'bg-[#192046] border-indigo-400/60 text-indigo-300'
-                    : 'bg-transparent border-transparent text-slate-400 hover:text-indigo-300 hover:bg-[#121a2d]'
-                }`}
-              >
-                <Compass size={17} />
-              </button>
-            </>
+          {canShowSolver && (
+            <button
+              type="button"
+              data-testid="rail-solve-btn"
+              aria-label="Solve & Learn"
+              aria-pressed={isSolverOpen}
+              onClick={() => {
+                hideTooltip();
+                setIsSolverOpen((prev) => !prev);
+              }}
+              onMouseEnter={(e) =>
+                showTooltip(e, {
+                  label: 'Solve & Learn',
+                  tone: 'indigo',
+                })
+              }
+              onMouseLeave={hideTooltip}
+              onBlur={hideTooltip}
+              className={`min-w-[44px] h-11 w-11 md:w-10 md:h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer border shrink-0 ${
+                isSolverOpen
+                  ? 'bg-[#192046] border-indigo-400/60 text-indigo-300'
+                  : 'bg-transparent border-transparent text-slate-400 hover:text-indigo-300 hover:bg-[#121a2d]'
+              }`}
+            >
+              <Sparkles size={17} />
+            </button>
           )}
 
-          {showConsoleToggle && onToggleConsole && (
+          {family !== 'circuit' && showConsoleToggle && onToggleConsole && (
             <button
               type="button"
               data-testid="rail-console-btn"
@@ -683,6 +741,74 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
           </button>
         </div>
       </nav>
+
+      {isSolverOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <section
+            data-testid="solve-and-learn-floating-window"
+            role="dialog"
+            aria-label="Solve and Learn"
+            aria-modal="false"
+            style={{
+              left: solverRect.left,
+              top: solverRect.top,
+              width: solverRect.width,
+              height: solverRect.height,
+              minWidth: Math.min(320, Math.max(1, window.innerWidth - 16)),
+              minHeight: Math.min(240, Math.max(1, window.innerHeight - 80)),
+            }}
+            className="fixed z-[80] flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-indigo-400/40 bg-[#080d17]/[0.98] shadow-[0_24px_80px_rgba(0,0,0,0.72)] ring-1 ring-black/60 backdrop-blur-xl"
+          >
+            <header
+              data-testid="solve-and-learn-drag-handle"
+              onPointerDown={(event) => {
+                if ((event.target as HTMLElement).closest('button')) return;
+                beginSolverInteraction(event, 'drag');
+              }}
+              onPointerMove={moveSolverInteraction}
+              onPointerUp={endSolverInteraction}
+              onPointerCancel={endSolverInteraction}
+              className="flex h-11 shrink-0 touch-none select-none items-center justify-between border-b border-indigo-400/20 bg-[#11182a] px-3 cursor-move"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <Sparkles size={14} className="shrink-0 text-indigo-300" />
+                <span className="truncate text-[11px] font-bold uppercase tracking-[0.09em] text-white">
+                  Solve &amp; Learn
+                </span>
+                <span className="hidden sm:inline text-[10px] text-slate-500">
+                  Drag to move · Resize from corner
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSolverOpen(false)}
+                aria-label="Close Solve and Learn"
+                className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-slate-400 hover:bg-[#19233a] hover:text-white cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </header>
+            <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3">
+              <SolveAndLearnPanel workspace={circuitWorkspace} />
+            </div>
+            <button
+              type="button"
+              data-testid="solve-and-learn-resize-handle"
+              aria-label="Resize Solve and Learn panel"
+              title="Drag to resize; use arrow keys to adjust"
+              onPointerDown={(event) => beginSolverInteraction(event, 'resize')}
+              onPointerMove={moveSolverInteraction}
+              onPointerUp={endSolverInteraction}
+              onPointerCancel={endSolverInteraction}
+              onKeyDown={resizeSolverWithKeyboard}
+              className="absolute bottom-0 right-0 flex h-6 w-6 touch-none items-end justify-end border-0 bg-transparent p-1 text-slate-500 hover:text-indigo-300 cursor-nwse-resize"
+            >
+              <span aria-hidden="true" className="h-3 w-3 border-b-2 border-r-2 border-current" />
+            </button>
+          </section>,
+          document.body
+        )}
 
       {/* Instant Floating Hover Tooltip */}
       {tooltip && (

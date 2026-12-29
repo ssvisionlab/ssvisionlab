@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { AlertCircle, Loader2, UserRound, X } from 'lucide-react';
+import { AlertCircle, UserRound, X } from 'lucide-react';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
 
 interface SignInDialogProps {
@@ -9,7 +9,7 @@ interface SignInDialogProps {
   promptMessage?: string | null;
   onClose: () => void;
   onContinueWithGoogle: () => void;
-  onContinueAnonymously: () => void;
+  onContinueAnonymously?: () => void;
 }
 
 export const SignInDialog: React.FC<SignInDialogProps> = ({
@@ -60,7 +60,7 @@ export const SignInDialog: React.FC<SignInDialogProps> = ({
             </h2>
             <p className="text-xs text-slate-400 leading-relaxed">
               {promptMessage ||
-                'Sign in with Google to save projects to Drive, or start a temporary Guest / Trial session.'}
+                'Choose Google for Drive projects or continue anonymously for a local workspace.'}
             </p>
           </div>
           <button
@@ -81,26 +81,17 @@ export const SignInDialog: React.FC<SignInDialogProps> = ({
             label={isBusy ? 'Connecting...' : 'Continue with Google'}
             className="w-full min-h-[44px]"
           />
-
-          <div className="flex items-center gap-3 text-[11px] text-slate-500">
-            <div className="flex-1 h-px bg-[#1b263d]" />
-            <span>or</span>
-            <div className="flex-1 h-px bg-[#1b263d]" />
-          </div>
-
-          <button
-            type="button"
-            onClick={onContinueAnonymously}
-            disabled={isBusy}
-            className="w-full min-h-[44px] px-4 rounded-lg bg-[#11192b] hover:bg-[#19243d] border border-[#24324f] hover:border-slate-500/70 text-slate-100 text-[13px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {isBusy ? (
-              <Loader2 size={15} className="animate-spin text-slate-300 shrink-0" />
-            ) : (
-              <UserRound size={15} className="text-slate-300 shrink-0" />
-            )}
-            <span>Continue as Guest / Trial</span>
-          </button>
+          {onContinueAnonymously && (
+            <button
+              type="button"
+              onClick={onContinueAnonymously}
+              disabled={isBusy}
+              className="w-full min-h-[44px] rounded-lg bg-[#121b2d] hover:bg-[#19243a] border border-[#2b3b5c] text-slate-200 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <UserRound size={14} />
+              Continue anonymously (local only)
+            </button>
+          )}
         </div>
 
         {errorMessage && (
@@ -111,7 +102,7 @@ export const SignInDialog: React.FC<SignInDialogProps> = ({
         )}
 
         <p className="text-[11px] text-slate-500 leading-relaxed text-center">
-          Google closes its active session when you leave and logs back in when you reopen. Guest / Trial (anonymous) accounts are deleted when you leave or sign out.
+          Google projects sync to Drive. Anonymous projects stay in this browser.
         </p>
       </div>
     </div>

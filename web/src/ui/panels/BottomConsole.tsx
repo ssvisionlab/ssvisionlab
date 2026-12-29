@@ -10,15 +10,14 @@ import {
   Network,
   XCircle,
   CheckCircle,
-  Sparkles
 } from 'lucide-react';
 import { verifyCircuitDesign } from '../../electronics/electrical/circuitVerification';
 import { formatResistance, getWireRealWorldSpec } from '../../electronics/electrical/realWorldSpecs';
 import { SimulationDebuggerUI } from './SimulationDebuggerUI';
-import { SolveAndLearnPanel } from './SolveAndLearnPanel';
 import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
+import { useWindowMouseDrag } from '../hooks/useWindowMouseDrag';
 
-export type BottomConsoleTab = 'problems' | 'console' | 'simulation' | 'netlist' | 'uart' | 'analyzer' | 'solve';
+export type BottomConsoleTab = 'problems' | 'console' | 'simulation' | 'netlist' | 'uart' | 'analyzer';
 
 interface BottomConsoleProps {
   readonly height?: number;
@@ -58,6 +57,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
       : tab;
 
   const [activeTab, setActiveTab] = useState<BottomConsoleTab>(() => normalizeTab(defaultTab));
+  const attachResizeListeners = useWindowMouseDrag();
 
   useEffect(() => {
     setActiveTab(normalizeTab(defaultTab));
@@ -114,12 +114,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
         const newWidth = Math.max(290, Math.min(580, startWidth + dx));
         onResizeWidth?.(newWidth);
       };
-      const handleMouseUp = () => {
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
-      };
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
+      attachResizeListeners(handleMouseMove);
       return;
     }
 
@@ -132,13 +127,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
       onResize?.(newHeight);
     };
 
-    const handleMouseUp = () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    attachResizeListeners(handleMouseMove);
   };
 
   const tabClass = (tab: BottomConsoleTab) =>
@@ -246,15 +235,6 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('solve')}
-            data-testid="bottom-tab-solve"
-            className={tabClass('solve')}
-          >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Solve &amp; Learn</span>
-          </button>
         </div>
 
         {/* Minimize / Close Button */}
@@ -475,9 +455,6 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
           </div>
         )}
 
-        {activeTab === 'solve' && (
-          <SolveAndLearnPanel workspace={workspace} />
-        )}
       </div>
     </div>
   );

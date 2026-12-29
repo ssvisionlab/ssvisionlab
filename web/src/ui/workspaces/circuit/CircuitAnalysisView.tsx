@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -94,6 +94,15 @@ export const CircuitAnalysisView: React.FC<CircuitAnalysisViewProps> = ({
   const [drcFilter, setDrcFilter] = useState<'all' | 'ERROR' | 'WARNING' | 'passed'>('all');
   const [progress, setProgress] = useState<ProjectOperationState | null>(null);
   const [copiedSpice, setCopiedSpice] = useState(false);
+  const analysisTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (analysisTimerRef.current !== null) {
+        window.clearTimeout(analysisTimerRef.current);
+      }
+    };
+  }, []);
 
   const [backendStatus, setBackendStatus] = useState<BackendToolStatus>({
     state: 'idle',
@@ -235,6 +244,7 @@ export const CircuitAnalysisView: React.FC<CircuitAnalysisViewProps> = ({
   }, [progress]);
 
   const handleRunActiveTask = useCallback(() => {
+    if (analysisTimerRef.current !== null || progress?.status === 'running') return;
     setProgress({
       status: 'running',
       label: activeTab === 'drc' ? 'Running DRC & ERC Audit' : 'Computing Circuit Analysis',
@@ -242,26 +252,38 @@ export const CircuitAnalysisView: React.FC<CircuitAnalysisViewProps> = ({
       progress: 40,
     });
 
-    window.setTimeout(() => {
-      if (activeTab === 'graphs') {
-        setDcSweepData(runDcSupplySweep(components, wires, dcStartV, dcEndV, dcSteps, forceCloseSwitches));
-        setTranData(runTransientSweep(components, wires, tranDurationMs, 64, tranWaveform, forceCloseSwitches));
-        setAcResult(runAcFrequencySweep(components, wires, acStartHz, acEndHz, 10));
-        setHoverIdx(null);
-      } else if (activeTab === 'drc') {
-        setDrcReport(runFullDrcAudit(components, wires));
+    analysisTimerRef.current = window.setTimeout(() => {
+      analysisTimerRef.current = null;
+      try {
+        if (activeTab === 'graphs') {
+          setDcSweepData(runDcSupplySweep(components, wires, dcStartV, dcEndV, dcSteps, forceCloseSwitches));
+          setTranData(runTransientSweep(components, wires, tranDurationMs, 64, tranWaveform, forceCloseSwitches));
+          setAcResult(runAcFrequencySweep(components, wires, acStartHz, acEndHz, 10));
+          setHoverIdx(null);
+        } else if (activeTab === 'drc') {
+          setDrcReport(runFullDrcAudit(components, wires));
+        }
+        setProgress({
+          status: 'success',
+          label: activeTab === 'drc' ? 'DRC Audit Complete' : 'Analysis Updated',
+          detail:
+            activeTab === 'drc'
+              ? drcReport.summaryText
+              : `Solved ${components.length} components & ${wires.length} wires.`,
+          progress: 100,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setProgress({
+          status: 'error',
+          label: 'Analysis Failed',
+          detail: message,
+          progress: 100,
+        });
       }
-      setProgress({
-        status: 'success',
-        label: activeTab === 'drc' ? 'DRC Audit Complete' : 'Analysis Updated',
-        detail:
-          activeTab === 'drc'
-            ? drcReport.summaryText
-            : `Solved ${components.length} components & ${wires.length} wires.`,
-        progress: 100,
-      });
     }, 120);
   }, [
+    progress?.status,
     activeTab,
     components,
     wires,
@@ -599,7 +621,8 @@ export const CircuitAnalysisView: React.FC<CircuitAnalysisViewProps> = ({
             <button
               type="button"
               onClick={handleRunActiveTask}
-              className="min-h-[38px] px-3.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-[#04101d] font-bold text-[12px] flex items-center gap-1.5 transition-colors"
+              disabled={progress?.status === 'running'}
+              className="min-h-[38px] px-3.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-[#04101d] font-bold text-[12px] flex items-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Play size={14} />
               <span>{activeTab === 'drc' ? 'Run DRC Audit' : 'Run Analysis'}</span>

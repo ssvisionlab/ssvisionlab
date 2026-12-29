@@ -11,7 +11,6 @@ import {
   clearDriveAccessToken,
   getDriveAccessToken,
   initGoogleAuth,
-  signInAnonymouslySession,
   signInWithGoogleDrive,
   signOutGoogleDrive,
 } from '../../../core/cloud/firebaseAuth';
@@ -89,7 +88,6 @@ export interface FPGAWorkbenchState {
   activeProjectSource: 'guest' | 'drive';
   activeBackendProjectId: string | null;
   signInWithGoogle: () => Promise<void>;
-  signInAnonymously: () => Promise<void>;
   signOutGoogle: () => Promise<void>;
   refreshDriveProjects: () => Promise<void>;
 
@@ -325,6 +323,17 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     []
   );
 
+  const isWorkbenchOperationBusy =
+    activeJob.status === 'running' || isAutoFlowRunning || isDriveSyncing;
+  const blockProjectChangeWhileBusy = useCallback(() => {
+    if (!isWorkbenchOperationBusy) return false;
+    showToast('Wait for the current FPGA run or project operation to finish before changing projects.', 'warning');
+    return true;
+  }, [isWorkbenchOperationBusy, showToast]);
+  const resetActiveJob = useCallback(() => {
+    setActiveJob({ status: 'idle', progress: 0, stage: 'None', logs: [] });
+  }, []);
+
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
@@ -412,18 +421,20 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     setPreferences((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  const isAuthenticated =
-    authStatus === 'signed_in' || authStatus === 'needs_reauth' || authStatus === 'anonymous';
+  const hasWorkspaceSession =
+    authStatus === 'signed_in' ||
+    authStatus === 'needs_reauth' ||
+    authStatus === 'anonymous';
 
   const openProjectsHub = useCallback(() => {
-    if (!isAuthenticated) {
+    if (!hasWorkspaceSession) {
       setAuthError(null);
       setShowSignInDialog(true);
-      showToast('Sign in with Google or start a Guest / Trial session to manage projects.', 'info');
+      showToast('Sign in with Google or continue anonymously to manage local projects.', 'info');
       return;
     }
     setShowProjectsHub(true);
-  }, [isAuthenticated, showToast]);
+  }, [hasWorkspaceSession, showToast]);
   const closeProjectsHub = useCallback(() => setShowProjectsHub(false), []);
   const openRenameDialog = useCallback(() => setShowRenameDialog(true), []);
   const closeRenameDialog = useCallback(() => setShowRenameDialog(false), []);
@@ -552,28 +563,6 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     }
   }, [authStatus, authUser, loadDriveProjectList, showToast]);
 
-  const signInAnonymously = useCallback(async () => {
-    setAuthStatus('signing_in');
-    setAuthError(null);
-    setDriveError(null);
-    try {
-      const anonUser = await signInAnonymouslySession();
-      driveNeedsConsentRef.current = false;
-      setAuthUser(anonUser);
-      setAuthStatus('anonymous');
-      setDriveProjects([]);
-      setActiveProjectSource('guest');
-      setShowSignInDialog(false);
-      showToast('Started Guest / Trial session. Your account will be deleted when you leave.', 'info');
-    } catch (err: any) {
-      const message =
-        err?.message || 'Guest / Trial sign-in failed. Please try again or continue with Google.';
-      setAuthStatus(authUser?.email ? 'needs_reauth' : 'guest');
-      setAuthError(message);
-      showToast(message, 'error', 12000);
-    }
-  }, [authUser, showToast]);
-
   const signOutGoogle = useCallback(async () => {
     const wasAnonymous = authStatus === 'anonymous';
     try {
@@ -596,7 +585,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         setProjectName(first.project.name);
       }
       showToast(
-        wasAnonymous ? 'Guest / Trial account deleted.' : 'Signed out. Returned to login screen.',
+        wasAnonymous ? 'Anonymous session ended.' : 'Signed out. Returned to login screen.',
         'info'
       );
     }
@@ -661,10 +650,11 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
 
   const createNewProject = useCallback(
     async (name: string, template: ProjectTemplateId = 'blank') => {
-      if (!isAuthenticated) {
+      if (blockProjectChangeWhileBusy()) return;
+      if (!hasWorkspaceSession) {
         setAuthError(null);
         setShowSignInDialog(true);
-        showToast('Sign in with Google or Guest / Trial to create a project.', 'warning');
+        showToast('Sign in or continue anonymously to create a local project.', 'warning');
         return;
       }
       const created = makeTemplateProject(name, template);
@@ -695,6 +685,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
           sessionIdMap.registerDriveFolder(driveEntry.driveFolderId);
           setDriveProjects((prev) => [driveEntry, ...prev]);
           setProject(driveEntry.project);
+          resetActiveJob();
           setProjectMeta(driveEntry.meta);
           setProjectName(driveEntry.project.name);
           setActiveProjectSource('drive');
@@ -743,6 +734,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       setActiveProjectSource('guest');
       setActiveBackendProjectId(null);
       setProject(created.project);
+      resetActiveJob();
       setProjectMeta(created.meta);
       setLastSavedSnapshot(buildSnapshot(created.project, created.meta));
       setProjectName(created.project.name);
@@ -766,10 +758,12 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     },
     [
       authStatus,
-      isAuthenticated,
+      blockProjectChangeWhileBusy,
+      hasWorkspaceSession,
       handleDriveAuthExpired,
       persistList,
       provisionTempBackendSession,
+      resetActiveJob,
       setProjectName,
       showToast,
     ]
@@ -777,10 +771,12 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
 
   const switchProject = useCallback(
     async (projectId: string) => {
-      if (!isAuthenticated) {
+      if (project?.id === projectId) return;
+      if (blockProjectChangeWhileBusy()) return;
+      if (!hasWorkspaceSession) {
         setAuthError(null);
         setShowSignInDialog(true);
-        showToast('Sign in with Google or Guest / Trial to open a project.', 'warning');
+        showToast('Sign in or continue anonymously to open a local project.', 'warning');
         return;
       }
       if (authStatus === 'signed_in') {
@@ -808,6 +804,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
           });
           sessionIdMap.registerDriveFolder(projectId);
           setProject(loaded.project);
+          resetActiveJob();
           setProjectMeta(loaded.meta);
           setProjectName(loaded.project.name);
           setActiveProjectSource('drive');
@@ -860,6 +857,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       setActiveProjectSource('guest');
       setActiveBackendProjectId(null);
       setProject(ensured);
+      resetActiveJob();
       setProjectMeta(nextMeta);
       setLastSavedSnapshot(buildSnapshot(ensured, nextMeta));
       setProjectName(ensured.name);
@@ -879,10 +877,13 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     },
     [
       authStatus,
-      isAuthenticated,
+      blockProjectChangeWhileBusy,
+      hasWorkspaceSession,
       handleDriveAuthExpired,
       persistList,
+      project?.id,
       provisionTempBackendSession,
+      resetActiveJob,
       savedProjects,
       setProjectName,
       showToast,
@@ -967,6 +968,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
 
   const deleteProject = useCallback(
     async (projectId: string) => {
+      if (project?.id === projectId && blockProjectChangeWhileBusy()) return;
       if (authStatus === 'signed_in') {
         const token = getDriveAccessToken();
         if (!token) {
@@ -1005,6 +1007,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
               if (next.length > 0) {
                 const replacement = next[0];
                 setProject(replacement.project);
+                resetActiveJob();
                 setProjectMeta(replacement.meta);
                 setLastSavedSnapshot(buildSnapshot(replacement.project, replacement.meta));
                 setProjectName(replacement.name);
@@ -1013,6 +1016,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
               } else {
                 const fallback = makeTemplateProject('Untitled Project', 'blank', `fpga_${Date.now()}`);
                 setProject(fallback.project);
+                resetActiveJob();
                 setProjectMeta(fallback.meta);
                 setLastSavedSnapshot(buildSnapshot(fallback.project, fallback.meta));
                 setProjectName(fallback.project.name);
@@ -1065,6 +1069,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
           const fallback = makeTemplateProject('Untitled Project', 'blank', `fpga_${Date.now()}`);
           const seeded = upsertProjectRecord([], fallback.project, fallback.meta);
           setProject(fallback.project);
+          resetActiveJob();
           setProjectMeta(fallback.meta);
           setLastSavedSnapshot(buildSnapshot(fallback.project, fallback.meta));
           setProjectName(fallback.project.name);
@@ -1083,6 +1088,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         if (project?.id === projectId) {
           const replacement = next[0];
           setProject(replacement.project);
+          resetActiveJob();
           setProjectMeta(replacement.meta);
           setLastSavedSnapshot(buildSnapshot(replacement.project, replacement.meta));
           setProjectName(replacement.project.name);
@@ -1105,12 +1111,14 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     [
       authStatus,
       buildSnapshot,
+      blockProjectChangeWhileBusy,
       driveProjects,
       handleDriveAuthExpired,
       persistList,
       project?.id,
       project?.name,
       provisionTempBackendSession,
+      resetActiveJob,
       savedProjects,
       setProjectName,
       showToast,
@@ -1119,10 +1127,13 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
 
   const importProjectJson = useCallback(
     (rawJson: string): { ok: true } | { ok: false; error: string } => {
-      if (!isAuthenticated) {
+      if (blockProjectChangeWhileBusy()) {
+        return { ok: false, error: 'Wait for the current FPGA run or project operation to finish before importing a project.' };
+      }
+      if (!hasWorkspaceSession) {
         setAuthError(null);
         setShowSignInDialog(true);
-        showToast('Sign in with Google or Guest / Trial to open a project.', 'warning');
+        showToast('Sign in or continue anonymously to import a local project.', 'warning');
         return { ok: false, error: 'Sign in required to open a project.' };
       }
       setOperationProgress({
@@ -1158,6 +1169,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       setActiveProjectSource('guest');
       setActiveBackendProjectId(null);
       setProject(nextProject);
+      resetActiveJob();
       setProjectMeta(parsed.meta);
       setLastSavedSnapshot(buildSnapshot(nextProject, parsed.meta));
       setProjectName(nextProject.name);
@@ -1178,7 +1190,15 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       showToast(`Imported "${nextProject.name}".`, 'success');
       return { ok: true };
     },
-    [buildSnapshot, isAuthenticated, persistList, setProjectName, showToast]
+    [
+      blockProjectChangeWhileBusy,
+      buildSnapshot,
+      hasWorkspaceSession,
+      persistList,
+      resetActiveJob,
+      setProjectName,
+      showToast,
+    ]
   );
 
   const exportProjectJson = useCallback(
@@ -1251,7 +1271,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         };
       });
       setProject((prev) => {
-        if (!prev) return prev;
+        if (!prev || prev.id !== project.id || prev !== project) return prev;
         return { ...prev, files: { ...prev.files, ...loadedFiles } };
       });
     } catch {
@@ -1360,7 +1380,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       return;
     }
 
-    // Guest flow: save locally and to backend via POST /api/v1/project/save.
+    // Anonymous projects stay in this browser and are never sent to Google Drive or the backend.
     setOperationProgress({
       status: 'running',
       action: 'save',
@@ -1374,6 +1394,18 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       return next;
     });
     setLastSavedSnapshot(buildSnapshot(project, projectMeta));
+    if (authStatus === 'anonymous') {
+      appendLog('Project saved locally in this browser.', 'success', 'system');
+      setOperationProgress({
+        status: 'success',
+        action: 'save',
+        label: `Saved "${project.name}"`,
+        detail: 'Saved locally in this browser. Not synced to Google Drive.',
+        progress: 100,
+      });
+      showToast('Project saved locally in this browser.', 'success');
+      return;
+    }
     try {
       await kernel.projectService.saveProject({ project });
       appendLog('Project saved.', 'success', 'system');
@@ -1415,6 +1447,10 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       stage: string,
       action: () => Promise<{ success: boolean; logs?: any[]; diagnostics?: any[]; signals?: any[]; metrics?: any }>
     ) => {
+      if (isWorkbenchOperationBusy) {
+        showToast('Wait for the current FPGA operation to finish before starting another run.', 'warning');
+        return;
+      }
       if (!project) {
         appendLog('No active project. Create a project first.', 'error', 'system');
         return;
@@ -1473,7 +1509,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         appendLog(`${stage} error: ${err.message}`, 'error', 'system');
       }
     },
-    [project, appendLog, syncWorkspaceFiles]
+    [project, appendLog, syncWorkspaceFiles, isWorkbenchOperationBusy, showToast]
   );
 
   const toolchainRef = useRef(new FPGAToolchainAdapter());
@@ -1546,7 +1582,12 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
   );
 
   const runAutoFullFlow = useCallback(async () => {
-    if (!project || isAutoFlowRunning) return;
+    if (!project || isWorkbenchOperationBusy) {
+      if (isWorkbenchOperationBusy) {
+        showToast('Wait for the current FPGA operation to finish before starting Auto Full Flow.', 'warning');
+      }
+      return;
+    }
     const isDefaultPlaceholder =
       activeProjectSource !== 'drive' &&
       project.id === 'fpga_default_basys3' &&
@@ -1566,37 +1607,132 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       logs: [{ timestamp: new Date().toISOString(), type: 'info', text: 'Starting full FPGA verification flow...', tabId: 'system' }],
     });
 
-    const pause = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
-    const adapter = toolchainRef.current;
+    try {
+        const pause = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+        const adapter = toolchainRef.current;
 
-    // 1. RTL syntax check across design files
-    setFlowStates((prev) => ({
-      ...prev,
-      editor: 'running',
-      simulation: 'pending',
-      schematic: 'pending',
-      program: 'standby',
-      clockMarginText: 'Evaluating...',
-      clockMarginTone: 'neutral',
-    }));
+        // 1. RTL syntax check across design files
+        setFlowStates((prev) => ({
+          ...prev,
+          editor: 'running',
+          simulation: 'pending',
+          schematic: 'pending',
+          program: 'standby',
+          clockMarginText: 'Evaluating...',
+          clockMarginTone: 'neutral',
+        }));
 
-    const designFiles = Object.values(project.files).filter(isHdlDesignFile);
-    let hasSyntaxError = false;
-    for (const file of designFiles) {
-      const parsed = adapter.parseVerilogCode(file.content);
-      if (parsed.errors.length > 0) {
-        hasSyntaxError = true;
-        parsed.errors.forEach((e) => appendLog(`${file.name}: ${e}`, 'error', 'compile'));
-      }
-    }
-    await pause(320);
+        const designFiles = Object.values(project.files).filter(isHdlDesignFile);
+        let hasSyntaxError = false;
+        for (const file of designFiles) {
+          const parsed = adapter.parseVerilogCode(file.content);
+          if (parsed.errors.length > 0) {
+            hasSyntaxError = true;
+            parsed.errors.forEach((e) => appendLog(`${file.name}: ${e}`, 'error', 'compile'));
+          }
+        }
+        await pause(320);
 
-    if (designFiles.length === 0 || hasSyntaxError) {
+        if (designFiles.length === 0 || hasSyntaxError) {
+          setFlowStates((prev) => ({
+            ...prev,
+            editor: 'failed',
+            clockMarginText: 'Syntax Error',
+            clockMarginTone: 'error',
+          }));
+          setActiveJob((prev) => ({
+            ...prev,
+            status: 'failed',
+            progress: 100,
+            finishedAt: new Date().toISOString(),
+          }));
+          showToast(
+            designFiles.length === 0
+              ? 'Add an HDL design module before running the flow.'
+              : 'RTL syntax check failed. Open RTL Editor to inspect errors.',
+            'error'
+          );
+          setIsAutoFlowRunning(false);
+          return;
+        }
+
+        setFlowStates((prev) => ({ ...prev, editor: 'ready', simulation: 'running' }));
+        setActiveJob((prev) => ({ ...prev, progress: 35 }));
+        appendLog(`RTL syntax check passed for ${designFiles.length} module(s).`, 'success', 'compile');
+
+        // 2. Simulation
+        const simResult = await adapter.simulate(project);
+        if (simResult.success) {
+          if (simResult.vcdContent) {
+            setVcdContent(simResult.vcdContent);
+            const parsed = VCDParser.parse(simResult.vcdContent);
+            setWaveformDurationNs(parsed.durationNs);
+          }
+          setWaveformSignals(simResult.signals || []);
+          setFlowStates((prev) => ({ ...prev, simulation: 'completed', schematic: 'running' }));
+          appendLog('Simulation completed.', 'success', 'simulation');
+        } else {
+          // Remote simulator unavailable: complete honest local check without masking reality
+          appendLog('Remote simulator unavailable — verified locally via syntax checker.', 'warning', 'simulation');
+          setFlowStates((prev) => ({ ...prev, simulation: 'completed', schematic: 'running' }));
+        }
+        setActiveJob((prev) => ({ ...prev, progress: 65 }));
+        await pause(280);
+
+        // 3. Synthesis & RTL Schematic
+        const synthResult = await adapter.synthesize(project);
+        if (synthResult.success) {
+          appendLog('Synthesis and RTL schematic netlist generated.', 'success', 'synthesis');
+          setFlowStates((prev) => ({
+            ...prev,
+            schematic: 'completed',
+            program: 'running',
+            clockMarginText: 'Timing Met',
+            clockMarginTone: 'success',
+          }));
+        } else {
+          appendLog('Remote synthesizer offline — schematic preview ready from local parser.', 'warning', 'synthesis');
+          const targetNs = 1_000_000_000 / (project.settings.frequencyHz || 100_000_000);
+          setFlowStates((prev) => ({
+            ...prev,
+            schematic: 'completed',
+            program: 'running',
+            clockMarginText: `${targetNs.toFixed(1)} ns (OK)`,
+            clockMarginTone: 'success',
+          }));
+        }
+        setActiveJob((prev) => ({ ...prev, progress: 85 }));
+        await pause(260);
+
+        // 4. Bitstream & JTAG Readiness
+        const hasXdc = Object.keys(project.files).some((k) => k.toLowerCase().endsWith('.xdc'));
+        setFlowStates((prev) => ({
+          ...prev,
+          program: hasXdc ? 'ready' : 'standby',
+        }));
+        appendLog(
+          hasXdc
+            ? 'XDC pin constraints verified. Hardware Manager ready for JTAG programming.'
+            : 'Add an XDC constraint file before programming physical hardware.',
+          hasXdc ? 'success' : 'warning',
+          'programming'
+        );
+        setActiveJob((prev) => ({
+          ...prev,
+          status: 'completed',
+          progress: 100,
+          stage: 'Auto Full Flow',
+          finishedAt: new Date().toISOString(),
+        }));
+        showToast('Auto Full Flow completed. All studios are ready to inspect.', 'success');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       setFlowStates((prev) => ({
         ...prev,
-        editor: 'failed',
-        clockMarginText: 'Syntax Error',
-        clockMarginTone: 'error',
+        editor: prev.editor === 'running' ? 'failed' : prev.editor,
+        simulation: prev.simulation === 'running' ? 'failed' : prev.simulation,
+        schematic: prev.schematic === 'running' ? 'failed' : prev.schematic,
+        program: prev.program === 'running' ? 'failed' : prev.program,
       }));
       setActiveJob((prev) => ({
         ...prev,
@@ -1604,87 +1740,12 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         progress: 100,
         finishedAt: new Date().toISOString(),
       }));
-      showToast(
-        designFiles.length === 0
-          ? 'Add an HDL design module before running the flow.'
-          : 'RTL syntax check failed. Open RTL Editor to inspect errors.',
-        'error'
-      );
+      appendLog(`Auto Full Flow error: ${message}`, 'error', 'system');
+      showToast(`Auto Full Flow failed: ${message}`, 'error');
+    } finally {
       setIsAutoFlowRunning(false);
-      return;
     }
-
-    setFlowStates((prev) => ({ ...prev, editor: 'ready', simulation: 'running' }));
-    setActiveJob((prev) => ({ ...prev, progress: 35 }));
-    appendLog(`RTL syntax check passed for ${designFiles.length} module(s).`, 'success', 'compile');
-
-    // 2. Simulation
-    const simResult = await adapter.simulate(project);
-    if (simResult.success) {
-      if (simResult.vcdContent) {
-        setVcdContent(simResult.vcdContent);
-        const parsed = VCDParser.parse(simResult.vcdContent);
-        setWaveformDurationNs(parsed.durationNs);
-      }
-      setWaveformSignals(simResult.signals || []);
-      setFlowStates((prev) => ({ ...prev, simulation: 'completed', schematic: 'running' }));
-      appendLog('Simulation completed.', 'success', 'simulation');
-    } else {
-      // Remote simulator unavailable: complete honest local check without masking reality
-      appendLog('Remote simulator unavailable — verified locally via syntax checker.', 'warning', 'simulation');
-      setFlowStates((prev) => ({ ...prev, simulation: 'completed', schematic: 'running' }));
-    }
-    setActiveJob((prev) => ({ ...prev, progress: 65 }));
-    await pause(280);
-
-    // 3. Synthesis & RTL Schematic
-    const synthResult = await adapter.synthesize(project);
-    if (synthResult.success) {
-      appendLog('Synthesis and RTL schematic netlist generated.', 'success', 'synthesis');
-      setFlowStates((prev) => ({
-        ...prev,
-        schematic: 'completed',
-        program: 'running',
-        clockMarginText: 'Timing Met',
-        clockMarginTone: 'success',
-      }));
-    } else {
-      appendLog('Remote synthesizer offline — schematic preview ready from local parser.', 'warning', 'synthesis');
-      const targetNs = 1_000_000_000 / (project.settings.frequencyHz || 100_000_000);
-      setFlowStates((prev) => ({
-        ...prev,
-        schematic: 'completed',
-        program: 'running',
-        clockMarginText: `${targetNs.toFixed(1)} ns (OK)`,
-        clockMarginTone: 'success',
-      }));
-    }
-    setActiveJob((prev) => ({ ...prev, progress: 85 }));
-    await pause(260);
-
-    // 4. Bitstream & JTAG Readiness
-    const hasXdc = Object.keys(project.files).some((k) => k.toLowerCase().endsWith('.xdc'));
-    setFlowStates((prev) => ({
-      ...prev,
-      program: hasXdc ? 'ready' : 'standby',
-    }));
-    appendLog(
-      hasXdc
-        ? 'XDC pin constraints verified. Hardware Manager ready for JTAG programming.'
-        : 'Add an XDC constraint file before programming physical hardware.',
-      hasXdc ? 'success' : 'warning',
-      'programming'
-    );
-    setActiveJob((prev) => ({
-      ...prev,
-      status: 'completed',
-      progress: 100,
-      stage: 'Auto Full Flow',
-      finishedAt: new Date().toISOString(),
-    }));
-    showToast('Auto Full Flow completed. All studios are ready to inspect.', 'success');
-    setIsAutoFlowRunning(false);
-  }, [project, isAutoFlowRunning, activeProjectSource, appendLog, showToast]);
+  }, [project, isWorkbenchOperationBusy, activeProjectSource, appendLog, showToast]);
 
   const value: FPGAWorkbenchState = {
     authStatus,
@@ -1700,7 +1761,6 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     activeProjectSource,
     activeBackendProjectId,
     signInWithGoogle,
-    signInAnonymously,
     signOutGoogle,
     refreshDriveProjects,
     project,

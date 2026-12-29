@@ -17,7 +17,7 @@ import { Component } from '../../electronics/component/Component';
 import { ComponentRegistry } from '../../electronics/component/ComponentRegistry';
 import { AssetLoader } from '../../core/services/AssetLoader';
 import { CanvasToolDock } from '../../ui/workspaces/shared/CanvasToolDock';
-import { computeFitCamera } from './cadCameraMath';
+import { computeFitCamera, zoomByPinch } from './cadCameraMath';
 import { computeSchematicAutoLayout } from './schematicLayout';
 import { QuickSpecModal } from './QuickSpecModal';
 import {
@@ -205,7 +205,11 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const wireAutoStartedFromSelectRef = useRef(false);
   const pendingBranchHitRef = useRef<{ wire: Wire; poly: Point2D[]; projPoint: Point2D; segIndex: number } | null>(null);
   const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchStateRef = useRef<{ startDist: number; startZoom: number; lastCenter: { x: number; y: number } } | null>(null);
+  const pinchStateRef = useRef<{
+    startDist: number;
+    startCamera: { panX: number; panY: number; zoom: number };
+    startCenter: { x: number; y: number };
+  } | null>(null);
   const touchPanningRef = useRef(false);
   const draggedStartPositionsRef = useRef<Map<string, Point2D> | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -632,7 +636,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     }
 
     const newWire = {
-      id: `wire_${Date.now()}`,
+      id: `wire_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       from: fromPin.parentComponentId,
       fromPin: fromPin.name,
       to: toPin.parentComponentId,
@@ -663,17 +667,11 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     selectCreated: boolean = true
   ) => {
     const snapped = workspace.grid.snapPosition(wireHit.projPoint.x, wireHit.projPoint.y);
-    // Keep junction strictly collinear with orthogonal wire segment if snap pulls slightly off-axis
     const a = wireHit.poly[wireHit.segIndex];
     const b = wireHit.poly[wireHit.segIndex + 1];
-    const junctionPos = { ...snapped };
-    if (a && b) {
-      if (Math.abs(a.y - b.y) < 0.5) {
-        junctionPos.y = a.y;
-      } else if (Math.abs(a.x - b.x) < 0.5) {
-        junctionPos.x = a.x;
-      }
-    }
+    const junctionPos = a && b
+      ? projectPointToPolyline(snapped, [a, b]).point
+      : wireHit.projPoint;
 
     const splitBends = splitWireBendPointsAtPoint(wireHit.poly, junctionPos, wireHit.segIndex);
     const junctionId = `wire_junction_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
@@ -701,6 +699,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const autoConnectComponentPinsToWires = async (comp: Component) => {
     if (!comp || comp.definitionId === 'wire_junction') return;
     const usedWireIds = new Set<string>();
+    const pinDropTolerance = 7;
 
     for (const pin of comp.pins) {
       const existingWires = workspace.wireManager.getWires();
@@ -718,7 +717,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         .find((other) => {
           if (other.id === comp.id || other.definitionId !== 'wire_junction') return false;
           const jPos = other.transform.position;
-          return Math.hypot(jPos.x - pinWorld.x, jPos.y - pinWorld.y) <= 12;
+          return Math.hypot(jPos.x - pinWorld.x, jPos.y - pinWorld.y) <= pinDropTolerance;
         });
 
       if (nearbyJunction && nearbyJunction.pins[0]) {
@@ -735,7 +734,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
       // Auto-connect if this component pin lands directly on top of another component's pin
       let matchedPin: Pin | null = null;
-      let matchedDist = 14;
+      let matchedDist = pinDropTolerance;
       for (const other of workspace.componentManager.getAllComponents()) {
         if (other.id === comp.id || other.definitionId === 'wire_junction') continue;
         for (const otherPin of other.pins) {
@@ -761,7 +760,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
       const wireHit = findWireAtWorldPoint(
         pinWorld,
-        12,
+        pinDropTolerance,
         (w) => w.from !== comp.id && w.to !== comp.id && !usedWireIds.has(w.id)
       );
 
@@ -831,6 +830,16 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     },
   });
 
+  const restoreWireEditDrag = () => {
+    const drag = wireEditDragRef.current;
+    if (!drag) return;
+    const wire = workspace.wireManager.getWire(drag.wireId);
+    if (wire) {
+      wire.bendPoints = drag.initialBendPoints.map((point) => ({ ...point }));
+    }
+    wireEditDragRef.current = null;
+  };
+
   const handleDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
     cancelLongPress();
     const coords = getRelativeCoords(e.clientX, e.clientY);
@@ -883,12 +892,23 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         const pts = Array.from(activeTouchesRef.current.values());
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const center = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
-        pinchStateRef.current = { startDist: Math.max(1, dist), startZoom: workspace.camera.zoom, lastCenter: center };
+        pinchStateRef.current = {
+          startDist: Math.max(1, dist),
+          startCamera: {
+            panX: workspace.camera.offset.x,
+            panY: workspace.camera.offset.y,
+            zoom: workspace.camera.zoom,
+          },
+          startCenter: getRelativeCoords(center.x, center.y),
+        };
         const ctx = makeToolContext();
         toolManager.cancel(ctx);
-        wireEditDragRef.current = null;
+        restoreWireEditDrag();
         cameraCtrl.endPan();
         touchPanningRef.current = false;
+        setCameraState(cameraCtrl.getState());
+        onUpdate();
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
         return;
       }
     }
@@ -1227,14 +1247,19 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         const pts = Array.from(activeTouchesRef.current.values());
         const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
         const center = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
-        const scaleRatio = dist / pinchStateRef.current.startDist;
-        const nextZoom = Math.min(4, Math.max(0.2, pinchStateRef.current.startZoom * scaleRatio));
         const relCenter = getRelativeCoords(center.x, center.y);
-        const worldAtCenter = workspace.viewport.screenToWorld(relCenter.x, relCenter.y);
-        workspace.camera.setZoom(nextZoom);
-        workspace.camera.offset.x = relCenter.x - worldAtCenter.x * nextZoom + (center.x - pinchStateRef.current.lastCenter.x);
-        workspace.camera.offset.y = relCenter.y - worldAtCenter.y * nextZoom + (center.y - pinchStateRef.current.lastCenter.y);
-        pinchStateRef.current.lastCenter = center;
+        const nextCamera = zoomByPinch(
+          pinchStateRef.current.startCamera,
+          pinchStateRef.current.startDist,
+          dist,
+          pinchStateRef.current.startCenter.x,
+          pinchStateRef.current.startCenter.y,
+          relCenter.x,
+          relCenter.y
+        );
+        workspace.camera.setZoom(nextCamera.zoom);
+        workspace.camera.offset.x = nextCamera.panX;
+        workspace.camera.offset.y = nextCamera.panY;
         setCameraState(cameraCtrl.getState());
         onUpdate();
         return;
@@ -1486,17 +1511,58 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   };
 
   const handlePointerLeave = () => {
+    cancelLongPress();
+    setHoveredWireId(null);
+    const hasActiveInteraction =
+      selectionTool.isInteracting ||
+      wireEditDragRef.current !== null ||
+      wireStartOriginRef.current !== null ||
+      cameraCtrl.isPanning ||
+      touchPanningRef.current ||
+      activeTouchesRef.current.size > 0;
+    if (!hasActiveInteraction) {
+      selectionTool.handlePointerLeave(makeToolContext());
+      if (workspace.hoveredPin) {
+        workspace.hoverPin(workspace.hoveredPin, false);
+      }
+    }
+    setPointerPos(null);
+    onUpdate();
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<SVGSVGElement>) => {
+    cancelLongPress();
+    longPressFiredRef.current = false;
+    for (const pointerId of activeTouchesRef.current.keys()) {
+      try { e.currentTarget.releasePointerCapture(pointerId); } catch { /* ignore */ }
+    }
     activeTouchesRef.current.clear();
     pinchStateRef.current = null;
-    touchPanningRef.current = false;
-    wireEditDragRef.current = null;
 
     const ctx = makeToolContext();
-    selectionTool.handlePointerLeave(ctx);
+    toolManager.cancel(ctx);
+    restoreWireEditDrag();
+    draggedStartPositionsRef.current = null;
+    if (workspace.hoveredPin) {
+      workspace.hoverPin(workspace.hoveredPin, false);
+    }
 
+    const cancelledPin = wireStartPin;
+    setWireStartPin(null);
+    wireAutoStartedFromSelectRef.current = false;
+    wireStartOriginRef.current = null;
+    pendingBranchHitRef.current = null;
+    setPendingBranchPoint(null);
+    workspace.clearPinSelection();
+    if (cancelledPin) {
+      workspace.emit('WireCancelled', { fromPin: cancelledPin });
+    }
+
+    touchPanningRef.current = false;
     cameraCtrl.endPan();
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    selectionTool.handlePointerLeave(ctx);
     setCameraState(cameraCtrl.getState());
-
     setPointerPos(null);
     onUpdate();
   };
@@ -1557,13 +1623,23 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   };
 
   const handleZoomIn = () => {
-    cameraCtrl.zoomIn();
+    const bounds = containerRef.current?.getBoundingClientRect();
+    if (bounds) {
+      cameraCtrl.zoomInAt(bounds.width / 2, bounds.height / 2);
+    } else {
+      cameraCtrl.zoomIn();
+    }
     setCameraState(cameraCtrl.getState());
     onUpdate();
   };
 
   const handleZoomOut = () => {
-    cameraCtrl.zoomOut();
+    const bounds = containerRef.current?.getBoundingClientRect();
+    if (bounds) {
+      cameraCtrl.zoomOutAt(bounds.width / 2, bounds.height / 2);
+    } else {
+      cameraCtrl.zoomOut();
+    }
     setCameraState(cameraCtrl.getState());
     onUpdate();
   };
@@ -1739,7 +1815,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerLeave}
-        onPointerCancel={handlePointerLeave}
+        onPointerCancel={handlePointerCancel}
         onDragOver={handleDragOver}
         onDrop={handleDrop}
         onContextMenu={(e) => e.preventDefault()}
@@ -2784,7 +2860,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               </button>
             )}
             <CanvasToolDock
-              toolMode={isWireActive ? 'wire' : 'select'}
+              toolMode={activeTool === 'junction' ? 'junction' : isWireActive ? 'wire' : 'select'}
               panActive={panModeActive}
               onPanMode={() => {
                 if (wireStartPin) {
@@ -2795,6 +2871,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               }}
               onSelectMode={() => setToolMode('select')}
               onWireMode={() => setToolMode('wire')}
+              onJunctionMode={() => setToolMode('junction')}
               toolsLocked={isSimulationWorkspace}
               canUndo={workspace.commandManager.canUndo()}
               canRedo={workspace.commandManager.canRedo()}

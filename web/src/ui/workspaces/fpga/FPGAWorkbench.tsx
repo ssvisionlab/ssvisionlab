@@ -160,7 +160,6 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
     hasUnsavedChanges: fpgaHasUnsavedChanges,
     signOutGoogle,
     signInWithGoogle,
-    signInAnonymously,
     showSignInDialog,
     closeSignInDialog,
     authStatus,
@@ -269,7 +268,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
     setLeaveModalState({
       reason,
       action: 'sign_out',
-      destinationLabel: 'Guest mode',
+      destinationLabel: 'Local workspace',
     });
   }, [fpgaHasUnsavedChanges, isJobRunning, signOutGoogle]);
 
@@ -983,7 +982,6 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
         errorMessage={authError}
         onClose={closeSignInDialog}
         onContinueWithGoogle={() => void signInWithGoogle()}
-        onContinueAnonymously={() => void signInAnonymously()}
       />
       <LeaveWorkspaceDialog
         isOpen={Boolean(leaveModalState)}

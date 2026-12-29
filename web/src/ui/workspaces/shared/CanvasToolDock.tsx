@@ -3,6 +3,7 @@ import {
   MousePointer2,
   Hand,
   Cable,
+  CircleDot,
   Undo2,
   Redo2,
   ZoomIn,
@@ -15,9 +16,10 @@ import {
 } from 'lucide-react';
 
 export interface CanvasToolDockProps {
-  readonly toolMode: 'select' | 'wire';
+  readonly toolMode: 'select' | 'wire' | 'junction';
   readonly onSelectMode: () => void;
   readonly onWireMode: () => void;
+  readonly onJunctionMode?: () => void;
   readonly panActive?: boolean;
   readonly onPanMode?: () => void;
   readonly toolsLocked?: boolean;
@@ -46,7 +48,7 @@ export interface CanvasToolDockProps {
 /**
  * Shared floating canvas tool dock used across ALL canvas workspaces.
  * Slot order is strictly fixed so controls never jump between views:
- *   1. Select | Wire
+ *   1. Select | Wire, then Junction when supported by the canvas
  *   2. Undo   | Redo
  *   3. Zoom In | Zoom Out
  *   4. True-scale Zoom % (tap to reset to 100%)
@@ -58,6 +60,7 @@ export const CanvasToolDock: React.FC<CanvasToolDockProps> = ({
   toolMode,
   onSelectMode,
   onWireMode,
+  onJunctionMode,
   panActive = false,
   onPanMode,
   toolsLocked = false,
@@ -84,6 +87,7 @@ export const CanvasToolDock: React.FC<CanvasToolDockProps> = ({
 }) => {
   const isSelect = toolMode === 'select';
   const isWire = toolMode === 'wire';
+  const isJunction = toolMode === 'junction';
 
   const desktopBtnBase =
     'h-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed';
@@ -137,6 +141,25 @@ export const CanvasToolDock: React.FC<CanvasToolDockProps> = ({
               <Cable className="w-3.5 h-3.5" />
             </button>
           </div>
+          {onJunctionMode && (
+            <button
+              type="button"
+              data-testid="tool-junction-btn"
+              disabled={toolsLocked}
+              onClick={onJunctionMode}
+              title={toolsLocked ? 'Locked in simulation' : 'Junction (J): click a wire to split it or empty grid to place a node'}
+              aria-label="Junction"
+              aria-pressed={!toolsLocked && isJunction}
+              className={`w-full h-7 rounded-lg border flex items-center justify-center gap-1 text-[9px] font-semibold transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                !toolsLocked && isJunction
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                  : 'bg-[#11192b] border-[#22304a] text-slate-400 hover:text-white'
+              }`}
+            >
+              <CircleDot className="w-3 h-3" />
+              <span>Junction</span>
+            </button>
+          )}
           {onPanMode && (
             <button
               type="button"
@@ -330,6 +353,24 @@ export const CanvasToolDock: React.FC<CanvasToolDockProps> = ({
         >
           <Cable className="w-4 h-4" />
         </button>
+        {onJunctionMode && (
+          <button
+            type="button"
+            data-testid="mobile-mode-junction"
+            disabled={toolsLocked}
+            onClick={onJunctionMode}
+            title="Click a wire to split it or empty grid to place a junction"
+            aria-label="Junction"
+            aria-pressed={!toolsLocked && isJunction}
+            className={`${mobileBtnBase} ${
+              !toolsLocked && isJunction
+                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                : 'bg-[#11192b] border-[#22304a] text-slate-400'
+            }`}
+          >
+            <CircleDot className="w-4 h-4" />
+          </button>
+        )}
         {onPanMode && (
           <button
             type="button"

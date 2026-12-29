@@ -136,6 +136,8 @@ func RegisterRoutes(
 	registerEmbeddedRoutes(router, projectService, jobService)
 	// Universal Python circuit solver endpoint
 	registerSolveCircuitRoute(router, log)
+	// AI Tutor plain-English explanation endpoint
+	registerExplainCircuitRoute(router, log)
 }
 
 func getBuildHistory(s services.BuildService) gin.HandlerFunc {

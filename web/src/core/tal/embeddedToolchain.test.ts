@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   EmbeddedToolchainAdapter,
   compileFirmwareLocally,
+  createEmbeddedBuildFingerprint,
   prepareFirmwareProjectForBackend,
   transpileArduinoSketchToC,
 } from './EmbeddedToolchainAdapter';
@@ -118,6 +119,36 @@ test('compileFirmwareLocally succeeds on valid C & Arduino sketches and catches 
   const badRes = compileFirmwareLocally(broken, avr);
   assert.equal(badRes.success, false);
   assert.ok(badRes.logs.some((l) => l.type === 'error'));
+});
+
+test('embedded build fingerprint changes when build inputs change but ignores serial-only settings', () => {
+  const project = makeCProject();
+  const avr = DEFAULT_DEVICES.find((d) => d.id === 'avr_atmega328p')!;
+  const baseline = createEmbeddedBuildFingerprint(project, avr);
+
+  const editedSource = {
+    ...project,
+    files: {
+      ...project.files,
+      'src/main.c': {
+        ...project.files['src/main.c'],
+        content: `${project.files['src/main.c'].content}\n// changed`,
+      },
+    },
+  };
+  assert.notEqual(createEmbeddedBuildFingerprint(editedSource, avr), baseline);
+
+  const changedCompilerSettings = {
+    ...project,
+    settings: { ...project.settings, compilerFlags: '-O2' },
+  };
+  assert.notEqual(createEmbeddedBuildFingerprint(changedCompilerSettings, avr), baseline);
+
+  const changedSerialSettings = {
+    ...project,
+    settings: { ...project.settings, baudRate: 9600, port: '/dev/ttyUSB0' },
+  };
+  assert.equal(createEmbeddedBuildFingerprint(changedSerialSettings, avr), baseline);
 });
 
 test('EmbeddedToolchainAdapter transpiles .ino before backend call and falls back cleanly on Cloudflare 429', async () => {

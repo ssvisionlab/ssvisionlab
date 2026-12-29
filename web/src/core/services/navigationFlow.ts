@@ -84,10 +84,6 @@ export function parseRouteFromPath(pathname: string): AppRouteState {
   if (cleaned === '/contact') {
     return { view: 'contact' };
   }
-  if (cleaned === '/validation') {
-    return { view: 'validation' };
-  }
-
   const workspaceMatch = cleaned.match(/^\/workspace\/([^/]+)$/);
   if (workspaceMatch && isValidRouteSegment(workspaceMatch[1])) {
     return { view: 'playground', projectId: workspaceMatch[1] };
@@ -138,8 +134,6 @@ export function buildPathForRoute(route: AppRouteState): string {
       return '/about';
     case 'contact':
       return '/contact';
-    case 'validation':
-      return '/validation';
     default:
       return '/';
   }
@@ -201,7 +195,7 @@ export function getLeavePromptCopy(
 }
 
 export function requiresAuthForRoute(route: AppRouteState): boolean {
-  return route.view === 'playground';
+  return route.view === 'playground' || route.view === 'project_overview';
 }
 
 export function resolveAuthorizedRoute(

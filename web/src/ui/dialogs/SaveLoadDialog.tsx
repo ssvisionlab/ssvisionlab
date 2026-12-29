@@ -10,7 +10,6 @@ import {
   FileJson,
   Loader2,
   RefreshCw,
-  UserRound,
   Trash2,
   Save,
   AlertTriangle,
@@ -21,7 +20,6 @@ import { ProjectSerializer } from '../../editor/workspace/ProjectSerializer';
 import { DRIVE_ROOT_FOLDER_NAME } from '../../core/cloud/driveManifest';
 import {
   getDriveAccessToken,
-  signInAnonymouslySession,
   signInWithGoogleDrive,
 } from '../../core/cloud/firebaseAuth';
 import {
@@ -216,43 +214,6 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
         status: 'error',
         action: 'load',
         label: 'Google Sign-In failed',
-        detail: msg,
-        progress: 100,
-      });
-    } finally {
-      setIsDriveBusy(false);
-    }
-  };
-
-  const handleContinueAnonymously = async () => {
-    setIsDriveBusy(true);
-    setErrorMsg(null);
-    setOperation({
-      status: 'running',
-      action: 'load',
-      label: 'Starting Guest / Trial session',
-      detail: 'Setting up temporary browser storage...',
-      progress: 45,
-    });
-    try {
-      await signInAnonymouslySession();
-      setHasDriveToken(false);
-      setActiveTab('local');
-      setOperation({
-        status: 'success',
-        action: 'load',
-        label: 'Guest / Trial active',
-        detail: 'Use Local File tab to save, download, open, or delete.',
-        progress: 100,
-      });
-      setSuccessMsg('Started Guest / Trial session. Your account is deleted when you leave. Use Local File to save or open.');
-    } catch (err: any) {
-      const msg = err?.message || 'Guest / Trial sign-in failed.';
-      setErrorMsg(msg);
-      setOperation({
-        status: 'error',
-        action: 'load',
-        label: 'Guest sign-in failed',
         detail: msg,
         progress: 100,
       });
@@ -1081,25 +1042,14 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                     {!hasDriveToken && (
                       <div className="rounded-lg bg-[#0b1526] border border-sky-500/25 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <span className="text-[11px] text-slate-300">
-                          Sign in with Google for Drive sync, or use Guest / Trial locally.
+                          Sign in with Google for Drive sync. Local file operations are available below.
                         </span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <GoogleSignInButton
-                            onClick={() => void handleConnectDrive()}
-                            disabled={isDriveBusy}
-                            label={isDriveBusy ? 'Connecting...' : 'Google'}
-                            compact
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleContinueAnonymously()}
-                            disabled={isDriveBusy}
-                            className="h-8 px-2.5 rounded-lg bg-[#11192b] hover:bg-[#19243d] border border-[#24324f] text-slate-200 text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
-                          >
-                            <UserRound size={13} className="text-slate-300 shrink-0" />
-                            <span>Guest / Trial</span>
-                          </button>
-                        </div>
+                        <GoogleSignInButton
+                          onClick={() => void handleConnectDrive()}
+                          disabled={isDriveBusy}
+                          label={isDriveBusy ? 'Connecting...' : 'Sign in with Google'}
+                          compact
+                        />
                       </div>
                     )}
                   </div>
@@ -1118,15 +1068,6 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                             label={isDriveBusy ? 'Connecting...' : 'Sign in with Google'}
                             compact
                           />
-                          <button
-                            type="button"
-                            onClick={() => void handleContinueAnonymously()}
-                            disabled={isDriveBusy}
-                            className="h-8 px-3 rounded-lg bg-[#11192b] hover:bg-[#19243d] border border-[#24324f] text-slate-200 text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
-                          >
-                            <UserRound size={13} className="text-slate-300 shrink-0" />
-                            <span>Guest / Trial</span>
-                          </button>
                         </div>
                       </div>
                     ) : (

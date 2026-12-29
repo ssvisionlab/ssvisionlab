@@ -25,6 +25,7 @@ import {
   toggleSwitchComponent,
 } from '../../electronics/electrical/realWorldSpecs';
 import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
+import { useWindowMouseDrag } from '../hooks/useWindowMouseDrag';
 
 export const LogicSimulationWorkspace: React.FC<WorkspaceContextData> = ({
   workspace,
@@ -46,6 +47,7 @@ export const LogicSimulationWorkspace: React.FC<WorkspaceContextData> = ({
   const [isDesktopBottomOpen, setIsDesktopBottomOpen] = useState(true);
   const [isMobileBottomOpen, setIsMobileBottomOpen] = useState(false);
   const [simDefaultTab, setSimDefaultTab] = useState<BottomConsoleTab>('simulation');
+  const attachResizeListeners = useWindowMouseDrag();
 
   React.useEffect(() => {
     if (isSimulating) {
@@ -72,7 +74,7 @@ export const LogicSimulationWorkspace: React.FC<WorkspaceContextData> = ({
     });
     const unsubBottomTab = workspace.addEventListener('selectBottomTab' as any, (e: any) => {
       const tab = e?.details?.tab;
-      if (tab === 'simulation' || tab === 'netlist' || tab === 'problems' || tab === 'console' || tab === 'analyzer') {
+      if (tab === 'simulation' || tab === 'netlist' || tab === 'problems' || tab === 'console' || tab === 'analyzer' || tab === 'solve') {
         setSimDefaultTab(tab);
       }
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
@@ -173,13 +175,7 @@ export const LogicSimulationWorkspace: React.FC<WorkspaceContextData> = ({
       setRightSidebarWidth(Math.max(200, Math.min(440, startWidth - dx)));
     };
 
-    const onMouseUp = () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    attachResizeListeners(onMouseMove);
   };
 
   const components = workspace.componentManager.getAllComponents();

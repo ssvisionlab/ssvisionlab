@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
 import { useSimulationStore } from '../../../core/state/useSimulationStore';
+import { useWindowMouseDrag } from '../../hooks/useWindowMouseDrag';
 import {
   BOARD_PIN_MAPS,
   getBoardDimensions,
@@ -59,6 +60,7 @@ import {
   computeMovedCornerBendPoints,
   computeMovedSegmentBendPoints,
   projectPointToPolyline,
+  splitWireBendPointsAtPoint,
   type Point2D,
 } from '../../../editor/workspace/schematicAnnotations';
 import { EngineeringKernel } from '../../../core/kernel/EngineeringKernel';
@@ -84,6 +86,7 @@ import {
   resolveCombinedPinVoltage,
   routeAllDigitalTwinWires,
   solveDigitalTwinCircuit,
+  splitTwinExternalWireAtJunction,
   wireTouchesBoard,
   wireTouchesModule,
   type TwinExternalModule,
@@ -133,6 +136,18 @@ const JA_IO_ORDER = ['JA1', 'JA2', 'JA3', 'JA4', 'JA7', 'JA8', 'JA9', 'JA10'] as
 
 type TwinToolMode = 'select' | 'wire' | 'pan';
 type PendingWireStart = { endpoint: WireEndpoint; x: number; y: number; label: string } | null;
+type WireableTarget =
+  | { kind: 'pin'; ep: WireEndpoint; x: number; y: number; dist: number }
+  | {
+      kind: 'wire';
+      wire: TwinExternalWire;
+      endpoints: { from: WireEndpoint; to: WireEndpoint };
+      routePts: Point2D[];
+      segIndex: number;
+      x: number;
+      y: number;
+      dist: number;
+    };
 
 interface BenchSnapshot {
   boards: TwinBoardInstance[];
@@ -258,11 +273,15 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
   const [isLeftSlideOpen, setIsLeftSlideOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
+  const [leftSlideWidth, setLeftSlideWidth] = useState(296);
   const [isRightSlideOpen, setIsRightSlideOpen] = useState(false);
+  const [rightSlideWidth, setRightSlideWidth] = useState(308);
   const [rightTab, setRightTab] = useState<'inspect' | 'pins' | 'boards' | 'board'>('inspect');
   const [isBottomSlideOpen, setIsBottomSlideOpen] = useState(false);
   const [bottomHeight, setBottomHeight] = useState(196);
   const [bottomTab, setBottomTab] = useState<'nets' | 'issues' | 'log'>('nets');
+  const bottomResizeStartRef = useRef<{ pointerId: number; startY: number; height: number } | null>(null);
+  const attachResizeListeners = useWindowMouseDrag();
 
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'boards' | 'parts'>('all');
   const [librarySearch, setLibrarySearch] = useState('');
@@ -289,6 +308,7 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
   const [cursorSvgPos, setCursorSvgPos] = useState<{ x: number; y: number } | null>(null);
   const [snappedWireTarget, setSnappedWireTarget] = useState<{ x: number; y: number } | null>(null);
   const wireAutoStartedFromSelectRef = useRef(false);
+  const wireDropTargetPointerRef = useRef<number | null>(null);
   const [inspectOverlayOpen, setInspectOverlayOpen] = useState(false);
   const [telemetryLogs, setTelemetryLogs] = useState<TelemetryEvent[]>([]);
 
@@ -1394,7 +1414,7 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
 
   const findNearestWireableTarget = useCallback(
     (stagePt: { x: number; y: number }, maxDist: number, excludeEp?: WireEndpoint) => {
-      let best: { ep: WireEndpoint; x: number; y: number; dist: number } | null = null;
+      let best: WireableTarget | null = null;
       for (const m of modules) {
         for (const pin of getModulePinDefs(m.type)) {
           const ep: WireEndpoint = { kind: 'module_pin', moduleId: m.id, pinId: pin.id };
@@ -1403,7 +1423,7 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
           const py = m.y + pin.dy;
           const d = Math.hypot(px - stagePt.x, py - stagePt.y);
           if (d <= maxDist && (!best || d < best.dist)) {
-            best = { ep, x: px, y: py, dist: d };
+            best = { kind: 'pin', ep, x: px, y: py, dist: d };
           }
         }
       }
@@ -1425,14 +1445,103 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
             const pt = getPinStageCoords(board.instanceId, pinName);
             const d = Math.hypot(pt.x - stagePt.x, pt.y - stagePt.y);
             if (d <= maxDist && (!best || d < best.dist)) {
-              best = { ep, x: pt.x, y: pt.y, dist: d };
+              best = { kind: 'pin', ep, x: pt.x, y: pt.y, dist: d };
             }
           });
         }
       }
+      for (const wire of wires) {
+        const endpoints = normalizeWireEndpoints(wire, modules, activeBoard?.instanceId || 'b1');
+        if (!endpoints) continue;
+        if (
+          excludeEp &&
+          (isSameEndpoint(endpoints.from, excludeEp) || isSameEndpoint(endpoints.to, excludeEp))
+        ) {
+          continue;
+        }
+        const routePts = computeOrthogonalWirePoints(
+          getEndpointCoords(endpoints.from),
+          getEndpointCoords(endpoints.to),
+          wireObstacles,
+          wire.bendPoints
+        );
+        if (routePts.length < 2) continue;
+        const projection = projectPointToPolyline(stagePt, routePts);
+        if (projection.distance <= maxDist && (!best || projection.distance < best.dist)) {
+          best = {
+            kind: 'wire',
+            wire,
+            endpoints,
+            routePts,
+            segIndex: projection.segIndex,
+            x: projection.point.x,
+            y: projection.point.y,
+            dist: projection.distance,
+          };
+        }
+      }
       return best;
     },
-    [modules, placedBoards, getBoardContext, isMomentaryButtonPin, getPinStageCoords]
+    [
+      modules,
+      placedBoards,
+      wires,
+      activeBoard,
+      wireObstacles,
+      getBoardContext,
+      isMomentaryButtonPin,
+      getPinStageCoords,
+      getEndpointCoords,
+    ]
+  );
+
+  const connectWireToSegment = useCallback(
+    (from: WireEndpoint, target: Extract<WireableTarget, { kind: 'wire' }>) => {
+      const stamp = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const junctionId = `junction_${stamp}`;
+      const junctionLabel = `J${modules.filter((module) => module.type === 'junction').length + 1}`;
+      const split = splitWireBendPointsAtPoint(
+        target.routePts,
+        { x: target.x, y: target.y },
+        target.segIndex
+      );
+      const segments = splitTwinExternalWireAtJunction(
+        target.wire,
+        target.endpoints,
+        junctionId,
+        from,
+        split.before,
+        split.after,
+        {
+          first: `wire_${stamp}_a`,
+          second: `wire_${stamp}_b`,
+          branch: `wire_${stamp}_branch`,
+        }
+      );
+
+      pushHistorySnapshot(placedBoards, modules, wires);
+      setModules((prev) => [
+        ...prev,
+        { id: junctionId, type: 'junction', label: junctionLabel, x: target.x, y: target.y },
+      ]);
+      setWires((prev) => [
+        ...prev.filter((wire) => wire.id !== target.wire.id),
+        segments.first,
+        segments.second,
+        segments.branch,
+      ]);
+      setSelectedWireId(segments.branch.id);
+      setSelectedModuleId(null);
+      setPendingWireStart(null);
+      setCursorSvgPos(null);
+      setSnappedWireTarget(null);
+      if (wireAutoStartedFromSelectRef.current) {
+        wireAutoStartedFromSelectRef.current = false;
+        setToolMode('select');
+      }
+      pushTelemetry(`Created junction ${junctionLabel} on wire and connected ${getEndpointLabel(from)}`, 'success');
+    },
+    [modules, placedBoards, wires, pushHistorySnapshot, pushTelemetry, getEndpointLabel]
   );
 
   const handleBlankCanvas = useCallback(() => {
@@ -1491,11 +1600,7 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
       setInspectOverlayOpen(false);
       return;
     }
-    if (selectedBoardId) {
-      handleRemoveBoard(selectedBoardId);
-      setInspectOverlayOpen(false);
-    }
-  }, [selectedWireId, selectedModuleId, selectedBoardId, pushHistorySnapshot, placedBoards, modules, wires, handleRemoveBoard]);
+  }, [selectedWireId, selectedModuleId, pushHistorySnapshot, placedBoards, modules, wires]);
 
   const resolveBoardPinStageForLayout = useCallback(
     (boardId: string, pinName: string, boardOverride?: { x: number; y: number }) => {
@@ -1595,7 +1700,7 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
           setSelectedWireId(null);
         }
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedWireId || selectedModuleId || selectedBoardId) {
+        if (selectedWireId || selectedModuleId) {
           e.preventDefault();
           handleDeleteSelected();
         }
@@ -1937,6 +2042,9 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent) => {
+    const wireTargetTap = wireDropTargetPointerRef.current === e.pointerId;
+    if (wireTargetTap) wireDropTargetPointerRef.current = null;
+
     if (e.pointerType === 'touch') {
       activeTouchesRef.current.delete(e.pointerId);
       if (activeTouchesRef.current.size < 2) {
@@ -1944,19 +2052,42 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
       }
     }
 
-    if (pendingWireStart) {
+    if (e.type === 'pointercancel') {
+      setPendingWireStart(null);
+      setCursorSvgPos(null);
+      setSnappedWireTarget(null);
+      if (wireAutoStartedFromSelectRef.current) {
+        wireAutoStartedFromSelectRef.current = false;
+        setToolMode('select');
+      }
+    } else if (pendingWireStart) {
       const dropPt = clientToBenchCoords(e.clientX, e.clientY);
       const dragDist = Math.hypot(dropPt.x - pendingWireStart.x, dropPt.y - pendingWireStart.y);
       if (dragDist >= 8) {
         const near = findNearestWireableTarget(dropPt, e.pointerType === 'touch' ? 32 : 24, pendingWireStart.endpoint);
         if (near) {
-          connectWireEndpoints(pendingWireStart.endpoint, near.ep);
+          if (near.kind === 'pin') {
+            connectWireEndpoints(pendingWireStart.endpoint, near.ep);
+          } else {
+            connectWireToSegment(pendingWireStart.endpoint, near);
+          }
         } else if (wireAutoStartedFromSelectRef.current && dragDist > 26) {
           setPendingWireStart(null);
           setCursorSvgPos(null);
           setSnappedWireTarget(null);
           wireAutoStartedFromSelectRef.current = false;
           setToolMode('select');
+        }
+      } else if (wireTargetTap) {
+        const near = findNearestWireableTarget(
+          dropPt,
+          e.pointerType === 'touch' ? 30 : 22,
+          pendingWireStart.endpoint
+        );
+        if (near?.kind === 'pin') {
+          connectWireEndpoints(pendingWireStart.endpoint, near.ep);
+        } else if (near?.kind === 'wire') {
+          connectWireToSegment(pendingWireStart.endpoint, near);
         }
       }
     }
@@ -2281,19 +2412,52 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
     );
   }, [librarySearch]);
 
-  const startBottomResize = (e: React.MouseEvent) => {
+  const startBottomResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     e.preventDefault();
-    const startY = e.clientY;
-    const startH = bottomHeight;
-    const onMove = (ev: MouseEvent) => {
-      setBottomHeight(Math.max(130, Math.min(440, startH - (ev.clientY - startY))));
+    bottomResizeStartRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      height: bottomHeight,
     };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // The pointer may already have been canceled by the browser.
+    }
+  };
+
+  const moveBottomResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = bottomResizeStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    setBottomHeight(Math.max(130, Math.min(440, start.height - (e.clientY - start.startY))));
+  };
+
+  const endBottomResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = bottomResizeStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    bottomResizeStartRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // The pointer may already have been released.
+    }
+  };
+
+  const startSideResize = (e: React.MouseEvent, side: 'left' | 'right') => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const currentWidth = side === 'left' ? leftSlideWidth : rightSlideWidth;
+    const onMove = (moveEvent: MouseEvent) => {
+      const direction = side === 'left' ? 1 : -1;
+      const nextWidth = Math.max(220, Math.min(520, currentWidth + direction * (moveEvent.clientX - startX)));
+      if (side === 'left') {
+        setLeftSlideWidth(nextWidth);
+      } else {
+        setRightSlideWidth(nextWidth);
+      }
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    attachResizeListeners(onMove);
   };
 
   // Component-specific Inspector Renderer (ONLY shows relevant settings for the selected module)
@@ -2940,8 +3104,16 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
             />
             <aside
               data-testid="twin-left-slide"
-              className="absolute md:static inset-y-0 left-0 z-40 md:z-10 w-[296px] max-w-[88vw] h-full bg-[#090e1a] border-r border-[#1d2840] flex flex-col shrink-0 shadow-2xl md:shadow-none"
+              className="absolute md:relative inset-y-0 left-0 z-40 md:z-10 max-w-[88vw] h-full bg-[#090e1a] border-r border-[#1d2840] flex flex-col shrink-0 shadow-2xl md:shadow-none"
+              style={{ width: leftSlideWidth }}
             >
+              <div
+                onMouseDown={(e) => startSideResize(e, 'left')}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize components sidebar"
+                className="hidden md:block absolute right-0 top-0 h-full w-1 cursor-col-resize hover:bg-emerald-400/60 z-20"
+              />
               <div className="h-10 px-3 border-b border-[#182235] flex items-center justify-between gap-2 shrink-0 bg-[#0b111e]">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Plus size={14} className="text-emerald-400 shrink-0" />
@@ -3084,7 +3256,7 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
               <Cable size={12} />
               <span>
                 {pendingWireStart
-                  ? `Wiring ${pendingWireStart.label} → Tap next terminal (Esc cancel)`
+                  ? `Wiring ${pendingWireStart.label} → Tap a terminal or wire segment (Esc cancel)`
                   : 'Wire Mode: Tap any board pin or part terminal'}
               </span>
             </div>
@@ -3261,6 +3433,7 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
                   return (
                     <g
                       key={wire.id}
+                      data-twin-wire-id={wire.id}
                       className={`pointer-events-auto ${toolMode === 'pan' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
                       onPointerDown={(e) => {
                         if (registerTouchPointer(e)) {
@@ -3268,6 +3441,11 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
                           return;
                         }
                         if (toolMode === 'pan' || isSpacePressedRef.current || e.button === 1) {
+                          return;
+                        }
+                        if (pendingWireStart) {
+                          wireDropTargetPointerRef.current = e.pointerId;
+                          e.stopPropagation();
                           return;
                         }
                         e.stopPropagation();
@@ -4092,7 +4270,7 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
             canAutoRoute={wires.length > 0}
             onAutoLayout={handleAutoLayoutAll}
             canAutoLayout={placedBoards.length > 0 || modules.length > 0}
-            canDelete={Boolean(selectedModuleId || selectedWireId || selectedBoardId)}
+            canDelete={Boolean(selectedModuleId || selectedWireId)}
             onDelete={handleDeleteSelected}
             desktopTestId="twin-floating-controls"
             mobileTestId="twin-mobile-controls"
@@ -4110,8 +4288,16 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
             />
             <aside
               data-testid="twin-side-slide"
-              className="absolute md:static inset-y-0 right-0 z-40 md:z-10 w-[308px] max-w-[90vw] h-full bg-[#090e1a] border-l border-[#1d2840] flex flex-col shrink-0 shadow-2xl md:shadow-none"
+              className="absolute md:relative inset-y-0 right-0 z-40 md:z-10 max-w-[90vw] h-full bg-[#090e1a] border-l border-[#1d2840] flex flex-col shrink-0 shadow-2xl md:shadow-none"
+              style={{ width: rightSlideWidth }}
             >
+              <div
+                onMouseDown={(e) => startSideResize(e, 'right')}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize inspector sidebar"
+                className="hidden md:block absolute left-0 top-0 h-full w-1 cursor-col-resize hover:bg-sky-400/60 z-20"
+              />
               <div className="h-10 px-3 border-b border-[#182235] flex items-center justify-between gap-2 shrink-0 bg-[#0b111e]">
                 <div className="flex items-center gap-2 min-w-0">
                   <Cpu size={14} className="text-sky-400 shrink-0" />
@@ -4417,8 +4603,14 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
           style={{ height: bottomHeight }}
         >
           <div
-            onMouseDown={startBottomResize}
-            className="hidden md:block absolute top-0 left-0 w-full h-1.5 cursor-ns-resize hover:bg-amber-500/60 transition-colors z-30"
+            onPointerDown={startBottomResize}
+            onPointerMove={moveBottomResize}
+            onPointerUp={endBottomResize}
+            onPointerCancel={endBottomResize}
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize Digital Twin bottom panel"
+            className="absolute top-0 left-0 w-full h-2 cursor-ns-resize touch-none hover:bg-amber-500/60 transition-colors z-30"
           />
           <div className="h-9 px-3 border-b border-[#182235] flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1">

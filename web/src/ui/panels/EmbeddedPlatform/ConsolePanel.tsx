@@ -16,6 +16,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { EmbeddedConsoleLogEntry } from './types';
+import { useWindowMouseDrag } from '../../hooks/useWindowMouseDrag';
 
 export interface EmbeddedConsoleStatusSummary {
   readonly deviceName?: string;
@@ -63,6 +64,7 @@ export const ConsolePanel: React.FC<ConsolePanelProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState(defaultTab);
   const [copied, setCopied] = useState(false);
+  const attachResizeListeners = useWindowMouseDrag();
 
   useEffect(() => {
     setActiveTab(defaultTab);
@@ -101,12 +103,7 @@ export const ConsolePanel: React.FC<ConsolePanelProps> = ({
         const dx = startX - moveEvent.clientX;
         onResizeWidth?.(Math.max(290, Math.min(580, startWidth + dx)));
       };
-      const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
+      attachResizeListeners(onMove);
       return;
     }
 
@@ -116,12 +113,7 @@ export const ConsolePanel: React.FC<ConsolePanelProps> = ({
       const dy = moveEvent.clientY - startY;
       onResize?.(Math.max(120, Math.min(520, startHeight - dy)));
     };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    attachResizeListeners(onMove);
   };
 
   const tabClass = (isActive: boolean) =>

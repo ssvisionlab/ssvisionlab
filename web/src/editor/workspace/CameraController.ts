@@ -1,6 +1,6 @@
 import { Camera } from './Camera';
 import { Workspace } from './Workspace';
-import { zoomByWheelDelta } from './cadCameraMath';
+import { zoomAtPoint, zoomByWheelDelta } from './cadCameraMath';
 
 /**
  * Snapshot of the internal camera controller state for React rendering.
@@ -190,12 +190,38 @@ export class CameraController {
     this.workspace.emit('cameraChange', { zoom: this.camera.zoom } as any);
   }
 
+  zoomInAt(relativeX: number, relativeY: number): void {
+    this.zoomToPoint(this.camera.zoom * 1.2, relativeX, relativeY);
+  }
+
   /**
    * Steps zoom out by 20 %.
    */
   zoomOut(): void {
     this.camera.setZoom(this.camera.zoom * 0.8);
     this.workspace.emit('cameraChange', { zoom: this.camera.zoom } as any);
+  }
+
+  zoomOutAt(relativeX: number, relativeY: number): void {
+    this.zoomToPoint(this.camera.zoom * 0.8, relativeX, relativeY);
+  }
+
+  private zoomToPoint(targetZoom: number, relativeX: number, relativeY: number): void {
+    const next = zoomAtPoint(
+      {
+        panX: this.camera.offset.x,
+        panY: this.camera.offset.y,
+        zoom: this.camera.zoom,
+      },
+      targetZoom,
+      relativeX,
+      relativeY
+    );
+
+    this.camera.setZoom(next.zoom);
+    this.camera.offset.x = next.panX;
+    this.camera.offset.y = next.panY;
+    this.workspace.emit('cameraChange', { zoom: this.camera.zoom, offset: this.camera.offset } as any);
   }
 
   /**

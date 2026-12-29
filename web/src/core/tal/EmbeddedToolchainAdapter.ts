@@ -241,6 +241,25 @@ export function prepareFirmwareProjectForBackend(project: EmbeddedProject): {
   };
 }
 
+export function createEmbeddedBuildFingerprint(
+  project: EmbeddedProject,
+  device: DeviceConfig
+): string {
+  const files = Object.keys(project.files)
+    .sort()
+    .map((path) => [path, project.files[path].content]);
+
+  return JSON.stringify({
+    projectId: project.id,
+    componentId: project.componentId,
+    deviceId: device.id,
+    toolchainType: device.toolchainType,
+    compilerFlags: project.settings.compilerFlags,
+    optimization: project.settings.optimization,
+    files,
+  });
+}
+
 function stripCCommentsAndStrings(code: string): {
   stripped: string;
   unterminatedCommentLine: number | null;
@@ -584,22 +603,20 @@ export class EmbeddedToolchainAdapter implements IEmbeddedToolchainAdapter {
     programmer: ProgrammerConfig,
     progressCallback: (p: number) => void
   ): Promise<EmbeddedFlashResult> {
+    const kernel = EngineeringKernel.getInstance();
+
+    const onProgress = (data: any) => {
+      if (data && typeof data.progress === 'number') {
+        progressCallback(data.progress);
+      }
+    };
+
     try {
-      const kernel = EngineeringKernel.getInstance();
-      
-      const onProgress = (data: any) => {
-        if (data && typeof data.progress === 'number') {
-          progressCallback(data.progress);
-        }
-      };
-      
       kernel.subscribe('progress', onProgress);
-      
+
       const initialRes = await kernel.embeddedService.flashFirmware({ project, device, programmer });
       const res = await this.resolveEmbeddedJob(initialRes, progressCallback);
-      
-      kernel.unsubscribe('progress', onProgress);
-      
+
       return {
         success: String(res.status ?? '').toLowerCase() === 'completed',
         logs: (res.logs || []) as EmbeddedConsoleLogEntry[]
@@ -610,6 +627,8 @@ export class EmbeddedToolchainAdapter implements IEmbeddedToolchainAdapter {
         success: false,
         logs: [makeEmbLog(`[ERROR] ${err.message || 'Engineering Kernel Offline'}`, 'error')]
       };
+    } finally {
+      kernel.unsubscribe('progress', onProgress);
     }
   }
 

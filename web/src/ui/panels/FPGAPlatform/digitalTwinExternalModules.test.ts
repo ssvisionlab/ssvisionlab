@@ -12,10 +12,12 @@ import {
   getTwinResistorBands,
   resolveCombinedPinVoltage,
   routeAllDigitalTwinWires,
+  splitTwinExternalWireAtJunction,
   solveDigitalTwinCircuit,
   type AutoLayoutBoardInput,
   type TwinExternalModule,
   type TwinExternalWire,
+  type WireEndpoint,
 } from './digitalTwinExternalModules';
 
 describe('digitalTwinExternalModules', () => {
@@ -108,6 +110,18 @@ describe('digitalTwinExternalModules', () => {
         to: { kind: 'module_pin', moduleId: 'k1', pinId: 'IN' },
         color: '#38bdf8',
       },
+      {
+        id: 'w_vcc',
+        from: { kind: 'board_pin', boardId: 'b1', pinName: '5V' },
+        to: { kind: 'module_pin', moduleId: 'k1', pinId: 'VCC' },
+        color: '#ef4444',
+      },
+      {
+        id: 'w_coil_gnd',
+        from: { kind: 'module_pin', moduleId: 'k1', pinId: 'GND' },
+        to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' },
+        color: '#64748b',
+      },
       // 9V+ -> Relay COM
       {
         id: 'w_com',
@@ -134,7 +148,10 @@ describe('digitalTwinExternalModules', () => {
     const onSolved = solveDigitalTwinCircuit(
       [relay, supply9v, motor, gnd],
       wires,
-      (pin) => (pin === 'D13' ? { high: true, volts: 5 } : { high: false, volts: 0 }),
+      (pin) =>
+        pin === 'D13' || pin === '5V'
+          ? { high: true, volts: 5 }
+          : { high: false, volts: 0 },
       () => true,
       'b1'
     );
@@ -145,10 +162,24 @@ describe('digitalTwinExternalModules', () => {
     assert.equal(onSolved.moduleReadings['m1'].spinDirection, 'CW');
     assert.ok((onSolved.moduleReadings['m1'].rpm ?? 0) > 8000);
 
+    const openCoilReturn = solveDigitalTwinCircuit(
+      [relay, supply9v, motor, gnd],
+      wires.filter((wire) => wire.id !== 'w_coil_gnd'),
+      (pin) =>
+        pin === 'D13' || pin === '5V'
+          ? { high: true, volts: 5 }
+          : { high: false, volts: 0 },
+      () => true,
+      'b1'
+    );
+    assert.equal(openCoilReturn.moduleReadings['k1'].energized, false);
+    assert.equal(openCoilReturn.moduleReadings['m1'].high, false);
+    assert.ok(openCoilReturn.issues.some((issue) => issue.code === 'RELAY_COIL_OPEN'));
+
     const offSolved = solveDigitalTwinCircuit(
       [relay, supply9v, motor, gnd],
       wires,
-      () => ({ high: false, volts: 0 }),
+      (pin) => (pin === '5V' ? { high: true, volts: 5 } : { high: false, volts: 0 }),
       () => true,
       'b1'
     );
@@ -156,6 +187,56 @@ describe('digitalTwinExternalModules', () => {
     assert.equal(offSolved.moduleReadings['k1'].statusTag, 'COM→NC');
     assert.equal(offSolved.moduleReadings['m1'].high, false);
     assert.equal(offSolved.moduleReadings['m1'].volts, 0);
+  });
+
+  it('keeps a DC motor open when its negative terminal has no ground return', () => {
+    const supply: TwinExternalModule = {
+      id: 'v1',
+      type: 'dc_supply',
+      label: 'V1',
+      x: 100,
+      y: 100,
+      supplyVolts: 5,
+      on: true,
+    };
+    const motor: TwinExternalModule = {
+      id: 'm1',
+      type: 'dc_motor',
+      label: 'M1',
+      x: 300,
+      y: 100,
+    };
+    const positiveWire: TwinExternalWire = {
+      id: 'w_pos',
+      from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' },
+      to: { kind: 'module_pin', moduleId: 'm1', pinId: '+' },
+      color: '#ef4444',
+    };
+    const floatingNegativeWire: TwinExternalWire = {
+      id: 'w_float',
+      from: { kind: 'module_pin', moduleId: 'm1', pinId: '-' },
+      to: { kind: 'board_pin', boardId: 'b1', pinName: 'D4' },
+      color: '#64748b',
+    };
+    const checkOpenMotor = (wires: TwinExternalWire[]) => {
+      const solved = solveDigitalTwinCircuit(
+        [supply, motor],
+        wires,
+        () => ({ high: false, volts: 0 }),
+        () => true,
+        'b1'
+      );
+      const reading = solved.moduleReadings.m1;
+      assert.equal(reading.high, false);
+      assert.equal(reading.rpm, 0);
+      assert.equal(reading.currentMa, 0);
+      assert.equal(reading.volts, 0);
+      assert.equal(reading.statusTag, 'OPEN');
+      assert.ok(solved.issues.some((issue) => issue.code === 'MOTOR_RETURN'));
+    };
+
+    checkOpenMotor([positiveWire]);
+    checkOpenMotor([positiveWire, floatingNegativeWire]);
   });
 
   it('reports ERC short circuit when DC supply + connects directly to GND', () => {
@@ -228,13 +309,27 @@ describe('digitalTwinExternalModules', () => {
       { id: 'q1', type: 'npn_switch', label: 'Q1', x: 300, y: 0, on: true },
       { id: 'th1', type: 'dht11', label: 'TH1', x: 400, y: 0, tempC: 31, humidityPct: 68 },
       { id: 'm_ccw', type: 'dc_motor', label: 'M2', x: 500, y: 0, ratedVolts: 5 },
+      { id: 'g1', type: 'gnd_rail', label: 'GND1', x: 600, y: 0 },
+      { id: 'v_rev', type: 'dc_supply', label: 'V2', x: 700, y: 0, ratedVolts: 5 },
     ];
     const wires: TwinExternalWire[] = [
       {
         id: 'w_rev',
-        from: { kind: 'board_pin', boardId: 'b1', pinName: 'D5' },
+        from: { kind: 'module_pin', moduleId: 'v_rev', pinId: '+' },
         to: { kind: 'module_pin', moduleId: 'm_ccw', pinId: '-' },
         color: '#38bdf8',
+      },
+      {
+        id: 'w_motor_gnd',
+        from: { kind: 'module_pin', moduleId: 'm_ccw', pinId: '+' },
+        to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' },
+        color: '#64748b',
+      },
+      {
+        id: 'w_supply_gnd',
+        from: { kind: 'module_pin', moduleId: 'v_rev', pinId: '-' },
+        to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' },
+        color: '#64748b',
       },
     ];
 
@@ -343,6 +438,75 @@ describe('digitalTwinExternalModules', () => {
     assert.equal(solved.issues.some((i) => i.code === 'SHORT'), false);
     assert.ok(Math.abs((solved.moduleReadings['j1'].volts ?? 0) - 2.5) < 0.05);
     assert.ok(Math.abs((solved.moduleReadings['r1'].volts ?? 0) - 2.5) < 0.05);
+  });
+
+  it('splits a wire and connects a branch through an automatically created junction', () => {
+    const from: WireEndpoint = {
+      kind: 'module_pin',
+      moduleId: 'v1',
+      pinId: '+',
+    };
+    const to: WireEndpoint = {
+      kind: 'module_pin',
+      moduleId: 'r1',
+      pinId: 'P1',
+    };
+    const wire: TwinExternalWire = {
+      id: 'w1',
+      from,
+      to,
+      color: '#ef4444',
+      bendPoints: [{ x: 80, y: 40 }],
+    };
+    const branchFrom: WireEndpoint = {
+      kind: 'module_pin',
+      moduleId: 'probe',
+      pinId: 'V+',
+    };
+
+    const split = splitTwinExternalWireAtJunction(
+      wire,
+      { from, to },
+      'j1',
+      branchFrom,
+      [{ x: 80, y: 40 }],
+      [{ x: 120, y: 40 }],
+      { first: 'w1_a', second: 'w1_b', branch: 'w_branch' }
+    );
+
+    assert.deepEqual(split.first.from, from);
+    assert.deepEqual(split.first.to, { kind: 'module_pin', moduleId: 'j1', pinId: 'NODE' });
+    assert.deepEqual(split.second.from, split.first.to);
+    assert.deepEqual(split.second.to, to);
+    assert.deepEqual(split.branch.from, branchFrom);
+    assert.deepEqual(split.branch.to, split.first.to);
+    assert.equal(split.first.color, wire.color);
+    assert.deepEqual(split.first.bendPoints, [{ x: 80, y: 40 }]);
+
+    const solved = solveDigitalTwinCircuit(
+      [
+        { id: 'v1', type: 'dc_supply', label: 'V1', x: 0, y: 0, supplyVolts: 5, on: true },
+        { id: 'r1', type: 'resistor', label: 'R1', x: 100, y: 0, resistanceOhm: 1000 },
+        { id: 'j1', type: 'junction', label: 'J1', x: 80, y: 40 },
+        { id: 'probe', type: 'volt_probe', label: 'VP1', x: 160, y: 80 },
+        { id: 'g1', type: 'gnd_rail', label: 'GND1', x: 200, y: 80 },
+      ],
+      [
+        split.first,
+        split.second,
+        split.branch,
+        {
+          id: 'w_probe_gnd',
+          from: { kind: 'module_pin', moduleId: 'probe', pinId: 'GND' },
+          to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' },
+          color: '#64748b',
+        },
+      ],
+      () => ({ high: false, volts: 0 }),
+      () => true
+    );
+    assert.equal(solved.moduleReadings['j1'].volts, 5);
+    assert.equal(solved.moduleReadings.probe?.volts, 5);
   });
 
   it('catches voltage bus conflicts, 3.3V GPIO over-voltage, capacitor reverse polarity, resistor thermal overload, and missing common ground', () => {

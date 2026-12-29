@@ -79,7 +79,6 @@ export const ProgrammingPanel: React.FC<ProgrammingPanelProps> = ({
 
   // Read state from Zustand store
   const {
-    currentJobId,
     selectedBoardId,
     availableBitstreams,
     stages,
@@ -134,9 +133,11 @@ export const ProgrammingPanel: React.FC<ProgrammingPanelProps> = ({
   // 3. Flashing pipeline flow driver
   const runProgrammingPipeline = async (bitstreamId: string) => {
     setIsProgramming(true);
+    setJobId(null);
     resetStages();
     clearLogs();
     clearErrors();
+    let launchedJobId: string | null = null;
 
     const pipeline = [
       { name: 'detect', log: 'JTAG: Scanning tap controller chain...', duration: 600 },
@@ -160,10 +161,12 @@ export const ProgrammingPanel: React.FC<ProgrammingPanelProps> = ({
           boardId: selectedBoardId,
           bitstreamId
         });
+        launchedJobId = response.id;
         setJobId(response.id);
         addLog(`JTAG flasher job successfully registered with ID: ${response.id}`);
       } catch (err) {
-        addLog('Local network warning: Remote Engineering Kernel JTAG endpoint offline. Activating physical emulator fallback...');
+        const message = err instanceof Error ? err.message : String(err);
+        addLog(`Local network warning: Remote Engineering Kernel JTAG request failed (${message}). Activating physical emulator fallback...`);
       }
 
       // Step sequentially through pipeline stages
@@ -178,9 +181,9 @@ export const ProgrammingPanel: React.FC<ProgrammingPanelProps> = ({
           updateStage(step.name, { progress: prog });
           
           // Poll API endpoint if real Job ID exists
-          if (currentJobId) {
+          if (launchedJobId) {
             try {
-              const poll = await apiClient.get<{ progress: number; status: string; logs: string[] }>(`/api/v1/job/${currentJobId}`);
+              const poll = await apiClient.get<{ progress: number; status: string; logs: string[] }>(`/api/v1/job/${launchedJobId}`);
               if (poll.logs && poll.logs.length > 0) {
                 poll.logs.forEach(l => addLog(l));
               }

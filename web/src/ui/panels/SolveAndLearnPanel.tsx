@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Play, AlertCircle, CheckCircle2, Loader2, GitCompare, Zap, Waves, Layers, Binary } from 'lucide-react';
+import { Play, AlertCircle, CheckCircle2, Loader2, GitCompare, Zap, Waves, Layers, Binary, Sparkles } from 'lucide-react';
 import { ProjectSerializer } from '../../editor/workspace/ProjectSerializer';
+import { buildCanonicalNetlist } from '../../electronics/simulation/canonicalNetlistBuilder';
 import {
   EngineeringAPI,
+  ExplainCircuitResponse,
   SolveCircuitAnalysis,
   SolveCircuitResponse,
   SolveMnaResult,
@@ -20,7 +22,7 @@ const ANALYSIS_OPTIONS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'diff', label: 'Ideal vs Real-World Diff', shortLabel: 'Diff', icon: GitCompare },
-  { id: 'mna', label: 'AC RLC MNA', shortLabel: 'AC RLC MNA', icon: Waves },
+  { id: 'mna', label: 'Circuit voltages, currents, and power', shortLabel: 'Voltages', icon: Waves },
   { id: 'thevenin', label: 'Thevenin / Norton / MPT', shortLabel: 'Thevenin', icon: Zap },
   { id: 'superposition', label: 'Superposition', shortLabel: 'Superposition', icon: Layers },
   { id: 'logic', label: 'Digital Logic', shortLabel: 'Logic', icon: Binary },
@@ -66,6 +68,63 @@ function numericMag(val: SolveValue | undefined): number | null {
   return typeof val.mag === 'number' ? val.mag : null;
 }
 
+function describeSolveError(error: string): string {
+  if (error.startsWith('MISSING_GND:')) {
+    return 'No connected ground reference was found. Check that the GND pin is wired to the circuit return; a wire crossing without a junction is not an electrical connection.';
+  }
+  if (error.startsWith('SINGULAR_MATRIX:')) {
+    return 'The circuit has a floating or conflicting connection. Check for unconnected nodes, wire endpoints, or ideal-source loops.';
+  }
+  return error;
+}
+
+function canonicalSolverPinName(definitionId: string, pinName: string): string | null {
+  const definition = definitionId.toLowerCase();
+  const token = pinName.trim().toUpperCase().split('_').pop() || '';
+
+  if (definition === 'dc_voltage' || definition === 'ac_voltage') {
+    if (['POS', 'POSITIVE', 'V+', '+', '1'].includes(token)) return 'V+';
+    if (['NEG', 'NEGATIVE', 'V-', '-', '2'].includes(token)) return 'V-';
+  } else if (definition === 'battery') {
+    if (['POS', 'POSITIVE', 'V+', '+', '1'].includes(token)) return 'POS';
+    if (['NEG', 'NEGATIVE', 'V-', '-', '2'].includes(token)) return 'NEG';
+  } else if (definition === 'dc_current' || definition === 'ac_current') {
+    if (['POS', 'POSITIVE', 'I+', '+', '1'].includes(token)) return 'I+';
+    if (['NEG', 'NEGATIVE', 'I-', '-', '2'].includes(token)) return 'I-';
+  }
+  return null;
+}
+
+function normalizeSolverProjectPins(project: Record<string, any>): Record<string, any> {
+  const components = Array.isArray(project.components) ? project.components : [];
+  const componentsById = new Map(components.map((component: any) => [component.id, component]));
+  const normalizeEndpoint = (componentId: string, pinName: string) => {
+    const component = componentsById.get(componentId);
+    if (!component) return pinName;
+    return canonicalSolverPinName(component.definitionId || '', pinName) || pinName;
+  };
+
+  return {
+    ...project,
+    components: components.map((component: any) => ({
+      ...component,
+      pins: Array.isArray(component.pins)
+        ? component.pins.map((pin: any) => ({
+            ...pin,
+            name: canonicalSolverPinName(component.definitionId || '', pin.name || pin.id || '') || pin.name,
+          }))
+        : component.pins,
+    })),
+    wires: Array.isArray(project.wires)
+      ? project.wires.map((wire: any) => ({
+          ...wire,
+          fromPin: normalizeEndpoint(wire.from, wire.fromPin),
+          toPin: normalizeEndpoint(wire.to, wire.toPin),
+        }))
+      : project.wires,
+  };
+}
+
 function categorizeRealWorldLoss(id: string): string | null {
   if (id.endsWith('_RINT')) return 'battery.internalResistance';
   if (id.endsWith('_ESR')) return 'capacitor.esr';
@@ -79,7 +138,7 @@ const MnaResultView: React.FC<{ title?: string; result: SolveMnaResult }> = ({ t
     return (
       <div className="rounded border border-red-500/40 bg-red-500/10 p-2.5 text-xs text-red-300 flex items-start gap-2">
         <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-        <span>{result.error || 'Solver returned invalid result'}</span>
+        <span>{result.error ? describeSolveError(result.error) : 'Solver returned invalid result'}</span>
       </div>
     );
   }
@@ -123,13 +182,14 @@ const MnaResultView: React.FC<{ title?: string; result: SolveMnaResult }> = ({ t
 
         <div className="rounded border border-[#1e293b] bg-[#0b101b] overflow-hidden">
           <div className="px-2.5 py-1 bg-[#121a2a] border-b border-[#1e293b] text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Branch Currents &amp; Powers ({branches.length})
+            Branch Voltages, Currents &amp; Powers ({branches.length})
           </div>
           <div className="max-h-40 overflow-auto">
             <table className="w-full text-[11px] font-mono">
               <thead className="text-[10px] text-slate-500 border-b border-[#1e293b]/80">
                 <tr>
                   <th className="py-1 px-2.5 text-left font-medium">ID</th>
+                  <th className="py-1 px-2 text-right font-medium">Voltage</th>
                   <th className="py-1 px-2 text-right font-medium">Current</th>
                   <th className="py-1 px-2.5 text-right font-medium">Power</th>
                 </tr>
@@ -138,6 +198,7 @@ const MnaResultView: React.FC<{ title?: string; result: SolveMnaResult }> = ({ t
                 {branches.map(([id, b]) => (
                   <tr key={id} className="hover:bg-white/[0.02]">
                     <td className="py-1 px-2.5 text-sky-300 truncate max-w-[120px]" title={id}>{id}</td>
+                    <td className="py-1 px-2 text-right text-cyan-200 tabular-nums">{formatSolveValue(b.v_drop, 'V')}</td>
                     <td className="py-1 px-2 text-right text-slate-200 tabular-nums">{formatSolveValue(b.current_n1_to_n2, 'A')}</td>
                     <td className="py-1 px-2.5 text-right text-amber-300 tabular-nums">{formatSolveValue(b.power_w, 'W')}</td>
                   </tr>
@@ -147,14 +208,17 @@ const MnaResultView: React.FC<{ title?: string; result: SolveMnaResult }> = ({ t
           </div>
         </div>
       </div>
+      <div className="text-[10px] text-slate-500">
+        Node voltages are relative to GND. Each branch shows its voltage drop, current, and power.
+      </div>
     </div>
   );
 };
 
 export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspace }) => {
   const api = useMemo(() => new EngineeringAPI(), []);
-  const [analysis, setAnalysis] = useState<SolveCircuitAnalysis>('diff');
-  const [freqHz, setFreqHz] = useState<string>('1000');
+  const [analysis, setAnalysis] = useState<SolveCircuitAnalysis>('mna');
+  const [freqHz, setFreqHz] = useState<string>('0');
   const [portA, setPortA] = useState<string>('N001');
   const [portB, setPortB] = useState<string>('0');
   const [includeRealWorld, setIncludeRealWorld] = useState<boolean>(false);
@@ -163,14 +227,22 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SolveCircuitResponse | null>(null);
+  const [lastProjectData, setLastProjectData] = useState<Record<string, any> | undefined>(undefined);
+  const [studentQuestion, setStudentQuestion] = useState<string>('');
+  const [explainLoading, setExplainLoading] = useState<boolean>(false);
+  const [explainError, setExplainError] = useState<string | null>(null);
+  const [explainResult, setExplainResult] = useState<ExplainCircuitResponse | null>(null);
 
   const handleSolve = async () => {
     setError(null);
+    setExplainError(null);
+    setExplainResult(null);
     setLoading(true);
     try {
       if (analysis === 'logic') {
         const gates = JSON.parse(gatesJson);
         const inputs = JSON.parse(inputsJson);
+        setLastProjectData(undefined);
         const res = await api.solveCircuit({ analysis: 'logic', gates, inputs });
         setResult(res);
       } else {
@@ -178,14 +250,18 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
           throw new Error('No active circuit workspace available to serialize.');
         }
         const serialized = ProjectSerializer.serialize(workspace);
-        const projectData = JSON.parse(serialized);
+        const projectData = normalizeSolverProjectPins(JSON.parse(serialized));
+        const canonicalNetlist = buildCanonicalNetlist(workspace);
+        setLastProjectData(projectData);
         const parsedFreq = Math.max(0, Number.parseFloat(freqHz) || 0);
         const res = await api.solveCircuit({
+          netlist: {
+            components: canonicalNetlist.components,
+            wires: canonicalNetlist.wires,
+          },
           project: projectData,
           analysis,
-          freq_hz: analysis === 'mna' || analysis === 'thevenin' || analysis === 'superposition' || analysis === 'diff'
-            ? (analysis === 'mna' ? parsedFreq : parsedFreq)
-            : 0,
+          freq_hz: parsedFreq,
           port: [portA.trim() || 'N001', portB.trim() || '0'],
           include_real_world: includeRealWorld,
         });
@@ -195,6 +271,32 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
       setError(err?.message || String(err));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleExplain = async () => {
+    if (!result) return;
+    setExplainError(null);
+    setExplainLoading(true);
+    try {
+      const res = await api.explainCircuit({
+        analysis,
+        project: lastProjectData,
+        solverOutput: result,
+        studentQuestion: studentQuestion.trim() || undefined,
+      });
+      setExplainResult(res);
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      if (err?.status === 503 || msg.toLowerCase().includes('api key not configured')) {
+        setExplainError(
+          'AI Tutor is not configured yet on the backend. Add GEMINI_API_KEY (or GROQ_API_KEY) to engineering-kernel/.env to enable plain-English explanations.'
+        );
+      } else {
+        setExplainError(msg);
+      }
+    } finally {
+      setExplainLoading(false);
     }
   };
 
@@ -217,8 +319,12 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
     });
   }, [result]);
 
+  const visibleWarnings = (result?.warnings || []).filter(
+    warning => !(warning.includes('wire_junction') && warning.includes('linear MNA pass'))
+  );
+
   return (
-    <div className="space-y-3 text-slate-200" data-testid="solve-and-learn-panel">
+    <div className="w-full min-w-0 space-y-3 text-slate-200" data-testid="solve-and-learn-panel">
       {/* Controls bar */}
       <div className="flex flex-wrap items-center gap-2 bg-[#0b101b] border border-[#1e293b] rounded-lg p-2">
         <div className="flex flex-wrap items-center gap-1">
@@ -233,6 +339,8 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
                   setAnalysis(opt.id);
                   setError(null);
                   setResult(null);
+                  setExplainError(null);
+                  setExplainResult(null);
                 }}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
                   active
@@ -347,7 +455,9 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
       {/* Empty state */}
       {!result && !error && !loading && (
         <div className="text-[11px] text-slate-500 italic px-1">
-          Select an analysis mode and click <span className="text-cyan-400 font-semibold not-italic">Solve</span> to run the Python universal MNA solver against the current circuit.
+          {analysis === 'mna'
+            ? <>Click <span className="text-cyan-400 font-semibold not-italic">Solve</span> to calculate node voltages relative to GND, plus each component&apos;s voltage drop, current, and power.</>
+            : <>Choose an analysis, then click <span className="text-cyan-400 font-semibold not-italic">Solve</span> to calculate the circuit.</>}
         </div>
       )}
 
@@ -410,7 +520,7 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-[11px] font-mono">
               <div className="p-2 rounded bg-[#0b101b] border border-[#1e293b]">
-                <div className="text-[10px] text-slate-400">V_th</div>
+                <div className="text-[10px] text-slate-400">Open-circuit V_th</div>
                 <div className="text-cyan-300 font-bold">{formatSolveValue(result.v_th, 'V')}</div>
               </div>
               <div className="p-2 rounded bg-[#0b101b] border border-[#1e293b]">
@@ -432,16 +542,20 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
                 </div>
               </div>
             </div>
+            <div className="text-[10px] text-slate-400">
+              V_th is the open-circuit voltage between the selected nodes. Node voltages below are measured relative to GND.
+            </div>
+            <MnaResultView title="Circuit operating point" result={result} />
           </div>
         ) : (
-          <div className="rounded border border-red-500/40 bg-red-500/10 p-2.5 text-xs text-red-300">{result.error}</div>
+          <div className="rounded border border-red-500/40 bg-red-500/10 p-2.5 text-xs text-red-300">{describeSolveError(result.error || 'Solver returned invalid result')}</div>
         )
       )}
 
       {/* Results: Superposition */}
       {result && analysis === 'superposition' && (
         <div className="space-y-2.5">
-          {result.contributions && result.contributions.length > 0 && (
+          {result.valid && result.contributions && result.contributions.length > 0 && (
             <div className="rounded border border-[#1e293b] bg-[#0b101b] overflow-hidden">
               <div className="px-2.5 py-1 bg-[#121a2a] border-b border-[#1e293b] text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Source Contributions ({result.contributions.length})
@@ -496,11 +610,75 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
       )}
 
       {/* Warnings */}
-      {result?.warnings && result.warnings.length > 0 && (
+      {visibleWarnings.length > 0 && (
         <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200 space-y-0.5">
-          {result.warnings.map((w, i) => (
+          {visibleWarnings.map((w, i) => (
             <div key={i}>• {w}</div>
           ))}
+        </div>
+      )}
+
+      {/* AI Tutor: Explain This Circuit */}
+      {result && (
+        <div className="rounded-lg border border-cyan-500/30 bg-[#0b101b] p-2.5 space-y-2.5" data-testid="ai-tutor-section">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={studentQuestion}
+              onChange={(e) => setStudentQuestion(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !explainLoading) {
+                  handleExplain();
+                }
+              }}
+              placeholder="Ask a question about this result..."
+              className="flex-1 min-w-[200px] px-2.5 py-1 rounded bg-[#0f1319] border border-[#1e293b] text-slate-200 text-[11px] font-sans placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/60"
+            />
+            <button
+              type="button"
+              onClick={handleExplain}
+              disabled={explainLoading}
+              data-testid="explain-circuit-btn"
+              className="flex items-center gap-1.5 px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-700 text-white text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+            >
+              {explainLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              <span>{explainLoading ? 'Explaining...' : 'Explain This Circuit'}</span>
+            </button>
+          </div>
+
+          {explainError && (
+            <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-200 flex items-start gap-2 font-sans">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
+              <span>{explainError}</span>
+            </div>
+          )}
+
+          {explainResult && (
+            <div className="space-y-2 border-t border-[#1e293b] pt-2.5 font-sans">
+              <div className="flex items-center justify-between text-[10px] uppercase tracking-wider">
+                <span className="font-bold text-indigo-300 flex items-center gap-1">
+                  <Sparkles className="w-3 h-3" />
+                  AI Tutor Explanation
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 font-mono">
+                  {explainResult.provider}
+                </span>
+              </div>
+              <p className="text-[12px] leading-relaxed text-slate-200 whitespace-pre-wrap">
+                {explainResult.explanation}
+              </p>
+              {explainResult.keyTakeaways && explainResult.keyTakeaways.length > 0 && (
+                <div className="rounded bg-[#0f1623] border border-[#1e293b] p-2 space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">Key Takeaways</div>
+                  <ul className="list-disc list-inside space-y-0.5 text-[11px] text-slate-300">
+                    {explainResult.keyTakeaways.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

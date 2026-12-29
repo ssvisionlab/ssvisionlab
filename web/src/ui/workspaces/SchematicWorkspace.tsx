@@ -7,6 +7,7 @@ import { BottomConsole } from '../panels/BottomConsole';
 import { DeleteComponentCommand } from '../../editor/commands/Command';
 import { Component } from '../../electronics/component/Component';
 import type { CircuitVerificationStatus } from '../../electronics/electrical/circuitVerification';
+import { useWindowMouseDrag } from '../hooks/useWindowMouseDrag';
 
 export interface SchematicWorkspaceProps extends WorkspaceContextData {
   readonly verificationStatus?: CircuitVerificationStatus;
@@ -35,6 +36,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
   const [isDesktopInspectorOpen, setIsDesktopInspectorOpen] = React.useState(false);
   const [mobilePartsOpen, setMobilePartsOpen] = React.useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = React.useState(false);
+  const attachResizeListeners = useWindowMouseDrag();
 
   // Design workspace must never run simulation
   React.useEffect(() => {
@@ -98,13 +100,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
       setPropertyPanelWidth(Math.max(180, Math.min(450, startWidth + dx)));
     };
 
-    const onMouseUp = () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    attachResizeListeners(onMouseMove);
   };
 
   const handleSidebarResize = (e: React.MouseEvent) => {
@@ -117,13 +113,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
       setSidebarWidth(Math.max(180, Math.min(450, startWidth - dx)));
     };
 
-    const onMouseUp = () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    attachResizeListeners(onMouseMove);
   };
 
   const handleSelectComponent = (comp: Component | null) => {

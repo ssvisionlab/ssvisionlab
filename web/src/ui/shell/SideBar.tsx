@@ -2,11 +2,13 @@ import React from 'react';
 import { useWorkbenchStore } from '../../core/state/useWorkbenchStore';
 import { HardwareManager } from '../panels/FPGAPlatform/HardwareManager';
 import { SearchPanel } from './panels/SearchPanel';
+import { useWindowMouseDrag } from '../hooks/useWindowMouseDrag';
 
 export const SideBar: React.FC = () => {
   const activePanel = useWorkbenchStore(state => state.layout.activeSidebarPanel);
   const width = useWorkbenchStore(state => state.layout.sidebarWidth);
   const setSidebarWidth = useWorkbenchStore(state => state.setSidebarWidth);
+  const attachResizeListeners = useWindowMouseDrag();
 
   const renderPanel = () => {
     switch (activePanel) {
@@ -37,13 +39,7 @@ export const SideBar: React.FC = () => {
       setSidebarWidth(Math.max(170, Math.min(600, startWidth + delta)));
     };
 
-    const onMouseUp = () => {
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-    };
-
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
+    attachResizeListeners(onMouseMove);
   };
 
   return (

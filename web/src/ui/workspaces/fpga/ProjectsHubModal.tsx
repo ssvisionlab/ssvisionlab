@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Loader2,
   AlertTriangle,
-  UserRound,
   Upload,
   Download,
 } from 'lucide-react';
@@ -48,10 +47,11 @@ export const ProjectsHubModal: React.FC = () => {
     authError,
     isDriveLoading,
     isDriveSyncing,
+    isAutoFlowRunning,
+    activeJob,
     driveError,
     activeBackendProjectId,
     signInWithGoogle,
-    signInAnonymously,
     refreshDriveProjects,
     project,
     createNewProject,
@@ -72,8 +72,12 @@ export const ProjectsHubModal: React.FC = () => {
   const importInputRef = React.useRef<HTMLInputElement>(null);
 
   const isSignedIn = authStatus === 'signed_in';
-  const isAuthenticated =
-    authStatus === 'signed_in' || authStatus === 'needs_reauth' || authStatus === 'anonymous';
+  const hasWorkspaceSession =
+    authStatus === 'signed_in' ||
+    authStatus === 'needs_reauth' ||
+    authStatus === 'anonymous';
+  const isWorkspaceRunActive =
+    isAutoFlowRunning || activeJob.status === 'running';
 
   useEffect(() => {
     if (!showProjectsHub) return;
@@ -174,7 +178,7 @@ export const ProjectsHubModal: React.FC = () => {
                   {isSignedIn
                     ? `Google Drive · ${DRIVE_ROOT_FOLDER_NAME}`
                     : authStatus === 'anonymous'
-                      ? 'Guest / Trial Session'
+                      ? 'Local browser projects'
                       : 'Sign in required'}
                 </span>
               </div>
@@ -182,8 +186,8 @@ export const ProjectsHubModal: React.FC = () => {
                 {isSignedIn
                   ? `Durable project.json manifests stored in your Drive (${authUser?.email || 'connected'}).`
                   : authStatus === 'anonymous'
-                    ? 'Temporary trial session — your Guest / Trial account is deleted when you leave.'
-                    : 'Sign in with Google or start a Guest / Trial session to create or open projects.'}
+                    ? 'Anonymous projects are stored only in this browser; Google Drive projects require Google sign-in.'
+                    : 'Sign in with Google or continue anonymously to create local projects.'}
               </p>
             </div>
           </div>
@@ -210,7 +214,7 @@ export const ProjectsHubModal: React.FC = () => {
             <button
               type="button"
               onClick={() => importInputRef.current?.click()}
-              disabled={isDriveSyncing || !isAuthenticated}
+              disabled={isDriveSyncing || isWorkspaceRunActive || !hasWorkspaceSession}
               title="Import Project (.json / .ssvision.json)"
               className="h-8 px-3 rounded-lg bg-[#111a2e] hover:bg-[#192642] border border-[#25365a] text-teal-300 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
@@ -245,7 +249,7 @@ export const ProjectsHubModal: React.FC = () => {
             operation={operationProgress}
             onDismiss={clearOperationProgress}
           />
-          {/* Guest Google Drive Connect Prompt */}
+          {/* Google Drive connection prompt for local-only sessions */}
           {!isSignedIn && (
             <div className="rounded-xl bg-[#0f1830] border border-[#233459] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
@@ -275,17 +279,6 @@ export const ProjectsHubModal: React.FC = () => {
                   }
                   compact
                 />
-                {authStatus !== 'anonymous' && (
-                  <button
-                    type="button"
-                    onClick={() => void signInAnonymously()}
-                    disabled={authStatus === 'signing_in'}
-                    className="h-8 px-3 rounded-lg bg-[#11192b] hover:bg-[#19243d] border border-[#24324f] hover:border-slate-500/70 text-slate-200 text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors disabled:opacity-60"
-                  >
-                    <UserRound size={13} className="text-slate-300 shrink-0" />
-                    <span>Guest / Trial</span>
-                  </button>
-                )}
               </div>
             </div>
           )}
@@ -322,7 +315,7 @@ export const ProjectsHubModal: React.FC = () => {
               />
               <button
                 type="submit"
-                disabled={isDriveSyncing || !isAuthenticated}
+                disabled={isDriveSyncing || isWorkspaceRunActive || !hasWorkspaceSession}
                 className="h-9 px-4 rounded-lg bg-[#232b62] hover:bg-[#2f3a82] border border-indigo-400/50 text-white text-[12px] font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isDriveSyncing ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
@@ -424,7 +417,7 @@ export const ProjectsHubModal: React.FC = () => {
                             isActive ? 'text-emerald-400' : entry.isDrive ? 'text-sky-400' : 'text-slate-500'
                           }`}
                         >
-                          {isActive ? 'Active' : entry.isDrive ? 'Drive' : 'Guest'}
+                          {isActive ? 'Active' : entry.isDrive ? 'Drive' : 'Local'}
                         </span>
                       </div>
                       <span className="text-[11px] font-mono text-indigo-300 truncate">
@@ -445,7 +438,7 @@ export const ProjectsHubModal: React.FC = () => {
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1c2740]">
                       <button
                         type="button"
-                        disabled={isDriveSyncing || !isAuthenticated}
+                        disabled={isDriveSyncing || isWorkspaceRunActive || !hasWorkspaceSession}
                         onClick={() => void switchProject(entry.id)}
                         className="h-8 px-3 rounded-lg bg-[#19233d] hover:bg-[#243256] border border-[#2c3f6b] text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       >
@@ -478,7 +471,7 @@ export const ProjectsHubModal: React.FC = () => {
                           type="button"
                           title="Delete Project"
                           aria-label={`Delete ${entry.name}`}
-                          disabled={isDriveSyncing}
+                          disabled={isDriveSyncing || (isWorkspaceRunActive && isActive)}
                           onClick={() => {
                             setPendingDelete({
                               id: entry.id,

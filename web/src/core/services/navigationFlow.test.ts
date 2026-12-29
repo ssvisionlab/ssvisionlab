@@ -18,7 +18,7 @@ describe('navigationFlow', () => {
     assert.deepEqual(parseRouteFromPath('/terms.html'), { view: 'terms' });
     assert.deepEqual(parseRouteFromPath('/about'), { view: 'about' });
     assert.deepEqual(parseRouteFromPath('/contact'), { view: 'contact' });
-    assert.deepEqual(parseRouteFromPath('/validation'), { view: 'validation' });
+    assert.deepEqual(parseRouteFromPath('/validation'), { view: 'entry' });
     assert.deepEqual(parseRouteFromPath('/workspace/blinky_uno'), {
       view: 'playground',
       projectId: 'blinky_uno',
@@ -47,7 +47,6 @@ describe('navigationFlow', () => {
       { view: 'terms' as const },
       { view: 'about' as const },
       { view: 'contact' as const },
-      { view: 'validation' as const },
     ];
 
     for (const route of routes) {
@@ -127,6 +126,7 @@ describe('navigationFlow', () => {
     const { requiresAuthForRoute, resolveAuthorizedRoute } = await import('./navigationFlow');
 
     assert.equal(requiresAuthForRoute({ view: 'playground', projectId: 'basys3_fpga' }), true);
+    assert.equal(requiresAuthForRoute({ view: 'project_overview', projectId: 'basys3_fpga' }), true);
     assert.equal(requiresAuthForRoute({ view: 'entry' }), false);
     assert.equal(requiresAuthForRoute({ view: 'home' }), false);
 
@@ -137,6 +137,14 @@ describe('navigationFlow', () => {
     assert.equal(blocked.allowed, false);
     assert.deepEqual(blocked.resolvedRoute, { view: 'entry', guideId: null });
     assert.equal(blocked.pendingProjectId, 'basys3_fpga');
+
+    const blockedOverview = resolveAuthorizedRoute(
+      { view: 'project_overview', projectId: 'basys3_fpga' },
+      false
+    );
+    assert.equal(blockedOverview.allowed, false);
+    assert.deepEqual(blockedOverview.resolvedRoute, { view: 'entry', guideId: null });
+    assert.equal(blockedOverview.pendingProjectId, 'basys3_fpga');
 
     const allowed = resolveAuthorizedRoute(
       { view: 'playground', projectId: 'basys3_fpga' },

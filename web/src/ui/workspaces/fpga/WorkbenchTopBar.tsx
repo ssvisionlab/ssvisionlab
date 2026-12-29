@@ -393,12 +393,12 @@ export const WorkbenchTopBar: React.FC<WorkbenchTopBarProps> = ({
             <button
               type="button"
               onClick={openSignInDialog}
-              title="Guest / Trial session (anonymous account auto-deleted when you leave). Click to sign in with Google."
-              aria-label="Guest / Trial account - sign in with Google"
+              title="Anonymous session. Projects stay in this browser; click to connect Google Drive."
+              aria-label="Anonymous session - connect Google Drive"
               className="w-10 h-10 sm:w-auto sm:px-2.5 md:h-8 rounded-lg bg-[#11192b] hover:bg-[#19243d] border border-[#24324f] hover:border-slate-500/70 text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors whitespace-nowrap"
             >
               <UserRound size={14} className="text-slate-300 shrink-0" />
-              <span className="hidden sm:inline">Guest / Trial</span>
+              <span className="hidden sm:inline">Anonymous · Local</span>
             </button>
             <button
               type="button"
@@ -409,8 +409,8 @@ export const WorkbenchTopBar: React.FC<WorkbenchTopBarProps> = ({
                 }
                 void signOutGoogle();
               }}
-              title="End session and delete Guest / Trial account"
-              aria-label="Sign out and delete Guest / Trial account"
+              title="End anonymous session"
+              aria-label="End anonymous session"
               className="w-10 h-10 md:w-8 md:h-8 rounded-lg bg-[#11192c] hover:bg-rose-500/15 border border-[#22304e] hover:border-rose-400/50 text-slate-300 hover:text-rose-200 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
             >
               <LogOut size={14} />

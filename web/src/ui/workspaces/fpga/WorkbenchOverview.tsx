@@ -76,6 +76,7 @@ export const WorkbenchOverview: React.FC = () => {
     projectMeta,
     flowStates,
     isAutoFlowRunning,
+    isDriveSyncing,
     runAutoFullFlow,
     openProjectsHub,
     activeJob,
@@ -98,6 +99,8 @@ export const WorkbenchOverview: React.FC = () => {
       project.id === 'fpga_default_basys3' &&
       project.name === 'Untitled Project');
   const isProjectReady = !isDefaultPlaceholder;
+  const isWorkspaceOperationActive =
+    isAutoFlowRunning || activeJob.status === 'running' || isDriveSyncing;
 
   const accountProjects =
     authStatus === 'signed_in' && driveProjects.length > 0
@@ -180,16 +183,18 @@ export const WorkbenchOverview: React.FC = () => {
             <button
               type="button"
               onClick={runAutoFullFlow}
-              disabled={isAutoFlowRunning || !isProjectReady}
+              disabled={isWorkspaceOperationActive || !isProjectReady}
               title={
-                isProjectReady
-                  ? 'Run syntax check, simulation, synthesis, and PnR'
-                  : 'Create or open a project first to run Auto Full Flow'
+                isWorkspaceOperationActive
+                  ? 'Wait for the current FPGA operation to finish'
+                  : isProjectReady
+                    ? 'Run syntax check, simulation, synthesis, and PnR'
+                    : 'Create or open a project first to run Auto Full Flow'
               }
               className={`h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                 !isProjectReady
                   ? 'bg-[#0c1220] border-[#1d273c] text-slate-500 cursor-not-allowed'
-                  : isAutoFlowRunning
+                  : isWorkspaceOperationActive
                     ? 'bg-[#1d2252] border-indigo-400/50 text-indigo-200 cursor-wait'
                     : 'bg-[#181f48] hover:bg-[#232c66] border-indigo-400/45 hover:border-indigo-400/75 text-white cursor-pointer'
               }`}
@@ -199,7 +204,13 @@ export const WorkbenchOverview: React.FC = () => {
               ) : (
                 <GitBranch size={14} className={isProjectReady ? 'text-indigo-300' : 'text-slate-500'} />
               )}
-              <span>{isAutoFlowRunning ? 'Running Flow...' : 'Auto Full Flow'}</span>
+              <span>
+                {isAutoFlowRunning
+                  ? 'Running Flow...'
+                  : activeJob.status === 'running'
+                    ? `${activeJob.stage} Running...`
+                    : 'Auto Full Flow'}
+              </span>
             </button>
           </div>
         </section>
@@ -253,6 +264,12 @@ export const WorkbenchOverview: React.FC = () => {
                       key={item.id}
                       type="button"
                       onClick={() => void switchProject(item.id)}
+                      disabled={isWorkspaceOperationActive && !isCurrent}
+                      title={
+                        isWorkspaceOperationActive && !isCurrent
+                          ? 'Wait for the current FPGA operation to finish before switching projects'
+                          : undefined
+                      }
                       className={`text-left rounded-xl border px-4 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer min-w-0 ${
                         isCurrent
                           ? 'bg-[#171f42] border-indigo-400/55 text-white'

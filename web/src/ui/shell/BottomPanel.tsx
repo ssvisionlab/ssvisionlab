@@ -2,6 +2,7 @@ import React from 'react';
 import { useWorkbenchStore } from '../../core/state/useWorkbenchStore';
 import { X, ChevronUp, ChevronDown } from 'lucide-react';
 import { TerminalPanel } from './panels/TerminalPanel';
+import { useWindowMouseDrag } from '../hooks/useWindowMouseDrag';
 
 export const BottomPanel: React.FC = () => {
   const height = useWorkbenchStore(state => state.layout.bottomPanelHeight);
@@ -9,6 +10,7 @@ export const BottomPanel: React.FC = () => {
   const setBottomPanelHeight = useWorkbenchStore(state => state.setBottomPanelHeight);
   const setBottomPanelVisible = useWorkbenchStore(state => state.setBottomPanelVisible);
   const setActiveBottomPanel = useWorkbenchStore(state => state.setActiveBottomPanel);
+  const attachResizeListeners = useWindowMouseDrag();
 
   const tabs = [
     { id: 'problems', label: 'PROBLEMS' },
@@ -27,13 +29,7 @@ export const BottomPanel: React.FC = () => {
       setBottomPanelHeight(Math.max(100, Math.min(600, startHeight + delta)));
     };
 
-    const onMouseUp = () => {
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-    };
-
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
+    attachResizeListeners(onMouseMove);
   };
 
   const renderContent = () => {
