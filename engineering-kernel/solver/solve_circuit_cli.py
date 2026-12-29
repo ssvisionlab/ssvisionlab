@@ -168,6 +168,7 @@ def solve_thevenin(components, port_a, port_b="0", freq_hz=0.0):
         return {"real": round(v.real, 6), "imag": round(v.imag, 6), "mag": round(abs(v), 6), "deg": round(math.degrees(cmath.phase(v)), 3)}
 
     return {
+        **oc,
         "valid": True,
         "port": [str(port_a), str(port_b)],
         "v_th": fmt(vth),
@@ -236,15 +237,67 @@ def parse_project_json(project_json, include_real_world=False):
         if ra != rb:
             parent[rb] = ra
 
-    def pkey(cid, pin):
-        return f"{cid}_{str(pin).strip().upper()}"
+    junction_ids = {
+        c["id"] for c in components
+        if c.get("id") and "junction" in str(c.get("definitionId", "")).lower()
+    }
+    ground_ids = {
+        c["id"] for c in components
+        if c.get("id")
+        and any(token in str(c.get("definitionId", "")).lower() for token in ("ground", "gnd"))
+    }
 
+    def pkey(cid, pin):
+        if cid in junction_ids:
+            return f"junc_{cid}"
+        return f"{cid}_{str(pin or '').strip().upper()}"
+
+    def resolve_pin_name(component, candidates, fallback):
+        candidate_tokens = {str(candidate).strip().upper() for candidate in candidates}
+        component_id = component["id"]
+        for pin in component.get("pins") or []:
+            for value in (pin.get("name"), pin.get("id")):
+                token = str(value or "").strip().upper()
+                suffix = token.rsplit("_", 1)[-1]
+                if token in candidate_tokens or suffix in candidate_tokens:
+                    name = str(pin.get("name") or pin.get("id") or "").strip()
+                    if name.startswith(f"{component_id}_"):
+                        name = name[len(component_id) + 1:]
+                    if name:
+                        return name
+        for wire in wires:
+            if wire.get("from") == component_id:
+                name = str(wire.get("fromPin") or "").strip()
+            elif wire.get("to") == component_id:
+                name = str(wire.get("toPin") or "").strip()
+            else:
+                continue
+            token = name.upper()
+            if token in candidate_tokens or token.rsplit("_", 1)[-1] in candidate_tokens:
+                return name
+        return fallback
+
+    # Collect all pins on every ground component (accepting any pin name)
     gnd_pins = set()
-    for c in components:
-        if c["definitionId"] == "ground":
-            pk = pkey(c["id"], "GND")
-            find(pk)
-            gnd_pins.add(pk)
+    for w in wires:
+        for cid, pin in ((w["from"], w.get("fromPin")), (w["to"], w.get("toPin"))):
+            if cid in ground_ids:
+                pk = pkey(cid, pin)
+                find(pk)
+                gnd_pins.add(pk)
+
+    # Also union all wire endpoints attached to the same wire_junction into one equipotential node
+    junction_endpoints = {}
+    for w in wires:
+        for cid, pin in ((w["from"], w.get("fromPin")), (w["to"], w.get("toPin"))):
+            if cid in junction_ids:
+                raw_pk = f"{cid}_{str(pin or '').strip().upper()}"
+                junction_endpoints.setdefault(cid, []).append(raw_pk)
+    for cid, raw_pks in junction_endpoints.items():
+        canon = f"junc_{cid}"
+        find(canon)
+        for rpk in raw_pks:
+            union(canon, rpk)
 
     wire_resistors = []
     for w in wires:
@@ -279,8 +332,9 @@ def parse_project_json(project_json, include_real_world=False):
 
     mna_comps, warnings = [], []
     for c in components:
-        did, props, cid = c["definitionId"], c.get("properties", {}), c.get("name") or c["id"]
-        if did == "ground":
+        did = str(c["definitionId"]).lower()
+        props, cid = c.get("properties", {}), c.get("name") or c["id"]
+        if c["id"] in ground_ids or c["id"] in junction_ids:
             continue
         elif did == "resistor":
             mna_comps.append({"id": cid, "type": "R", "n1": get_net(c["id"], "1"), "n2": get_net(c["id"], "2"), "value": max(1e-3, parse_eng(props.get("resistance"), 1000.0))})
@@ -307,8 +361,10 @@ def parse_project_json(project_json, include_real_world=False):
         elif did in ("battery", "dc_voltage"):
             v = parse_eng(props.get("voltage"), 5.0)
             r_int = max(0.01, parse_eng(props.get("internalResistance"), 1.2 if did == "battery" else 0.1)) if include_real_world else 0.0
-            p_pos = get_net(c["id"], "POS" if did == "battery" else "V+")
-            p_neg = get_net(c["id"], "NEG" if did == "battery" else "V-")
+            p_pos_name = resolve_pin_name(c, ("V+", "POS", "POSITIVE", "+", "1"), "POS" if did == "battery" else "V+")
+            p_neg_name = resolve_pin_name(c, ("V-", "NEG", "NEGATIVE", "-", "2"), "NEG" if did == "battery" else "V-")
+            p_pos = get_net(c["id"], p_pos_name)
+            p_neg = get_net(c["id"], p_neg_name)
             if include_real_world and r_int > 0:
                 mid = f"{c['id']}_RINT_MID"
                 mna_comps.append({"id": cid, "type": "V", "n1": mid, "n2": p_neg, "value": v})
@@ -317,7 +373,9 @@ def parse_project_json(project_json, include_real_world=False):
                 mna_comps.append({"id": cid, "type": "V", "n1": p_pos, "n2": p_neg, "value": v})
         elif did == "ac_voltage":
             v = parse_eng(props.get("amplitude"), 5.0)
-            p_pos, p_neg = get_net(c["id"], "V+"), get_net(c["id"], "V-")
+            p_pos_name = resolve_pin_name(c, ("V+", "POS", "POSITIVE", "+", "1"), "V+")
+            p_neg_name = resolve_pin_name(c, ("V-", "NEG", "NEGATIVE", "-", "2"), "V-")
+            p_pos, p_neg = get_net(c["id"], p_pos_name), get_net(c["id"], p_neg_name)
             if include_real_world:
                 mid = f"{c['id']}_RINT_MID"
                 mna_comps.append({"id": cid, "type": "V", "n1": mid, "n2": p_neg, "value": v})
@@ -326,11 +384,78 @@ def parse_project_json(project_json, include_real_world=False):
                 mna_comps.append({"id": cid, "type": "V", "n1": p_pos, "n2": p_neg, "value": v})
         elif did in ("dc_current", "ac_current"):
             val = parse_eng(props.get("current" if did == "dc_current" else "amplitude"), 1e-3)
-            mna_comps.append({"id": cid, "type": "I", "n1": get_net(c["id"], "I+"), "n2": get_net(c["id"], "I-"), "value": val})
+            pos_name = resolve_pin_name(c, ("I+", "POS", "POSITIVE", "+", "1"), "I+")
+            neg_name = resolve_pin_name(c, ("I-", "NEG", "NEGATIVE", "-", "2"), "I-")
+            mna_comps.append({"id": cid, "type": "I", "n1": get_net(c["id"], pos_name), "n2": get_net(c["id"], neg_name), "value": val})
         else:
             warnings.append(f"Skipped '{did}' ({cid}) in linear MNA pass.")
 
     mna_comps.extend(wire_resistors)
+    return mna_comps, warnings
+
+def parse_canonical_netlist(netlist, include_real_world=False):
+    """Consume a frontend-resolved canonical SI netlist directly (no coordinate/junction guessing)."""
+    components = netlist.get("components", [])
+    wires = netlist.get("wires", [])
+    mna_comps, warnings = [], []
+
+    for c in components:
+        ctype = str(c.get("type", "")).upper()
+        cid = c.get("name") or c.get("id")
+        raw_id = c.get("id") or cid
+        n1 = str(c.get("n1", "0")).strip()
+        n2 = str(c.get("n2", "0")).strip()
+        val = float(c.get("value", 0.0))
+        rw = c.get("realWorld") or {}
+        phase_deg = float(c.get("phase_deg", 0.0))
+
+        if ctype == "R":
+            mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": max(1e-3, val)})
+        elif ctype == "C":
+            cap = max(1e-15, val)
+            esr = max(0.0, float(rw.get("esr", 0.0))) if include_real_world else 0.0
+            if include_real_world and esr > 0:
+                mid = f"{raw_id}_ESR_MID"
+                mna_comps.append({"id": f"{cid}_ESR", "type": "R", "n1": n1, "n2": mid, "value": esr})
+                mna_comps.append({"id": cid, "type": "C", "n1": mid, "n2": n2, "value": cap})
+            else:
+                mna_comps.append({"id": cid, "type": "C", "n1": n1, "n2": n2, "value": cap})
+        elif ctype == "L":
+            ind = max(1e-12, val)
+            dcr = max(0.0, float(rw.get("dcr", 0.0))) if include_real_world else 0.0
+            if include_real_world and dcr > 0:
+                mid = f"{raw_id}_DCR_MID"
+                mna_comps.append({"id": f"{cid}_DCR", "type": "R", "n1": n1, "n2": mid, "value": dcr})
+                mna_comps.append({"id": cid, "type": "L", "n1": mid, "n2": n2, "value": ind})
+            else:
+                mna_comps.append({"id": cid, "type": "L", "n1": n1, "n2": n2, "value": ind})
+        elif ctype == "V":
+            r_int = max(0.0, float(rw.get("r_int", 0.0))) if include_real_world else 0.0
+            if include_real_world and r_int > 0:
+                mid = f"{raw_id}_RINT_MID"
+                mna_comps.append({"id": cid, "type": "V", "n1": mid, "n2": n2, "value": val, "phase_deg": phase_deg})
+                mna_comps.append({"id": f"{cid}_RINT", "type": "R", "n1": n1, "n2": mid, "value": r_int})
+            else:
+                mna_comps.append({"id": cid, "type": "V", "n1": n1, "n2": n2, "value": val, "phase_deg": phase_deg})
+        elif ctype == "I":
+            mna_comps.append({"id": cid, "type": "I", "n1": n1, "n2": n2, "value": val, "phase_deg": phase_deg})
+        else:
+            warnings.append(f"Skipped unsupported canonical element '{ctype}' ({cid}).")
+
+    if include_real_world:
+        for w in wires:
+            r_wire = max(0.0, float(w.get("resistance_ohm", 0.0)))
+            n1 = str(w.get("n1", "0")).strip()
+            n2 = str(w.get("n2", "0")).strip()
+            if r_wire > 0 and n1 != n2:
+                mna_comps.append({
+                    "id": f"W_{w['id']}",
+                    "type": "R",
+                    "n1": n1,
+                    "n2": n2,
+                    "value": max(0.005, r_wire),
+                })
+
     return mna_comps, warnings
 
 def main():
@@ -343,10 +468,21 @@ def main():
         print(json.dumps(out))
         return
 
+    netlist = payload.get("netlist")
     project = payload.get("project", {})
+
+    def build_comps(include_real_world):
+        if not include_real_world and netlist and isinstance(netlist, dict) and netlist.get("components"):
+            return parse_canonical_netlist(netlist, include_real_world=False)
+        if project and isinstance(project, dict) and project.get("components"):
+            return parse_project_json(project, include_real_world=include_real_world)
+        if netlist and isinstance(netlist, dict) and netlist.get("components"):
+            return parse_canonical_netlist(netlist, include_real_world=include_real_world)
+        return [], []
+
     if analysis == "diff":
-        ideal_c, w_i = parse_project_json(project, include_real_world=False)
-        real_c, w_r = parse_project_json(project, include_real_world=True)
+        ideal_c, w_i = build_comps(include_real_world=False)
+        real_c, w_r = build_comps(include_real_world=True)
         out = {
             "valid": True,
             "ideal": solve_mna(ideal_c, freq_hz),
@@ -354,7 +490,7 @@ def main():
             "warnings": sorted(set(w_i + w_r)),
         }
     else:
-        comps, warns = parse_project_json(project, include_real_world=bool(payload.get("include_real_world", False)))
+        comps, warns = build_comps(include_real_world=bool(payload.get("include_real_world", False)))
         if analysis == "thevenin":
             pa, pb = payload.get("port", ["N001", "0"])
             out = solve_thevenin(comps, pa, pb, freq_hz)

@@ -2,6 +2,7 @@ import { Workspace } from './Workspace';
 import { Wire } from '../../types';
 import { ComponentTransform } from '../../electronics/component/ComponentTransform';
 import { ComponentProperties } from '../../electronics/component/ComponentProperties';
+import { SerializedPin } from '../../electronics/component/PinTypes';
 
 export interface ProjectMetadata {
   name: string;
@@ -20,6 +21,7 @@ export interface SerializedComponentData {
   transform: ComponentTransform;
   properties: ComponentProperties;
   metadata: Record<string, any>;
+  pins?: Pick<SerializedPin, 'id' | 'name'>[];
   isSelected?: boolean;
 }
 
@@ -67,6 +69,7 @@ export class ProjectSerializer {
       },
       properties: { ...comp.properties },
       metadata: { ...comp.metadata },
+      pins: comp.pins.map(pin => ({ id: pin.id, name: pin.name })),
       isSelected: comp.isSelected
     }));
 
