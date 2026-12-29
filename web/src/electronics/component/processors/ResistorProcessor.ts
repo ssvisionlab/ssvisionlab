@@ -14,6 +14,23 @@ export class ResistorProcessor implements AppearanceProcessor {
     const { band1, band2, band3 } = this.getResistorBands(ohms);
     const band4 = this.getToleranceColor(toleranceProp);
 
+    const bodyColor =
+      typeof component.properties.color === 'string' && component.properties.color.trim().length > 0
+        ? component.properties.color.trim()
+        : null;
+
+    if (bodyColor) {
+      const explicitBody = svg.querySelector('#resistor-body') as SVGElement | null;
+      if (explicitBody) {
+        explicitBody.setAttribute('fill', bodyColor);
+      } else {
+        const zigzag = svg.querySelector('polyline');
+        if (zigzag) {
+          zigzag.setAttribute('stroke', bodyColor);
+        }
+      }
+    }
+
     const band1Rect = svg.querySelector('#resistor-band-1') as SVGRectElement | null;
     const band2Rect = svg.querySelector('#resistor-band-2') as SVGRectElement | null;
     const band3Rect = svg.querySelector('#resistor-band-3') as SVGRectElement | null;

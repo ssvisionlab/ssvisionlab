@@ -4,6 +4,8 @@ import { SimulationContext } from './SimulationContext';
 import { SimulationScheduler } from './SimulationScheduler';
 import { SimulationEvent, SimulationEventName, SimulationStateName } from './SimulationEvent';
 import { NetStateManager } from './NetStateManager';
+import { AnalogSimulationManager } from '../analog/AnalogSimulationManager';
+import { clearComponentSimulationState, clearWireSimulationState } from '../electrical/realWorldSpecs';
 
 export type SimulationKernelListener = (event: SimulationEvent) => void;
 
@@ -220,13 +222,14 @@ export class SimulationKernel {
       }
     }
 
-    // Force LEDs back to off state
+    // Force all components & wires back to clean healthy baseline (repairs broken LEDs, blown fuses, sparks, burned wires, etc.)
     const components = this.context.workspace.componentManager.getAllComponents();
-    components.forEach(comp => {
-      if (comp.definitionId === 'led') {
-        comp.properties.on = false;
-      }
-    });
+    components.forEach(comp => clearComponentSimulationState(comp));
+    const wires = this.context.workspace.wireManager?.getWires?.() || [];
+    wires.forEach((w: any) => clearWireSimulationState(w));
+
+    (this.context.workspace as any).simulationSummary = null;
+    AnalogSimulationManager.getInstance().reset();
 
     this.runSolver();
 

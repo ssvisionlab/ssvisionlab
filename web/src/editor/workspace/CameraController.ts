@@ -1,5 +1,6 @@
 import { Camera } from './Camera';
 import { Workspace } from './Workspace';
+import { zoomByWheelDelta } from './cadCameraMath';
 
 /**
  * Snapshot of the internal camera controller state for React rendering.
@@ -163,18 +164,22 @@ export class CameraController {
    * @param relativeY Y coordinate relative to the SVG container.
    */
   handleWheelZoom(deltaY: number, relativeX: number, relativeY: number): void {
-    const zoomIntensity = 0.1;
-    const zoomFactor = deltaY < 0 ? 1 + zoomIntensity : 1 - zoomIntensity;
+    const next = zoomByWheelDelta(
+      {
+        panX: this.camera.offset.x,
+        panY: this.camera.offset.y,
+        zoom: this.camera.zoom,
+      },
+      deltaY,
+      relativeX,
+      relativeY
+    );
 
-    const oldZoom = this.camera.zoom;
-    this.camera.setZoom(oldZoom * zoomFactor);
-    const actualNewZoom = this.camera.zoom;
+    this.camera.setZoom(next.zoom);
+    this.camera.offset.x = next.panX;
+    this.camera.offset.y = next.panY;
 
-    const offset = this.camera.offset;
-    offset.x = relativeX - (relativeX - offset.x) * (actualNewZoom / oldZoom);
-    offset.y = relativeY - (relativeY - offset.y) * (actualNewZoom / oldZoom);
-
-    this.workspace.emit('cameraChange', { zoom: actualNewZoom, offset } as any);
+    this.workspace.emit('cameraChange', { zoom: this.camera.zoom, offset: this.camera.offset } as any);
   }
 
   /**

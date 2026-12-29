@@ -27,8 +27,7 @@ export type WorkspaceEventName =
   | 'SimulationStopped'
   | 'SimulationTick'
   | 'DeviceStateChanged'
-  | 'openFPGAProject'
-  | 'openEmbeddedProject';
+  | 'openFPGAProject';
 
 /**
  * Event notification details dispatched to listeners.

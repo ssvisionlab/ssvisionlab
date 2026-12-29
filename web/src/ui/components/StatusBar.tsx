@@ -21,25 +21,25 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   const selectionCount = workspace.selection.selectedComponentIds.length;
 
   return (
-    <div className="h-6 bg-[#0f1319] border-t border-[#1e293b] flex items-center justify-between px-4 text-[10px] text-[#64748b] select-none font-mono">
+    <div className="hidden md:flex h-6 bg-[#0f1319] border-t border-[#1e293b] items-center justify-between px-4 text-[10px] text-[#64748b] select-none font-mono overflow-hidden">
       {/* Left Area: Project & Component Context */}
-      <div className="flex items-center space-x-2">
-        <span className={`w-1.5 h-1.5 rounded-full ${isSimulating ? 'bg-emerald-500 animate-pulse' : 'bg-slate-500'}`} />
-        <span className="text-slate-400 font-bold max-w-[150px] truncate" title={projectName}>
+      <div className="flex items-center space-x-2 min-w-0">
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isSimulating ? 'bg-emerald-500' : 'bg-slate-500'}`} />
+        <span className="text-slate-400 font-bold max-w-[110px] sm:max-w-[150px] truncate" title={projectName}>
           {projectName}
         </span>
-        <span className="text-[#334155]">|</span>
+        <span className="text-[#334155] hidden sm:inline">|</span>
         
         {selectedComponentName ? (
-          <span className="text-[#94a3b8]">Selected: {selectedComponentName}</span>
+          <span className="text-[#94a3b8] hidden sm:inline truncate max-w-[160px]">Selected: {selectedComponentName}</span>
         ) : (
-          <span className="text-slate-650">No Selection</span>
+          <span className="text-slate-650 hidden sm:inline">No Selection</span>
         )}
 
         {workspace.selectedPins.length > 0 && (
           <>
-            <span className="text-[#334155]">|</span>
-            <span className="text-amber-500">
+            <span className="text-[#334155] hidden lg:inline">|</span>
+            <span className="text-amber-500 hidden lg:inline truncate">
               Pins: {workspace.selectedPins.map(p => `${p.parentComponentId.split('_')[0].toUpperCase()}.${p.name}`).join(' ↔ ')}
             </span>
           </>
@@ -47,40 +47,40 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       </div>
 
       {/* Right Area: Tool, Grid, Snap, Selection, Zoom, Simulation, Coordinates */}
-      <div className="flex items-center space-x-3.5">
-        <div className="flex items-center space-x-1">
+      <div className="flex items-center space-x-2.5 sm:space-x-3.5 shrink-0 tabular-nums">
+        <div className="hidden md:flex items-center space-x-1">
           <span className="text-[#334155]">TOOL:</span>
           <span className="text-cyan-400 font-semibold uppercase">{activeTool}</span>
         </div>
 
-        <span className="text-[#334155]">|</span>
+        <span className="text-[#334155] hidden md:inline">|</span>
 
-        <div className="flex items-center space-x-1">
+        <div className="hidden sm:flex items-center space-x-1">
           <span className="text-[#334155]">GRID:</span>
           <span className={workspace.grid.visible ? 'text-emerald-400 font-semibold' : 'text-slate-600'}>
             {workspace.grid.visible ? `ON (${workspace.grid.snapSize}px)` : 'OFF'}
           </span>
         </div>
 
-        <span className="text-[#334155]">|</span>
+        <span className="text-[#334155] hidden lg:inline">|</span>
 
-        <div className="flex items-center space-x-1">
+        <div className="hidden lg:flex items-center space-x-1">
           <span className="text-[#334155]">SNAP:</span>
           <span className={workspace.grid.snapEnabled ? 'text-cyan-400 font-semibold' : 'text-rose-500 font-semibold'}>
             {workspace.grid.snapEnabled ? 'ENABLED' : 'DISABLED'}
           </span>
         </div>
 
-        <span className="text-[#334155]">|</span>
+        <span className="text-[#334155] hidden lg:inline">|</span>
 
-        <div className="flex items-center space-x-1">
+        <div className="hidden md:flex items-center space-x-1">
           <span className="text-[#334155]">SEL:</span>
           <span className={selectionCount > 0 ? 'text-amber-500 font-semibold' : 'text-slate-500'}>
             {selectionCount}
           </span>
         </div>
 
-        <span className="text-[#334155]">|</span>
+        <span className="text-[#334155] hidden sm:inline">|</span>
 
         <div className="flex items-center space-x-1">
           <span className="text-[#334155]">ZOOM:</span>
@@ -96,9 +96,9 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           </span>
         </div>
 
-        <span className="text-[#334155]">|</span>
+        <span className="text-[#334155] hidden xl:inline">|</span>
 
-        <div className="flex items-center space-x-1 text-slate-500">
+        <div className="hidden xl:flex items-center space-x-1 text-slate-500">
           <span>X: {cursorPosition.x} Y: {cursorPosition.y}</span>
         </div>
       </div>

@@ -32,6 +32,16 @@
 
 
 
+html,
+:root {
+  color-scheme: dark;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #24324c #070b14;
+}
+
 body {
   background-color: var(--bg-primary);
   color: var(--text-primary);
@@ -43,45 +53,42 @@ body {
 }
 
 /* Scrollbar Styles */
-* {
-  scrollbar-width: thin !important;
-  scrollbar-color: #30363D transparent !important;
-}
 ::-webkit-scrollbar {
-  width: 6px !important;
-  height: 6px !important;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: transparent !important;
+  background: #070b14;
 }
 ::-webkit-scrollbar-thumb {
-  background: #30363D !important;
-  border-radius: 6px !important;
+  background: #24324c;
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #4b5563 !important;
+  background: #38bdf8;
+}
+::-webkit-scrollbar-corner {
+  background: #070b14;
 }
 
-/* Custom Scrollbar Thin Class */
-.scrollbar-thin {
-  scrollbar-width: thin !important;
-  scrollbar-color: #30363D transparent !important;
-}
-.scrollbar-thin::-webkit-scrollbar {
-  width: 5px !important;
-  height: 5px !important;
-}
-.scrollbar-thin::-webkit-scrollbar-track {
-  background: transparent !important;
-}
-.scrollbar-thin::-webkit-scrollbar-thumb {
-  background: #30363D !important;
-  border-radius: 4px !important;
-}
-.scrollbar-thin::-webkit-scrollbar-thumb:hover {
-  background: #4b5563 !important;
+.scrollbar-thin,
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #24324c #070b14;
 }
 
+.scrollbar-none,
+.scrollbar-hide,
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar,
+.scrollbar-hide::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 
 /* Typography Utilities */
 h1, h2, h3, h4, h5, h6 {
@@ -795,4 +802,59 @@ a:hover {
   background-size: 20px 20px;
 }
 
+/* Touch-friendly baseline across phones, tablets, and touch laptops */
+html,
+body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+label,
+[role="button"],
+input[type="checkbox"],
+input[type="radio"],
+select {
+  touch-action: manipulation;
+}
+
+.overflow-auto,
+.overflow-y-auto,
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (pointer: coarse) {
+  .touch-coarse-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .touch-coarse-dock {
+    width: 92px;
+  }
+
+  .touch-coarse-dock button {
+    min-height: 36px;
+  }
+}
+
+@keyframes topbar-indeterminate-sweep {
+  0% {
+    transform: translateX(-100%) scaleX(0.45);
+  }
+  50% {
+    transform: translateX(35%) scaleX(0.75);
+  }
+  100% {
+    transform: translateX(130%) scaleX(0.45);
+  }
+}
+
+.topbar-progress-indeterminate {
+  width: 55%;
+  transform-origin: left center;
+  animation: topbar-indeterminate-sweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
 

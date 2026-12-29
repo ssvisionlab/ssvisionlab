@@ -1,69 +1,51 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
-import { 
-  X, 
-  Search, 
-  Sparkles,
+import {
+  X,
+  Search,
+  FlaskConical,
   FileCode,
   Layers,
-  ChevronRight,
   Sliders,
   Maximize2,
-  FolderOpen,
-  Save,
-  RotateCw
+  Hash
 } from 'lucide-react';
 import Editor, { Monaco } from '@monaco-editor/react';
 
-import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
-import { useLayoutStore } from '../../../core/state/useLayoutStore';
+import { useFPGAContextSafe } from '../../workspaces/fpga/FPGAWorkbenchContext';
 import { ProjectTree } from './ProjectTree';
-import { EngineeringKernel } from '../../../core/kernel/EngineeringKernel';
-import { EditorServices } from '../../../core/compiler/CompilerFrontEnd';
-import { HDLCompiler } from '../../../core/tal/fpgaEngine';
-import { logAudit } from '../../../core/syncAudit';
+import { FPGAProject } from './types';
 
-export const HDLEditor: React.FC = () => {
-  const { project, setProject, handleSave, handleCompile, activeJob } = useFPGAContext();
-  const { rightPanelOpen, setRightPanelOpen } = useLayoutStore();
+export interface HDLEditorProps {
+  project?: FPGAProject;
+  diagnostics?: any[];
+  onUpdateFile?: (path: string, content: string) => void;
+  onCloseFile?: (path: string) => void;
+  onSelectFile?: (path: string) => void;
+  onCreateFile?: (path: string, content: string, isTestbench?: boolean) => void;
+  onDeleteFile?: (path: string) => void;
+  onCursorPositionChange?: (line: number, column: number) => void;
+}
 
-  // Add global key listener for saving the project (Ctrl+S / Cmd+S)
-  useEffect(() => {
-    const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        handleSave();
-      }
-    };
-    window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [handleSave]);
-  
+export const HDLEditor: React.FC<HDLEditorProps> = (props) => {
+  const ctx = useFPGAContextSafe();
+  const project = props.project ?? ctx?.project ?? null;
+  const setProject = ctx?.setProject;
+
   if (!project) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-[#080c14] text-slate-500 font-mono text-xs">
-        No active project.
+      <div className="flex-1 flex items-center justify-center bg-[#080c14] text-slate-500 font-mono text-xs h-full">
+        No project
       </div>
     );
   }
 
   const activeFile = project.activeFilePath ? project.files[project.activeFilePath] : null;
   const content = activeFile ? activeFile.content : '';
-  
-  // Real-time Language Server compilation & Static Analysis (DRC)
-  const diagnostics = useMemo(() => {
-    if (!project || !project.files) return [];
-    try {
-      const res = HDLCompiler.compile(project.files, false, false);
-      return res.diagnostics.filter(d => d.file === activeFile?.path);
-    } catch (e) {
-      console.warn('Real-time diagnostics compilation failed:', e);
-      return [];
-    }
-  }, [project.files, activeFile?.path]);
 
-  const onUpdateFile = (path: string, val: string) => {
-    logAudit('Stage 2: Editor Document State', path, val);
-    setProject(prev => {
+  const diagnostics: any[] = props.diagnostics ?? [];
+
+  const onUpdateFile = props.onUpdateFile ?? ((path: string, val: string) => {
+    setProject?.(prev => {
       if (!prev) return prev;
       return {
         ...prev,
@@ -73,28 +55,34 @@ export const HDLEditor: React.FC = () => {
         }
       };
     });
-  };
+  });
 
-  const onCloseFile = (path: string) => {
-    setProject(prev => {
+  const onCloseFile = props.onCloseFile ?? ((path: string) => {
+    setProject?.(prev => {
       if (!prev) return prev;
       const openFilePaths = prev.openFilePaths.filter(p => p !== path);
-      const activeFilePath = prev.activeFilePath === path 
+      const activeFilePath = prev.activeFilePath === path
         ? (openFilePaths.length > 0 ? openFilePaths[openFilePaths.length - 1] : null)
         : prev.activeFilePath;
       return { ...prev, openFilePaths, activeFilePath };
     });
-  };
+  });
 
-  const onSelectFile = (path: string) => {
-    setProject(prev => {
+  const onSelectFile = props.onSelectFile ?? ((path: string) => {
+    setProject?.(prev => {
       if (!prev) return prev;
-      return { ...prev, activeFilePath: path };
+      return {
+        ...prev,
+        openFilePaths: prev.openFilePaths.includes(path)
+          ? prev.openFilePaths
+          : [...prev.openFilePaths, path],
+        activeFilePath: path
+      };
     });
-  };
+  });
 
-  const onCreateFile = (path: string, fileContent: string, isTestbench = false) => {
-    setProject(prev => {
+  const onCreateFile = props.onCreateFile ?? ((path: string, fileContent: string, isTestbench = false) => {
+    setProject?.(prev => {
       if (!prev) return prev;
       return {
         ...prev,
@@ -104,50 +92,65 @@ export const HDLEditor: React.FC = () => {
             name: path.split('/').pop() || path,
             path,
             content: fileContent,
-            language: 'verilog',
+            language: path.endsWith('.xdc')
+              ? 'xdc'
+              : path.endsWith('.pcf')
+                ? 'pcf'
+                : path.endsWith('.vcd')
+                  ? 'vcd'
+                  : path.endsWith('.log')
+                    ? 'log'
+                    : path.endsWith('.json')
+                      ? 'json'
+                      : path.endsWith('.sv')
+                        ? 'systemverilog'
+                        : 'verilog',
             isDirty: true,
             isTestbench
           }
         },
-        openFilePaths: [...prev.openFilePaths, path],
+        openFilePaths: prev.openFilePaths.includes(path)
+          ? prev.openFilePaths
+          : [...prev.openFilePaths, path],
         activeFilePath: path
       };
     });
-  };
+  });
 
-  const onDeleteFile = (path: string) => {
-    setProject(prev => {
+  const onDeleteFile = props.onDeleteFile ?? ((path: string) => {
+    setProject?.(prev => {
       if (!prev) return prev;
-      const files = { ...prev.files };
-      delete files[path];
-      const openFilePaths = prev.openFilePaths.filter(p => p !== path);
-      const activeFilePath = prev.activeFilePath === path 
-        ? (openFilePaths.length > 0 ? openFilePaths[openFilePaths.length - 1] : null)
-        : prev.activeFilePath;
-      const updatedProject = { ...prev, files, openFilePaths, activeFilePath };
-      // Auto-save the project so deletion is persisted immediately on the backend
-      const kernel = EngineeringKernel.getInstance();
-      kernel.projectService.saveProject({ project: updatedProject as any })
-        .catch(err => console.warn('[onDeleteFile] Auto-save failed:', err));
-      return updatedProject;
+      const nextFiles = { ...prev.files };
+      delete nextFiles[path];
+      const nextOpen = prev.openFilePaths.filter(p => p !== path);
+      return {
+        ...prev,
+        files: nextFiles,
+        openFilePaths: nextOpen,
+        activeFilePath: prev.activeFilePath === path ? nextOpen[0] ?? null : prev.activeFilePath
+      };
     });
-  };
+  });
 
-  const editorServices = useMemo(() => new EditorServices(), []);
-  const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
-
-  const onCursorPositionChange = (line: number, column: number) => {
-    setCursorPos({ line, column });
-  };
+  const onCursorPositionChange = props.onCursorPositionChange ?? ((_line: number, _column: number) => {
+    // Cursor position callback placeholder
+  });
 
   const editorRef = useRef<any>(null);
   const monacoInstanceRef = useRef<Monaco | null>(null);
-  const [showProjectTree, setShowProjectTree] = useState(false);
+  const [showOutline, setShowOutline] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : false
+  );
+  const [showFileTree, setShowFileTree] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : false
+  );
 
-  const activeFileRef = useRef(activeFile);
-  useEffect(() => {
-    activeFileRef.current = activeFile;
-  }, [activeFile]);
+  const handleSelectFromTree = (path: string) => {
+    onSelectFile(path);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setShowFileTree(false);
+    }
+  };
 
   // Sync compilation diagnostics with Monaco markers
   useEffect(() => {
@@ -190,159 +193,13 @@ export const HDLEditor: React.FC = () => {
     return 'plaintext';
   };
 
-  const handleSaveRef = useRef(handleSave);
-  useEffect(() => {
-    handleSaveRef.current = handleSave;
-  }, [handleSave]);
-
   const handleEditorDidMount = (editor: any, monaco: Monaco) => {
     editorRef.current = editor;
     monacoInstanceRef.current = monaco;
 
-    // Register Ctrl+S save command inside Monaco using a fresh ref
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-       handleSaveRef.current();
-    });
-
-    // Register Language Server Providers using EditorServices
     try {
-      // Hover Provider
-      monaco.languages.registerHoverProvider('verilog', {
-        provideHover: (model: any, position: any) => {
-          const currentFile = activeFileRef.current;
-          if (!currentFile) return null;
-          const info = editorServices.getHoverInfo(
-            currentFile.path,
-            position.lineNumber,
-            position.column
-          );
-          if (info) {
-            return {
-              contents: [{ value: info }]
-            };
-          }
-          return null;
-        }
-      });
-
-      // Definition Provider (F12)
-      monaco.languages.registerDefinitionProvider('verilog', {
-        provideDefinition: (model: any, position: any) => {
-          const currentFile = activeFileRef.current;
-          if (!currentFile) return null;
-          const loc = editorServices.getDefinition(
-            currentFile.path,
-            position.lineNumber,
-            position.column
-          );
-          if (loc) {
-            const targetUri = monaco.Uri.parse(loc.file);
-            return {
-              uri: model.uri.path.endsWith(loc.file) ? model.uri : targetUri,
-              range: {
-                startLineNumber: loc.line,
-                startColumn: loc.column,
-                endLineNumber: loc.line,
-                endColumn: loc.column + 10
-              }
-            };
-          }
-          return null;
-        }
-      });
-
-      // References Provider (Shift+F12)
-      monaco.languages.registerReferenceProvider('verilog', {
-        provideReferences: (model: any, position: any) => {
-          const currentFile = activeFileRef.current;
-          if (!currentFile) return [];
-          const refs = editorServices.getReferences(
-            currentFile.path,
-            position.lineNumber,
-            position.column
-          );
-          return refs.map(loc => ({
-            uri: model.uri.path.endsWith(loc.file) ? model.uri : monaco.Uri.parse(loc.file),
-            range: {
-              startLineNumber: loc.line,
-              startColumn: loc.column,
-              endLineNumber: loc.line,
-              endColumn: loc.column + 10
-            }
-          }));
-        }
-      });
-
-      // Rename Provider
-      monaco.languages.registerRenameProvider('verilog', {
-        provideRenameEdits: (model: any, position: any, newName: string) => {
-          const currentFile = activeFileRef.current;
-          if (!currentFile) return null;
-          const edits = editorServices.renameSymbol(
-            currentFile.path,
-            position.lineNumber,
-            position.column,
-            newName
-          );
-          
-          const resourceEdits = edits.map(edit => ({
-            resource: model.uri,
-            versionId: undefined,
-            textEdit: {
-              range: {
-                startLineNumber: edit.line,
-                startColumn: edit.column,
-                endLineNumber: edit.line,
-                endColumn: edit.column + edit.length
-              },
-              text: edit.text
-            }
-          }));
-
-          return {
-            edits: resourceEdits
-          };
-        }
-      });
-
-      // Signature Help Provider
-      monaco.languages.registerSignatureHelpProvider('verilog', {
-        signatureHelpTriggerCharacters: ['(', ','],
-        provideSignatureHelp: (model: any, position: any) => {
-          const currentFile = activeFileRef.current;
-          if (!currentFile) return null;
-          const help = editorServices.signatureHelp(
-            currentFile.path,
-            position.lineNumber,
-            position.column
-          );
-          if (help) {
-            return {
-              value: {
-                activeParameter: help.activeParameter,
-                activeSignature: 0,
-                signatures: help.signatures.map(s => ({
-                  label: s.label,
-                  parameters: s.parameters.map(p => ({
-                    label: p.label,
-                    documentation: p.documentation
-                  }))
-                }))
-              },
-              dispose: () => {}
-            };
-          }
-          return null;
-        }
-      });
-
-      // Auto-Completion Provider
       monaco.languages.registerCompletionItemProvider('verilog', {
-        triggerCharacters: ['.'],
         provideCompletionItems: (model: any, position: any) => {
-          const currentFile = activeFileRef.current;
-          if (!currentFile) return { suggestions: [] };
-
           const word = model.getWordAtPosition(position);
           const range = {
             startLineNumber: position.lineNumber,
@@ -351,43 +208,79 @@ export const HDLEditor: React.FC = () => {
             endColumn: word ? word.endColumn : position.column
           };
 
-          const prefix = word ? word.word : '';
-          const compList = editorServices.completion(
-            currentFile.path,
-            position.lineNumber,
-            position.column,
-            prefix
-          );
-
-          const suggestions = compList.map(item => {
-            let kind = monaco.languages.CompletionItemKind.Variable;
-            if (item.kind === 'keyword') kind = monaco.languages.CompletionItemKind.Keyword;
-            else if (item.kind === 'module') kind = monaco.languages.CompletionItemKind.Class;
-            else if (item.kind === 'port') kind = monaco.languages.CompletionItemKind.Interface;
-            else if (item.kind === 'function') kind = monaco.languages.CompletionItemKind.Function;
-            else if (item.kind === 'task') kind = monaco.languages.CompletionItemKind.Method;
-
-            return {
-              label: item.label,
-              kind,
-              detail: item.detail,
-              insertText: item.label,
-              range
-            };
-          });
-
+          const suggestions = [
+            {
+              label: 'module',
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: 'module ${1:name} (\n\tinput wire clk,\n\tinput wire rst,\n\tinput wire [1:0] sw,\n\toutput reg [1:0] led\n);\n\n\t$0\n\nendmodule',
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              range,
+              documentation: 'Declare a top-level hardware module design unit.'
+            },
+            {
+              label: 'always',
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: 'always @(posedge clk or posedge rst) begin\n\tif (rst) begin\n\t\t$1\n\tend else begin\n\t\t$0\n\tend\nend',
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              range,
+              documentation: 'A procedural always block sensitive to clock edges.'
+            },
+            {
+              label: 'assign',
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: 'assign ${1:lhs} = ${2:rhs};',
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              range,
+              documentation: 'Combinational continuous assignment net driver.'
+            },
+            {
+              label: 'parameter',
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: 'parameter ${1:NAME} = ${2:value};',
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              range,
+              documentation: 'Overridable compile-time logic parameters constant.'
+            },
+            {
+              label: 'initial',
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: 'initial begin\n\t$0\nend',
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              range,
+              documentation: 'Procedural testbench initialization simulation block.'
+            }
+          ];
           return { suggestions };
         }
       });
 
-    } catch (err) {
-      console.warn('Error registering language server features in Monaco:', err);
+      monaco.languages.registerHoverProvider('verilog', {
+        provideHover: (model: any, position: any) => {
+          const word = model.getWordAtPosition(position);
+          if (!word) return null;
+
+          const docs: Record<string, string> = {
+            module: '**module**: Defines a hardware component module with interfaces.',
+            always: '**always**: Clock-synchronous or event-driven logic process block.',
+            assign: '**assign**: Continuous driver routing input values directly to wires.',
+            parameter: '**parameter**: Module-scoped compile-time customization constant.',
+            wire: '**wire**: Connection net representing combinational trace wires.',
+            reg: '**reg**: Registers representing storage cells triggered on clock edges.'
+          };
+
+          const doc = docs[word.word.toLowerCase()];
+          if (doc) {
+            return { contents: [{ value: doc }] };
+          }
+          return null;
+        }
+      });
+    } catch {
+      // Ignore provider duplicate registration errors
     }
 
     editor.onDidChangeCursorPosition((e: any) => {
-      if (onCursorPositionChange) {
-        onCursorPositionChange(e.position.lineNumber, e.position.column);
-      }
+      onCursorPositionChange(e.position.lineNumber, e.position.column);
     });
 
     monaco.editor.defineTheme('ssvisionlab-theme', {
@@ -426,28 +319,19 @@ export const HDLEditor: React.FC = () => {
   // Generate a testbench template for the active Verilog file
   const generateTestbenchTemplate = () => {
     if (!activeFile || activeFile.isTestbench) return;
-    
+
     const moduleName = activeFile.name.replace('.v', '');
-    const tbFileName = `${moduleName}_tb.v`;
+    const tbFileName = `${moduleName}_tb.tb.v`;
     const tbPath = `testbench/${tbFileName}`;
 
     const inputs: string[] = [];
     const outputs: string[] = [];
-    
-    const docSymbols = editorServices.getDocumentSymbols(activeFile.path);
-    for (const sym of docSymbols) {
-      if (sym.kind === 'module' && sym.children) {
-        for (const child of sym.children) {
-          if (child.kind === 'port') {
-            if (child.detail.includes('input')) {
-              inputs.push(child.name);
-            } else if (child.detail.includes('output')) {
-              outputs.push(child.name);
-            }
-          }
-        }
-      }
-    }
+
+    const inputMatches = content.matchAll(/input\s+(?:wire\s+|reg\s+)?(?:\[\d+:\d+\]\s+)?(\w+)/g);
+    const outputMatches = content.matchAll(/output\s+(?:wire\s+|reg\s+)?(?:\[\d+:\d+\]\s+)?(\w+)/g);
+
+    for (const match of inputMatches) inputs.push(match[1]);
+    for (const match of outputMatches) outputs.push(match[1]);
 
     const tbContent = `// Simulation Testbench Template for ${moduleName}
 \`timescale 1ns / 1ps
@@ -480,13 +364,13 @@ ${inputs.filter(i => i !== 'clk' && i !== 'rst').map(i => `        ${i} = 0;`).j
         // Wait 100 ns for global reset to finish
         #100;
         rst = 0;
-        
+
         // Add stimulus here
         #50;
 ${inputs.filter(i => i !== 'clk' && i !== 'rst').map(i => `        ${i} = 1;`).join('\n')}
         #40;
 ${inputs.filter(i => i !== 'clk' && i !== 'rst').map(i => `        ${i} = 0;`).join('\n')}
-        
+
         #200;
         $finish;
     end
@@ -503,7 +387,7 @@ endmodule
     onSelectFile(tbPath);
   };
 
-  // Outline parsing powered by Compiler Front-End and Engineering Database
+  // Outline parsing memoized for performance
   const outline = useMemo(() => {
     const modules: string[] = [];
     const inputs: string[] = [];
@@ -512,181 +396,296 @@ endmodule
     const internalRegs: string[] = [];
     const internalWires: string[] = [];
 
-    if (!activeFile) return { modules, inputs, outputs, parameters, regs: internalRegs, wires: internalWires };
+    if (!content) return { modules, inputs, outputs, parameters, regs: internalRegs, wires: internalWires };
 
-    const docSymbols = editorServices.getDocumentSymbols(activeFile.path);
-    for (const sym of docSymbols) {
-      if (sym.kind === 'module') {
-        modules.push(sym.name);
-        if (sym.children) {
-          for (const child of sym.children) {
-            if (child.kind === 'port') {
-              if (child.detail.includes('input')) {
-                inputs.push(child.name);
-              } else if (child.detail.includes('output')) {
-                outputs.push(child.name);
-              }
-            } else if (child.kind === 'parameter') {
-              parameters.push(child.name);
-            } else if (child.kind === 'signal') {
-              if (child.detail.includes('reg') || child.detail.includes('logic')) {
-                internalRegs.push(child.name);
-              } else if (child.detail.includes('wire')) {
-                internalWires.push(child.name);
-              }
-            }
-          }
-        }
+    const modMatches = content.matchAll(/module\s+(\w+)/g);
+    for (const m of modMatches) modules.push(m[1]);
+
+    const inputMatches = content.matchAll(/input\s+(?:wire\s+|reg\s+)?(?:\[\d+:\d+\]\s+)?(\w+)/g);
+    for (const m of inputMatches) inputs.push(m[1]);
+
+    const outputMatches = content.matchAll(/output\s+(?:wire\s+|reg\s+)?(?:\[\d+:\d+\]\s+)?(\w+)/g);
+    for (const m of outputMatches) outputs.push(m[1]);
+
+    const paramMatches = content.matchAll(/(?:parameter|localparam)\s+(\w+)\s*=/g);
+    for (const m of paramMatches) parameters.push(m[1]);
+
+    const regMatches = content.matchAll(/\breg\s+(?:\[\d+:\d+\]\s+)?(\w+)/g);
+    for (const m of regMatches) {
+      const rName = m[1];
+      if (rName !== 'reg' && rName !== 'wire' && !outputs.includes(rName)) {
+        internalRegs.push(rName);
+      }
+    }
+
+    const wireMatches = content.matchAll(/\bwire\s+(?:\[\d+:\d+\]\s+)?(\w+)/g);
+    for (const m of wireMatches) {
+      const wName = m[1];
+      if (wName !== 'reg' && wName !== 'wire' && !inputs.includes(wName)) {
+        internalWires.push(wName);
       }
     }
 
     return { modules, inputs, outputs, parameters, regs: internalRegs, wires: internalWires };
-  }, [activeFile, content, editorServices]);
+  }, [content]);
 
-  const breadcrumbs = useMemo(() => {
-    if (!activeFile) return ['projects', project.name];
-    return editorServices.getBreadcrumbs(activeFile.path, cursorPos.line, cursorPos.column);
-  }, [activeFile, cursorPos, editorServices, project.name]);
+  const outlineContent = (
+    <>
+      <div className="flex items-center justify-between text-slate-400 font-bold border-b border-slate-800/80 pb-2 uppercase tracking-wider text-[10px]">
+        <span className="flex items-center gap-1.5">
+          <Layers size={13} className="text-sky-400" />
+          Outline
+        </span>
+        <button
+          onClick={() => setShowOutline(false)}
+          className="lg:hidden p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white bg-transparent border-none cursor-pointer"
+          aria-label="Close outline"
+        >
+          <X size={14} />
+        </button>
+      </div>
 
-  return (
-    <div className="flex-1 flex flex-col bg-[#080c14] relative overflow-hidden h-full border border-slate-800/80 rounded-lg">
-      
-      {/* Breadcrumbs Navigation (F20) */}
-      {activeFile && (
-        <div className="h-7 bg-[#05080f] border-b border-slate-800/60 flex items-center px-4 text-[10px] font-mono text-slate-500 gap-1.5 shrink-0 select-none">
-          {breadcrumbs.map((crumb, cIdx) => (
-            <React.Fragment key={`${crumb}_${cIdx}`}>
-              {cIdx > 0 && <ChevronRight size={10} />}
-              <span className={cIdx === breadcrumbs.length - 1 ? "text-sky-400 font-bold" : ""}>
-                {crumb}
-              </span>
-            </React.Fragment>
-          ))}
-        </div>
+      {outline.modules.length === 0 && (
+        <div className="text-[11px] text-slate-500 py-2">No modules</div>
       )}
 
-      {/* Editor Tab bar */}
-      <div className="h-9 bg-[#04060a] border-b border-slate-800 flex items-center justify-between px-2 shrink-0 select-none">
-        <div className="flex items-center gap-1 overflow-x-auto max-w-[70%] scrollbar-none h-full">
-          {project.openFilePaths.filter((path, idx) => project.openFilePaths.indexOf(path) === idx).map(path => {
-            const file = project.files[path];
-            if (!file) return null;
-            const isActive = project.activeFilePath === path;
+      {outline.modules.map(modName => (
+        <div key={modName} className="flex flex-col gap-2.5">
+          <div className="text-xs font-bold text-sky-400 flex items-center gap-1.5">
+            <FileCode size={12} />
+            <span className="truncate">{modName}</span>
+          </div>
 
-            return (
-              <div
-                key={path}
-                className={`h-full px-3 flex items-center gap-2 border-r border-slate-800/80 cursor-pointer text-xs font-semibold transition-all ${isActive ? 'bg-[#080c14] text-sky-400 border-t-2 border-t-sky-500 font-bold' : 'text-slate-500 hover:text-slate-300 hover:bg-slate-900/40'}`}
-                onClick={() => onSelectFile(path)}
-              >
-                <FileCode size={12} className={isActive ? 'text-sky-400' : 'text-slate-500'} />
-                <span>{file.name}</span>
-                {file.isDirty && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" title="Unsaved edits" />
-                )}
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCloseFile(path);
-                  }}
-                  className="p-0.5 rounded hover:bg-slate-800 text-slate-500 hover:text-rose-400 border-none bg-transparent cursor-pointer"
-                >
-                  <X size={10} />
-                </button>
+          {outline.parameters.length > 0 && (
+            <div className="flex flex-col gap-1 pl-3">
+              <div className="text-[9px] uppercase font-bold text-slate-500">Params</div>
+              {outline.parameters.map(p => (
+                <div key={p} className="text-amber-400/90 pl-1.5 truncate">{p}</div>
+              ))}
+            </div>
+          )}
+
+          {outline.inputs.length > 0 && (
+            <div className="flex flex-col gap-1 pl-3">
+              <div className="text-[9px] uppercase font-bold text-slate-500">In</div>
+              {outline.inputs.map(i => (
+                <div key={i} className="text-emerald-400/95 pl-1.5 flex items-center gap-1.5 truncate">
+                  <Sliders size={10} className="shrink-0" />
+                  <span className="truncate">{i}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {outline.outputs.length > 0 && (
+            <div className="flex flex-col gap-1 pl-3">
+              <div className="text-[9px] uppercase font-bold text-slate-500">Out</div>
+              {outline.outputs.map(o => (
+                <div key={o} className="text-rose-400/95 pl-1.5 flex items-center gap-1.5 truncate">
+                  <Maximize2 size={10} className="shrink-0" />
+                  <span className="truncate">{o}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {(outline.regs.length > 0 || outline.wires.length > 0) && (
+            <div className="flex flex-col gap-1 pl-3">
+              <div className="text-[9px] uppercase font-bold text-slate-500">Nets</div>
+              {outline.regs.map(r => (
+                <div key={r} className="text-slate-400 pl-1.5 truncate">reg {r}</div>
+              ))}
+              {outline.wires.map(w => (
+                <div key={w} className="text-slate-400 pl-1.5 truncate">wire {w}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </>
+  );
+
+  return (
+    <div className="flex-1 flex flex-col bg-[#060a13] relative overflow-hidden h-full">
+      {/* Main Split: Responsive File Tree + Editor Column */}
+      <div className="flex-1 flex overflow-hidden relative min-h-0">
+        {showFileTree && (
+          <>
+            <div className="hidden md:flex h-full shrink-0">
+              <ProjectTree
+                project={project}
+                onSelectFile={handleSelectFromTree}
+                onCreateFile={onCreateFile}
+                onDeleteFile={onDeleteFile}
+              />
+            </div>
+            <div className="md:hidden absolute inset-0 z-30 flex">
+              <div className="w-64 max-w-[82%] h-full shadow-2xl">
+                <ProjectTree
+                  project={project}
+                  onSelectFile={handleSelectFromTree}
+                  onCreateFile={onCreateFile}
+                  onDeleteFile={onDeleteFile}
+                  onClose={() => setShowFileTree(false)}
+                />
               </div>
-            );
-          })}
+              <div
+                className="flex-1 bg-slate-950/60 backdrop-blur-[1px]"
+                onClick={() => setShowFileTree(false)}
+              />
+            </div>
+          </>
+        )}
+
+        <div className="flex-1 flex flex-col bg-[#080c14] relative overflow-hidden h-full min-w-0">
+          {/* Editor Tab Bar & Icon Toolbar */}
+          <div className="h-10 sm:h-9 bg-[#04060a] border-b border-slate-800 flex items-center justify-between px-1.5 gap-1.5 shrink-0 select-none">
+            <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto scrollbar-none h-full">
+              {project.openFilePaths
+                .filter((path, idx) => project.openFilePaths.indexOf(path) === idx)
+                .map(path => {
+                  const file = project.files[path];
+              if (!file) return null;
+              const isActive = project.activeFilePath === path;
+
+              return (
+                <div
+                  key={path}
+                  className={`h-full px-2.5 sm:px-3 flex items-center gap-1.5 border-r border-slate-800/80 cursor-pointer text-xs whitespace-nowrap shrink-0 transition-colors ${
+                    isActive
+                      ? 'bg-[#080c14] text-sky-400 border-t-2 border-t-sky-500 font-semibold'
+                      : 'text-slate-500 hover:text-slate-300 hover:bg-slate-900/40'
+                  }`}
+                  onClick={() => onSelectFile(path)}
+                >
+                  <FileCode size={13} className={isActive ? 'text-sky-400 shrink-0' : 'text-slate-500 shrink-0'} />
+                  <span>{file.name}</span>
+                  {file.isDirty && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" title="Unsaved" />
+                  )}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCloseFile(path);
+                    }}
+                    aria-label={`Close ${file.name}`}
+                    className="p-1 rounded hover:bg-slate-800 text-slate-500 hover:text-rose-400 border-none bg-transparent cursor-pointer"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              );
+            })}
         </div>
 
-        {/* Action icons */}
+        {/* Icon-driven Action Toolbar */}
         {activeFile && (
-          <div className="flex items-center gap-2 text-slate-400 px-2 font-bold shrink-0">
-            <button
-              onClick={handleSave}
-              className="flex items-center gap-1 px-2 py-1 rounded bg-sky-500/10 border border-sky-400/20 text-sky-400 hover:bg-sky-500/20 text-[10px] font-extrabold uppercase tracking-wide transition-all cursor-pointer"
-              title="Save Project (Ctrl+S)"
-            >
-              <Save size={11} />
-              Save
-            </button>
+          <div className="flex items-center gap-1 text-slate-400 shrink-0">
             {!activeFile.isTestbench && activeFile.name.endsWith('.v') && (
               <button
                 onClick={generateTestbenchTemplate}
-                className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/10 border border-amber-400/20 text-amber-400 hover:bg-amber-500/20 text-[10px] font-extrabold uppercase tracking-wide transition-all cursor-pointer"
-                title="Create simulation testbench"
+                className="flex items-center gap-1 h-8 sm:h-7 px-2 rounded bg-amber-500/10 border border-amber-400/25 text-amber-400 hover:bg-amber-500/20 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                title="Generate testbench"
+                aria-label="Generate testbench"
               >
-                <Sparkles size={11} className="animate-pulse" />
-                Testbench
+                <FlaskConical size={13} />
+                <span className="hidden sm:inline">TB</span>
               </button>
             )}
-            <button 
-              onClick={handleSearch} 
-              className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white border-none bg-transparent cursor-pointer"
-              title="Search and Replace (Ctrl+F)"
+            <button
+              onClick={handleSearch}
+              className="w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded hover:bg-slate-800 text-slate-400 hover:text-white border-none bg-transparent cursor-pointer"
+              title="Find"
+              aria-label="Find"
             >
-              <Search size={13} />
+              <Search size={14} />
             </button>
-            <button 
-              onClick={handleGoToLine} 
-              className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-[9px] rounded border border-slate-700 cursor-pointer"
-              title="Jump to line"
+            <button
+              onClick={handleGoToLine}
+              className="w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded hover:bg-slate-800 text-slate-400 hover:text-white border-none bg-transparent cursor-pointer"
+              title="Go to line"
+              aria-label="Go to line"
             >
-              Go To Line
+              <Hash size={14} />
             </button>
-            <button 
-              onClick={() => setRightPanelOpen(!rightPanelOpen)}
-              className={`p-1 rounded border border-slate-800 cursor-pointer flex items-center transition-all ${rightPanelOpen ? 'bg-sky-500/10 text-sky-400 border-sky-500/20' : 'bg-transparent text-slate-500 hover:bg-slate-800'}`}
-              title="Toggle Module Outline sidepane"
-            >
-              <Layers size={13} />
-            </button>
+            {activeFile.name.endsWith('.v') && (
+              <button
+                onClick={() => setShowOutline(!showOutline)}
+                className={`w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded border cursor-pointer transition-colors ${
+                  showOutline
+                    ? 'bg-sky-500/15 text-sky-400 border-sky-500/30'
+                    : 'bg-transparent text-slate-400 border-transparent hover:bg-slate-800 hover:text-white'
+                }`}
+                title="Module outline"
+                aria-label="Toggle module outline"
+              >
+                <Layers size={14} />
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {/* Main editor area */}
-      <div className="flex-1 flex overflow-hidden">
+      {/* Main Editor + Responsive Outline */}
+      <div className="flex-1 flex overflow-hidden relative min-h-0">
         {activeFile ? (
-          <div className="flex-1 relative h-full overflow-hidden">
-            <Editor
-              key={activeFile.path}
-              height="100%"
-              language={getLanguage(activeFile.name)}
-              theme="vs-dark"
-              value={content}
-              onChange={(val) => {
-                if (val !== undefined) {
-                  logAudit('Stage 1: Monaco Editor', activeFile.path, val);
-                  onUpdateFile(activeFile.path, val);
-                }
-              }}
-              onMount={handleEditorDidMount}
-              options={{
-                fontSize: 13,
-                fontFamily: '"JetBrains Mono", "Fira Code", monospace',
-                minimap: { enabled: true },
-                lineNumbers: 'on',
-                scrollBeyondLastLine: false,
-                automaticLayout: true,
-                tabSize: 4,
-                bracketPairColorization: { enabled: true },
-                renderLineHighlight: 'all',
-                 guides: { bracketPairs: true },
-                stickyScroll: { enabled: true }
-              }}
-            />
-          </div>
+          <>
+            <div className="flex-1 relative h-full min-w-0 overflow-hidden">
+              <Editor
+                height="100%"
+                language={getLanguage(activeFile.name)}
+                theme="vs-dark"
+                value={content}
+                onChange={(val) => {
+                  if (val !== undefined) {
+                    onUpdateFile(activeFile.path, val);
+                  }
+                }}
+                onMount={handleEditorDidMount}
+                options={{
+                  fontSize: 13,
+                  fontFamily: '"JetBrains Mono", "Fira Code", monospace',
+                  minimap: { enabled: false },
+                  lineNumbers: 'on',
+                  scrollBeyondLastLine: false,
+                  automaticLayout: true,
+                  tabSize: 4,
+                  bracketPairColorization: { enabled: true },
+                  renderLineHighlight: 'all',
+                  guides: { bracketPairs: true },
+                  stickyScroll: { enabled: false }
+                }}
+              />
+            </div>
+
+            {/* Desktop docked outline */}
+            {showOutline && activeFile.name.endsWith('.v') && (
+              <>
+                <div className="hidden lg:flex w-52 border-l border-slate-800 bg-[#04060a]/80 p-3 flex-col gap-3 font-mono text-[11px] overflow-y-auto shrink-0 select-none">
+                  {outlineContent}
+                </div>
+
+                {/* Mobile/Tablet overlay drawer */}
+                <div className="lg:hidden absolute inset-0 z-30 flex justify-end">
+                  <div
+                    className="flex-1 bg-black/50 backdrop-blur-[1px]"
+                    onClick={() => setShowOutline(false)}
+                  />
+                  <div className="w-60 max-w-[80%] h-full border-l border-slate-800 bg-[#04060a] p-3 flex flex-col gap-3 font-mono text-[11px] overflow-y-auto shadow-2xl select-none">
+                    {outlineContent}
+                  </div>
+                </div>
+              </>
+            )}
+          </>
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-500 gap-3">
-            <FileCode size={40} className="text-slate-700" />
-            <h3 className="text-slate-400 font-bold text-sm">
-              {Object.keys(project.files).length === 0 ? "No HDL files" : "No Active File"}
-            </h3>
-            <p className="text-xs max-w-xs text-slate-600 leading-relaxed">
-              {Object.keys(project.files).length === 0 ? "Create a file to begin." : "Select a file from the project tree to begin writing Verilog or editing physical pin constraints."}
-            </p>
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-slate-500 gap-2">
+            <FileCode size={36} className="text-slate-700" strokeWidth={1.25} />
+            <span className="text-slate-400 font-semibold text-xs">Pick a file</span>
           </div>
         )}
+      </div>
+        </div>
       </div>
     </div>
   );

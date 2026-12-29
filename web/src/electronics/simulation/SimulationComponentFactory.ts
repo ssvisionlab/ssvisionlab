@@ -4,6 +4,8 @@ import { SimulationContext } from './SimulationContext';
 import { BatterySimulationComponent } from './components/BatterySimulationComponent';
 import { SwitchSimulationComponent } from './components/SwitchSimulationComponent';
 import { LedSimulationComponent } from './components/LedSimulationComponent';
+import { ResistorSimulationComponent } from './components/ResistorSimulationComponent';
+import { GroundSimulationComponent } from './components/GroundSimulationComponent';
 import { NotGateSimulationComponent } from './components/NotGateSimulationComponent';
 import { BufferGateSimulationComponent } from './components/BufferGateSimulationComponent';
 import { AndGateSimulationComponent } from './components/AndGateSimulationComponent';
@@ -96,7 +98,11 @@ export class SimulationComponentFactory {
     ['battery', (comp) => new BatterySimulationComponent(comp)],
     ['switch', (comp) => new SwitchSimulationComponent(comp)],
     ['switch_spst', (comp) => new SwitchSimulationComponent(comp)],
+    ['spst_switch', (comp) => new SwitchSimulationComponent(comp)],
+    ['push_button', (comp) => new SwitchSimulationComponent(comp)],
     ['led', (comp) => new LedSimulationComponent(comp)],
+    ['resistor', (comp) => new ResistorSimulationComponent(comp)],
+    ['ground', (comp) => new GroundSimulationComponent(comp)],
     ['not_gate', (comp) => new NotGateSimulationComponent(comp)],
     ['buffer_gate', (comp) => new BufferGateSimulationComponent(comp)],
     ['and_gate', (comp) => new AndGateSimulationComponent(comp)],

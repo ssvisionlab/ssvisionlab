@@ -10,9 +10,7 @@ export const EditorTabGroup: React.FC<{ group: EditorGroup }> = ({ group }) => {
   if (!group || group.tabs.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center bg-[#010409]">
-        <div className="w-24 h-24 rounded-full overflow-hidden flex items-center justify-center shrink-0 bg-transparent opacity-25 mb-6">
-          <img src="/logos/logo.png" alt="SSVisionLab" className="w-full h-full object-contain rounded-full" />
-        </div>
+        <img src="/logos/logo.png" alt="SSVisionLab" className="w-24 opacity-20 mb-6" />
         <h2 className="text-xl font-bold text-slate-500 font-sans tracking-wide">SSVisionLab <span className="text-cyan-600">IDE</span></h2>
         <div className="mt-6 flex flex-col space-y-2 text-xs font-mono text-slate-600">
           <p>Press <span className="bg-[#161b22] px-2 py-0.5 rounded border border-[#30363d]">Ctrl+Shift+P</span> to open command palette</p>
@@ -30,11 +28,11 @@ export const EditorTabGroup: React.FC<{ group: EditorGroup }> = ({ group }) => {
     // We render the old workspaces here, but now they are just "tabs" rather than full page layouts
     switch (activeTab.type) {
       case 'schematic':
-        return <div className="p-4 text-white font-sans text-xs">Schematic view of {activeTab.title}</div>;
+        return <div className="p-4 text-white">Schematic Editor for {activeTab.title} (Migrating...)</div>;
       case 'logic_simulation':
-        return <div className="p-4 text-white font-sans text-xs">Logic Simulation waveforms for {activeTab.title}</div>;
+        return <div className="p-4 text-white">Logic Simulator for {activeTab.title} (Migrating...)</div>;
       case 'fpga':
-        return <div className="p-4 text-white font-sans text-xs">FPGA constraints configuration for {activeTab.title}</div>;
+        return <div className="p-4 text-white">FPGA Code Editor for {activeTab.title} (Migrating...)</div>;
       default:
         return <div className="flex-1 flex items-center justify-center text-slate-500 font-mono text-xs">Unsupported editor type</div>;
     }

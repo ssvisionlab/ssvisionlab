@@ -4,27 +4,30 @@ import { usePerspectiveStore } from '../../../core/state/usePerspectiveStore';
 import { useSimulationStore } from '../../../core/state/useSimulationStore';
 import { ConstraintParser } from '../../../core/tal/constraintParser';
 import { RTLParser } from '../../../core/tal/rtlParser';
-import { ProjectManager } from '../../../core/tal/ProjectManager';
 import { 
   Cpu, 
   Eye, 
   Database,
   Search,
   ExternalLink,
-  Plus
+  Plus,
+  X
 } from 'lucide-react';
 
-export const FPGASignalInspector: React.FC = () => {
+export interface FPGASignalInspectorProps {
+  readonly onClose?: () => void;
+}
+
+export const FPGASignalInspector: React.FC<FPGASignalInspectorProps> = ({ onClose }) => {
   const { selectedSignal, setSelectedSignal, project } = useFPGAContext();
   const { setActiveCanvasView, setActivePerspective } = usePerspectiveStore();
   const { inputs, outputs } = useSimulationStore();
   const [searchQuery, setSearchQuery] = useState('');
 
-  // 1. Parse active ports from top verilog file via AuthoritativeProjectManager
+  // 1. Parse active ports from top verilog file
   const activePorts = useMemo(() => {
-    const model = ProjectManager.getInstance().getProjectModel();
-    if (!model) return [];
-    const topFile = model.hdlFiles.find(f => f.path.endsWith('top.v') || f.name === 'top.v');
+    if (!project) return [];
+    const topFile = Object.values(project.files).find(f => f.path.endsWith('top.v') || f.name === 'top.v');
     if (!topFile) return [];
     try {
       const parsed = RTLParser.parse(topFile.content);
@@ -85,11 +88,10 @@ export const FPGASignalInspector: React.FC = () => {
     return groupedSignals.filter(s => s.name.toLowerCase().includes(q));
   }, [groupedSignals, searchQuery]);
 
-  // 2. Parse active constraints from XDC file via AuthoritativeProjectManager
+  // 2. Parse active constraints from XDC file
   const constraints = useMemo(() => {
-    const model = ProjectManager.getInstance().getProjectModel();
-    if (!model) return [];
-    const xdcFile = model.constraints[0];
+    if (!project) return [];
+    const xdcFile = Object.values(project.files).find(f => f.name.endsWith('.xdc') || f.path.endsWith('.xdc'));
     if (!xdcFile) return [];
     try {
       return ConstraintParser.parse(xdcFile.content);
@@ -115,57 +117,21 @@ export const FPGASignalInspector: React.FC = () => {
     const valMap = direction === 'Input' ? inputs : outputs;
     const currentVal = valMap[selectedSignal] ?? 0;
 
-    // Resolve Board Element based on HDL Signal name
-    let boardElement = 'N/A (Virtual Net)';
-    let boardElementType = 'Internal Signal';
-    const signalUpper = selectedSignal.toUpperCase();
-    if (signalUpper.startsWith('SW')) {
-      const idxMatch = selectedSignal.match(/\[(\d+)\]/);
-      const idx = idxMatch ? idxMatch[1] : '0';
-      boardElement = `SW${idx}`;
-      boardElementType = `Slide Switch ${idx}`;
-    } else if (signalUpper.startsWith('LED')) {
-      const idxMatch = selectedSignal.match(/\[(\d+)\]/);
-      const idx = idxMatch ? idxMatch[1] : '0';
-      boardElement = `LD${idx}`;
-      boardElementType = `Discrete LED ${idx}`;
-    } else if (signalUpper.startsWith('BTN')) {
-      const char = selectedSignal.charAt(3) || 'C';
-      const btnMap: Record<string, string> = { 'C': 'Center', 'U': 'Up', 'L': 'Left', 'R': 'Right', 'D': 'Down' };
-      boardElement = `BTN${char}`;
-      boardElementType = `Push Button (${btnMap[char] || 'Unknown'})`;
-    } else if (signalUpper.startsWith('SEG')) {
-      const idxMatch = selectedSignal.match(/\[(\d+)\]/);
-      const idx = idxMatch ? idxMatch[1] : '0';
-      boardElement = `SEG_${idx}`;
-      boardElementType = `7-Segment Cathode Segment ${idx}`;
-    } else if (signalUpper.startsWith('AN')) {
-      const idxMatch = selectedSignal.match(/\[(\d+)\]/);
-      const idx = idxMatch ? idxMatch[1] : '0';
-      boardElement = `AN_${idx}`;
-      boardElementType = `7-Segment Anode Digit ${idx}`;
-    } else if (signalUpper === 'DP') {
-      boardElement = 'DP';
-      boardElementType = '7-Segment Decimal Point';
-    } else if (signalUpper === 'CLK') {
-      boardElement = 'CLK100';
-      boardElementType = '100MHz System Clock Oscillator';
-    } else if (signalUpper === 'RST') {
-      boardElement = 'SW0 (Reset)';
-      boardElementType = 'System Reset Switch';
-    }
-
-    const hdlType = port ? (port.isReg ? 'reg' : 'wire') : 'wire';
+    const mappedTo = selectedSignal.toUpperCase().startsWith('SW') 
+      ? selectedSignal.toUpperCase() 
+      : selectedSignal.toUpperCase().startsWith('LED') 
+        ? selectedSignal.toUpperCase().replace('LED', 'LD') 
+        : selectedSignal.toUpperCase().startsWith('CLK')
+          ? 'CLK100'
+          : 'GND';
 
     return {
       name: selectedSignal,
       direction,
-      hdlType,
-      boardElement,
-      boardElementType,
+      mappedTo,
       fpgaPin,
       ioStd,
-      bank: fpgaPin.startsWith('P') || fpgaPin.startsWith('R') || fpgaPin.startsWith('T') || fpgaPin.startsWith('U') ? '14' : '34',
+      bank: fpgaPin.startsWith('P') ? '34' : '14',
       value: currentVal,
       source: direction === 'Input' ? 'external_port' : `top/${cleanName}_reg/Q`
     };
@@ -181,85 +147,74 @@ export const FPGASignalInspector: React.FC = () => {
       
       {/* 1. SIGNAL INSPECTOR CARD */}
       <div className="border-b border-[#1f2937]/40 flex flex-col shrink-0 bg-[#0c0f17]">
-        <div className="h-[40px] bg-[#0c0f17] border-b border-[#1f2937]/35 flex items-center px-4 justify-between text-[10px] font-extrabold text-slate-500 uppercase tracking-widest select-none">
-          <span className="flex items-center gap-1.5"><Eye size={12} className="text-indigo-400" /> Signal Inspector</span>
+        <div className="h-10 bg-[#080b12] border-b border-[#1f2937]/70 flex items-center px-3 justify-between text-[10.5px] font-bold text-slate-300 uppercase tracking-wider select-none">
+          <span className="flex items-center gap-1.5"><Eye size={13} className="text-indigo-400" /> Signal Inspector</span>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Right Slide"
+              className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 border-none bg-transparent cursor-pointer"
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
         
         {signalDetails ? (
-          <div className="p-3.5 flex flex-col gap-3 font-sans max-h-[420px] overflow-y-auto scrollbar-none">
+          <div className="p-3.5 flex flex-col gap-3 font-sans">
             
-            <div className="flex flex-col gap-3 text-[10.5px]">
-              {/* Category 1: Board Element */}
-              <div className="border border-slate-800/60 rounded bg-slate-950/40 p-2">
-                <div className="text-[9px] font-extrabold uppercase tracking-wider text-indigo-400 mb-1.5 border-b border-slate-800/40 pb-0.5">
-                  1. Board Element
-                </div>
-                <div className="flex justify-between items-center py-0.5">
-                  <span className="text-slate-500">Component</span>
-                  <span className="text-white font-mono font-bold">{signalDetails.boardElement}</span>
-                </div>
-                <div className="flex justify-between items-center py-0.5">
-                  <span className="text-slate-500">Type</span>
-                  <span className="text-slate-300 font-semibold">{signalDetails.boardElementType}</span>
+            {/* Table-style property grid exactly like mockup */}
+            <div className="flex flex-col gap-2 text-[10.5px]">
+              <div className="flex justify-between items-center py-0.5">
+                <span className="text-slate-500 font-medium">Signal</span>
+                <span className="text-white font-mono font-bold select-all">{signalDetails.name}</span>
+              </div>
+              <div className="flex justify-between items-center py-0.5">
+                <span className="text-slate-500 font-medium">Direction</span>
+                <span className="text-slate-300 font-semibold">{signalDetails.direction}</span>
+              </div>
+              <div className="flex justify-between items-center py-0.5">
+                <span className="text-slate-500 font-medium">Mapped To</span>
+                <span className="text-slate-300 font-mono font-semibold">{signalDetails.mappedTo}</span>
+              </div>
+              <div className="flex justify-between items-center py-0.5">
+                <span className="text-slate-500 font-medium">FPGA Pin</span>
+                <span className="text-slate-300 font-mono font-semibold">{signalDetails.fpgaPin}</span>
+              </div>
+              <div className="flex justify-between items-center py-0.5">
+                <span className="text-slate-500 font-medium">I/O Standard</span>
+                <span className="text-slate-300 font-mono font-semibold">{signalDetails.ioStd}</span>
+              </div>
+              <div className="flex justify-between items-center py-0.5">
+                <span className="text-slate-500 font-medium">Bank</span>
+                <span className="text-slate-300 font-mono">{signalDetails.bank}</span>
+              </div>
+              <div className="flex justify-between items-center py-0.5">
+                <span className="text-slate-500 font-medium">Current Value</span>
+                <div className="flex items-center gap-1.5 font-mono">
+                  <div className={`w-1.5 h-1.5 rounded-full ${
+                    signalDetails.value === 1 
+                      ? 'bg-rose-500 shadow-[0_0_4px_#ef4444]' 
+                      : 'bg-slate-700'
+                  }`} />
+                  <span className={signalDetails.value === 1 ? 'text-rose-400 font-bold' : 'text-slate-450'}>
+                    {signalDetails.value}
+                  </span>
                 </div>
               </div>
-
-              {/* Category 2: FPGA Pin Mapping */}
-              <div className="border border-slate-800/60 rounded bg-slate-950/40 p-2">
-                <div className="text-[9px] font-extrabold uppercase tracking-wider text-teal-400 mb-1.5 border-b border-slate-800/40 pb-0.5">
-                  2. Mapped FPGA Pin
-                </div>
-                <div className="flex justify-between items-center py-0.5">
-                  <span className="text-slate-500">Package Pin</span>
-                  <span className="text-teal-300 font-mono font-bold">Pin {signalDetails.fpgaPin}</span>
-                </div>
-                <div className="flex justify-between items-center py-0.5">
-                  <span className="text-slate-500">I/O Standard</span>
-                  <span className="text-slate-300 font-mono font-semibold">{signalDetails.ioStd}</span>
-                </div>
-                <div className="flex justify-between items-center py-0.5">
-                  <span className="text-slate-500">I/O Bank</span>
-                  <span className="text-slate-300 font-mono">Bank {signalDetails.bank}</span>
-                </div>
-              </div>
-
-              {/* Category 3: HDL Signal */}
-              <div className="border border-slate-800/60 rounded bg-slate-950/40 p-2">
-                <div className="text-[9px] font-extrabold uppercase tracking-wider text-amber-400 mb-1.5 border-b border-slate-800/40 pb-0.5">
-                  3. Mapped HDL Signal
-                </div>
-                <div className="flex justify-between items-center py-0.5">
-                  <span className="text-slate-500">Signal Name</span>
-                  <span className="text-white font-mono font-bold select-all">{signalDetails.name}</span>
-                </div>
-                <div className="flex justify-between items-center py-0.5">
-                  <span className="text-slate-500">HDL Type</span>
-                  <span className="text-slate-300 font-mono font-semibold">{signalDetails.hdlType}</span>
-                </div>
-                <div className="flex justify-between items-center py-0.5">
-                  <span className="text-slate-500">Direction</span>
-                  <span className="text-slate-300 font-semibold">{signalDetails.direction}</span>
-                </div>
-                <div className="flex justify-between items-center py-0.5">
-                  <span className="text-slate-500">Current Value</span>
-                  <div className="flex items-center gap-1.5 font-mono">
-                    <div className={`w-1.5 h-1.5 rounded-full ${
-                      signalDetails.value === 1 
-                        ? 'bg-rose-500 shadow-[0_0_4px_#ef4444]' 
-                        : 'bg-slate-700'
-                    }`} />
-                    <span className={signalDetails.value === 1 ? 'text-rose-400 font-bold' : 'text-slate-450'}>
-                      {signalDetails.value}
-                    </span>
-                  </div>
-                </div>
+              <div className="flex justify-between items-start py-0.5 gap-2">
+                <span className="text-slate-500 font-medium shrink-0">Source</span>
+                <span className="text-slate-400 font-mono text-right text-[9.5px] select-all break-all leading-tight">
+                  {signalDetails.source}
+                </span>
               </div>
             </div>
 
             {/* Go to Source button matching mockup */}
             <button 
               onClick={handleJumpToSource} 
-              className="w-full mt-1 py-1.5 bg-slate-900 border border-slate-800 hover:bg-slate-800/80 rounded text-[10px] font-bold text-slate-300 flex items-center justify-center gap-1.5 transition-colors cursor-pointer animate-fade-in"
+              className="w-full mt-1 py-1.5 bg-slate-900 border border-slate-800 hover:bg-slate-800/80 rounded text-[10px] font-bold text-slate-300 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <ExternalLink size={11} />
               Go to Source

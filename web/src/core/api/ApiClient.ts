@@ -1,9 +1,22 @@
+import { isProtectedApiEndpoint, readEnvApiUrl, resolveApiBaseUrl } from './apiConfig';
+import {
+  formatCleanApiError,
+  isHtmlOrCloudflareChallenge,
+  KernelUnavailableError,
+} from './apiError';
 import { getFirebaseIdToken } from '../services/firebase';
 
 export interface ApiClientOptions {
   baseUrl?: string;
   headers?: Record<string, string>;
 }
+
+export interface RequestOptions {
+  headers?: Record<string, string>;
+  silent?: boolean;
+}
+
+const KERNEL_COOLDOWN_MS = 20_000;
 
 /**
  * Centralized API Client for all HTTP communication.
@@ -12,200 +25,182 @@ export interface ApiClientOptions {
 class ApiClient {
   private baseUrl: string;
   private defaultHeaders: Record<string, string>;
+  private kernelCooldownUntil = 0;
 
   constructor(options: ApiClientOptions = {}) {
-    this.baseUrl = options.baseUrl || import.meta.env.VITE_API_URL || 'https://ssvisionlab.onrender.com';
+    this.baseUrl = resolveApiBaseUrl({
+      explicitUrl: options.baseUrl,
+      envUrl: readEnvApiUrl(),
+      location: typeof window !== 'undefined' ? window.location : null,
+    });
     this.defaultHeaders = {
-      'Content-Type': 'application/json',
       ...options.headers,
     };
   }
 
   public setBaseUrl(url: string): void {
-    this.baseUrl = url;
+    this.baseUrl = resolveApiBaseUrl({
+      explicitUrl: url,
+      envUrl: readEnvApiUrl(),
+      location: typeof window !== 'undefined' ? window.location : null,
+    });
   }
 
   public getBaseUrl(): string {
     return this.baseUrl;
   }
 
-  public async get<T>(endpoint: string, headers?: Record<string, string>): Promise<T> {
-    return this.request<T>(endpoint, 'GET', undefined, headers);
+  public isKernelCoolingDown(): boolean {
+    return Date.now() < this.kernelCooldownUntil;
   }
 
-  public async post<T>(endpoint: string, payload?: any, headers?: Record<string, string>): Promise<T> {
-    return this.request<T>(endpoint, 'POST', payload, headers);
+  public resetKernelCooldown(): void {
+    this.kernelCooldownUntil = 0;
   }
 
-  public async put<T>(endpoint: string, payload?: any, headers?: Record<string, string>): Promise<T> {
-    return this.request<T>(endpoint, 'PUT', payload, headers);
+  public async get<T>(
+    endpoint: string,
+    headers?: Record<string, string>,
+    requestOptions?: { silent?: boolean }
+  ): Promise<T> {
+    return this.request<T>(endpoint, 'GET', undefined, headers, requestOptions?.silent);
   }
 
-  public async delete<T>(endpoint: string, headers?: Record<string, string>): Promise<T> {
-    return this.request<T>(endpoint, 'DELETE', undefined, headers);
+  public async post<T>(
+    endpoint: string,
+    payload?: any,
+    headers?: Record<string, string>,
+    requestOptions?: { silent?: boolean }
+  ): Promise<T> {
+    return this.request<T>(endpoint, 'POST', payload, headers, requestOptions?.silent);
   }
 
-  private projectIdMap = new Map<string, string>();
-  private getProjectDataCallback: (() => { name: string; files: Record<string, any>; topModule?: string } | null) | null = null;
-  private onProjectIdChangeCallback: ((localId: string, serverId: string) => void) | null = null;
-
-  public registerProjectId(localId: string, serverId: string): void {
-    this.projectIdMap.set(localId, serverId);
-    if (this.onProjectIdChangeCallback) {
-      this.onProjectIdChangeCallback(localId, serverId);
-    }
+  public async put<T>(
+    endpoint: string,
+    payload?: any,
+    headers?: Record<string, string>,
+    requestOptions?: { silent?: boolean }
+  ): Promise<T> {
+    return this.request<T>(endpoint, 'PUT', payload, headers, requestOptions?.silent);
   }
 
-  public getProjectId(localId: string): string {
-    return this.projectIdMap.get(localId) || localId;
-  }
-
-  public registerProjectDataProvider(callback: () => { name: string; files: Record<string, any>; topModule?: string } | null): void {
-    this.getProjectDataCallback = callback;
-  }
-
-  public onProjectIdChange(callback: (localId: string, serverId: string) => void): void {
-    this.onProjectIdChangeCallback = callback;
+  public async delete<T>(
+    endpoint: string,
+    headers?: Record<string, string>,
+    requestOptions?: { silent?: boolean }
+  ): Promise<T> {
+    return this.request<T>(endpoint, 'DELETE', undefined, headers, requestOptions?.silent);
   }
 
   private async request<T>(
     endpoint: string,
     method: string,
     payload?: any,
-    customHeaders?: Record<string, string>
+    customHeaders?: Record<string, string>,
+    silent?: boolean
   ): Promise<T> {
-    let resolvedEndpoint = endpoint;
-    let resolvedPayload = payload;
-    let targetLocalId = '';
+    const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : '/' + endpoint;
+    const url = `${this.baseUrl}${normalizedEndpoint}`;
 
-    // 1. Rewrite endpoint URLs (e.g., /api/v1/project/ssvisionlab_default/...)
-    const projectMatch = endpoint.match(/\/api\/v1\/project\/([^\/]+)/);
-    if (projectMatch) {
-      targetLocalId = projectMatch[1];
-      const serverId = this.getProjectId(targetLocalId);
-      if (serverId !== targetLocalId) {
-        resolvedEndpoint = endpoint.replace(`/api/v1/project/${targetLocalId}`, `/api/v1/project/${serverId}`);
-      }
+    if (this.isKernelCoolingDown()) {
+      throw new KernelUnavailableError(
+        'Remote Engineering Kernel cooling down after rate limit or unavailability',
+        { isOffline: true, isRateLimited: true }
+      );
     }
 
-    // 2. Rewrite payload bodies containing project IDs
-    if (payload && typeof payload === 'object') {
-      if (payload.projectId) {
-        targetLocalId = payload.projectId;
-        const serverId = this.getProjectId(targetLocalId);
-        if (serverId !== targetLocalId) {
-          resolvedPayload = { ...payload, projectId: serverId };
-        }
-      }
-    }
-
-    const url = `${this.baseUrl}${resolvedEndpoint.startsWith('/') ? resolvedEndpoint : '/' + resolvedEndpoint}`;
-    const headers = {
+    const hasBody = payload !== undefined && method !== 'GET' && method !== 'DELETE';
+    const headers: Record<string, string> = {
+      ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
       ...this.defaultHeaders,
       ...customHeaders,
-      Authorization: `Bearer ${await getFirebaseIdToken()}`,
     };
+
+    const hasAuthHeader = Object.keys(headers).some(
+      (key) => key.toLowerCase() === 'authorization'
+    );
+    if (!hasAuthHeader && isProtectedApiEndpoint(normalizedEndpoint)) {
+      const idToken = await getFirebaseIdToken();
+      headers['Authorization'] = `Bearer ${idToken}`;
+    }
 
     const options: RequestInit = {
       method,
       headers,
     };
 
-    if (resolvedPayload && method !== 'GET') {
-      options.body = JSON.stringify(resolvedPayload);
+    if (hasBody) {
+      options.body = JSON.stringify(payload);
     }
 
     try {
       const response = await fetch(url, options);
+      const contentType = response.headers?.get?.('content-type') || null;
+      const rawText = await response.text();
+
       if (!response.ok) {
-        const errText = await response.text();
-        
-        // Transparent self-healing if project is lost on the server
-        if (errText.includes('project not found or inactive in session') && targetLocalId && this.getProjectDataCallback) {
-          const projectData = this.getProjectDataCallback();
-          if (projectData) {
-            console.warn('[ApiClient] Project session lost on server. Re-registering and retrying request...', targetLocalId);
-            
-            // 1. Create project on server
-            const createRes = await fetch(`${this.baseUrl}/api/v1/project/create`, {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({ name: projectData.name })
-            });
-            
-            if (createRes.ok) {
-              const serverProj = await createRes.json();
-              const serverId = serverProj.id as string;
-              
-              // Register new mapping (notifies context)
-              this.registerProjectId(targetLocalId, serverId);
-
-              // 2. Upload files
-              for (const file of Object.values(projectData.files)) {
-                await fetch(`${this.baseUrl}/api/v1/project/${serverId}/file`, {
-                  method: 'POST',
-                  headers,
-                  body: JSON.stringify({ path: file.path, content: file.content })
-                });
-              }
-
-              // 3. Set top module if it exists
-              if (projectData.topModule) {
-                await fetch(`${this.baseUrl}/api/v1/project/${serverId}/top`, {
-                  method: 'PUT',
-                  headers,
-                  body: JSON.stringify({ topModule: projectData.topModule })
-                });
-              }
-
-              // 4. Rewrite the target URL and retry
-              let retriedEndpoint = endpoint;
-              let retriedPayload = payload;
-              retriedEndpoint = endpoint.replace(`/api/v1/project/${targetLocalId}`, `/api/v1/project/${serverId}`);
-              if (payload && typeof payload === 'object' && payload.projectId === targetLocalId) {
-                retriedPayload = { ...payload, projectId: serverId };
-              }
-
-              const retryUrl = `${this.baseUrl}${retriedEndpoint.startsWith('/') ? retriedEndpoint : '/' + retriedEndpoint}`;
-              const retryOptions: RequestInit = {
-                method,
-                headers,
-                body: retriedPayload && method !== 'GET' ? JSON.stringify(retriedPayload) : undefined
-              };
-
-              const retryResponse = await fetch(retryUrl, retryOptions);
-              if (retryResponse.ok) {
-                const contentType = retryResponse.headers.get('content-type');
-                if (contentType && contentType.includes('application/json')) {
-                  return (await retryResponse.json()) as T;
-                }
-                const text = await retryResponse.text();
-                try {
-                  return JSON.parse(text) as T;
-                } catch {
-                  return text as unknown as T;
-                }
-              }
-            }
-          }
+        const formatted = formatCleanApiError(
+          response.status,
+          response.statusText,
+          rawText,
+          contentType
+        );
+        if (formatted.isOffline || formatted.isRateLimited || formatted.isChallenge) {
+          this.kernelCooldownUntil = Date.now() + KERNEL_COOLDOWN_MS;
+          throw new KernelUnavailableError(formatted.message, {
+            status: response.status,
+            isRateLimited: formatted.isRateLimited,
+            isChallenge: formatted.isChallenge,
+            isOffline: true,
+          });
         }
-        
-        throw new Error(errText || `API Error: ${response.status} ${response.statusText}`);
+        throw new Error(formatted.message);
       }
-      
-      const contentType = response.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        return (await response.json()) as T;
+
+      if (isHtmlOrCloudflareChallenge(rawText, contentType)) {
+        this.kernelCooldownUntil = Date.now() + KERNEL_COOLDOWN_MS;
+        throw new KernelUnavailableError(
+          'Remote server blocked by Cloudflare protection',
+          {
+            status: response.status,
+            isChallenge: true,
+            isOffline: true,
+          }
+        );
       }
-      
-      const text = await response.text();
-      try {
-        return JSON.parse(text) as T;
-      } catch {
-        return text as unknown as T;
+
+      if (!rawText.trim()) {
+        return {} as T;
       }
+
+      return JSON.parse(rawText) as T;
     } catch (err: any) {
-      console.error(`[ApiClient] Failed to ${method} ${url}:`, err);
+      const msg = String(err?.message ?? err);
+      const isNetworkOrUpstream =
+        err instanceof TypeError ||
+        msg.includes('Failed to fetch') ||
+        msg.includes('Upstream backend unavailable') ||
+        msg.includes('502') ||
+        msg.includes('503') ||
+        msg.includes('504');
+
+      if (isNetworkOrUpstream && !(err instanceof KernelUnavailableError)) {
+        this.kernelCooldownUntil = Date.now() + KERNEL_COOLDOWN_MS;
+      }
+
+      if (!silent) {
+        if (isNetworkOrUpstream || err instanceof KernelUnavailableError) {
+          console.warn(`[ApiClient] Backend unreachable (${method} ${url}):`, msg);
+        } else {
+          console.warn(`[ApiClient] Failed to ${method} ${url}:`, err);
+        }
+      }
+
+      if (isNetworkOrUpstream && !(err instanceof KernelUnavailableError)) {
+        throw new KernelUnavailableError(msg || 'Network error contacting Engineering Kernel', {
+          isOffline: true,
+        });
+      }
       throw err;
     }
   }

@@ -2,6 +2,7 @@ import { Component } from '../../component/Component';
 import { SimulationComponent } from '../SimulationComponent';
 import { SimulationContext } from '../SimulationContext';
 import { SignalState } from '../SignalState';
+import { isSwitchClosed } from '../../electrical/realWorldSpecs';
 
 export class SwitchSimulationComponent implements SimulationComponent {
   public readonly id: string;
@@ -34,10 +35,7 @@ export class SwitchSimulationComponent implements SimulationComponent {
     const state1 = net1 ? context.netStateManager.getState(net1.id) : SignalState.UNKNOWN;
     const state2 = net2 ? context.netStateManager.getState(net2.id) : SignalState.UNKNOWN;
 
-    const isClosed = this.component.properties.state === true || 
-                     this.component.properties.state === 'on' || 
-                     this.component.properties.state === 'closed' || 
-                     !!this.component.properties.closed;
+    const isClosed = !this.component.properties?.broken && isSwitchClosed(this.component);
 
     if (isClosed) {
       // closed: propagate the input state bi-directionally

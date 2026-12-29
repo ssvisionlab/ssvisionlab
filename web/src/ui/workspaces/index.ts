@@ -1,4 +1,4 @@
-import { WorkspaceRegistry } from '../../core/workspace/WorkspaceRegistry';
+import { WorkspaceRegistry } from '../../core/registry/WorkspaceRegistry';
 import { SchematicWorkspace } from './SchematicWorkspace';
 import { LogicSimulationWorkspace } from './LogicSimulationWorkspace';
 import { FPGAWorkbench } from './fpga/FPGAWorkbench';
@@ -28,7 +28,10 @@ WorkspaceRegistry.register({
   icon: 'Cpu',
   description: 'High-speed synthesis, Verilog compiling, and physical FPGA map board constraints.',
   entryComponent: FPGAWorkbench,
-  supportedProjectTypes: ['rtl', 'fpga']
+  perspectives: ['overview', 'board', 'hdl', 'simulation', 'timing', 'programming', 'debug'],
+  defaultPerspective: 'overview',
+  supportedProjectTypes: ['rtl', 'fpga'],
+  usesInternalShell: true,
 });
 
 export { SchematicWorkspace, LogicSimulationWorkspace, FPGAWorkbench };

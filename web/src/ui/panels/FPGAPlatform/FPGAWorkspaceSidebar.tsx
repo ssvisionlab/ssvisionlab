@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
 import { usePerspectiveStore } from '../../../core/state/usePerspectiveStore';
-import { VCDParser } from '../../../core/tal/vcdParser';
-import { ProjectManager } from '../../../core/tal/ProjectManager';
 import { 
   Folder, 
   Code, 
@@ -21,39 +19,29 @@ import {
   HelpCircle,
   Settings,
   LogOut,
-  Sliders
+  Sliders,
+  X
 } from 'lucide-react';
 import { HDLFile } from './types';
 
-export const FPGAWorkspaceSidebar: React.FC = () => {
+export interface FPGAWorkspaceSidebarProps {
+  readonly onClose?: () => void;
+}
+
+export const FPGAWorkspaceSidebar: React.FC<FPGAWorkspaceSidebarProps> = ({ onClose }) => {
   const { 
     project, 
     setProject,
     openNewProjectDialog,
-    openRenameDialog,
-    setVcdContent,
-    setWaveformSignals,
-    setWaveformDurationNs
+    openRenameDialog
   } = useFPGAContext();
 
   const { activeCanvasView, setActiveCanvasView, setActivePerspective } = usePerspectiveStore();
   const [showProjectsList, setShowProjectsList] = useState(false);
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({
-    Files: false,
     Sources: true,
-    Constraints: true,
-    Simulation: true,
-    Builds: true,
-    Reports: true
+    Constraints: true
   });
-
-  const [model, setModel] = React.useState<any>(null);
-
-  React.useEffect(() => {
-    return ProjectManager.getInstance().onProjectChanged((newModel) => {
-      setModel(newModel);
-    });
-  }, []);
 
   // Studios list matching mockup
   const studios = [
@@ -61,6 +49,7 @@ export const FPGAWorkspaceSidebar: React.FC = () => {
     { id: 'waveform',          label: 'Waveform',          icon: <Activity size={13} />,    perspective: 'simulation' },
     { id: 'rtl_viewer',        label: 'RTL Schematic',     icon: <Layers size={13} />,      perspective: 'timing' },
     { id: 'pin_planner',       label: 'Pin Planner',       icon: <Grid size={13} />,        perspective: 'programming' },
+    { id: 'timing_studio',     label: 'Timing Analyzer',   icon: <Clock size={13} />,       perspective: 'timing' },
     { id: 'floorplan_studio',  label: 'Resource View',     icon: <Cpu size={13} />,         perspective: 'timing' },
     { id: 'hardware_manager',  label: 'Programmer',        icon: <Zap size={13} />,         perspective: 'programming' },
     { id: 'hardware_debug',    label: 'Hardware Debug',    icon: <Sliders size={13} />,     perspective: 'debug' },
@@ -80,35 +69,17 @@ export const FPGAWorkspaceSidebar: React.FC = () => {
       ...project,
       activeFilePath: file.path
     });
-
-    if (file.name.endsWith('.vcd')) {
-      setVcdContent(file.content);
-      try {
-        const parsed = VCDParser.parse(file.content);
-        setWaveformSignals(parsed.signals || []);
-        setWaveformDurationNs(parsed.durationNs);
-      } catch (e) {
-        console.error('Failed to parse selected VCD file', e);
-      }
-      setActiveCanvasView('waveform');
-      setActivePerspective('simulation');
-    } else if (file.name.endsWith('.bit')) {
-      setActiveCanvasView('hardware_manager');
-      setActivePerspective('programming');
-    } else {
-      setActiveCanvasView('monaco');
-      setActivePerspective('hdl');
-    }
+    setActiveCanvasView('monaco');
+    setActivePerspective('hdl');
   };
 
-  // Group files into categories using the authoritative ProjectManager
+  // Group files into categories
   const categorizedFiles = {
-    Files: model ? [...model.hdlFiles, ...model.testbenches, ...model.constraints, ...model.waveforms, ...model.buildOutputs, ...model.reports] : [],
-    Sources: model ? [...model.hdlFiles, ...model.testbenches] : [],
-    Constraints: model ? model.constraints : [],
-    Simulation: model ? model.waveforms : [],
-    Builds: model ? model.buildOutputs : [],
-    Reports: model ? model.reports : [],
+    Sources: Object.values(project.files).filter(f => f.name.endsWith('.v') || f.name.endsWith('.sv')),
+    Constraints: Object.values(project.files).filter(f => f.name.endsWith('.xdc')),
+    Simulation: Object.values(project.files).filter(f => f.name.endsWith('.vcd')),
+    Builds: Object.values(project.files).filter(f => f.name.endsWith('.bit')),
+    Reports: Object.values(project.files).filter(f => f.name.endsWith('.log') || f.name.endsWith('.rpt')),
   };
 
   const categories = [
@@ -121,17 +92,26 @@ export const FPGAWorkspaceSidebar: React.FC = () => {
   ];
 
   return (
-    <div className="w-[220px] bg-[#0c0f17] border-r border-[#1f2937]/50 flex flex-col shrink-0 h-full overflow-hidden text-slate-300 select-none">
+    <div className="w-[232px] bg-[#0c0f17] border-r border-[#1f2937]/70 flex flex-col shrink-0 h-full overflow-hidden text-slate-300 select-none">
       
-      {/* Top Header Logo */}
-      <div className="h-[52px] px-4 flex items-center gap-2 border-b border-[#1f2937]/30 shrink-0">
-        <div className="w-6 h-6 rounded-lg bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center shadow-[0_0_8px_rgba(99,102,241,0.2)]">
-          <Monitor size={13} className="text-indigo-400" />
+      {/* Compact Inner Slide Header */}
+      <div className="h-10 px-3 flex items-center justify-between gap-2 border-b border-[#1f2937]/70 bg-[#080b12] shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Folder size={13} className="text-indigo-400 shrink-0" />
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200 truncate">
+            Files &amp; Studios
+          </span>
         </div>
-        <div className="flex flex-col">
-          <span className="text-[12px] font-black text-white leading-none tracking-wider">SSVisionLab</span>
-          <span className="text-[8.5px] text-slate-550 mt-0.5 leading-none">Engineering Workbench</span>
-        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Left Slide"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 border-none bg-transparent cursor-pointer"
+          >
+            <X size={14} />
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-4 scrollbar-thin">
@@ -237,10 +217,10 @@ export const FPGAWorkspaceSidebar: React.FC = () => {
                     setActiveCanvasView(s.id);
                     setActivePerspective(s.perspective as any);
                   }}
-                  className={`flex items-center gap-2.5 py-1.5 px-3 rounded-md text-[10.5px] font-medium cursor-pointer transition-all ${
+                  className={`flex items-center gap-2.5 py-2 px-3 rounded-lg text-[11px] font-medium cursor-pointer transition-all border ${
                     isActive 
-                      ? 'bg-indigo-600/15 text-white font-bold border-l-2 border-indigo-500' 
-                      : 'hover:bg-slate-800/35 text-slate-450 hover:text-slate-200 border-l-2 border-transparent'
+                      ? 'bg-indigo-500/15 text-white font-semibold border-indigo-400/40' 
+                      : 'hover:bg-slate-800/40 text-slate-400 hover:text-slate-200 border-transparent'
                   }`}
                 >
                   <span className={isActive ? 'text-indigo-400' : 'text-slate-550'}>

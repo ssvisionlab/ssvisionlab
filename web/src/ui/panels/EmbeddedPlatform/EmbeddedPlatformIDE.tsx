@@ -8,7 +8,8 @@ import {
   RefreshCw, 
   Database, 
   FolderPlus, 
-  Sliders
+  Sliders,
+  HardDrive
 } from 'lucide-react';
 import { ProjectTree } from './ProjectTree';
 import { CodeEditor } from './CodeEditor';
@@ -18,6 +19,9 @@ import { EmbeddedProject, EmbeddedConsoleLogEntry } from './types';
 import { EmbeddedToolchainAdapter } from '../../../core/tal/EmbeddedToolchainAdapter';
 import { EngineeringKernel } from '../../../core/kernel/EngineeringKernel';
 import { DEFAULT_DEVICES, DEFAULT_PROGRAMMERS, INITIAL_EMBEDDED_FILES } from './constants';
+import { getDriveAccessToken, signInWithGoogleDrive } from '../../../core/cloud/firebaseAuth';
+import { saveWorkspaceProjectToDrive } from '../../../core/cloud/googleDriveService';
+import { DRIVE_ROOT_FOLDER_NAME } from '../../../core/cloud/driveManifest';
 
 interface EmbeddedPlatformIDEProps {
   componentId: string;
@@ -67,8 +71,35 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
   const [isKernelConnected, setIsKernelConnected] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' | 'warning' } | null>(null);
 
+  const [isSavingDrive, setIsSavingDrive] = useState(false);
+
   const showToast = (message: string, type: 'success' | 'error' | 'info' | 'warning' = 'info') => {
     setToast({ message, type });
+  };
+
+  const handleSaveEmbeddedToDrive = async () => {
+    if (!project) return;
+    setIsSavingDrive(true);
+    try {
+      let token = getDriveAccessToken();
+      if (!token) {
+        const res = await signInWithGoogleDrive();
+        token = res.accessToken;
+      }
+      await saveWorkspaceProjectToDrive(token, {
+        workspaceType: 'microcontroller',
+        name: project.name,
+        boardId: project.deviceId,
+        componentId: project.componentId,
+        embeddedProject: project as unknown as Record<string, unknown>,
+        files: [],
+      });
+      showToast(`Saved "${project.name}" to Google Drive (${DRIVE_ROOT_FOLDER_NAME}).`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save to Google Drive.', 'error');
+    } finally {
+      setIsSavingDrive(false);
+    }
   };
 
   useEffect(() => {
@@ -96,7 +127,7 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
   const handleReconnectKernel = async () => {
     appendLog('toolchain', 'Attempting to reconnect to Engineering Kernel WebSocket...', 'info');
     try {
-      await EngineeringKernel.getInstance().connect(project?.id);
+      await EngineeringKernel.getInstance().connect(true);
       const connected = EngineeringKernel.getInstance().isConnected();
       setIsKernelConnected(connected);
       if (connected) {
@@ -370,14 +401,6 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
           Object.keys(updatedFiles).forEach(k => {
             updatedFiles[k] = { ...updatedFiles[k], isDirty: false };
           });
-          if (res.hexContent) {
-            updatedFiles['build/app.hex'] = {
-              name: 'app.hex',
-              path: 'build/app.hex',
-              content: res.hexContent,
-              language: 'plaintext'
-            };
-          }
           const updated = { ...prev, files: updatedFiles };
           saveProjectToStorage(updated);
           return updated;
@@ -664,6 +687,18 @@ export const EmbeddedPlatformIDE: React.FC<EmbeddedPlatformIDEProps> = ({
             >
               <RefreshCw size={11} className={isResetting ? 'animate-spin' : ''} />
               Reset MCU
+            </button>
+
+            {/* Save to Google Drive Button */}
+            <button
+              onClick={() => void handleSaveEmbeddedToDrive()}
+              disabled={isSavingDrive}
+              id="btn-main-save-drive"
+              className="px-2.5 py-1.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 rounded text-[10px] uppercase font-black tracking-wider transition-all flex items-center gap-1.5 cursor-pointer border border-sky-400/40 disabled:opacity-50"
+              title="Save microcontroller project to Google Drive"
+            >
+              <HardDrive size={11} />
+              {isSavingDrive ? 'Saving...' : 'Save to Drive'}
             </button>
           </div>
         )}

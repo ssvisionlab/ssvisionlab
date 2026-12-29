@@ -1,5 +1,4 @@
 import { EngineeringAPI } from './EngineeringAPI';
-import { googleDriveProjects } from '../services/GoogleDriveProjects';
 import { EngineeringSocket } from './EngineeringSocket';
 import { KernelEvents, KernelEventName, KernelEventListener } from './KernelEvents';
 import { 
@@ -151,9 +150,6 @@ export class EngineeringKernel {
       return this.api.loadProject(req);
     },
     saveProject: async (req: SaveProjectRequest): Promise<{ success: boolean; projectId: string }> => {
-      if (req.project && googleDriveProjects.isDriveProject(req.project.id)) {
-        await googleDriveProjects.save(req.project);
-      }
       return this.api.saveProject(req);
     },
     renameProject: async (projectId: string, name: string): Promise<any> => {
@@ -281,9 +277,9 @@ export class EngineeringKernel {
     return EngineeringKernel.instance;
   }
 
-  public async connect(projectId?: string): Promise<void> {
+  public async connect(force: boolean = false, projectId?: string | null): Promise<void> {
     try {
-      await this.socket.connect(projectId ? this.api.resolveProjectId(projectId) : undefined);
+      await this.socket.connect(force, projectId);
     } catch (err) {
       console.warn('[EngineeringKernel] WebSocket unavailable – falling back to REST polling.', err);
     }

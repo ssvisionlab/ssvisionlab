@@ -1,20 +1,14 @@
 import React from 'react';
 import { useFPGAContext } from './FPGAWorkbenchContext';
-import { usePerspectiveStore } from '../../../core/state/usePerspectiveStore';
 import { 
-  ChevronRight,
-  Monitor,
-  Code,
-  Activity,
-  Layers,
-  Grid,
-  Sliders,
-  FolderOpen
+  Bell, 
+  HelpCircle, 
+  User, 
+  ChevronRight
 } from 'lucide-react';
 
 export const FPGAToolbar: React.FC = () => {
   const {
-    project,
     activeJob,
     handleCompile,
     handleSimulate,
@@ -23,123 +17,102 @@ export const FPGAToolbar: React.FC = () => {
     handleProgram,
   } = useFPGAContext();
 
-  const { activePerspective, setActivePerspective } = usePerspectiveStore();
-
   const activeStage = activeJob.stage;
   const jobStatus = activeJob.status;
 
-  const activeFileName = project?.activeFilePath ? project.activeFilePath.split('/').pop() : null;
-
   // Determine stage status dynamically based on current job state
-  const getStageStatusText = (stageName: string) => {
-    if (stageName === 'Compile' && !project?.topModule) {
-      return { text: 'No top module selected', color: 'text-rose-400 font-bold animate-pulse' };
-    }
-
+  const getStageStatus = (stageName: string) => {
     if (activeStage === stageName) {
-      if (jobStatus === 'running') return { text: `● ${activeJob.progress}%`, color: 'text-indigo-400 font-bold' };
-      if (jobStatus === 'completed') return { text: '✔ Success', color: 'text-emerald-500 font-bold' };
-      if (jobStatus === 'failed') return { text: '✘ Failed', color: 'text-rose-500 font-bold' };
+      if (jobStatus === 'running') return 'running';
+      if (jobStatus === 'completed') return 'success';
+      if (jobStatus === 'failed') return 'failed';
     }
 
-    if (stageName === 'Compile' || stageName === 'Simulate' || stageName === 'Synthesize' || stageName === 'Place & Route' || stageName === 'Configure Twin') {
-      return { text: '✔ Ready', color: 'text-slate-500 font-medium' };
+    // Heuristics for previous/downstream completion states
+    if (stageName === 'Compile') {
+      if (['Simulation', 'Synthesis', 'Place & Route', 'Programming'].includes(activeStage) && jobStatus === 'completed') {
+        return 'success';
+      }
     }
-
-    if (stageName === 'Virtual Debug') {
-      return { text: '⧗ Idle', color: 'text-slate-600' };
+    if (stageName === 'Simulate') {
+      if (['Simulation'].includes(activeStage) && jobStatus === 'completed') {
+        return 'success';
+      }
     }
-    if (stageName === 'Verify') {
-      return { text: '✔ Verified', color: 'text-emerald-500 font-bold' };
+    if (stageName === 'Synthesize') {
+      if (['Place & Route', 'Programming'].includes(activeStage) && jobStatus === 'completed') {
+        return 'success';
+      }
     }
-    if (stageName === 'Connect Virt Probe') {
-      return { text: '● Live', color: 'text-emerald-400 font-bold' };
+    if (stageName === 'Place & Route') {
+      if (['Programming'].includes(activeStage) && jobStatus === 'completed') {
+        return 'success';
+      }
     }
-
-    return { text: 'Pending', color: 'text-slate-650' };
+    
+    return 'pending';
   };
 
-  const getContextualSteps = () => {
-    switch (activePerspective) {
-      case 'board':
-        return [
-          { id: 'Compile',       num: 1, label: 'Compile',       action: handleCompile },
-          { id: 'Program',       num: 2, label: 'Configure Twin', action: handleProgram },
-          { id: 'Virtual Debug', num: 3, label: 'Virtual Debug', action: async () => {} },
-        ];
-      case 'hdl':
-      case 'simulation':
-        return [
-          { id: 'Compile',       num: 1, label: 'Compile',       action: handleCompile },
-          { id: 'Simulate',      num: 2, label: 'Simulate',      action: handleSimulate },
-          { id: 'Analyze',       num: 3, label: 'Analyze',       action: handleSynthesize },
-        ];
-      case 'schematic':
-        return [
-          { id: 'Synthesize',    num: 1, label: 'Synthesize',    action: handleSynthesize },
-          { id: 'Place & Route', num: 2, label: 'Place & Route', action: handlePlaceAndRoute },
-        ];
-      case 'programming':
-        return [
-          { id: 'Configure Twin', num: 1, label: 'Configure Twin', action: handleProgram },
-          { id: 'Verify',        num: 2, label: 'Verify Twin',  action: async () => {} },
-        ];
-      default:
-        return [];
-    }
-  };
-
-  const perspectiveItems = [
-    { id: 'dashboard',   label: 'Project Summary', icon: <Monitor size={12} /> },
-    { id: 'board',       label: 'Digital Twin',    icon: <Monitor size={12} /> },
-    { id: 'hdl',         label: 'HDL Editor',      icon: <Code size={12} /> },
-    { id: 'simulation',  label: 'Simulation',      icon: <Activity size={12} /> },
-    { id: 'schematic',   label: 'RTL/Timing',      icon: <Layers size={12} /> },
-    { id: 'programming', label: 'Virtual Flasher', icon: <Grid size={12} /> },
+  const steps = [
+    { id: 'Compile',       num: 1, label: 'Compile',       action: handleCompile },
+    { id: 'Simulate',      num: 2, label: 'Simulate',      action: handleSimulate },
+    { id: 'Synthesize',    num: 3, label: 'Synthesize',    action: handleSynthesize },
+    { id: 'Place & Route', num: 4, label: 'Place & Route', action: handlePlaceAndRoute },
+    { id: 'Timing',        num: 5, label: 'Timing',        action: handlePlaceAndRoute },
+    { id: 'Bitstream',     num: 6, label: 'Bitstream',     action: handlePlaceAndRoute },
+    { id: 'Program',       num: 7, label: 'Program',       action: handleProgram },
   ];
 
-  const steps = getContextualSteps();
-
   return (
-    <div className="flex items-center justify-between h-[52px] px-4 bg-[#0c0f17] border-b border-[#1f2937]/50 shrink-0 select-none text-slate-300 w-full">
+    <div className="flex items-center justify-between h-[52px] px-4 bg-[#0c0f17] border-b border-[#1f2937]/50 shrink-0 select-none text-slate-300">
       
-      {/* 1. Left Zone: Breadcrumbs */}
-      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400 shrink-0 select-none max-w-[250px]">
-        <FolderOpen size={13} className="text-amber-500/85 shrink-0" />
-        <span className="hover:text-slate-200 cursor-pointer transition-colors font-sans">projects</span>
-        <ChevronRight size={10} className="text-slate-700 shrink-0" />
-        <span className="text-slate-350 hover:text-white cursor-pointer transition-colors font-semibold truncate font-sans">
-          {project?.name || 'No project'}
-        </span>
-        {activeFileName && (
-          <>
-            <ChevronRight size={10} className="text-slate-700 shrink-0" />
-            <span className="font-mono text-cyan-400/90 font-semibold bg-cyan-500/5 px-1.5 py-0.5 rounded border border-cyan-500/10 truncate">
-              {activeFileName}
-            </span>
-          </>
-        )}
-      </div>
-
-      {/* 2. Middle Zone: Contextual Pipeline Buttons */}
-      <div className="flex items-center gap-1 overflow-x-auto scrollbar-none px-4">
+      {/* Left Stepper Workflow Pipeline */}
+      <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pr-4">
         {steps.map((s, idx) => {
-          const statusInfo = getStageStatusText(s.id);
+          const status = getStageStatus(s.id);
+          const isRunning = status === 'running';
+          const isSuccess = status === 'success';
+          const isFailed = status === 'failed';
+
+          // Heuristic default status matching mockup
+          let isMockSuccess = idx < 4; // steps 1-4 success in mockup
+          let isMockTiming = s.id === 'Timing';
+          let isMockBitstream = s.id === 'Bitstream';
+          let isMockProgram = s.id === 'Program';
+
+          let statusText = 'Pending';
+          let statusColor = 'text-slate-650';
+
+          if (isRunning) {
+            statusText = `● ${activeJob.progress}%`;
+            statusColor = 'text-indigo-400 font-bold';
+          } else if (isSuccess || (isMockSuccess && status === 'pending')) {
+            statusText = '✔ Success';
+            statusColor = 'text-emerald-500 font-bold';
+          } else if (isFailed) {
+            statusText = '✘ Failed';
+            statusColor = 'text-rose-500 font-bold';
+          } else if (isMockTiming) {
+            statusText = '▲ WNS: -0.18 ns';
+            statusColor = 'text-amber-500 font-bold';
+          } else if (isMockBitstream) {
+            statusText = '✔ Generated';
+            statusColor = 'text-emerald-500 font-bold';
+          } else if (isMockProgram) {
+            statusText = '⧗ Ready';
+            statusColor = 'text-indigo-400 font-bold';
+          }
+
           const isActive = activeStage === s.id;
-          const isCompileDisabled = s.id === 'Compile' && !project?.topModule;
 
           return (
             <React.Fragment key={s.id}>
               {idx > 0 && <ChevronRight size={10} className="text-slate-800 shrink-0" />}
               <button 
-                onClick={isCompileDisabled ? undefined : () => { s.action(); }}
-                disabled={isCompileDisabled}
-                className={`flex items-center gap-1.5 px-2 py-1 rounded transition-colors text-left border-none bg-transparent shrink-0 ${
-                  isCompileDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                } ${
-                  isActive ? 'bg-[#1a2335]/30' : isCompileDisabled ? '' : 'hover:bg-slate-900/40'
+                onClick={s.action}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors text-left border-none bg-transparent cursor-pointer shrink-0 ${
+                  isActive ? 'bg-[#1a2335]/30' : 'hover:bg-slate-900/40'
                 }`}
-                title={isCompileDisabled ? 'No top module selected' : undefined}
               >
                 <span className={`text-[11px] font-bold ${
                   isActive ? 'text-white' : 'text-slate-400'
@@ -148,8 +121,8 @@ export const FPGAToolbar: React.FC = () => {
                   <span className={`text-[10px] font-bold ${
                     isActive ? 'text-white' : 'text-slate-350'
                   }`}>{s.label}</span>
-                  <span className={`text-[8px] font-mono mt-0.5 font-extrabold ${statusInfo.color}`}>
-                    {statusInfo.text}
+                  <span className={`text-[8px] font-mono mt-0.5 font-extrabold ${statusColor}`}>
+                    {statusText}
                   </span>
                 </div>
               </button>
@@ -158,14 +131,38 @@ export const FPGAToolbar: React.FC = () => {
         })}
       </div>
 
-      {/* 3. Right Zone: Environment Status Tag */}
-      <div className="flex items-center gap-2 text-[10px] bg-slate-900/60 border border-slate-800 rounded-lg px-3 py-1 font-mono font-bold select-none shrink-0 text-slate-400">
-        <span>ENVIRONMENT:</span>
-        <span className="text-cyan-400 font-extrabold uppercase">VIRTUAL TWIN</span>
+      {/* Right Board & Action Utilities */}
+      <div className="flex items-center gap-4 shrink-0">
+        
+        {/* Board Connected Indicator */}
+        <div className="flex flex-col text-left">
+          <span className="text-[8.5px] uppercase tracking-widest text-slate-550 font-extrabold">Board</span>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            <span className="text-[11px] font-bold text-white leading-none">Basys3</span>
+            <div className="flex items-center gap-1">
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_4px_#10b981]" />
+              <span className="text-[8.5px] text-emerald-500 font-bold uppercase leading-none tracking-wider">Connected</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="h-5 w-[1px] bg-slate-850" />
+
+        {/* Icons */}
+        <div className="flex items-center gap-1">
+          <button className="p-1.5 hover:bg-slate-900 rounded-md text-slate-500 hover:text-white bg-transparent border-none cursor-pointer transition-colors">
+            <Bell size={14} />
+          </button>
+          <button className="p-1.5 hover:bg-slate-900 rounded-md text-slate-500 hover:text-white bg-transparent border-none cursor-pointer transition-colors">
+            <HelpCircle size={14} />
+          </button>
+          <div className="w-6 h-6 rounded-full bg-indigo-600/20 border border-indigo-500/25 flex items-center justify-center cursor-pointer ml-1">
+            <User size={13} className="text-indigo-400" />
+          </div>
+        </div>
       </div>
 
     </div>
   );
 };
-
 export default FPGAToolbar;

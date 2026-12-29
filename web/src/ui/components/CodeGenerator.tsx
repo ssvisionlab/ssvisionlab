@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { FileText, Copy, Check, Settings, Server } from 'lucide-react';
 
 export const PLAYGROUND_PROJECTS = [
@@ -71,7 +71,7 @@ export const PLAYGROUND_PROJECTS = [
   {
     id: 'gate_basys3',
     family: 'fpga',
-    name: 'Logic Gates',
+    name: 'Combinational Logic Gates',
     target: 'Digilent Basys 3 (Artix-7)',
     core: 'Artix-7 XC7A35T',
     flash: '32M (Quad-SPI)',
@@ -82,7 +82,7 @@ export const PLAYGROUND_PROJECTS = [
   {
     id: 'counter_basys3',
     family: 'fpga',
-    name: 'Binary Counter',
+    name: '4-Bit Clock Counter',
     target: 'Digilent Basys 3 (Artix-7)',
     core: 'Artix-7 XC7A35T',
     flash: '32M (Quad-SPI)',
@@ -93,7 +93,7 @@ export const PLAYGROUND_PROJECTS = [
   {
     id: 'decoder_basys3',
     family: 'fpga',
-    name: 'Seven Segment Display',
+    name: '7-Segment Hex Decoder',
     target: 'Digilent Basys 3 (Artix-7)',
     core: 'Artix-7 XC7A35T',
     flash: '32M (Quad-SPI)',
@@ -103,7 +103,7 @@ export const PLAYGROUND_PROJECTS = [
   }
 ];
 
-export const CODE_DATABASE = {
+const CODE_DATABASE = {
   // Blank Custom Templates
   custom_uno: {
     main: `// Custom Arduino Uno sketch

@@ -59,23 +59,27 @@ export class ComponentManager {
       throw new Error(`Cannot create component: Definition ID "${definitionId}" is not registered.`);
     }
 
-    // Load component library assets
+    // Load component library package only if definition lacks inline SVG or pin definitions
     let pkg;
-    try {
-      const getCategoryFolder = (catId: string): string => {
-        const id = (catId || 'passive').toLowerCase();
-        if (id === 'passives' || id === 'passive') return 'passive';
-        if (id === 'logic') return 'logic';
-        if (id === 'mcus' || id === 'mcu') return 'mcu';
-        if (id === 'fpgas' || id === 'fpga') return 'fpga';
-        if (id === 'mixedsignal' || id === 'mixed_signal') return 'mixed_signal';
-        if (id === 'analogics' || id === 'analog') return 'analog';
-        return id;
-      };
-      const catFolder = getCategoryFolder(definition.categoryId);
-      pkg = await this.assetLoader.loadPackage(`./component-library/${catFolder}/${definitionId}`);
-    } catch (err) {
-      console.warn(`Could not load package for ${definitionId}:`, err);
+    const hasInlineSvg = typeof (definition as any).componentSvg === 'string' && (definition as any).componentSvg.trim().startsWith('<svg');
+    const hasInlinePins = Array.isArray((definition as any).pins) && (definition as any).pins.length > 0;
+    if (!hasInlineSvg || !hasInlinePins) {
+      try {
+        const getCategoryFolder = (catId: string): string => {
+          const id = (catId || 'passive').toLowerCase();
+          if (id === 'passives' || id === 'passive') return 'passive';
+          if (id === 'logic') return 'logic';
+          if (id === 'mcus' || id === 'mcu') return 'mcu';
+          if (id === 'fpgas' || id === 'fpga') return 'fpga';
+          if (id === 'mixedsignal' || id === 'mixed_signal') return 'mixed_signal';
+          if (id === 'analogics' || id === 'analog') return 'analog';
+          return id;
+        };
+        const catFolder = getCategoryFolder(definition.categoryId);
+        pkg = await this.assetLoader.loadPackage(`./component-library/${catFolder}/${definitionId}`);
+      } catch {
+        // Gracefully fall back to registry definition fields
+      }
     }
 
     // Delegate instantiation and default property & pin initialization to the ComponentFactory

@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""
+SSVISIONLAB Universal Circuit Solver CLI (for engineering-kernel / Go exec.Command)
+Reads JSON from stdin, writes exact JSON solution to stdout.
+
+Supported input payload:
+{
+  "project": { ... ProjectSerializer.ts ProjectData JSON (components + wires) ... },
+  "analysis": "mna" | "thevenin" | "superposition" | "diff" | "logic",
+  "freq_hz": 0.0,                 // 0 for DC, >0 for true complex-matrix AC RLC MNA
+  "port": ["N001", "0"],          // optional [port_a, port_b] for Thevenin/Norton/MPT
+  "include_real_world": false,    // true stamps ESR, DCR, R_int, AWG22 wire R
+  "gates": [...], "inputs": {...} // optional for analysis="logic"
+}
+"""
+import cmath
+import json
+import math
+import re
+import sys
+import numpy as np
+
+UNIT_MULT = {
+    "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3,
+    "": 1.0, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9,
+}
+
+def parse_eng(val, default=0.0):
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    m = re.match(r"^([+-]?\d*\.?\d+(?:[eE][+-]?\d+)?)\s*([pnuµmkKMG]?)", str(val).strip())
+    if not m:
+        return default
+    return float(m.group(1)) * UNIT_MULT.get(m.group(2), 1.0)
+
+def solve_mna(components, freq_hz=0.0):
+    def norm(n):
+        s = str(n).strip()
+        return "0" if s.upper() in ("0", "GND", "GROUND") else s
+
+    comps, nodes_set, v_sources = [], set(), []
+    for c in components:
+        item = dict(c)
+        item["n1"], item["n2"], item["type"] = norm(c["n1"]), norm(c["n2"]), c["type"].upper()
+        comps.append(item)
+        nodes_set.update([item["n1"], item["n2"]])
+        if item["type"] == "V":
+            v_sources.append(item)
+
+    if "0" not in nodes_set:
+        return {"valid": False, "error": "MISSING_GND: Circuit must include a ground node ('0' or 'GND')."}
+
+    non_gnd = sorted(n for n in nodes_set if n != "0")
+    idx = {n: i for i, n in enumerate(non_gnd)}
+    N, M = len(non_gnd), len(v_sources)
+    is_ac, w = freq_hz > 0.0, 2.0 * math.pi * freq_hz
+
+    A = np.zeros((N + M, N + M), dtype=complex)
+    z = np.zeros(N + M, dtype=complex)
+
+    def stamp(n1, n2, y):
+        if n1 != "0":
+            A[idx[n1], idx[n1]] += y
+            if n2 != "0":
+                A[idx[n1], idx[n2]] -= y
+        if n2 != "0":
+            A[idx[n2], idx[n2]] += y
+            if n1 != "0":
+                A[idx[n2], idx[n1]] -= y
+
+    for c in comps:
+        t, n1, n2, val = c["type"], c["n1"], c["n2"], float(c["value"])
+        if t == "R":
+            if val <= 0:
+                return {"valid": False, "error": f"Invalid resistance {val} on {c['id']}."}
+            stamp(n1, n2, 1.0 / val)
+        elif t == "L":
+            stamp(n1, n2, 1.0 / (1j * w * val) if is_ac else 1.0 / 1e-6)
+        elif t == "C":
+            stamp(n1, n2, 1j * w * val if is_ac else 1e-12)
+        elif t == "I":
+            iv = cmath.rect(val, math.radians(c.get("phase_deg", 0.0)))
+            if n1 != "0":
+                z[idx[n1]] -= iv
+            if n2 != "0":
+                z[idx[n2]] += iv
+
+    for k, vs in enumerate(v_sources):
+        r = N + k
+        if vs["n1"] != "0":
+            A[idx[vs["n1"]], r] += 1.0
+            A[r, idx[vs["n1"]]] += 1.0
+        if vs["n2"] != "0":
+            A[idx[vs["n2"]], r] -= 1.0
+            A[r, idx[vs["n2"]]] -= 1.0
+        z[r] = cmath.rect(float(vs["value"]), math.radians(vs.get("phase_deg", 0.0)))
+
+    try:
+        x = np.linalg.solve(A, z)
+    except np.linalg.LinAlgError:
+        return {"valid": False, "error": "SINGULAR_MATRIX: Check for floating nodes, voltage loops, or shorts."}
+
+    nv = {"0": 0.0j, **{n: x[i] for n, i in idx.items()}}
+    vmap = {vs["id"]: k for k, vs in enumerate(v_sources)}
+    branches, kcl = {}, {n: 0.0j for n in non_gnd}
+
+    def fmt(vc):
+        if not is_ac:
+            return round(float(vc.real), 6)
+        return {"mag": round(abs(vc), 6), "deg": round(math.degrees(cmath.phase(vc)), 3)}
+
+    for c in comps:
+        t, n1, n2, val = c["type"], c["n1"], c["n2"], float(c["value"])
+        vd = nv[n1] - nv[n2]
+        if t == "R":
+            ib = vd / val
+        elif t == "L":
+            ib = vd / (1j * w * val) if is_ac else vd / 1e-6
+        elif t == "C":
+            ib = vd * (1j * w * val) if is_ac else vd * 1e-12
+        elif t == "I":
+            ib = cmath.rect(val, math.radians(c.get("phase_deg", 0.0)))
+        else:
+            ib = x[N + vmap[c["id"]]]
+
+        if n1 in kcl:
+            kcl[n1] += ib
+        if n2 in kcl:
+            kcl[n2] -= ib
+        pr = (vd * ib.conjugate()).real if is_ac else (vd.real * ib.real)
+        branches[c["id"]] = {"type": t, "v_drop": fmt(vd), "current_n1_to_n2": fmt(ib), "power_w": round(float(pr), 6)}
+
+    return {
+        "valid": True,
+        "mode": "AC" if is_ac else "DC",
+        "freq_hz": freq_hz,
+        "nodeVoltages": {n: fmt(v) for n, v in nv.items()},
+        "branchCurrents": {k: v["current_n1_to_n2"] for k, v in branches.items()},
+        "powers": {k: v["power_w"] for k, v in branches.items()},
+        "branches": branches,
+        "kcl_max_residual_a": float(max((abs(v) for v in kcl.values()), default=0.0)),
+    }
+
+def solve_thevenin(components, port_a, port_b="0", freq_hz=0.0):
+    oc = solve_mna(components, freq_hz)
+    if not oc["valid"]:
+        return oc
+
+    def gc(e):
+        return cmath.rect(e["mag"], math.radians(e["deg"])) if isinstance(e, dict) else complex(e, 0.0)
+
+    vth = gc(oc["nodeVoltages"][str(port_a)]) - gc(oc["nodeVoltages"][str(port_b)])
+    tc = [{**c, "value": 0.0} if c["type"].upper() in ("V", "I") else dict(c) for c in components]
+    tc.append({"id": "_ITEST", "type": "I", "n1": str(port_b), "n2": str(port_a), "value": 1.0})
+    tr = solve_mna(tc, freq_hz)
+    if not tr["valid"]:
+        return tr
+
+    zth = gc(tr["nodeVoltages"][str(port_a)]) - gc(tr["nodeVoltages"][str(port_b)])
+    in_sc = vth / zth if abs(zth) > 1e-12 else 0.0j
+    p_max = (abs(vth) ** 2) / (4.0 * zth.real) if zth.real > 1e-12 else None
+
+    def fmt(v):
+        if freq_hz == 0.0:
+            return round(float(v.real), 6)
+        return {"real": round(v.real, 6), "imag": round(v.imag, 6), "mag": round(abs(v), 6), "deg": round(math.degrees(cmath.phase(v)), 3)}
+
+    return {
+        "valid": True,
+        "port": [str(port_a), str(port_b)],
+        "v_th": fmt(vth),
+        "z_th": fmt(zth),
+        "i_norton": fmt(in_sc),
+        "z_load_mpt": fmt(zth.conjugate()) if freq_hz > 0 else round(float(zth.real), 6),
+        "p_max_w": round(float(p_max), 6) if p_max is not None else None,
+        "steps": [
+            f"1. Open-circuit voltage across ({port_a}, {port_b}): V_th = {fmt(vth)}",
+            f"2. Zero all independent sources, inject 1 A test source from {port_b} to {port_a}: Z_th = {fmt(zth)}",
+            f"3. Norton equivalent current: I_N = V_th / Z_th = {fmt(in_sc)}",
+            f"4. Maximum power transfer: P_max = {round(float(p_max), 6) if p_max is not None else 'N/A'} W",
+        ],
+    }
+
+def solve_superposition(components, freq_hz=0.0):
+    sources = [c for c in components if c["type"].upper() in ("V", "I")]
+    contributions = []
+    for src in sources:
+        sub = [{**c, "value": c["value"] if c["id"] == src["id"] else 0.0} if c["type"].upper() in ("V", "I") else dict(c) for c in components]
+        res = solve_mna(sub, freq_hz)
+        contributions.append({"active_source": src["id"], "nodeVoltages": res.get("nodeVoltages", {}), "valid": res["valid"]})
+    total = solve_mna(components, freq_hz)
+    return {"valid": total["valid"], "contributions": contributions, "total": total}
+
+def solve_logic(gates, inputs):
+    vals = {k: int(v) for k, v in inputs.items()}
+    ops = {
+        "AND": lambda x: int(all(x)), "OR": lambda x: int(any(x)),
+        "NOT": lambda x: int(not x[0]), "NAND": lambda x: int(not all(x)),
+        "NOR": lambda x: int(not any(x)), "XOR": lambda x: int(sum(x) % 2),
+        "XNOR": lambda x: int((sum(x) + 1) % 2),
+    }
+    rem, steps = list(gates), []
+    for _ in range(len(gates) + 1):
+        if not rem:
+            break
+        progressed, nrem = False, []
+        for g in rem:
+            if all(i in vals for i in g["in"]):
+                out = ops[g["type"].upper()]([vals[i] for i in g["in"]])
+                vals[g["id"]] = out
+                steps.append(f"{g['id']} = {g['type']}({', '.join(f'{k}={vals[k]}' for k in g['in'])}) = {out}")
+                progressed = True
+            else:
+                nrem.append(g)
+        rem = nrem
+        if not progressed:
+            return {"valid": False, "error": "Unresolved gate dependency or combinational loop."}
+    return {"valid": True, "values": vals, "steps": steps}
+
+def parse_project_json(project_json, include_real_world=False):
+    components = project_json.get("components", [])
+    wires = project_json.get("wires", [])
+    parent = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    def pkey(cid, pin):
+        return f"{cid}_{str(pin).strip().upper()}"
+
+    gnd_pins = set()
+    for c in components:
+        if c["definitionId"] == "ground":
+            pk = pkey(c["id"], "GND")
+            find(pk)
+            gnd_pins.add(pk)
+
+    wire_resistors = []
+    for w in wires:
+        p1, p2 = pkey(w["from"], w["fromPin"]), pkey(w["to"], w["toPin"])
+        if include_real_world:
+            length_m = float(w.get("lengthMeters", 0.25))
+            r_wire = max(0.005, 0.0529 * length_m)
+            wire_resistors.append({
+                "id": f"W_{w['id']}", "type": "R",
+                "n1": "0" if p1 in gnd_pins else p1,
+                "n2": "0" if p2 in gnd_pins else p2,
+                "value": r_wire,
+            })
+        else:
+            union(p1, p2)
+
+    gnd_roots = {find(gp) for gp in gnd_pins}
+    root_to_net, net_counter = {}, 1
+
+    def get_net(cid, pin):
+        nonlocal net_counter
+        pk = pkey(cid, pin)
+        if include_real_world:
+            return "0" if pk in gnd_pins or find(pk) in gnd_roots else pk
+        r = find(pk)
+        if r in gnd_roots:
+            return "0"
+        if r not in root_to_net:
+            root_to_net[r] = f"N{net_counter:03d}"
+            net_counter += 1
+        return root_to_net[r]
+
+    mna_comps, warnings = [], []
+    for c in components:
+        did, props, cid = c["definitionId"], c.get("properties", {}), c.get("name") or c["id"]
+        if did == "ground":
+            continue
+        elif did == "resistor":
+            mna_comps.append({"id": cid, "type": "R", "n1": get_net(c["id"], "1"), "n2": get_net(c["id"], "2"), "value": max(1e-3, parse_eng(props.get("resistance"), 1000.0))})
+        elif did == "capacitor":
+            cap = max(1e-15, parse_eng(props.get("capacitance"), 1e-6))
+            esr = max(0.01, parse_eng(props.get("esr"), 0.2)) if include_real_world else 0.0
+            n1, n2 = get_net(c["id"], "1"), get_net(c["id"], "2")
+            if include_real_world and esr > 0:
+                mid = f"{c['id']}_ESR_MID"
+                mna_comps.append({"id": f"{cid}_ESR", "type": "R", "n1": n1, "n2": mid, "value": esr})
+                mna_comps.append({"id": cid, "type": "C", "n1": mid, "n2": n2, "value": cap})
+            else:
+                mna_comps.append({"id": cid, "type": "C", "n1": n1, "n2": n2, "value": cap})
+        elif did == "inductor":
+            ind = max(1e-12, parse_eng(props.get("inductance"), 1e-3))
+            dcr = max(0.05, parse_eng(props.get("dcResistance"), 0.5)) if include_real_world else 0.0
+            n1, n2 = get_net(c["id"], "1"), get_net(c["id"], "2")
+            if include_real_world and dcr > 0:
+                mid = f"{c['id']}_DCR_MID"
+                mna_comps.append({"id": f"{cid}_DCR", "type": "R", "n1": n1, "n2": mid, "value": dcr})
+                mna_comps.append({"id": cid, "type": "L", "n1": mid, "n2": n2, "value": ind})
+            else:
+                mna_comps.append({"id": cid, "type": "L", "n1": n1, "n2": n2, "value": ind})
+        elif did in ("battery", "dc_voltage"):
+            v = parse_eng(props.get("voltage"), 5.0)
+            r_int = max(0.01, parse_eng(props.get("internalResistance"), 1.2 if did == "battery" else 0.1)) if include_real_world else 0.0
+            p_pos = get_net(c["id"], "POS" if did == "battery" else "V+")
+            p_neg = get_net(c["id"], "NEG" if did == "battery" else "V-")
+            if include_real_world and r_int > 0:
+                mid = f"{c['id']}_RINT_MID"
+                mna_comps.append({"id": cid, "type": "V", "n1": mid, "n2": p_neg, "value": v})
+                mna_comps.append({"id": f"{cid}_RINT", "type": "R", "n1": p_pos, "n2": mid, "value": r_int})
+            else:
+                mna_comps.append({"id": cid, "type": "V", "n1": p_pos, "n2": p_neg, "value": v})
+        elif did == "ac_voltage":
+            v = parse_eng(props.get("amplitude"), 5.0)
+            p_pos, p_neg = get_net(c["id"], "V+"), get_net(c["id"], "V-")
+            if include_real_world:
+                mid = f"{c['id']}_RINT_MID"
+                mna_comps.append({"id": cid, "type": "V", "n1": mid, "n2": p_neg, "value": v})
+                mna_comps.append({"id": f"{cid}_RINT", "type": "R", "n1": p_pos, "n2": mid, "value": 0.5})
+            else:
+                mna_comps.append({"id": cid, "type": "V", "n1": p_pos, "n2": p_neg, "value": v})
+        elif did in ("dc_current", "ac_current"):
+            val = parse_eng(props.get("current" if did == "dc_current" else "amplitude"), 1e-3)
+            mna_comps.append({"id": cid, "type": "I", "n1": get_net(c["id"], "I+"), "n2": get_net(c["id"], "I-"), "value": val})
+        else:
+            warnings.append(f"Skipped '{did}' ({cid}) in linear MNA pass.")
+
+    mna_comps.extend(wire_resistors)
+    return mna_comps, warnings
+
+def main():
+    payload = json.loads(sys.stdin.read())
+    analysis = payload.get("analysis", "mna").lower()
+    freq_hz = float(payload.get("freq_hz", 0.0))
+
+    if analysis == "logic":
+        out = solve_logic(payload.get("gates", []), payload.get("inputs", {}))
+        print(json.dumps(out))
+        return
+
+    project = payload.get("project", {})
+    if analysis == "diff":
+        ideal_c, w_i = parse_project_json(project, include_real_world=False)
+        real_c, w_r = parse_project_json(project, include_real_world=True)
+        out = {
+            "valid": True,
+            "ideal": solve_mna(ideal_c, freq_hz),
+            "realWorld": solve_mna(real_c, freq_hz),
+            "warnings": sorted(set(w_i + w_r)),
+        }
+    else:
+        comps, warns = parse_project_json(project, include_real_world=bool(payload.get("include_real_world", False)))
+        if analysis == "thevenin":
+            pa, pb = payload.get("port", ["N001", "0"])
+            out = solve_thevenin(comps, pa, pb, freq_hz)
+        elif analysis == "superposition":
+            out = solve_superposition(comps, freq_hz)
+        else:
+            out = solve_mna(comps, freq_hz)
+        out["warnings"] = warns
+
+    print(json.dumps(out))
+
+if __name__ == "__main__":
+    main()

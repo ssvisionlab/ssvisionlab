@@ -7,28 +7,43 @@ import { PinManager } from '../../electronics/component/PinManager';
 import { ComponentManager } from '../../electronics/component/ComponentManager';
 import { ComponentRenderer } from '../../core/services/render/ComponentRenderer';
 import { Workspace } from '../../editor/workspace/Workspace';
+import { ProjectSerializer } from '../../editor/workspace/ProjectSerializer';
 import { Component } from '../../electronics/component/Component';
 
 // Shell UI Parts
-import { MenuBar } from '../components/MenuBar';
 import { StatusBar } from '../components/StatusBar';
 import { SaveLoadDialog } from '../dialogs/SaveLoadDialog';
 import { EmbeddedPlatformIDE } from './EmbeddedPlatform/EmbeddedPlatformIDE';
-import { IDEShell } from '../shell/IDEShell';
-import { FPGAWorkbenchProvider } from '../workspaces/fpga/FPGAWorkbenchContext';
 
 import { GenericComponentDefinitionLoader } from '../../core/registry/GenericComponentDefinitionLoader';
 import { SimulationEngine } from '../../electronics/simulation/SimulationEngine';
 import { SimulationKernel } from '../../electronics/simulation/SimulationKernel';
 import { useWorkspaceManager } from '../../core/services/WorkspaceContext';
+import { getWorkspaceFamily, resolveWorkspaceForProject } from '../../core/services/workspaceRouting';
 import { useProjectStore } from '../../core/state/useProjectStore';
+import { usePerspectiveStore } from '../../core/state/usePerspectiveStore';
+import { createInitialEmbeddedProject } from '../workspaces/microcontroller/MicrocontrollerWorkspace';
+import type { EmbeddedProject } from './EmbeddedPlatform/types';
 
 // Import workspace registration system (Part 4)
-import { WorkspaceRegistry } from '../../core/workspace/WorkspaceRegistry';
-import '../workspaces'; // This runs registration on module load!
+import { FPGAWorkbench } from '../workspaces'; // Runs registration on module load and hosts all windows inside the unified FPGA workbench!
 import { Info, AlertTriangle, CheckCircle, X } from 'lucide-react';
+import {
+  downloadProjectBlob,
+  sanitizeProjectFilename,
+  serializeWorkspaceLocalBundle,
+} from '../../core/utils/projectFileTransfer';
+import {
+  IDLE_PROJECT_OPERATION,
+  type ProjectOperationState,
+} from '../components/OperationProgressBar';
 
-export const Simulator: React.FC = () => {
+interface SimulatorProps {
+  onRequestExitToHub?: () => void;
+  exitGuardRef?: React.MutableRefObject<((onApproved?: () => void) => void) | null>;
+}
+
+export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGuardRef }) => {
   // 1. Initialize core engines once (Part 7: Shared platform services are global)
   const { workspace, registry, assetLoader, netlist, scheduler } = useMemo(() => {
     const reg = new ComponentRegistry();
@@ -59,6 +74,24 @@ export const Simulator: React.FC = () => {
     reg.registerCategory({ id: 'mixedSignal', displayName: 'Mixed-Signal' });
     reg.registerCategory({ id: 'instruments', displayName: 'Instruments' });
 
+    if (!reg.getComponent('wire_junction')) {
+      reg.registerComponent({
+        id: 'wire_junction',
+        displayName: 'Junction',
+        categoryId: 'passives',
+        description: 'Solder-dot wire branch junction node',
+        svgPath: '',
+        icon: '',
+        simulationClass: class {},
+        tags: ['junction', 'node', 'tie', 'wire', 'split'],
+        metadata: {},
+        componentSvg: `<svg viewBox="-16 -16 32 32" width="32" height="32" xmlns="http://www.w3.org/2000/svg"><circle cx="0" cy="0" r="4.5" fill="#10b981" stroke="#064e3b" stroke-width="1.2"/></svg>`,
+        pins: [{ id: '1', name: '1', position: { x: 0, y: 0 }, type: 'passive', electricalType: 'passive' }],
+        normalizedBounds: { x: -16, y: -16, width: 32, height: 32 },
+        visibleBounds: { x: -7, y: -7, width: 14, height: 14 },
+      } as any);
+    }
+
     return {
       registry: reg,
       assetLoader: loader,
@@ -79,23 +112,98 @@ export const Simulator: React.FC = () => {
   const { activeWorkspace, setWorkspace } = useWorkspaceManager();
   const activeProjectId = useProjectStore((state) => state.activeProjectId);
 
-  // Synchronize active workspace with selected project family (e.g. FPGA vs schematic)
+  // Sync active workspace strictly from the selected Home-page device / project ID
   useEffect(() => {
-    if (activeProjectId) {
-      const isFPGA = activeProjectId === 'basys3_fpga' || activeProjectId.includes('basys3') || activeProjectId.includes('fpga');
-      if (isFPGA && activeWorkspace !== 'fpga_development') {
-        setWorkspace('fpga_development', workspace);
-      } else if (!isFPGA && activeWorkspace === 'fpga_development') {
-        setWorkspace('schematic', workspace);
-      }
+    const targetWorkspace = resolveWorkspaceForProject(activeProjectId);
+    setWorkspace(targetWorkspace, workspace);
+    if (targetWorkspace === 'fpga_development') {
+      const perspectiveStore = usePerspectiveStore.getState();
+      perspectiveStore.setActivePerspective('overview');
+      perspectiveStore.setActiveCanvasView('overview');
     }
-  }, [activeProjectId, activeWorkspace, setWorkspace, workspace]);
+  }, [activeProjectId, setWorkspace, workspace]);
 
   // App Shell / Project States (Part 1)
   const [updateTrigger, setUpdateTrigger] = useState(0);
   const [projectName, setProjectName] = useState('Untitled Project');
   const [saveLoadOpen, setSaveLoadOpen] = useState(false);
-  const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | 'new'>('save');
+  const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | 'new' | 'delete'>('save');
+  const [saveLoadInitialTab, setSaveLoadInitialTab] = useState<'local' | 'drive' | 'share'>('drive');
+  const [activeDriveFolderId, setActiveDriveFolderId] = useState<string | null>(null);
+  const [circuitOperationProgress, setCircuitOperationProgress] = useState<ProjectOperationState>(IDLE_PROJECT_OPERATION);
+  const [embeddedProject, setEmbeddedProject] = useState<EmbeddedProject>(() =>
+    createInitialEmbeddedProject('Untitled Project', activeProjectId)
+  );
+
+  useEffect(() => {
+    if (resolveWorkspaceForProject(activeProjectId) === 'microcontroller') {
+      setEmbeddedProject(createInitialEmbeddedProject(projectName, activeProjectId));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProjectId]);
+
+  const computeCircuitSnapshot = React.useCallback((): string => {
+    const comps = workspace.componentManager
+      .getAllComponents()
+      .map(
+        (c) =>
+          `${c.id}:${c.definitionId}:${Math.round(c.transform.position.x)},${Math.round(c.transform.position.y)}:${Math.round(c.transform.rotation ?? 0)}`
+      )
+      .sort()
+      .join(';');
+    const wires = (workspace.wireManager ? workspace.wireManager.getWires() : [])
+      .map((w) => `${w.from}.${w.fromPin}->${w.to}.${w.toPin}`)
+      .sort()
+      .join(';');
+    const dirtyFirmware = Object.values(embeddedProject.files || {})
+      .filter((f) => f.isDirty)
+      .map((f) => `${f.path}:${f.content.length}`)
+      .sort()
+      .join(';');
+    return `${projectName}||${comps}||${wires}||${dirtyFirmware}`;
+  }, [workspace, projectName, embeddedProject.files]);
+
+  const [lastSavedCircuitSnapshot, setLastSavedCircuitSnapshot] = useState<string>(() =>
+    `${projectName}||||||`
+  );
+
+  useEffect(() => {
+    setLastSavedCircuitSnapshot(computeCircuitSnapshot());
+    // Reset baseline when switching into a different starter project
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProjectId]);
+
+  const currentCircuitSnapshot = computeCircuitSnapshot();
+  const hasUnsavedCircuitChanges = currentCircuitSnapshot !== lastSavedCircuitSnapshot;
+
+  // Cleanly stop simulation engine whenever the user leaves the workspace
+  useEffect(() => {
+    return () => {
+      SimulationEngine.getInstance().stop();
+      SimulationKernel.getInstance().stop();
+    };
+  }, []);
+
+  const targetLabel = useMemo(() => {
+    switch (activeProjectId) {
+      case 'blinky_uno':
+      case 'custom_uno':
+        return 'Arduino Uno';
+      case 'blinky_f103':
+      case 'custom_stm32':
+        return 'STM32 Blue Pill';
+      case 'blinky_esp32':
+      case 'custom_esp32':
+        return 'ESP32 DevKit';
+      case 'logic_sim_lab':
+        return 'Logic Simulator';
+      case 'basys3_fpga':
+      case 'custom_basys3':
+        return 'Basys 3 FPGA';
+      default:
+        return 'Blank Canvas';
+    }
+  }, [activeProjectId]);
 
   const [selectedComponent, setSelectedComponent] = useState<Component | null>(null);
 
@@ -263,80 +371,160 @@ export const Simulator: React.FC = () => {
     workspace.wireManager ? workspace.wireManager.getWires().length : 0
   ]);
 
-  // Simulation action triggers
-  const handleResetSimulation = () => {
-    SimulationKernel.getInstance().reset();
-    workspace.reset();
-    triggerUpdate();
-  };
+  const handleSaveBeforeLeave = React.useCallback((): boolean => {
+    try {
+      const draftKey = `ssvisionlab_draft_${activeProjectId || 'default'}`;
+      const serialized = ProjectSerializer.serialize(workspace, projectName, 'Saved draft before leaving.');
+      window.localStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          projectName,
+          savedAt: new Date().toISOString(),
+          workspaceData: serialized,
+          embeddedProject: activeWorkspace === 'microcontroller' ? embeddedProject : null,
+        })
+      );
+      setLastSavedCircuitSnapshot(computeCircuitSnapshot());
+      return true;
+    } catch {
+      workspace.emit('showToast' as any, {
+        message: 'Could not save local draft. Please export your project before leaving.',
+        type: 'error',
+      });
+      return false;
+    }
+  }, [activeProjectId, activeWorkspace, computeCircuitSnapshot, embeddedProject, projectName, workspace]);
 
-  // Get active workspace config from Registration (Part 4 / 5)
-  const activeWorkspaceConfig = WorkspaceRegistry.get(activeWorkspace);
-  const WorkspaceComponent = activeWorkspaceConfig?.entryComponent;
+  const handleConfirmLeaveWorkspace = React.useCallback(() => {
+    SimulationEngine.getInstance().stop();
+    SimulationKernel.getInstance().stop();
+    onRequestExitToHub?.();
+  }, [onRequestExitToHub]);
 
-  if (activeWorkspace === 'fpga_development') {
-    return (
-      <FPGAWorkbenchProvider>
-        <IDEShell />
-      </FPGAWorkbenchProvider>
-    );
-  }
+  const handleDirectExportProject = React.useCallback(async () => {
+    const family = getWorkspaceFamily(activeWorkspace);
+    const localFamily: 'circuit' | 'microcontroller' =
+      family === 'microcontroller' ? 'microcontroller' : 'circuit';
+    const cleanName = projectName.trim() || 'Untitled Project';
+    const filename = sanitizeProjectFilename(cleanName);
+
+    setCircuitOperationProgress({
+      status: 'running',
+      action: 'export',
+      label: `Exporting "${cleanName}"`,
+      detail: `Packaging components, wiring${localFamily === 'microcontroller' ? ' & firmware' : ''}...`,
+      progress: 40,
+    });
+    try {
+      const circuitJson = ProjectSerializer.serialize(workspace, cleanName, 'Exported from SSVisionLab');
+      const bundleJson = serializeWorkspaceLocalBundle({
+        workspaceType: localFamily,
+        name: cleanName,
+        description: 'Exported from SSVisionLab',
+        circuitJson,
+        embeddedProject: localFamily === 'microcontroller' ? (embeddedProject as unknown as Record<string, unknown>) : null,
+      });
+      setCircuitOperationProgress({
+        status: 'running',
+        action: 'export',
+        label: `Downloading ${filename}`,
+        detail: `${Math.max(1, Math.round(bundleJson.length / 1024))} KB JSON bundle`,
+        progress: 80,
+      });
+      await downloadProjectBlob(filename, bundleJson, 'application/json;charset=utf-8');
+      setCircuitOperationProgress({
+        status: 'success',
+        action: 'export',
+        label: `Downloaded ${filename}`,
+        detail: 'Export completed cleanly.',
+        progress: 100,
+      });
+      workspace.emit('showToast' as any, {
+        message: `Downloaded ${filename}`,
+        type: 'success',
+      });
+      window.setTimeout(() => setCircuitOperationProgress(IDLE_PROJECT_OPERATION), 2800);
+    } catch (err: any) {
+      const msg = err?.message || 'Could not export project.';
+      setCircuitOperationProgress({
+        status: 'error',
+        action: 'export',
+        label: 'Export failed',
+        detail: msg,
+        progress: 100,
+      });
+      workspace.emit('showToast' as any, { message: msg, type: 'error' });
+    }
+  }, [activeWorkspace, embeddedProject, projectName, workspace]);
 
   return (
     <div className="flex flex-col h-screen overflow-hidden text-slate-100 bg-[#060a12] font-sans" id="application-shell-root">
       
-      {/* 1. Permanent Application Shell: Menu Bar */}
-      <MenuBar
-        workspace={workspace}
-        onUpdate={triggerUpdate}
-        onResetWorkspace={handleResetSimulation}
-        onNewProject={() => { setSaveLoadMode('new'); setSaveLoadOpen(true); }}
-        onOpenProject={() => { setSaveLoadMode('load'); setSaveLoadOpen(true); }}
-        onSaveProject={() => { setSaveLoadMode('save'); setSaveLoadOpen(true); }}
-        isSimulating={isSimulating}
-        onToggleSimulation={() => setIsSimulating(!isSimulating)}
-      />
-
-      {/* 2. Workspace Host: Loads exactly one workspace layout from registry */}
+      {/* 1. Unified Workspace Host: FPGA Development Workbench wraps top bar, menu bar, and all windows */}
       <main className="flex-1 flex overflow-hidden relative" id="workspace-host-container">
-        {WorkspaceComponent ? (
-          <WorkspaceComponent
-            workspace={workspace}
-            registry={registry}
-            assetLoader={assetLoader}
-            projectName={projectName}
-            setProjectName={setProjectName}
-            updateTrigger={updateTrigger}
-            triggerUpdate={triggerUpdate}
-            isSimulating={isSimulating}
-            setIsSimulating={setIsSimulating}
-            selectedComponent={selectedComponent}
-            setSelectedComponent={setSelectedComponent}
-          />
-        ) : (
-          <div className="flex-1 flex items-center justify-center text-slate-400 gap-2">
-            <Info className="text-cyan-400" size={20} />
-            <span>Workspace {activeWorkspace} not registered in engineering library.</span>
-          </div>
-        )}
+        <FPGAWorkbench
+          workspace={workspace}
+          registry={registry}
+          assetLoader={assetLoader}
+          projectName={projectName}
+          setProjectName={setProjectName}
+          updateTrigger={updateTrigger}
+          triggerUpdate={triggerUpdate}
+          isSimulating={isSimulating}
+          setIsSimulating={setIsSimulating}
+          selectedComponent={selectedComponent}
+          setSelectedComponent={setSelectedComponent}
+          targetLabel={targetLabel}
+          embeddedProject={embeddedProject}
+          onUpdateEmbeddedProject={setEmbeddedProject}
+          onNewCircuitProject={() => { setSaveLoadInitialTab('local'); setSaveLoadMode('new'); setSaveLoadOpen(true); }}
+          onOpenCircuitProject={() => { setSaveLoadInitialTab('drive'); setSaveLoadMode('load'); setSaveLoadOpen(true); }}
+          onSaveCircuitProject={() => { setSaveLoadInitialTab('local'); setSaveLoadMode('save'); setSaveLoadOpen(true); }}
+          onSaveCircuitToDrive={() => { setSaveLoadInitialTab('drive'); setSaveLoadMode('save'); setSaveLoadOpen(true); }}
+          onImportCircuitProject={() => { setSaveLoadInitialTab('local'); setSaveLoadMode('load'); setSaveLoadOpen(true); }}
+          onExportCircuitProject={() => void handleDirectExportProject()}
+          onDeleteCircuitProject={() => { setSaveLoadInitialTab('drive'); setSaveLoadMode('delete'); setSaveLoadOpen(true); }}
+          externalOperationProgress={circuitOperationProgress}
+          onClearExternalOperationProgress={() => setCircuitOperationProgress(IDLE_PROJECT_OPERATION)}
+          hasExternalUnsavedChanges={hasUnsavedCircuitChanges}
+          onSaveBeforeLeave={handleSaveBeforeLeave}
+          onConfirmLeaveWorkspace={handleConfirmLeaveWorkspace}
+          exitGuardRef={exitGuardRef}
+        />
       </main>
 
-      {/* 3. Permanent Application Shell: Global Status Bar */}
-      <StatusBar
-        workspace={workspace}
-        cursorPosition={{ x: 0, y: 0 }}
-        selectedComponentName={selectedComponent ? selectedComponent.name : null}
-        isSimulating={isSimulating}
-        projectName={projectName}
-      />
+      {/* 3. Canvas Status Bar (only relevant to Circuit Simulation & Microcontroller board) */}
+      {activeWorkspace !== 'fpga_development' && (
+        <StatusBar
+          workspace={workspace}
+          cursorPosition={{ x: 0, y: 0 }}
+          selectedComponentName={selectedComponent ? selectedComponent.name : null}
+          isSimulating={isSimulating}
+          projectName={projectName}
+        />
+      )}
 
-      {/* 4. Permanent Application Shell: Project Management dialogs */}
+      {/* 4. Permanent Application Shell: Project Management dialogs with Google Drive */}
       <SaveLoadDialog
         workspace={workspace}
         isOpen={saveLoadOpen}
         mode={saveLoadMode}
+        initialTab={saveLoadInitialTab}
+        workspaceFamily={getWorkspaceFamily(activeWorkspace)}
+        embeddedProject={activeWorkspace === 'microcontroller' ? (embeddedProject as unknown as Record<string, unknown>) : null}
+        onLoadEmbeddedProject={(loaded) => setEmbeddedProject(loaded as unknown as EmbeddedProject)}
+        onResetEmbeddedProject={() => {
+          if (resolveWorkspaceForProject(activeProjectId) === 'microcontroller') {
+            setEmbeddedProject(createInitialEmbeddedProject('Untitled Project', activeProjectId));
+          }
+        }}
+        activeDriveFolderId={activeDriveFolderId}
+        onActiveDriveFolderIdChange={setActiveDriveFolderId}
         onClose={() => setSaveLoadOpen(false)}
-        onUpdate={triggerUpdate}
+        onUpdate={() => {
+          setLastSavedCircuitSnapshot(computeCircuitSnapshot());
+          triggerUpdate();
+        }}
         projectName={projectName}
         onProjectNameChange={setProjectName}
       />

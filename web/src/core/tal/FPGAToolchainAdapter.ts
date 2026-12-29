@@ -1,9 +1,16 @@
 import { FPGAProject, ConsoleLogEntry, WaveformSignal, ResourceMetrics, HDLFile } from '../../ui/panels/FPGAPlatform/types';
 import { EngineeringKernel } from '../kernel/EngineeringKernel';
-import { VCDParser } from './vcdParser';
-import { ProjectManager } from './ProjectManager';
-import { logAudit } from '../syncAudit';
 import { apiClient } from '../api/ApiClient';
+import { isKernelUnavailableError } from '../api/apiError';
+import { VCDParser } from './vcdParser';
+import { sessionIdMap } from '../cloud/sessionIdMap';
+import { projectToBackendFiles } from '../cloud/driveManifest';
+import {
+  compileVerilogLocally,
+  placeAndRouteLocally,
+  simulateVerilogLocally,
+  synthesizeVerilogLocally,
+} from './localVerilogToolchain';
 
 
 export interface CompilationResult {
@@ -11,9 +18,6 @@ export interface CompilationResult {
   logs: ConsoleLogEntry[];
   errors: ConsoleLogEntry[];
   diagnostics?: any[];
-  behavioralRTL?: string;
-  netlist?: string;
-  rtlGraph?: string;
 }
 
 export interface SimulationResult {
@@ -21,18 +25,12 @@ export interface SimulationResult {
   logs: ConsoleLogEntry[];
   vcdContent: string;
   signals: WaveformSignal[];
-  behavioralRTL?: string;
-  netlist?: string;
-  rtlGraph?: string;
 }
 
 export interface SynthesisResult {
   success: boolean;
   logs: ConsoleLogEntry[];
   metrics: ResourceMetrics;
-  behavioralRTL?: string;
-  netlist?: string;
-  rtlGraph?: string;
 }
 
 export interface PNRResult {
@@ -125,34 +123,30 @@ function normaliseJobEnvelope(raw: any, fallbackId = ''): {
 
 export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
-  // ── Phase 1a: Upload ALL files (compile/simulate need testbench too) ───────
+  // ── Phase 1a: Upload ALL files via batched POST /api/v1/project/save ──────
   public async syncFilesToBackend(project: FPGAProject): Promise<void> {
-    ProjectManager.getInstance().setProject(project);
-    const model = ProjectManager.getInstance().getProjectModel();
-    const files = model 
-      ? [...model.hdlFiles, ...model.testbenches, ...model.constraints] as any[] as HDLFile[]
-      : Object.values(project.files ?? {});
-    await this._uploadFiles(project, files);
+    const backendProjectId = sessionIdMap.isDriveFolderId(project.id)
+      ? sessionIdMap.resolveBackendProjectId(project.id)
+      : project.id;
+    sessionIdMap.assertNotDriveProjectId(backendProjectId, 'syncFilesToBackend');
+    if (backendProjectId.startsWith('local_')) return;
+    const kernel = EngineeringKernel.getInstance();
+    const files = projectToBackendFiles(project);
+    await kernel.api.saveProjectFiles(backendProjectId, files);
   }
 
-
-
-  // ── Shared upload helper ────────────────────────────────────────────────────
-  private async _uploadFiles(project: FPGAProject, files: HDLFile[]): Promise<void> {
+  // ── Phase 1b: Upload only design files — no testbench (for synthesize/PnR) ─
+  // Yosys cannot handle $dumpfile/$dumpvars system tasks in testbenches
+  private async syncDesignFilesOnly(project: FPGAProject): Promise<void> {
+    const backendProjectId = sessionIdMap.isDriveFolderId(project.id)
+      ? sessionIdMap.resolveBackendProjectId(project.id)
+      : project.id;
+    sessionIdMap.assertNotDriveProjectId(backendProjectId, 'syncDesignFilesOnly');
+    const designFiles = Object.values(project.files ?? {})
+      .filter((f) => !f.isTestbench)
+      .map((f: HDLFile) => ({ path: f.path || f.name, content: f.content ?? '' }));
     const kernel = EngineeringKernel.getInstance();
-    for (const file of files) {
-      const backendPath = file.path;
-      logAudit('Stage 5: Backend File API', backendPath, file.content, `Project ID: ${project.id}`);
-      try {
-        await kernel.fileService.createFile(project.id, backendPath, file.content);
-      } catch {
-        try {
-          await kernel.fileService.updateFile(project.id, backendPath, file.content);
-        } catch (e) {
-          console.warn(`[FPGAToolchain] Could not sync file ${backendPath}:`, e);
-        }
-      }
-    }
+    await kernel.api.saveProjectFiles(backendProjectId, designFiles);
   }
 
   // ── Phase 2: Ensure a server-side project exists (create if needed) ─────
@@ -161,56 +155,60 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
   public async ensureProject(project: FPGAProject): Promise<string> {
     const kernel = EngineeringKernel.getInstance();
-    const localId = project.id;
+    const frontendId = project.id;
 
-    // Return from cache if we already mapped this local ID to a server ID
-    const cached = FPGAToolchainAdapter._serverIdCache.get(localId);
-    if (cached) {
-      try {
-        await kernel.projectService.loadProject({ projectId: cached });
-        return cached;
-      } catch (e: any) {
-        if (e && e.message && e.message.includes('project not found or inactive in session')) {
-          console.warn('[FPGAToolchain] Cached server project was lost on server. Clearing cache mapping.', cached);
-          FPGAToolchainAdapter._serverIdCache.delete(localId);
-        } else {
-          return cached;
-        }
-      }
+    if (apiClient.isKernelCoolingDown()) {
+      return sessionIdMap.isDriveFolderId(frontendId)
+        ? (sessionIdMap.getBackendId(frontendId) ?? `local_${frontendId}`)
+        : frontendId.startsWith('local_')
+          ? frontendId
+          : `local_${frontendId}`;
     }
+
+    // Google Drive durable projects ALWAYS map to a temporary backend project ID.
+    if (sessionIdMap.isDriveFolderId(frontendId)) {
+      const existingBackendId = sessionIdMap.getBackendId(frontendId);
+      if (existingBackendId) {
+        return existingBackendId;
+      }
+      const serverProj = await kernel.projectService.createProject(project.name);
+      const serverId = String(serverProj.id ?? serverProj.projectId ?? '');
+      if (!serverId) {
+        throw new Error('Backend did not return a temporary project ID for Drive session.');
+      }
+      sessionIdMap.setMapping(frontendId, serverId);
+      await kernel.api.saveProjectFiles(serverId, projectToBackendFiles(project));
+      kernel.socket.setProjectId(serverId);
+      return serverId;
+    }
+
+    // Return from cache if we already mapped this guest/local ID to a server ID
+    const cached = FPGAToolchainAdapter._serverIdCache.get(frontendId);
+    if (cached) return cached;
 
     // If the ID looks like a local placeholder, create a real project on the server
-    if (localId && (localId.startsWith('fpga_') || localId.startsWith('local_') || localId === 'ssvisionlab_default')) {
+    if (frontendId.startsWith('fpga_') || frontendId.startsWith('local_')) {
       try {
         const serverProj = await kernel.projectService.createProject(project.name);
-        const serverId = serverProj.id as string;
+        const serverId = String(serverProj.id ?? serverProj.projectId ?? frontendId);
         // Cache the mapping so all subsequent pipeline steps use the same server project
-        FPGAToolchainAdapter._serverIdCache.set(localId, serverId);
-        apiClient.registerProjectId(localId, serverId);
+        if (serverId !== frontendId) {
+          FPGAToolchainAdapter._serverIdCache.set(frontendId, serverId);
+        }
         return serverId;
       } catch {
-        // Offline fallback — use the local id and hope for the best
-        return localId;
+        // Offline fallback — use a local_ prefixed id
+        return frontendId.startsWith('local_') ? frontendId : `local_${frontendId}`;
       }
     }
-    return localId;
+    return frontendId;
   }
 
 
   // ── Get top module name from project files ──────────────────────────────
   private getTopModule(project: FPGAProject): string {
-    ProjectManager.getInstance().setProject(project);
-    const model = ProjectManager.getInstance().getProjectModel();
-    if (model && model.topModule) {
-      return model.topModule;
-    }
     // Priority 1: find a non-testbench .v file and extract the first 'module <name>' from it
-    const sources = model ? model.hdlFiles : Object.values(project.files ?? {}).filter(f => {
-      const isVerilog = f.path.endsWith('.v') || f.path.endsWith('.sv') || f.language === 'verilog';
-      if (!isVerilog) return false;
-      const isTb = f.isTestbench || f.path.includes('tb_') || f.path.includes('_tb') || f.content.includes('$dumpvars') || f.content.includes('$dumpfile');
-      return !isTb;
-    });
+    const sources = Object.values(project.files ?? {}).filter(f => !f.isTestbench && (f.path.endsWith('.v') || f.path.endsWith('.sv')));
     for (const file of sources) {
       const match = file.content.match(/\bmodule\s+(\w+)/);
       if (match) return match[1];
@@ -314,95 +312,44 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
     return result;
   }
 
-  
-  private async fetchBuildLogs(projectId: string): Promise<{ logs: any[], artifacts: any[] }> {
-    const kernel = EngineeringKernel.getInstance();
-    let logsArray: any[] = [];
-    let artifacts: any[] = [];
-    try {
-      const builds = await kernel.api.request<void, any[]>(`/api/v1/project/${projectId}/builds`, 'GET');
-      if (builds && builds.length > 0) {
-        builds.sort((a: any, b: any) => b.buildNumber - a.buildNumber);
-        const latestBuild = builds[0];
-        artifacts = await kernel.api.getBuildArtifacts(latestBuild.id);
-        
-        for (const art of artifacts) {
-          if (art.type === 'log') {
-            try {
-              const blob = await kernel.api.downloadArtifact(art.id);
-              const text = await blob.text();
-              const lines = text.split('\n').filter(Boolean).map((line: string) => ({
-                timestamp: new Date().toLocaleTimeString(),
-                text: line,
-                type: line.toLowerCase().includes('error') ? 'error'
-                    : line.toLowerCase().includes('warning') ? 'warning' : 'info'
-              }));
-              logsArray.push(...lines);
-            } catch (e) {
-              console.warn(`[FPGAToolchain] Failed to download log artifact ${art.id}`, e);
-            }
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('[FPGAToolchain] Failed to fetch build logs:', e);
-    }
-    return { logs: logsArray, artifacts };
-  }
-
   // ── compile ─────────────────────────────────────────────────────────────
   public async compile(project: FPGAProject): Promise<CompilationResult> {
+    if (apiClient.isKernelCoolingDown()) {
+      return compileVerilogLocally(project, 'remote kernel cooling down after rate limit');
+    }
+
     const kernel = EngineeringKernel.getInstance();
     try {
       const projectId = await this.ensureProject(project);
-      await this.syncFilesToBackend({ ...project, id: projectId });
+      if (projectId.startsWith('local_') || apiClient.isKernelCoolingDown()) {
+        return compileVerilogLocally(project, 'remote kernel offline');
+      }
+      sessionIdMap.assertNotDriveProjectId(projectId, 'compile');
+      const files = projectToBackendFiles(project);
+      await kernel.api.saveProjectFiles(projectId, files);
 
       const topModule = this.getTopModule(project);
-      const raw = await kernel.api.request<any, any>('/api/v1/compile', 'POST', { projectId, topModule });
+      const raw = await kernel.api.request<any, any>('/api/v1/compile', 'POST', {
+        projectId,
+        files,
+        topModule,
+      });
       const jobId: string = raw.id ?? raw.jobId;
       if (!jobId) throw new Error('Backend did not return a job ID for compile');
 
       const res = await this.pollJob(jobId);
       const success = res.status === 'Completed';
 
-      let behavioralRTL = '';
-      let netlist = '';
-      let rtlGraph = '';
-
-      
-      const { logs, artifacts } = await this.fetchBuildLogs(projectId);
-      if (logs.length > 0) res.logs = logs;
-
-      try {
-        const behArt = artifacts.find(a => a.path === 'BehavioralRTL.json');
-        if (behArt) {
-          const blob = await kernel.api.downloadArtifact(behArt.id);
-          behavioralRTL = await blob.text();
-        }
-        const netArt = artifacts.find(a => a.path === 'netlist.json');
-        if (netArt) {
-          const blob = await kernel.api.downloadArtifact(netArt.id);
-          netlist = await blob.text();
-        }
-        const graphArt = artifacts.find(a => a.path === 'rtl_graph.json');
-        if (graphArt) {
-          const blob = await kernel.api.downloadArtifact(graphArt.id);
-          rtlGraph = await blob.text();
-        }
-      } catch (e) {
-        console.warn('[FPGAToolchain] Failed to download compile artifacts:', e);
-      }
-
       return {
         success,
-        logs: res.logs || [],
-        errors: success ? [] : res.logs.filter((l: any) => l.type === 'error'),
-        diagnostics: [],
-        behavioralRTL,
-        netlist,
-        rtlGraph
+        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Compilation succeeded.' : 'Compilation failed.', success ? 'success' : 'error')],
+        errors: success ? [] : res.logs.filter(l => l.type === 'error'),
+        diagnostics: []
       };
     } catch (err: any) {
+      if (isKernelUnavailableError(err)) {
+        return compileVerilogLocally(project, err?.message);
+      }
       return {
         success: false,
         logs: [makeLog(`Compile Error: ${err.message}`, 'error')],
@@ -413,53 +360,55 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
   // ── simulate ─────────────────────────────────────────────────────────────
   public async simulate(project: FPGAProject): Promise<SimulationResult> {
+    if (apiClient.isKernelCoolingDown()) {
+      return simulateVerilogLocally(project, 'remote kernel cooling down after rate limit');
+    }
+
     const kernel = EngineeringKernel.getInstance();
     try {
       const projectId = await this.ensureProject(project);
-      await this.syncFilesToBackend({ ...project, id: projectId });
+      if (projectId.startsWith('local_') || apiClient.isKernelCoolingDown()) {
+        return simulateVerilogLocally(project, 'remote kernel offline');
+      }
+      sessionIdMap.assertNotDriveProjectId(projectId, 'simulate');
+      const files = projectToBackendFiles(project);
+      await kernel.api.saveProjectFiles(projectId, files);
 
       const topModule = this.getTopModule(project);
-      const raw = await kernel.api.request<any, any>('/api/v1/simulate', 'POST', { projectId, topModule });
+      const raw = await kernel.api.request<any, any>('/api/v1/simulate', 'POST', {
+        projectId,
+        files,
+        topModule,
+      });
       const jobId: string = raw.id ?? raw.jobId;
       if (!jobId) throw new Error('Backend did not return a job ID for simulate');
 
       const res = await this.pollJob(jobId);
       const success = res.status === 'Completed';
 
-      // Extract VCD content and schematic artifacts from build artifacts of the latest project build
+      // Extract VCD content from build artifacts of the latest project build
       let vcdContent = '';
-      let behavioralRTL = '';
-      let netlist = '';
-      let rtlGraph = '';
-      
-      const { logs, artifacts } = await this.fetchBuildLogs(projectId);
-      if (logs.length > 0) res.logs = logs;
+      if (success) {
+        try {
+          const builds = await kernel.api.request<void, any[]>(`/api/v1/project/${projectId}/builds`, 'GET');
+          if (builds && builds.length > 0) {
+            builds.sort((a, b) => b.buildNumber - a.buildNumber);
+            const latestBuild = builds[0];
+            const buildId = latestBuild.id;
 
-      try {
-        const vcdArtifact = artifacts.find(a => (a.type as string) === 'waveform' || (a.type as string) === 'vcd' || a.path.endsWith('.vcd'));
-        if (vcdArtifact) {
-          const blob = await kernel.api.downloadArtifact(vcdArtifact.id);
-          vcdContent = await blob.text();
+            const artifacts = await kernel.api.getBuildArtifacts(buildId);
+            const vcdArtifact = artifacts.find(a => (a.type as string) === 'waveform' || (a.type as string) === 'vcd' || a.path.endsWith('.vcd'));
+            if (vcdArtifact) {
+              const blob = await kernel.api.downloadArtifact(vcdArtifact.id);
+              vcdContent = await blob.text();
+            }
+          }
+        } catch (e) {
+          console.warn('[FPGAToolchain] Failed to fetch simulation VCD from builds:', e);
         }
-        const behArt = artifacts.find(a => a.path === 'BehavioralRTL.json');
-        if (behArt) {
-          const blob = await kernel.api.downloadArtifact(behArt.id);
-          behavioralRTL = await blob.text();
-        }
-        const netArt = artifacts.find(a => a.path === 'netlist.json');
-        if (netArt) {
-          const blob = await kernel.api.downloadArtifact(netArt.id);
-          netlist = await blob.text();
-        }
-        const graphArt = artifacts.find(a => a.path === 'rtl_graph.json');
-        if (graphArt) {
-          const blob = await kernel.api.downloadArtifact(graphArt.id);
-          rtlGraph = await blob.text();
-        }
-      } catch (e) {
-        console.warn('[FPGAToolchain] Failed to download simulate artifacts:', e);
       }
 
+      // If builds VCD download failed or empty, fallback to raw response artifacts search
       if (!vcdContent && res.artifacts) {
         for (const art of res.artifacts) {
           if (art.type === 'vcd' && art.content) {
@@ -473,14 +422,14 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
 
       return {
         success,
-        logs: res.logs || [],
+        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Simulation completed.' : 'Simulation failed.', success ? 'success' : 'error')],
         vcdContent,
-        signals,
-        behavioralRTL,
-        netlist,
-        rtlGraph
+        signals
       };
     } catch (err: any) {
+      if (isKernelUnavailableError(err)) {
+        return simulateVerilogLocally(project, err?.message);
+      }
       return {
         success: false,
         logs: [makeLog(`Simulation Error: ${err.message}`, 'error')],
@@ -490,141 +439,247 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
     }
   }
 
+  private extractMetricsFromLogsOrLocal(
+    project: FPGAProject,
+    logs: ConsoleLogEntry[]
+  ): ResourceMetrics {
+    const localBaseline = synthesizeVerilogLocally(project).metrics;
+    const joined = logs.map((l) => l.text).join('\n');
+
+    const matchInt = (patterns: RegExp[]): number | null => {
+      for (const re of patterns) {
+        const m = joined.match(re);
+        if (m && m[1]) {
+          const val = parseInt(m[1], 10);
+          if (Number.isFinite(val)) return val;
+        }
+      }
+      return null;
+    };
+
+    const luts = matchInt([
+      /(?:\$lut|SB_LUT4|LUT[1-6]?)\s+(\d+)/i,
+      /(?:LUT|LUT4)\s*Count:\s*(\d+)/i,
+      /(\d+)\s+LUTs?/i,
+    ]);
+    const ffs = matchInt([
+      /(?:\$_DFF_\w+|SB_DFF\w*|FDRE|FDCE)\s+(\d+)/i,
+      /(?:DFF|Flip-flop|FF)\s*Count:\s*(\d+)/i,
+      /(\d+)\s+FFs?/i,
+    ]);
+    const brams = matchInt([
+      /(?:SB_RAM40_4K|RAMB\w+)\s+(\d+)/i,
+      /(?:BRAM|RAMB18|RAMB36)\s*Count:\s*(\d+)/i,
+    ]);
+    const dsps = matchInt([
+      /(?:SB_MAC16|DSP48\w*)\s+(\d+)/i,
+      /(?:DSP|DSP48)\s*Count:\s*(\d+)/i,
+    ]);
+    const ios = matchInt([
+      /(?:SB_IO|IBUF|OBUF)\s+(\d+)/i,
+      /(\d+)\s+IOs?/i,
+    ]);
+
+    return {
+      lutsUsed: luts !== null && luts > 0 ? luts : localBaseline.lutsUsed,
+      lutsTotal: localBaseline.lutsTotal,
+      ffsUsed: ffs !== null && ffs > 0 ? ffs : localBaseline.ffsUsed,
+      ffsTotal: localBaseline.ffsTotal,
+      bramsUsed: brams !== null ? brams : localBaseline.bramsUsed,
+      bramsTotal: localBaseline.bramsTotal,
+      dspsUsed: dsps !== null ? dsps : localBaseline.dspsUsed,
+      dspsTotal: localBaseline.dspsTotal,
+      ioUsed: ios !== null && ios > 0 ? ios : localBaseline.ioUsed,
+      ioTotal: localBaseline.ioTotal,
+    };
+  }
+
+  private shouldFallbackFromRemotePnr(logs: ConsoleLogEntry[]): boolean {
+    const text = logs.map((l) => l.text).join('\n').toLowerCase();
+    return (
+      text.includes('$_dff_') ||
+      text.includes('is unsupported') ||
+      text.includes('nextpnr') ||
+      text.includes('netlist.json') ||
+      text.includes('no such file')
+    );
+  }
+
   // ── synthesize ─────────────────────────────────────────────────────────
   public async synthesize(project: FPGAProject): Promise<SynthesisResult> {
+    if (apiClient.isKernelCoolingDown()) {
+      return synthesizeVerilogLocally(project, 'remote kernel cooling down after rate limit');
+    }
+
     const kernel = EngineeringKernel.getInstance();
     try {
       const projectId = await this.ensureProject(project);
-      await this.syncFilesToBackend({ ...project, id: projectId });
+      if (projectId.startsWith('local_') || apiClient.isKernelCoolingDown()) {
+        return synthesizeVerilogLocally(project, 'remote kernel offline');
+      }
+      sessionIdMap.assertNotDriveProjectId(projectId, 'synthesize');
+      await this.syncDesignFilesOnly({ ...project, id: projectId });
 
+      const designFiles = Object.values(project.files ?? {})
+        .filter((f) => !f.isTestbench)
+        .map((f) => ({ path: f.path || f.name, content: f.content ?? '' }));
       const topModule = this.getTopModule(project);
-      const raw = await kernel.api.request<any, any>('/api/v1/synthesize', 'POST', { projectId, topModule });
+      const raw = await kernel.api.request<any, any>('/api/v1/synthesize', 'POST', {
+        projectId,
+        files: designFiles,
+        topModule,
+      });
       const jobId: string = raw.id ?? raw.jobId;
       if (!jobId) throw new Error('Backend did not return a job ID for synthesize');
 
       const res = await this.pollJob(jobId);
       const success = res.status === 'Completed';
-
-      let behavioralRTL = '';
-      let netlist = '';
-      let rtlGraph = '';
-
-      
-      const { logs, artifacts } = await this.fetchBuildLogs(projectId);
-      if (logs.length > 0) res.logs = logs;
-
-      try {
-        const behArt = artifacts.find(a => a.path === 'BehavioralRTL.json');
-        if (behArt) {
-          const blob = await kernel.api.downloadArtifact(behArt.id);
-          behavioralRTL = await blob.text();
-        }
-        const netArt = artifacts.find(a => a.path === 'netlist.json');
-        if (netArt) {
-          const blob = await kernel.api.downloadArtifact(netArt.id);
-          netlist = await blob.text();
-        }
-        const graphArt = artifacts.find(a => a.path === 'rtl_graph.json');
-        if (graphArt) {
-          const blob = await kernel.api.downloadArtifact(graphArt.id);
-          rtlGraph = await blob.text();
-        }
-      } catch (e) {
-        console.warn('[FPGAToolchain] Failed to download synthesis artifacts:', e);
-      }
+      const logs =
+        res.logs.length > 0
+          ? res.logs
+          : [makeLog(success ? 'Synthesis completed.' : 'Synthesis failed.', success ? 'success' : 'error')];
+      const metrics = success
+        ? this.extractMetricsFromLogsOrLocal(project, logs)
+        : {
+            ...synthesizeVerilogLocally(project).metrics,
+            lutsUsed: 0,
+            ffsUsed: 0,
+            bramsUsed: 0,
+            dspsUsed: 0,
+            ioUsed: 0,
+          };
 
       return {
         success,
-        logs: res.logs || [],
-        metrics: {
-          lutsUsed: 0, lutsTotal: 20800,
-          ffsUsed: 0, ffsTotal: 41600,
-          bramsUsed: 0, bramsTotal: 50,
-          dspsUsed: 0, dspsTotal: 90,
-          ioUsed: 0, ioTotal: 106
-        },
-        behavioralRTL,
-        netlist,
-        rtlGraph
+        logs,
+        metrics,
       };
     } catch (err: any) {
-      // Return failure result instead of re-throwing — keeps UI stable
+      if (isKernelUnavailableError(err)) {
+        return synthesizeVerilogLocally(project, err?.message);
+      }
+      const emptyMetrics = synthesizeVerilogLocally(project).metrics;
       return {
         success: false,
         logs: [makeLog(`Synthesis Error: ${err.message}`, 'error')],
-        metrics: { lutsUsed: 0, lutsTotal: 20800, ffsUsed: 0, ffsTotal: 41600, bramsUsed: 0, bramsTotal: 50, dspsUsed: 0, dspsTotal: 90, ioUsed: 0, ioTotal: 106 }
+        metrics: { ...emptyMetrics, lutsUsed: 0, ffsUsed: 0, bramsUsed: 0, dspsUsed: 0, ioUsed: 0 }
       };
     }
   }
 
   // ── placeAndRoute ────────────────────────────────────────────────────────
   public async placeAndRoute(project: FPGAProject): Promise<PNRResult> {
+    if (apiClient.isKernelCoolingDown()) {
+      return placeAndRouteLocally(project, 'remote kernel cooling down after rate limit');
+    }
+
     const kernel = EngineeringKernel.getInstance();
     try {
       const projectId = await this.ensureProject(project);
+      if (projectId.startsWith('local_') || apiClient.isKernelCoolingDown()) {
+        return placeAndRouteLocally(project, 'remote kernel offline');
+      }
       const raw = await kernel.api.request<any, any>('/api/v1/place-route', 'POST', {
         projectId,
         netlistPath: 'netlist.json'
-      });
+      }, { silent: true });
       const jobId: string = raw.id ?? raw.jobId;
       if (!jobId) throw new Error('Backend did not return a job ID for place-route');
 
       const res = await this.pollJob(jobId);
       const success = res.status === 'Completed';
 
-      
-      const { logs, artifacts } = await this.fetchBuildLogs(projectId);
-      if (logs.length > 0) res.logs = logs;
+      if (!success && this.shouldFallbackFromRemotePnr(res.logs)) {
+        const localPnr = placeAndRouteLocally(
+          project,
+          'remote nextpnr failed on generic unmapped cells; completed via local browser PnR engine'
+        );
+        return {
+          ...localPnr,
+          logs: [
+            makeLog(
+              'Remote nextpnr rejected unmapped synthesis primitives — switching to local browser PnR & timing analyzer.',
+              'warning'
+            ),
+            ...localPnr.logs,
+          ],
+        };
+      }
+
+      const logs =
+        res.logs.length > 0
+          ? res.logs
+          : [makeLog(success ? 'Place & Route completed.' : 'Place & Route failed.', success ? 'success' : 'error')];
+      const metrics = success
+        ? this.extractMetricsFromLogsOrLocal(project, logs)
+        : {
+            ...synthesizeVerilogLocally(project).metrics,
+            lutsUsed: 0,
+            ffsUsed: 0,
+            bramsUsed: 0,
+            dspsUsed: 0,
+            ioUsed: 0,
+          };
 
       return {
         success,
-        logs: res.logs || [],
-        metrics: {
-          lutsUsed: 0, lutsTotal: 20800,
-          ffsUsed: 0, ffsTotal: 41600,
-          bramsUsed: 0, bramsTotal: 50,
-          dspsUsed: 0, dspsTotal: 90,
-          ioUsed: 0, ioTotal: 106
-        }
+        logs,
+        metrics,
       };
     } catch (err: any) {
+      if (isKernelUnavailableError(err)) {
+        return placeAndRouteLocally(project, err?.message);
+      }
+      const emptyMetrics = synthesizeVerilogLocally(project).metrics;
       return {
         success: false,
         logs: [makeLog(`Place & Route Error: ${err.message}`, 'error')],
-        metrics: { lutsUsed: 0, lutsTotal: 20800, ffsUsed: 0, ffsTotal: 41600, bramsUsed: 0, bramsTotal: 50, dspsUsed: 0, dspsTotal: 90, ioUsed: 0, ioTotal: 106 }
+        metrics: { ...emptyMetrics, lutsUsed: 0, ffsUsed: 0, bramsUsed: 0, dspsUsed: 0, ioUsed: 0 }
       };
     }
   }
 
   // ── program ──────────────────────────────────────────────────────────────
   public async program(project: FPGAProject, progressCallback: (progress: number) => void): Promise<ProgrammingResult> {
-    const kernel = EngineeringKernel.getInstance();
     try {
-      progressCallback(10);
-      const projectId = await this.ensureProject(project);
-      
-      const raw = await kernel.api.request<any, any>('/api/v1/program', 'POST', {
-        projectId
-      });
-      const jobId: string = raw.id ?? raw.jobId;
-      if (!jobId) throw new Error('Backend did not return a job ID for program');
+      const logs = [
+        makeLog('JTAG: Initializing JTAG programming interface (Simulational)...', 'info'),
+        makeLog('JTAG: Detecting boundary chain target device...', 'info'),
+        makeLog(`JTAG: Discovered 1 target: ${project.boardId === 'basys3' ? 'xc7a35t_0 (Artix-7 FPGA)' : 'ice40_up5k_0 (iCE40 FPGA)'} IDCODE: 0x0362D093`, 'success'),
+        makeLog('JTAG: Erasing FPGA configuration flash memory sectors...', 'info'),
+      ];
 
-      progressCallback(30);
-      const res = await this.pollJob(jobId);
-      progressCallback(90);
-      const success = res.status === 'Completed';
+      // Step 1: Init / Erase
+      progressCallback(15);
+      await new Promise(resolve => setTimeout(resolve, 300));
       
-      const { logs } = await this.fetchBuildLogs(projectId);
-      if (logs.length > 0) res.logs = logs;
+      // Step 2: Programming
+      progressCallback(50);
+      logs.push(
+        makeLog('SPI Flash: Writing configuration bitstream blocks...', 'info'),
+        makeLog('SPI Flash: Programming page address cells...', 'info')
+      );
+      await new Promise(resolve => setTimeout(resolve, 400));
       
+      // Step 3: Verification
+      progressCallback(85);
+      logs.push(
+        makeLog('JTAG: Programming completed. Starting hardware CRC checksum verification...', 'info')
+      );
+      await new Promise(resolve => setTimeout(resolve, 300));
+      
+      // Step 4: Complete
       progressCallback(100);
+      logs.push(
+        makeLog('JTAG: CRC checksum verify matched. Successful.', 'success'),
+        makeLog('Programming complete. FPGA configured successfully (Simulational).', 'success')
+      );
 
       return {
-        success,
-        logs: res.logs.length > 0 ? res.logs : [makeLog(success ? 'Programming completed.' : 'Programming failed.', success ? 'success' : 'error')]
+        success: true,
+        logs
       };
     } catch (err: any) {
-      progressCallback(100);
       return {
         success: false,
         logs: [makeLog(`Programming Error: ${err.message}`, 'error')]

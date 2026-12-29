@@ -134,6 +134,8 @@ func RegisterRoutes(
 
 	// Optional embedded firmware routes (non-v1 paths expected by frontend)
 	registerEmbeddedRoutes(router, projectService, jobService)
+	// Universal Python circuit solver endpoint
+	registerSolveCircuitRoute(router, log)
 }
 
 func getBuildHistory(s services.BuildService) gin.HandlerFunc {

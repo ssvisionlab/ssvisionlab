@@ -1,3 +1,5 @@
+import { CAD_MAX_ZOOM, CAD_MIN_ZOOM, clampCadZoom } from './cadCameraMath';
+
 /**
  * Horizontal and vertical camera offsets.
  */
@@ -12,15 +14,15 @@ export interface CameraOffset {
 export class Camera {
   private _zoom: number = 1.0;
   private readonly _offset: CameraOffset = { x: 0, y: 0 };
-  private readonly _minZoom: number = 0.1;
-  private readonly _maxZoom: number = 8.0;
+  private readonly _minZoom: number = CAD_MIN_ZOOM;
+  private readonly _maxZoom: number = CAD_MAX_ZOOM;
 
   /**
-   * Current camera zoom level (bounded by min/max boundaries).
+   * Current camera zoom level (bounded by 25%-400% CAD boundaries).
    */
   public get zoom(): number { return this._zoom; }
   public setZoom(value: number): void {
-    this._zoom = Math.max(this._minZoom, Math.min(this._maxZoom, value));
+    this._zoom = Math.max(this._minZoom, Math.min(this._maxZoom, clampCadZoom(value)));
   }
 
   /**

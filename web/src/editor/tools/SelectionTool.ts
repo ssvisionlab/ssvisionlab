@@ -8,7 +8,7 @@ import {
   SelectionBoxOverlay,
 } from './Tool';
 import { Component } from '../../electronics/component/Component';
-import { getComponentWorkspaceBounds } from '../../electronics/component/ComponentTransform';
+import { getComponentWorkspaceBounds, resolvePinWorldPosition } from '../../electronics/component/ComponentTransform';
 import { MoveComponentCommand } from '../commands/Command';
 
 const getWireIdFromElement = (element: Element | null): string | null => {
@@ -181,8 +181,21 @@ export class SelectionTool implements Tool {
       const dx = worldPos.x - this.dragStart.x;
       const dy = worldPos.y - this.dragStart.y;
 
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+      if (!this.hasDragged && Math.hypot(dx, dy) > 4) {
         this.hasDragged = true;
+      }
+
+      if (!this.hasDragged) {
+        return;
+      }
+
+      const movedIds = new Set(this.draggedComponents.map(item => item.comp.id));
+      if (workspace.wireManager) {
+        for (const w of workspace.wireManager.getWires()) {
+          if ((movedIds.has(w.from) || movedIds.has(w.to)) && w.bendPoints && w.bendPoints.length > 0) {
+            w.bendPoints = [];
+          }
+        }
       }
 
       this.draggedComponents.forEach(item => {
@@ -194,19 +207,14 @@ export class SelectionTool implements Tool {
         const transform = item.comp.transform as any;
         transform.position = { x: snappedPos.x, y: snappedPos.y };
 
-        // Update pins
+        // Update pin world positions accurately (accounting for SVG center & rotation)
         item.comp.pins.forEach(pin => {
           const pinDef = pin.definition as any;
-          const relativePins = item.comp.assetReference?.pins || (item.comp.definition as any).pins || [];
-          const match = relativePins.find((p: any) => (p.id || p.name) === pin.name);
-          if (match) {
-            const localX = match.position?.x ?? match.x ?? 0;
-            const localY = match.position?.y ?? match.y ?? 0;
-            pinDef.position = {
-              x: snappedPos.x + localX,
-              y: snappedPos.y + localY,
-            };
-          }
+          const worldPinPos = resolvePinWorldPosition(item.comp, { name: pin.name });
+          pinDef.position = {
+            x: worldPinPos.x,
+            y: worldPinPos.y,
+          };
         });
       });
 
@@ -371,16 +379,11 @@ export class SelectionTool implements Tool {
       // Restore pin positions
       item.comp.pins.forEach(pin => {
         const pinDef = pin.definition as any;
-        const relativePins = item.comp.assetReference?.pins || (item.comp.definition as any).pins || [];
-        const match = relativePins.find((p: any) => (p.id || p.name) === pin.name);
-        if (match) {
-          const localX = match.position?.x ?? match.x ?? 0;
-          const localY = match.position?.y ?? match.y ?? 0;
-          pinDef.position = {
-            x: item.startX + localX,
-            y: item.startY + localY,
-          };
-        }
+        const worldPinPos = resolvePinWorldPosition(item.comp, { name: pin.name });
+        pinDef.position = {
+          x: worldPinPos.x,
+          y: worldPinPos.y,
+        };
       });
     });
     this.draggedComponents = [];

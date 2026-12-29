@@ -16,7 +16,10 @@ export const useComponentLibrary = (workspace: Workspace, registry: ComponentReg
   const [searchQuery, setSearchQuery] = useState('');
   const [categories, setCategories] = useState<ComponentCategory[]>([]);
   const [components, setComponents] = useState<ComponentDefinition[]>([]);
-  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({
+    passives: false,
+    passive: false,
+  });
   const [currentTool, setCurrentTool] = useState<string | null>(null);
 
   // Favorites and recents persistent states with safe storage fallback
@@ -131,8 +134,8 @@ export const useComponentLibrary = (workspace: Workspace, registry: ComponentReg
       return true;
     }
 
-    if (activeWorkspace === 'schematic') {
-      // Schematic shows everything
+    if (activeWorkspace === 'schematic' || activeWorkspace === 'microcontroller') {
+      // Schematic & Microcontroller show everything
       return true;
     }
 

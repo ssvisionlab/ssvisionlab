@@ -1,6 +1,7 @@
 import { SimulationClassRef } from './ComponentDefinition';
 import { UnifiedComponentDefinition } from './ComponentDefinitionLoader';
 import { SVGGeometryAnalyzer } from '../svg/SVGGeometryAnalyzer';
+import { AsyncValueCache, fetchWithRetry, runWithConcurrency } from './loaderFetchUtils';
 
 /**
  * Interface representing a validation error for a loaded component file.
@@ -49,6 +50,9 @@ class GenericSimulationEngineStub {
 export class GenericComponentDefinitionLoader {
   private static instance: GenericComponentDefinitionLoader | null = null;
   private readonly validationReports = new Map<string, ValidationReport>();
+  private readonly fileCache = new AsyncValueCache<any>();
+  private readonly definitionCache = new AsyncValueCache<UnifiedComponentDefinition>();
+  private loadAllPromise: Promise<UnifiedComponentDefinition[]> | null = null;
 
   private constructor() {}
 
@@ -68,16 +72,23 @@ export class GenericComponentDefinitionLoader {
 
   /**
    * Loads a component from a folder path and validates all required files.
-   * 
-   * @param folderPath The static or server-relative folder path (e.g. "/component-library/passive/resistor")
-   * @param customSimClass Optional custom simulation engine class
-   * @returns UnifiedComponentDefinition conforming to the core application model.
+   * Deduplicates concurrent loads and caches successful component packages.
    */
   public async loadFromFolder(
     folderPath: string,
     customSimClass?: SimulationClassRef
   ): Promise<UnifiedComponentDefinition> {
     const cleanPath = folderPath.trim();
+    return this.definitionCache.getOrLoad(cleanPath, () =>
+      this._loadFromFolderUncached(cleanPath, customSimClass)
+    );
+  }
+
+  private async _loadFromFolderUncached(
+    cleanPath: string,
+    customSimClass?: SimulationClassRef
+  ): Promise<UnifiedComponentDefinition> {
+    const folderPath = cleanPath;
     
     // 1. Fetch all expected component files in parallel
     let manifest: any = null;
@@ -104,7 +115,16 @@ export class GenericComponentDefinitionLoader {
       }
     };
 
-    // Run parallel fetch
+    // Fetch expected files with bounded concurrency to prevent 429 burst throttling.
+    const fileSpecs: Array<{ fileName: string; isJson: boolean }> = [
+      { fileName: 'manifest.json', isJson: true },
+      { fileName: 'metadata.json', isJson: true },
+      { fileName: 'pins.json', isJson: true },
+      { fileName: 'properties.json', isJson: true },
+      { fileName: 'simulation.json', isJson: true },
+      { fileName: 'component.svg', isJson: false },
+      { fileName: 'icon.svg', isJson: false },
+    ];
     const [
       manifestData,
       metadataData,
@@ -112,16 +132,8 @@ export class GenericComponentDefinitionLoader {
       propertiesData,
       simulationData,
       componentSvgText,
-      iconSvgText
-    ] = await Promise.all([
-      fetchSafe('manifest.json', true),
-      fetchSafe('metadata.json', true),
-      fetchSafe('pins.json', true),
-      fetchSafe('properties.json', true),
-      fetchSafe('simulation.json', true),
-      fetchSafe('component.svg', false),
-      fetchSafe('icon.svg', false)
-    ]);
+      iconSvgText,
+    ] = await runWithConcurrency(fileSpecs, 2, (spec) => fetchSafe(spec.fileName, spec.isJson));
 
     manifest = manifestData;
     metadata = metadataData;
@@ -491,108 +503,118 @@ export class GenericComponentDefinitionLoader {
   }
 
   /**
-   * Helper utility to perform HTTP fetch of files from /component-library
+   * Helper utility to perform cached, retry-hardened HTTP fetch of files from /component-library
    */
   private async fetchFile(folderPath: string, fileName: string, isJson: boolean): Promise<any> {
     const base = folderPath.endsWith('/') ? folderPath : folderPath + '/';
-    const url = `${base}${fileName}?v=1.0`;
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`HTTP status ${response.status} ${response.statusText}`);
-    }
-    const contentType = response.headers.get('content-type') || '';
-    if (contentType.includes('text/html')) {
-      throw new Error(`Expected static file but received HTML document.`);
-    }
-    if (isJson) {
+    const url = `${base}${fileName}`;
+    return this.fileCache.getOrLoad(url, async () => {
+      const response = await fetchWithRetry(url, fetch, {
+        maxRetries: 3,
+        baseDelayMs: 250,
+        maxDelayMs: 3000,
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP status ${response.status} ${response.statusText}`);
+      }
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('text/html')) {
+        throw new Error(`Expected static file but received HTML document.`);
+      }
       const text = await response.text();
       const trimmed = text.trim();
-      if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<!doctype') || trimmed.startsWith('<html') || trimmed.startsWith('<HTML')) {
-        throw new Error(`Received HTML document instead of JSON resource.`);
+      if (isJson) {
+        if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<!doctype') || trimmed.startsWith('<html') || trimmed.startsWith('<HTML')) {
+          throw new Error(`Received HTML document instead of JSON resource.`);
+        }
+        try {
+          return JSON.parse(trimmed);
+        } catch (err: any) {
+          throw new Error(`Failed to parse JSON file "${fileName}": ${err.message}`);
+        }
       }
-      try {
-        return JSON.parse(trimmed);
-      } catch (err: any) {
-        throw new Error(`Failed to parse JSON file "${fileName}": ${err.message}`);
-      }
-    } else {
-      const text = await response.text();
-      const trimmed = text.trim();
       if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<!doctype') || trimmed.startsWith('<html') || trimmed.startsWith('<HTML')) {
         throw new Error(`Received HTML document instead of SVG/text resource.`);
       }
       return text;
-    }
+    });
   }
 
   /**
    * Discovers and registers components listed in a library index.
-   * 
-   * @param registry Target ComponentRegistry to register the loaded components in
-   * @param customSimClass Default simulation class stub to assign
-   * @returns Array of loaded UnifiedComponentDefinition objects
+   * Deduplicates concurrent invocations (e.g. React StrictMode double mounts).
    */
   public async loadAndRegisterAll(
     registry: any,
     customSimClass?: SimulationClassRef
   ): Promise<UnifiedComponentDefinition[]> {
-    const loadedDefs: UnifiedComponentDefinition[] = [];
-    let paths: string[] = [];
+    if (this.loadAllPromise) {
+      return this.loadAllPromise;
+    }
 
-    // Discover components dynamically via library index.json
-    try {
-      const data = await this.fetchFile('/component-library', 'index.json', true);
-      if (Array.isArray(data)) {
-        for (const item of data) {
-          if (typeof item === 'string') {
-            paths.push(item);
-          } else if (item && typeof item === 'object' && typeof item.path === 'string') {
-            paths.push(item.path);
-          }
-        }
-      } else if (data && typeof data === 'object') {
-        const components = data.components || data.library;
-        if (Array.isArray(components)) {
-          for (const item of components) {
+    this.loadAllPromise = (async () => {
+      const loadedDefs: UnifiedComponentDefinition[] = [];
+      let paths: string[] = [];
+
+      // Discover components dynamically via library index.json
+      try {
+        const data = await this.fetchFile('/component-library', 'index.json', true);
+        if (Array.isArray(data)) {
+          for (const item of data) {
             if (typeof item === 'string') {
               paths.push(item);
             } else if (item && typeof item === 'object' && typeof item.path === 'string') {
               paths.push(item.path);
             }
           }
-        } else if (typeof data.path === 'string') {
-          paths.push(data.path);
-        }
-      }
-    } catch (err) {
-      console.warn('Could not load library index.json. Empty library fallback.', err);
-      paths = [];
-    }
-
-    for (const relativePath of paths) {
-      try {
-        const folderUrl = `/component-library/${relativePath}`;
-        const def = await this.loadFromFolder(folderUrl, customSimClass);
-        
-        // Map categoryId to registered ComponentCategory ID, or auto-register if missing
-        const rawCategory = def.manifest.categoryId || 'Passive';
-        const finalCategoryId = this.getOrRegisterCategory(registry, rawCategory);
-        
-        // Assign the final category ID
-        (def as any).categoryId = finalCategoryId;
-        (def.manifest as any).categoryId = finalCategoryId;
-
-        // Register in registry (avoiding duplicate registration error)
-        if (!registry.getComponent(def.id)) {
-          registry.registerComponent(def);
-          loadedDefs.push(def);
+        } else if (data && typeof data === 'object') {
+          const components = data.components || data.library;
+          if (Array.isArray(components)) {
+            for (const item of components) {
+              if (typeof item === 'string') {
+                paths.push(item);
+              } else if (item && typeof item === 'object' && typeof item.path === 'string') {
+                paths.push(item.path);
+              }
+            }
+          } else if (typeof data.path === 'string') {
+            paths.push(data.path);
+          }
         }
       } catch (err) {
-        console.error(`Failed to load generic component package "${relativePath}":`, err);
+        console.warn('Could not load library index.json. Empty library fallback.', err);
+        paths = [];
       }
-    }
 
-    return loadedDefs;
+      await runWithConcurrency(paths, 2, async (relativePath) => {
+        try {
+          const folderUrl = `/component-library/${relativePath}`;
+          const def = await this.loadFromFolder(folderUrl, customSimClass);
+
+          // Map categoryId to registered ComponentCategory ID, or auto-register if missing
+          const rawCategory = def.manifest.categoryId || 'Passive';
+          const finalCategoryId = this.getOrRegisterCategory(registry, rawCategory);
+
+          // Assign the final category ID
+          (def as any).categoryId = finalCategoryId;
+          (def.manifest as any).categoryId = finalCategoryId;
+
+          // Register in registry (avoiding duplicate registration error)
+          if (!registry.getComponent(def.id)) {
+            registry.registerComponent(def);
+            loadedDefs.push(def);
+          }
+        } catch (err) {
+          console.error(`Failed to load generic component package "${relativePath}":`, err);
+        }
+      });
+
+      return loadedDefs;
+    })().finally(() => {
+      this.loadAllPromise = null;
+    });
+
+    return this.loadAllPromise;
   }
 
   /**

@@ -1,16 +1,14 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAnalytics } from 'firebase/analytics';
 import {
+  User,
+  browserLocalPersistence,
   getAuth,
-  GoogleAuthProvider,
-  linkWithPopup,
   onAuthStateChanged,
+  setPersistence,
   signInAnonymously,
-  signInWithPopup,
-  signOut,
-  type User,
-  type UserCredential
 } from 'firebase/auth';
+import { markAnonymousTabActive } from '../cloud/tokenCache';
 
 const firebaseConfig = {
   apiKey: "AIzaSyAE7w5qbh3IErHHMD1mMVJH6h59VflrbHE",
@@ -22,59 +20,80 @@ const firebaseConfig = {
   measurementId: "G-0F22ZMT8XY"
 };
 
-// Initialize Firebase
-export const app = initializeApp(firebaseConfig);
+// Initialize Firebase for project ssvisionlab-46026
+export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 
-const googleDriveProvider = new GoogleAuthProvider();
-googleDriveProvider.addScope('https://www.googleapis.com/auth/drive.file');
-googleDriveProvider.setCustomParameters({ prompt: 'select_account' });
+// Keep Firebase Auth sessions persistent across reloads and browser restarts.
+export const authPersistenceReady: Promise<void> =
+  typeof window !== 'undefined'
+    ? setPersistence(auth, browserLocalPersistence).catch(() => {
+        // Gracefully fall back if a strict iframe environment denies local persistence.
+      })
+    : Promise.resolve();
 
-let googleDriveAccessToken: string | null = null;
-let anonymousSignIn: Promise<User> | null = null;
+// Shared promise to avoid creating multiple anonymous users on concurrent API calls.
+let authReadyPromise: Promise<void> | null = null;
+let anonymousSignInPromise: Promise<User> | null = null;
 
-export async function signInWithGoogleDrive(): Promise<User> {
-  const currentUser = auth.currentUser;
-  let result: UserCredential;
-  try {
-    result = currentUser?.isAnonymous
-      ? await linkWithPopup(currentUser, googleDriveProvider)
-      : await signInWithPopup(auth, googleDriveProvider);
-  } catch (error) {
-    if ((error as { code?: string }).code !== 'auth/credential-already-in-use') throw error;
-    result = await signInWithPopup(auth, googleDriveProvider);
+function waitForAuthInit(): Promise<void> {
+  if (!authReadyPromise) {
+    if (typeof auth.authStateReady === 'function') {
+      authReadyPromise = auth.authStateReady();
+    } else {
+      authReadyPromise = new Promise<void>((resolve) => {
+        const unsub = onAuthStateChanged(auth, () => {
+          unsub();
+          resolve();
+        });
+      });
+    }
   }
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (!credential?.accessToken) {
-    throw new Error('Google did not return a Drive access token. Check the Drive scope configuration.');
-  }
-  googleDriveAccessToken = credential.accessToken;
-  return result.user;
+  return authReadyPromise;
 }
 
+/**
+ * Waits for Firebase Auth to initialize. If no user is signed in,
+ * signs in anonymously so protected backend API requests carry a valid ID token.
+ */
+export async function ensureFirebaseUser(): Promise<User> {
+  await waitForAuthInit();
+  if (auth.currentUser) {
+    if (auth.currentUser.isAnonymous) {
+      markAnonymousTabActive(auth.currentUser.uid, false);
+    }
+    return auth.currentUser;
+  }
+  if (!anonymousSignInPromise) {
+    anonymousSignInPromise = signInAnonymously(auth)
+      .then((cred) => {
+        markAnonymousTabActive(cred.user.uid, false);
+        return cred.user;
+      })
+      .catch((err: unknown) => {
+        const code = (err as { code?: string })?.code;
+        if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+          throw new Error(
+            'Anonymous sign-in is disabled in Firebase Console (project ssvisionlab-46026 → Authentication → Sign-in method). Enable Anonymous sign-in or sign in with Google.'
+          );
+        }
+        throw err;
+      })
+      .finally(() => {
+        anonymousSignInPromise = null;
+      });
+  }
+  return anonymousSignInPromise;
+}
+
+/**
+ * Returns a force-refreshed Firebase ID token for the current signed-in user
+ * (signing in anonymously first if needed). Never returns a Google OAuth access
+ * token or Firebase API key.
+ */
 export async function getFirebaseIdToken(): Promise<string> {
-  await auth.authStateReady();
-  let user = auth.currentUser;
-  if (!user) {
-    anonymousSignIn ??= signInAnonymously(auth).then(result => result.user).finally(() => {
-      anonymousSignIn = null;
-    });
-    user = await anonymousSignIn;
-  }
-  return user.getIdToken();
-}
-
-export function getGoogleDriveAccessToken(): string | null {
-  return googleDriveAccessToken;
-}
-
-export function onFirebaseUserChanged(callback: (user: User | null) => void): () => void {
-  return onAuthStateChanged(auth, callback);
-}
-
-export async function signOutFromFirebase(): Promise<void> {
-  googleDriveAccessToken = null;
-  await signOut(auth);
+  const user = await ensureFirebaseUser();
+  return user.getIdToken(true);
 }
 
 // Initialize Analytics if in browser environment safely

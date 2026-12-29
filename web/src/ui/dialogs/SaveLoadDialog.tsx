@@ -1,66 +1,523 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Upload, Download, Cloud, Share2, AlertCircle, CheckCircle, FileJson, Code, LayoutGrid, Activity, Cpu } from 'lucide-react';
+import {
+  X,
+  Upload,
+  Download,
+  HardDrive,
+  Share2,
+  AlertCircle,
+  CheckCircle,
+  FileJson,
+  Loader2,
+  RefreshCw,
+  UserRound,
+  Trash2,
+  Save,
+  AlertTriangle,
+  FolderOpen,
+} from 'lucide-react';
 import { Workspace } from '../../editor/workspace/Workspace';
-import { ProjectSerializer, ProjectData } from '../../editor/workspace/ProjectSerializer';
-import { useWorkspaceManager, WorkspaceType } from '../../core/services/WorkspaceContext';
+import { ProjectSerializer } from '../../editor/workspace/ProjectSerializer';
+import { DRIVE_ROOT_FOLDER_NAME } from '../../core/cloud/driveManifest';
+import {
+  getDriveAccessToken,
+  signInAnonymouslySession,
+  signInWithGoogleDrive,
+} from '../../core/cloud/firebaseAuth';
+import {
+  DriveProjectSummary,
+  deleteDriveProject,
+  listDriveProjects,
+  saveWorkspaceProjectToDrive,
+} from '../../core/cloud/googleDriveService';
+import type { WorkspaceFamily } from '../../core/services/workspaceRouting';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
+import {
+  IDLE_PROJECT_OPERATION,
+  OperationProgressBar,
+  type ProjectOperationState,
+} from '../components/OperationProgressBar';
+import {
+  deleteLocalSavedProject,
+  downloadProjectBlob,
+  listLocalSavedProjects,
+  parseWorkspaceLocalBundle,
+  sanitizeProjectFilename,
+  serializeWorkspaceLocalBundle,
+  upsertLocalSavedProject,
+  type LocalSavedProjectRecord,
+  type ParsedWorkspaceBundle,
+} from '../../core/utils/projectFileTransfer';
 
 interface SaveLoadDialogProps {
   readonly workspace: Workspace;
   readonly isOpen: boolean;
-  readonly mode: 'save' | 'load' | 'new';
+  readonly mode: 'save' | 'load' | 'new' | 'delete';
+  readonly initialTab?: 'local' | 'drive' | 'share';
+  readonly workspaceFamily?: WorkspaceFamily;
+  readonly embeddedProject?: Record<string, unknown> | null;
+  readonly onLoadEmbeddedProject?: (embedded: Record<string, unknown>) => void;
+  readonly onResetEmbeddedProject?: () => void;
+  readonly activeDriveFolderId?: string | null;
+  readonly onActiveDriveFolderIdChange?: (folderId: string | null) => void;
   readonly onClose: () => void;
   readonly onUpdate: () => void;
   readonly projectName: string;
   readonly onProjectNameChange: (name: string) => void;
 }
 
+interface PendingDeleteTarget {
+  source: 'drive' | 'local';
+  id: string;
+  name: string;
+}
+
 export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
   workspace,
   isOpen,
   mode,
+  initialTab = 'drive',
+  workspaceFamily = 'circuit',
+  embeddedProject = null,
+  onLoadEmbeddedProject,
+  onResetEmbeddedProject,
+  activeDriveFolderId: externalDriveFolderId = null,
+  onActiveDriveFolderIdChange,
   onClose,
   onUpdate,
   projectName: initialProjectName,
-  onProjectNameChange
+  onProjectNameChange,
 }) => {
-  const { activeWorkspace, setWorkspace } = useWorkspaceManager();
-  const [selectedNewWorkspace, setSelectedNewWorkspace] = useState<WorkspaceType>('schematic');
-
-  useEffect(() => {
-    if (isOpen) {
-      setSelectedNewWorkspace(activeWorkspace);
-    }
-  }, [isOpen, activeWorkspace]);
-
-  const [activeTab, setActiveTab] = useState<'local' | 'cloud' | 'gist' | 'share'>(() => {
-    if (mode === 'save') return 'local';
-    if (mode === 'load') return 'local';
-    return 'local';
-  });
-
-  // Save States
+  const [activeTab, setActiveTab] = useState<'local' | 'drive' | 'share'>(initialTab);
   const [projectName, setProjectName] = useState(initialProjectName);
-  const [projectDesc, setProjectDesc] = useState('An electronic simulation circuit designed in SSVisionLab.');
+  const [projectDesc, setProjectDesc] = useState('A project designed in SSVisionLab.');
 
-  useEffect(() => {
-    if (isOpen) {
-      setProjectName(initialProjectName);
-    }
-  }, [isOpen, initialProjectName]);
-
-  // Load States
+  // Local Load & Saved States
   const [dragActive, setDragActive] = useState(false);
   const [loadedFile, setLoadedFile] = useState<File | null>(null);
-  const [parsedProject, setParsedProject] = useState<ProjectData | null>(null);
+  const [loadedRawText, setLoadedRawText] = useState<string>('');
+  const [parsedBundle, setParsedBundle] = useState<ParsedWorkspaceBundle | null>(null);
+  const [localProjects, setLocalProjects] = useState<LocalSavedProjectRecord[]>([]);
+  const [pendingDelete, setPendingDelete] = useState<PendingDeleteTarget | null>(null);
+
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [operation, setOperation] = useState<ProjectOperationState>(IDLE_PROJECT_OPERATION);
 
   // Share States
   const [shareUrl, setShareUrl] = useState('');
 
+  // Google Drive States
+  const [isDriveBusy, setIsDriveBusy] = useState(false);
+  const [driveProjects, setDriveProjects] = useState<DriveProjectSummary[]>([]);
+  const [hasDriveToken, setHasDriveToken] = useState<boolean>(() => Boolean(getDriveAccessToken()));
+  const [internalDriveFolderId, setInternalDriveFolderId] = useState<string | null>(externalDriveFolderId);
+
+  const effectiveDriveFolderId = externalDriveFolderId ?? internalDriveFolderId;
+  const updateDriveFolderId = (nextId: string | null) => {
+    setInternalDriveFolderId(nextId);
+    onActiveDriveFolderIdChange?.(nextId);
+  };
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const localWorkspaceType: Exclude<WorkspaceFamily, 'fpga'> =
+    workspaceFamily === 'microcontroller' ? 'microcontroller' : 'circuit';
+
+  const refreshLocalProjects = () => {
+    setLocalProjects(listLocalSavedProjects(localWorkspaceType));
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      setProjectName(initialProjectName);
+      setActiveTab(initialTab);
+      setErrorMsg(null);
+      setSuccessMsg(null);
+      setPendingDelete(null);
+      setOperation(IDLE_PROJECT_OPERATION);
+      setLoadedFile(null);
+      setLoadedRawText('');
+      setParsedBundle(null);
+      setShareUrl('');
+      refreshLocalProjects();
+      const token = getDriveAccessToken();
+      setHasDriveToken(Boolean(token));
+      if (token && mode === 'load') {
+        void loadDriveList(token);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialProjectName, initialTab, mode, workspaceFamily]);
+
   if (!isOpen) return null;
+
+  const loadDriveList = async (token: string) => {
+    setIsDriveBusy(true);
+    setErrorMsg(null);
+    setOperation({
+      status: 'running',
+      action: 'load',
+      label: 'Syncing Google Drive',
+      detail: `Reading ${DRIVE_ROOT_FOLDER_NAME} projects...`,
+      progress: 40,
+    });
+    try {
+      const list = await listDriveProjects(token);
+      const filtered = list.filter(
+        (item) => (item.manifest.workspaceType ?? 'fpga') === workspaceFamily
+      );
+      setDriveProjects(filtered);
+      setOperation(IDLE_PROJECT_OPERATION);
+    } catch (err: any) {
+      const msg = err?.message || 'Could not load Google Drive projects.';
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'load',
+        label: 'Google Drive sync failed',
+        detail: msg,
+        progress: 100,
+      });
+    } finally {
+      setIsDriveBusy(false);
+    }
+  };
+
+  const handleConnectDrive = async () => {
+    setIsDriveBusy(true);
+    setErrorMsg(null);
+    setOperation({
+      status: 'running',
+      action: 'load',
+      label: 'Connecting to Google Drive',
+      detail: 'Requesting account permission...',
+      progress: 35,
+    });
+    try {
+      const { accessToken } = await signInWithGoogleDrive();
+      setHasDriveToken(true);
+      if (mode === 'load') {
+        await loadDriveList(accessToken);
+      } else {
+        setOperation({
+          status: 'success',
+          action: 'load',
+          label: 'Google Drive connected',
+          detail: 'Ready to save your project.',
+          progress: 100,
+        });
+        setSuccessMsg('Connected to Google Drive. Ready to save!');
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Google Sign-In failed.';
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'load',
+        label: 'Google Sign-In failed',
+        detail: msg,
+        progress: 100,
+      });
+    } finally {
+      setIsDriveBusy(false);
+    }
+  };
+
+  const handleContinueAnonymously = async () => {
+    setIsDriveBusy(true);
+    setErrorMsg(null);
+    setOperation({
+      status: 'running',
+      action: 'load',
+      label: 'Starting Guest / Trial session',
+      detail: 'Setting up temporary browser storage...',
+      progress: 45,
+    });
+    try {
+      await signInAnonymouslySession();
+      setHasDriveToken(false);
+      setActiveTab('local');
+      setOperation({
+        status: 'success',
+        action: 'load',
+        label: 'Guest / Trial active',
+        detail: 'Use Local File tab to save, download, open, or delete.',
+        progress: 100,
+      });
+      setSuccessMsg('Started Guest / Trial session. Your account is deleted when you leave. Use Local File to save or open.');
+    } catch (err: any) {
+      const msg = err?.message || 'Guest / Trial sign-in failed.';
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'load',
+        label: 'Guest sign-in failed',
+        detail: msg,
+        progress: 100,
+      });
+    } finally {
+      setIsDriveBusy(false);
+    }
+  };
+
+  const buildBundleString = (targetName: string) => {
+    const cleanName = targetName.trim() || 'Untitled Project';
+    const circuitJson = ProjectSerializer.serialize(workspace, cleanName, projectDesc);
+    return {
+      cleanName,
+      circuitJson,
+      bundleJson: serializeWorkspaceLocalBundle({
+        workspaceType: localWorkspaceType,
+        name: cleanName,
+        description: projectDesc,
+        circuitJson,
+        embeddedProject: localWorkspaceType === 'microcontroller' ? embeddedProject : null,
+      }),
+    };
+  };
+
+  const handleSaveToDrive = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsDriveBusy(true);
+    const cleanName = projectName.trim() || 'Untitled Project';
+    setOperation({
+      status: 'running',
+      action: 'drive_save',
+      label: `Saving "${cleanName}"`,
+      detail: 'Connecting to Google Drive...',
+      progress: 25,
+    });
+    try {
+      let token = getDriveAccessToken();
+      if (!token) {
+        const signed = await signInWithGoogleDrive();
+        token = signed.accessToken;
+        setHasDriveToken(true);
+      }
+      setOperation({
+        status: 'running',
+        action: 'drive_save',
+        label: `Saving "${cleanName}"`,
+        detail: 'Packaging circuit, wires, and firmware manifest...',
+        progress: 55,
+      });
+      const circuitData = ProjectSerializer.serialize(workspace, cleanName, projectDesc);
+      setOperation({
+        status: 'running',
+        action: 'drive_save',
+        label: `Uploading "${cleanName}"`,
+        detail: `Writing project.json to Google Drive (${DRIVE_ROOT_FOLDER_NAME})...`,
+        progress: 80,
+      });
+      const saved = await saveWorkspaceProjectToDrive(
+        token,
+        {
+          workspaceType: workspaceFamily,
+          name: cleanName,
+          boardId:
+            typeof embeddedProject?.deviceId === 'string'
+              ? embeddedProject.deviceId
+              : workspaceFamily,
+          circuitData,
+          embeddedProject: embeddedProject ?? undefined,
+          files: [],
+        },
+        effectiveDriveFolderId
+      );
+      updateDriveFolderId(saved.driveFolderId);
+      onProjectNameChange(cleanName);
+      onUpdate();
+      setOperation({
+        status: 'success',
+        action: 'drive_save',
+        label: `Saved "${cleanName}"`,
+        detail: `Stored cleanly in Google Drive (${DRIVE_ROOT_FOLDER_NAME}).`,
+        progress: 100,
+      });
+      setSuccessMsg(`Saved "${cleanName}" to Google Drive (${DRIVE_ROOT_FOLDER_NAME}).`);
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to save project to Google Drive.';
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'drive_save',
+        label: 'Google Drive save failed',
+        detail: msg,
+        progress: 100,
+      });
+    } finally {
+      setIsDriveBusy(false);
+    }
+  };
+
+  const handleLoadFromDrive = async (entry: DriveProjectSummary) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsDriveBusy(true);
+    setOperation({
+      status: 'running',
+      action: 'load',
+      label: `Opening "${entry.name}"`,
+      detail: 'Restoring circuit components and wiring...',
+      progress: 45,
+    });
+    try {
+      if (entry.manifest.circuitData) {
+        await ProjectSerializer.deserialize(workspace, entry.manifest.circuitData);
+      }
+      setOperation({
+        status: 'running',
+        action: 'load',
+        label: `Opening "${entry.name}"`,
+        detail: 'Restoring project firmware & metadata...',
+        progress: 80,
+      });
+      if (entry.manifest.embeddedProject && onLoadEmbeddedProject) {
+        onLoadEmbeddedProject(entry.manifest.embeddedProject);
+      }
+      updateDriveFolderId(entry.driveFolderId);
+      onProjectNameChange(entry.name);
+      onUpdate();
+      setOperation({
+        status: 'success',
+        action: 'load',
+        label: `Loaded "${entry.name}"`,
+        detail: 'Project opened from Google Drive.',
+        progress: 100,
+      });
+      setSuccessMsg(`Loaded "${entry.name}" from Google Drive.`);
+      setTimeout(() => {
+        onClose();
+      }, 650);
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to load project from Google Drive.';
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'load',
+        label: 'Open failed',
+        detail: msg,
+        progress: 100,
+      });
+    } finally {
+      setIsDriveBusy(false);
+    }
+  };
+
+  const handleDownloadDriveEntry = async (entry: DriveProjectSummary) => {
+    setErrorMsg(null);
+    const filename = sanitizeProjectFilename(entry.name);
+    setOperation({
+      status: 'running',
+      action: 'export',
+      label: `Downloading ${filename}`,
+      detail: 'Packaging Drive manifest for offline use...',
+      progress: 60,
+    });
+    try {
+      const payload = entry.manifest.circuitData
+        ? serializeWorkspaceLocalBundle({
+            workspaceType:
+              entry.manifest.workspaceType === 'microcontroller' ? 'microcontroller' : 'circuit',
+            name: entry.name,
+            circuitJson: entry.manifest.circuitData,
+            embeddedProject: entry.manifest.embeddedProject ?? null,
+          })
+        : JSON.stringify(entry.manifest, null, 2);
+      await downloadProjectBlob(filename, payload);
+      setOperation({
+        status: 'success',
+        action: 'export',
+        label: `Downloaded ${filename}`,
+        detail: 'Export completed cleanly.',
+        progress: 100,
+      });
+      setSuccessMsg(`Downloaded "${filename}".`);
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to download project.';
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'export',
+        label: 'Download failed',
+        detail: msg,
+        progress: 100,
+      });
+    }
+  };
+
+  const confirmDeleteTarget = async () => {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    setPendingDelete(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (target.source === 'drive') {
+      const token = getDriveAccessToken();
+      if (!token) {
+        setErrorMsg('Google Drive session expired. Please reconnect and try deleting again.');
+        return;
+      }
+      setIsDriveBusy(true);
+      setOperation({
+        status: 'running',
+        action: 'delete',
+        label: `Deleting "${target.name}"`,
+        detail: 'Removing project folder from Google Drive...',
+        progress: 45,
+      });
+      try {
+        await deleteDriveProject(token, target.id);
+        setDriveProjects((prev) => prev.filter((item) => item.driveFolderId !== target.id));
+        if (effectiveDriveFolderId === target.id) {
+          updateDriveFolderId(null);
+        }
+        setOperation({
+          status: 'success',
+          action: 'delete',
+          label: `Deleted "${target.name}"`,
+          detail: 'Removed from Google Drive.',
+          progress: 100,
+        });
+        setSuccessMsg(`Deleted "${target.name}" from Google Drive.`);
+      } catch (err: any) {
+        const msg = err?.message || 'Failed to delete project from Google Drive.';
+        setErrorMsg(msg);
+        setOperation({
+          status: 'error',
+          action: 'delete',
+          label: 'Delete failed',
+          detail: msg,
+          progress: 100,
+        });
+      } finally {
+        setIsDriveBusy(false);
+      }
+      return;
+    }
+
+    // Local saved project delete
+    setOperation({
+      status: 'running',
+      action: 'delete',
+      label: `Deleting "${target.name}"`,
+      detail: 'Removing saved project from browser storage...',
+      progress: 65,
+    });
+    deleteLocalSavedProject(target.id);
+    refreshLocalProjects();
+    setOperation({
+      status: 'success',
+      action: 'delete',
+      label: `Deleted "${target.name}"`,
+      detail: 'Removed from saved browser projects.',
+      progress: 100,
+    });
+    setSuccessMsg(`Deleted local saved project "${target.name}".`);
+  };
 
   // Drag Handlers
   const handleDrag = (e: React.DragEvent) => {
@@ -74,30 +531,62 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
   };
 
   const processFile = (file: File) => {
-    if (file.type !== 'application/json' && !file.name.endsWith('.json')) {
-      setErrorMsg('Invalid file type. Please upload a .json file.');
+    if (file.type !== 'application/json' && !file.name.toLowerCase().endsWith('.json')) {
+      setErrorMsg('Invalid file type. Please choose a .json or .ssvision.json project file.');
       setLoadedFile(null);
-      setParsedProject(null);
+      setLoadedRawText('');
+      setParsedBundle(null);
       return;
     }
 
     setLoadedFile(file);
     setErrorMsg(null);
     setSuccessMsg(null);
+    setOperation({
+      status: 'running',
+      action: 'import',
+      label: `Reading "${file.name}"`,
+      detail: 'Validating project structure...',
+      progress: 45,
+    });
 
     const reader = new FileReader();
     reader.onload = (e) => {
-      try {
-        const text = e.target?.result as string;
-        const data = JSON.parse(text);
-        if (!data.version || !data.components) {
-          throw new Error('Missing standard SSVisionLab project properties.');
-        }
-        setParsedProject(data as ProjectData);
-      } catch (err) {
-        setErrorMsg(`Failed to parse file: ${(err as Error).message}`);
-        setParsedProject(null);
+      const text = (e.target?.result as string) || '';
+      const result = parseWorkspaceLocalBundle(text);
+      if (!result.ok) {
+        setErrorMsg(result.error);
+        setParsedBundle(null);
+        setLoadedRawText('');
+        setOperation({
+          status: 'error',
+          action: 'import',
+          label: 'Invalid project file',
+          detail: result.error,
+          progress: 100,
+        });
+        return;
       }
+      setLoadedRawText(text);
+      setParsedBundle(result);
+      setOperation({
+        status: 'success',
+        action: 'import',
+        label: `Ready to open "${result.name}"`,
+        detail: 'Click Import & Open Project below to load into canvas.',
+        progress: 100,
+      });
+    };
+    reader.onerror = () => {
+      const msg = 'Could not read the selected file.';
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'import',
+        label: 'Read failed',
+        detail: msg,
+        progress: 100,
+      });
     };
     reader.readAsText(file);
   };
@@ -106,192 +595,390 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       processFile(e.dataTransfer.files[0]);
     }
   };
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      processFile(e.target.files[0]);
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) {
+      processFile(file);
     }
   };
 
-  const triggerFileSelect = () => {
-    fileInputRef.current?.click();
+  const handleSaveToLocalBrowser = () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const cleanName = projectName.trim() || 'Untitled Project';
+    setOperation({
+      status: 'running',
+      action: 'save',
+      label: `Saving "${cleanName}" locally`,
+      detail: 'Storing project snapshot in browser storage...',
+      progress: 55,
+    });
+    try {
+      const { bundleJson } = buildBundleString(cleanName);
+      const comps = workspace.componentManager.getAllComponents().length;
+      const wires = workspace.wireManager ? workspace.wireManager.getWires().length : 0;
+      const firmwareFileCount =
+        localWorkspaceType === 'microcontroller' && embeddedProject?.files
+          ? Object.keys(embeddedProject.files as Record<string, unknown>).length
+          : 0;
+      const recordId = `local_${localWorkspaceType}_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'project'}`;
+      upsertLocalSavedProject({
+        id: recordId,
+        name: cleanName,
+        workspaceType: localWorkspaceType,
+        componentCount: comps,
+        wireCount: wires,
+        firmwareFileCount,
+        bundleJson,
+      });
+      refreshLocalProjects();
+      onProjectNameChange(cleanName);
+      onUpdate();
+      setOperation({
+        status: 'success',
+        action: 'save',
+        label: `Saved "${cleanName}" locally`,
+        detail: 'Available anytime under Local File → Open Saved Project.',
+        progress: 100,
+      });
+      setSuccessMsg(`Saved "${cleanName}" to browser storage.`);
+    } catch (err) {
+      const msg = `Failed to save project locally: ${(err as Error).message}`;
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'save',
+        label: 'Local save failed',
+        detail: msg,
+        progress: 100,
+      });
+    }
   };
 
-  // Perform Actions
-  const handleSaveLocal = () => {
+  const handleDownloadLocal = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const cleanName = projectName.trim() || 'Untitled Project';
+    const filename = sanitizeProjectFilename(cleanName);
+    setOperation({
+      status: 'running',
+      action: 'export',
+      label: `Preparing "${cleanName}"`,
+      detail: `Building ${filename}...`,
+      progress: 45,
+    });
     try {
-      const jsonString = ProjectSerializer.serialize(workspace, projectName, projectDesc);
-      const blob = new Blob([jsonString], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      const cleanName = projectName.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'project';
-      link.download = `${cleanName}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      
-      onProjectNameChange(projectName);
-      setSuccessMsg('Project downloaded successfully!');
+      const { bundleJson } = buildBundleString(cleanName);
+      setOperation({
+        status: 'running',
+        action: 'export',
+        label: `Downloading ${filename}`,
+        detail: `${Math.max(1, Math.round(bundleJson.length / 1024))} KB JSON bundle`,
+        progress: 80,
+      });
+      await downloadProjectBlob(filename, bundleJson, 'application/json;charset=utf-8');
+      onProjectNameChange(cleanName);
+      onUpdate();
+      setOperation({
+        status: 'success',
+        action: 'export',
+        label: `Downloaded ${filename}`,
+        detail: 'Export completed cleanly.',
+        progress: 100,
+      });
+      setSuccessMsg(`Downloaded "${filename}".`);
+    } catch (err) {
+      const msg = `Failed to download project: ${(err as Error).message}`;
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'export',
+        label: 'Download failed',
+        detail: msg,
+        progress: 100,
+      });
+    }
+  };
+
+  const restoreBundleIntoWorkspace = async (bundle: ParsedWorkspaceBundle) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setOperation({
+      status: 'running',
+      action: 'import',
+      label: `Restoring "${bundle.name}"`,
+      detail: `Loading ${bundle.circuit.components.length} component(s)...`,
+      progress: 55,
+    });
+    try {
+      await ProjectSerializer.deserialize(workspace, bundle.circuitJson);
+      setOperation({
+        status: 'running',
+        action: 'import',
+        label: `Restoring "${bundle.name}"`,
+        detail: bundle.firmwareFileCount > 0
+          ? `Restoring ${bundle.firmwareFileCount} firmware file(s)...`
+          : 'Finalizing workspace...',
+        progress: 85,
+      });
+      if (bundle.embeddedProject && onLoadEmbeddedProject) {
+        onLoadEmbeddedProject(bundle.embeddedProject);
+      }
+      updateDriveFolderId(null);
+      onProjectNameChange(bundle.name);
+      onUpdate();
+      setOperation({
+        status: 'success',
+        action: 'import',
+        label: `Loaded "${bundle.name}"`,
+        detail: 'Workspace restored cleanly.',
+        progress: 100,
+      });
+      setSuccessMsg(`Project "${bundle.name}" loaded successfully!`);
       setTimeout(() => {
         onClose();
         setSuccessMsg(null);
-      }, 1000);
+        setLoadedFile(null);
+        setLoadedRawText('');
+        setParsedBundle(null);
+      }, 650);
     } catch (err) {
-      setErrorMsg(`Failed to save project: ${(err as Error).message}`);
+      const msg = `Failed to restore project: ${(err as Error).message}`;
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'import',
+        label: 'Restore failed',
+        detail: msg,
+        progress: 100,
+      });
     }
   };
 
-  const handleLoadLocal = async () => {
-    if (!parsedProject || !loadedFile) return;
+  const handleLoadLocalFile = async () => {
+    if (!parsedBundle || !loadedRawText) return;
+    await restoreBundleIntoWorkspace(parsedBundle);
+  };
 
+  const handleLoadLocalRecord = async (record: LocalSavedProjectRecord) => {
+    const parsed = parseWorkspaceLocalBundle(record.bundleJson);
+    if (!parsed.ok) {
+      setErrorMsg(parsed.error);
+      return;
+    }
+    await restoreBundleIntoWorkspace(parsed);
+  };
+
+  const handleDeleteCurrentProject = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const activeName = projectName.trim() || 'Untitled Project';
+    setIsDriveBusy(true);
+    setOperation({
+      status: 'running',
+      action: 'delete',
+      label: `Deleting "${activeName}"`,
+      detail: effectiveDriveFolderId
+        ? 'Deleting project from Google Drive & clearing workspace...'
+        : 'Clearing saved draft and resetting workspace...',
+      progress: 45,
+    });
     try {
-      const reader = new FileReader();
-      reader.onload = async (e) => {
-        try {
-          const text = e.target?.result as string;
-          const data = await ProjectSerializer.deserialize(workspace, text);
-          if (data?.metadata?.name) {
-            onProjectNameChange(data.metadata.name);
-          }
-          setSuccessMsg('Project loaded successfully!');
-          onUpdate();
-          setTimeout(() => {
-            onClose();
-            setSuccessMsg(null);
-            setLoadedFile(null);
-            setParsedProject(null);
-          }, 1000);
-        } catch (err) {
-          setErrorMsg(`Failed to restore project: ${(err as Error).message}`);
+      if (effectiveDriveFolderId) {
+        const token = getDriveAccessToken();
+        if (!token) {
+          throw new Error('Google Drive session expired. Please reconnect before deleting from Drive.');
         }
-      };
-      reader.readAsText(loadedFile);
-    } catch (err) {
-      setErrorMsg(`Failed to load file: ${(err as Error).message}`);
+        await deleteDriveProject(token, effectiveDriveFolderId);
+        updateDriveFolderId(null);
+      }
+      const fallbackLocalId = `local_${localWorkspaceType}_${activeName.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'project'}`;
+      deleteLocalSavedProject(fallbackLocalId);
+      workspace.reset();
+      onResetEmbeddedProject?.();
+      onProjectNameChange('Untitled Project');
+      onUpdate();
+      setOperation({
+        status: 'success',
+        action: 'delete',
+        label: `Deleted "${activeName}"`,
+        detail: 'Workspace reset to blank project.',
+        progress: 100,
+      });
+      setTimeout(() => {
+        onClose();
+      }, 650);
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to delete project.';
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'delete',
+        label: 'Delete failed',
+        detail: msg,
+        progress: 100,
+      });
+    } finally {
+      setIsDriveBusy(false);
     }
   };
 
   const handleGenerateShareLink = () => {
+    setErrorMsg(null);
+    setOperation({
+      status: 'running',
+      action: 'export',
+      label: 'Encoding share link',
+      detail: 'Packing circuit layout into URL...',
+      progress: 60,
+    });
     try {
       const jsonString = ProjectSerializer.serialize(workspace, projectName, projectDesc);
-      // Compress/encode string safely in Base64
       const b64 = btoa(encodeURIComponent(jsonString));
       const origin = window.location.origin + window.location.pathname;
-      const url = `${origin}#project=${b64}`;
-      setShareUrl(url);
+      setShareUrl(`${origin}#project=${b64}`);
       onProjectNameChange(projectName);
+      setOperation({
+        status: 'success',
+        action: 'export',
+        label: 'Shareable link ready',
+        detail: 'Copy the URL below to share this project.',
+        progress: 100,
+      });
       setSuccessMsg('Shareable link generated!');
     } catch (err) {
-      setErrorMsg(`Failed to encode project: ${(err as Error).message}`);
+      const msg = `Failed to encode project: ${(err as Error).message}`;
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'export',
+        label: 'Share failed',
+        detail: msg,
+        progress: 100,
+      });
     }
   };
 
-  const handleCopyToClipboard = () => {
-    navigator.clipboard.writeText(shareUrl);
-    setSuccessMsg('Copied to clipboard!');
-    setTimeout(() => setSuccessMsg(null), 2000);
-  };
+  const workspaceTitle =
+    workspaceFamily === 'microcontroller'
+      ? 'Microcontroller'
+      : workspaceFamily === 'fpga'
+        ? 'FPGA'
+        : 'Circuit Simulation';
 
   return (
-    <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-[100] animate-fade-in p-4">
-      <div className="bg-[#0f1319] border border-[#1e293b] rounded-xl w-full max-w-lg shadow-2xl flex flex-col overflow-hidden text-slate-200">
-        
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={
+        mode === 'save'
+          ? 'Save or Export Project'
+          : mode === 'load'
+            ? 'Open or Import Project'
+            : mode === 'delete'
+              ? 'Delete Project'
+              : 'New Project'
+      }
+      className="fixed inset-0 bg-slate-950/85 flex items-center justify-center z-[100] p-4"
+    >
+      <div className="bg-[#0f1319] border border-[#1e293b] rounded-xl w-full max-w-xl shadow-2xl flex flex-col overflow-hidden text-slate-200 relative">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#1e293b] bg-[#0b0f19]">
           <h2 className="text-sm font-semibold tracking-wide uppercase flex items-center gap-2">
-            {mode === 'save' && <Download className="w-4 h-4 text-cyan-400" />}
+            {mode === 'save' && <Download className="w-4 h-4 text-sky-400" />}
             {mode === 'load' && <Upload className="w-4 h-4 text-emerald-400" />}
-            {mode === 'new' && <X className="w-4 h-4 text-red-400" />}
-            {mode === 'save' && 'Save Project State'}
-            {mode === 'load' && 'Open Workspace'}
+            {mode === 'new' && <FolderOpen className="w-4 h-4 text-amber-400" />}
+            {mode === 'delete' && <Trash2 className="w-4 h-4 text-rose-400" />}
+            {mode === 'save' && `Save / Export ${workspaceTitle} Project`}
+            {mode === 'load' && `Open / Import ${workspaceTitle} Project`}
             {mode === 'new' && 'Create New Project'}
+            {mode === 'delete' && `Delete ${workspaceTitle} Project`}
           </h2>
-          <button 
+          <button
+            type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white hover:bg-[#1e293b] p-1.5 rounded-lg transition-colors"
+            aria-label="Close dialog"
+            className="text-slate-400 hover:text-white hover:bg-[#1e293b] p-1.5 rounded-lg transition-colors bg-transparent border-none cursor-pointer min-w-[36px] min-h-[36px] flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Mode Specific Body */}
         {mode === 'new' ? (
           <div className="p-5 flex flex-col gap-4">
             <p className="text-xs text-slate-400 leading-relaxed">
-              Are you sure you want to create a new project? This will reset the workspace canvas, clear all components, deselect all elements, and reset the camera. Any unsaved changes will be lost.
+              Reset the current workspace canvas, clear all components, and reset the camera? Unsaved changes will be lost. Save to Google Drive or download a backup first if you want to keep a copy.
             </p>
-
-            <div className="flex flex-col gap-2 mt-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
-                Select Initial Workspace Template:
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedNewWorkspace('schematic')}
-                  className={`p-3 rounded-lg border text-center flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
-                    selectedNewWorkspace === 'schematic'
-                      ? 'bg-cyan-950/40 border-cyan-500 text-cyan-400'
-                      : 'bg-[#141922] border-[#1e293b] text-slate-400 hover:border-slate-750 hover:text-slate-200'
-                  }`}
-                >
-                  <LayoutGrid className="w-5 h-5" />
-                  <span className="text-[10px] font-bold">Schematic</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedNewWorkspace('logic_simulation')}
-                  className={`p-3 rounded-lg border text-center flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
-                    selectedNewWorkspace === 'logic_simulation'
-                      ? 'bg-emerald-950/40 border-emerald-500 text-emerald-400'
-                      : 'bg-[#141922] border-[#1e293b] text-slate-400 hover:border-slate-750 hover:text-slate-200'
-                  }`}
-                >
-                  <Activity className="w-5 h-5" />
-                  <span className="text-[10px] font-bold">Logic Sim</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedNewWorkspace('fpga_development')}
-                  className={`p-3 rounded-lg border text-center flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
-                    selectedNewWorkspace === 'fpga_development'
-                      ? 'bg-rose-950/40 border-rose-500 text-rose-400'
-                      : 'bg-[#141922] border-[#1e293b] text-slate-400 hover:border-slate-750 hover:text-slate-200'
-                  }`}
-                >
-                  <Cpu className="w-5 h-5" />
-                  <span className="text-[10px] font-bold">FPGA Dev</span>
-                </button>
-              </div>
-            </div>
-
             <div className="flex items-center justify-end gap-3 mt-2">
               <button
+                type="button"
                 onClick={onClose}
                 className="px-4 py-2 bg-[#1e293b] text-xs font-medium rounded-lg hover:bg-slate-800 text-slate-300 transition-all cursor-pointer border-none"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={() => {
                   workspace.reset();
+                  updateDriveFolderId(null);
+                  onResetEmbeddedProject?.();
                   onProjectNameChange('Untitled Project');
-                  setWorkspace(selectedNewWorkspace, workspace);
                   onUpdate();
                   onClose();
                 }}
                 className="px-4 py-2 bg-red-600 hover:bg-red-700 text-xs font-semibold rounded-lg text-white transition-all shadow-md cursor-pointer border-none"
               >
-                Yes, Reset Workspace
+                Reset Workspace
+              </button>
+            </div>
+          </div>
+        ) : mode === 'delete' ? (
+          <div className="p-5 flex flex-col gap-4">
+            <OperationProgressBar
+              operation={operation}
+              onDismiss={() => setOperation(IDLE_PROJECT_OPERATION)}
+            />
+            {errorMsg && (
+              <div className="flex items-start gap-2 bg-red-950/40 border border-red-800 text-red-200 px-3.5 py-2.5 rounded-lg text-xs">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
+                <span className="leading-relaxed">{errorMsg}</span>
+              </div>
+            )}
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
+                <AlertTriangle size={17} className="text-rose-400" />
+              </div>
+              <div className="text-xs text-slate-300 leading-relaxed">
+                Delete project <span className="font-semibold text-white">"{projectName || 'Untitled Project'}"</span>?{' '}
+                {effectiveDriveFolderId
+                  ? `This permanently deletes its folder and project.json from your Google Drive (${DRIVE_ROOT_FOLDER_NAME}) and resets the current canvas.`
+                  : 'This removes any matching local saved copy and resets the current workspace canvas.'}
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-3 mt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isDriveBusy}
+                className="px-4 py-2 bg-[#1e293b] text-xs font-medium rounded-lg hover:bg-slate-800 text-slate-300 transition-all cursor-pointer border-none disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDeleteCurrentProject()}
+                disabled={isDriveBusy}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-xs font-semibold rounded-lg text-white transition-all shadow-md cursor-pointer border-none flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {isDriveBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                {effectiveDriveFolderId ? 'Delete from Drive & Reset' : 'Delete Project'}
               </button>
             </div>
           </div>
@@ -300,265 +987,477 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
             {/* Tabs Bar */}
             <div className="flex border-b border-[#1e293b] bg-[#0a0d14]">
               <button
+                type="button"
+                onClick={() => setActiveTab('drive')}
+                className={`flex-1 py-2.5 text-[11px] font-semibold tracking-wider uppercase border-b-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer bg-transparent ${
+                  activeTab === 'drive'
+                    ? 'border-sky-400 text-sky-300 bg-[#0f1319]'
+                    : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#141b27]'
+                }`}
+              >
+                <HardDrive className="w-3.5 h-3.5" />
+                Google Drive
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('local')}
-                className={`flex-1 py-2.5 text-[11px] font-semibold tracking-wider uppercase border-b-2 transition-all flex items-center justify-center gap-1.5 ${
-                  activeTab === 'local' 
-                    ? 'border-cyan-500 text-cyan-400 bg-[#0f1319]' 
+                className={`flex-1 py-2.5 text-[11px] font-semibold tracking-wider uppercase border-b-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer bg-transparent ${
+                  activeTab === 'local'
+                    ? 'border-cyan-500 text-cyan-400 bg-[#0f1319]'
                     : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#141b27]'
                 }`}
               >
                 <FileJson className="w-3.5 h-3.5" />
-                Local File
+                {mode === 'load' ? 'Import / Local' : 'Local / Download'}
               </button>
               <button
+                type="button"
                 onClick={() => setActiveTab('share')}
-                className={`flex-1 py-2.5 text-[11px] font-semibold tracking-wider uppercase border-b-2 transition-all flex items-center justify-center gap-1.5 ${
-                  activeTab === 'share' 
-                    ? 'border-cyan-500 text-cyan-400 bg-[#0f1319]' 
+                className={`flex-1 py-2.5 text-[11px] font-semibold tracking-wider uppercase border-b-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer bg-transparent ${
+                  activeTab === 'share'
+                    ? 'border-cyan-500 text-cyan-400 bg-[#0f1319]'
                     : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#141b27]'
                 }`}
               >
                 <Share2 className="w-3.5 h-3.5" />
                 Share Link
               </button>
-              <button
-                onClick={() => setActiveTab('cloud')}
-                className={`flex-1 py-2.5 text-[11px] font-semibold tracking-wider uppercase border-b-2 transition-all flex items-center justify-center gap-1.5 ${
-                  activeTab === 'cloud' 
-                    ? 'border-cyan-500 text-cyan-400 bg-[#0f1319]' 
-                    : 'border-transparent text-slate-500 hover:text-slate-400 cursor-not-allowed hover:bg-[#141b27]'
-                }`}
-              >
-                <Cloud className="w-3.5 h-3.5" />
-                Cloud Sync
-              </button>
-              <button
-                onClick={() => setActiveTab('gist')}
-                className={`flex-1 py-2.5 text-[11px] font-semibold tracking-wider uppercase border-b-2 transition-all flex items-center justify-center gap-1.5 ${
-                  activeTab === 'gist' 
-                    ? 'border-cyan-500 text-cyan-400 bg-[#0f1319]' 
-                    : 'border-transparent text-slate-500 hover:text-slate-400 cursor-not-allowed hover:bg-[#141b27]'
-                }`}
-              >
-                <Code className="w-3.5 h-3.5" />
-                Gists
-              </button>
             </div>
 
-            {/* Scrollable Form Content */}
-            <div className="p-5 flex-1 max-h-[350px] overflow-y-auto flex flex-col gap-4">
-              
-              {/* Alert Messages */}
+            {/* Body */}
+            <div className="p-5 flex-1 max-h-[430px] overflow-y-auto scrollbar-thin flex flex-col gap-4">
+              <OperationProgressBar
+                operation={operation}
+                onDismiss={() => setOperation(IDLE_PROJECT_OPERATION)}
+              />
+
               {errorMsg && (
                 <div className="flex items-start gap-2 bg-red-950/40 border border-red-800 text-red-200 px-3.5 py-2.5 rounded-lg text-xs">
                   <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
                   <span className="leading-relaxed">{errorMsg}</span>
                 </div>
               )}
-              {successMsg && (
+              {successMsg && operation.status === 'idle' && (
                 <div className="flex items-start gap-2 bg-emerald-950/40 border border-emerald-800 text-emerald-200 px-3.5 py-2.5 rounded-lg text-xs">
                   <CheckCircle className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
                   <span className="leading-relaxed">{successMsg}</span>
                 </div>
               )}
 
-              {/* LOCAL TAB */}
-              {activeTab === 'local' && (
+              {/* GOOGLE DRIVE TAB */}
+              {activeTab === 'drive' && (
                 mode === 'save' ? (
                   <div className="flex flex-col gap-3">
-                    <p className="text-[11px] text-slate-400 leading-relaxed">
-                      Download a local `.json` blueprint of the workspace containing all active component definitions, positions, customizable properties, and current view camera presets.
+                    <p className="text-[11.5px] text-slate-400 leading-relaxed">
+                      Saves your {workspaceTitle} project directly inside your Google Drive{' '}
+                      <span className="text-slate-200 font-semibold">{DRIVE_ROOT_FOLDER_NAME}</span> folder as a{' '}
+                      <span className="font-mono text-sky-300">project.json</span> manifest.
                     </p>
                     <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Project Name</label>
+                      <label htmlFor="drive-project-name" className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
+                        Project Name
+                      </label>
                       <input
+                        id="drive-project-name"
                         type="text"
                         value={projectName}
                         onChange={(e) => setProjectName(e.target.value)}
                         placeholder="Enter project name..."
-                        className="bg-[#141922] border border-[#1e293b] text-slate-100 text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-cyan-500 transition-colors"
+                        className="bg-[#141922] border border-[#1e293b] text-slate-100 text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-sky-400"
                       />
                     </div>
                     <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Project Description</label>
+                      <label htmlFor="drive-project-desc" className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
+                        Description
+                      </label>
                       <textarea
+                        id="drive-project-desc"
                         value={projectDesc}
                         onChange={(e) => setProjectDesc(e.target.value)}
-                        placeholder="Enter project description..."
-                        rows={3}
-                        className="bg-[#141922] border border-[#1e293b] text-slate-100 text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
+                        rows={2}
+                        className="bg-[#141922] border border-[#1e293b] text-slate-100 text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-sky-400 resize-none"
                       />
+                    </div>
+                    {!hasDriveToken && (
+                      <div className="rounded-lg bg-[#0b1526] border border-sky-500/25 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <span className="text-[11px] text-slate-300">
+                          Sign in with Google for Drive sync, or use Guest / Trial locally.
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <GoogleSignInButton
+                            onClick={() => void handleConnectDrive()}
+                            disabled={isDriveBusy}
+                            label={isDriveBusy ? 'Connecting...' : 'Google'}
+                            compact
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleContinueAnonymously()}
+                            disabled={isDriveBusy}
+                            className="h-8 px-2.5 rounded-lg bg-[#11192b] hover:bg-[#19243d] border border-[#24324f] text-slate-200 text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                          >
+                            <UserRound size={13} className="text-slate-300 shrink-0" />
+                            <span>Guest / Trial</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {!hasDriveToken ? (
+                      <div className="rounded-xl bg-[#0b1526] border border-sky-500/25 p-5 flex flex-col items-center gap-3 text-center">
+                        <HardDrive className="w-7 h-7 text-sky-400" />
+                        <div className="text-xs font-semibold text-white">
+                          Connect Google Drive to manage saved {workspaceTitle} projects
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <GoogleSignInButton
+                            onClick={() => void handleConnectDrive()}
+                            disabled={isDriveBusy}
+                            label={isDriveBusy ? 'Connecting...' : 'Sign in with Google'}
+                            compact
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleContinueAnonymously()}
+                            disabled={isDriveBusy}
+                            className="h-8 px-3 rounded-lg bg-[#11192b] hover:bg-[#19243d] border border-[#24324f] text-slate-200 text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                          >
+                            <UserRound size={13} className="text-slate-300 shrink-0" />
+                            <span>Guest / Trial</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] text-slate-400">
+                            Folder: <span className="text-slate-200 font-semibold">{DRIVE_ROOT_FOLDER_NAME}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const tok = getDriveAccessToken();
+                              if (tok) void loadDriveList(tok);
+                            }}
+                            className="text-[11px] text-sky-300 hover:text-white flex items-center gap-1 bg-transparent border-none cursor-pointer"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${isDriveBusy ? 'animate-spin' : ''}`} />
+                            Refresh
+                          </button>
+                        </div>
+                        {isDriveBusy && driveProjects.length === 0 ? (
+                          <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-400">
+                            <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+                            Loading Google Drive projects...
+                          </div>
+                        ) : driveProjects.length === 0 ? (
+                          <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-[#1e293b] rounded-lg">
+                            No saved {workspaceTitle} projects found in Google Drive yet.
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-2">
+                            {driveProjects.map((entry) => (
+                              <div
+                                key={entry.driveFolderId}
+                                className="w-full px-3.5 py-2.5 rounded-lg bg-[#121824] border border-[#1f2c48] hover:border-sky-400/40 flex items-center justify-between gap-2 transition-colors"
+                              >
+                                <button
+                                  type="button"
+                                  disabled={isDriveBusy}
+                                  onClick={() => void handleLoadFromDrive(entry)}
+                                  className="flex-1 text-left min-w-0 bg-transparent border-none p-0 cursor-pointer disabled:opacity-50"
+                                >
+                                  <div className="text-xs font-semibold text-white truncate hover:text-sky-200 transition-colors">
+                                    {entry.name}
+                                  </div>
+                                  <div className="text-[10px] font-mono text-slate-400">
+                                    Updated {new Date(entry.updatedAt).toLocaleString()}
+                                  </div>
+                                </button>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleLoadFromDrive(entry)}
+                                    disabled={isDriveBusy}
+                                    className="h-8 px-2.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                  >
+                                    Open
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Download project bundle"
+                                    aria-label={`Download ${entry.name}`}
+                                    disabled={isDriveBusy}
+                                    onClick={() => void handleDownloadDriveEntry(entry)}
+                                    className="w-8 h-8 rounded-md bg-[#0b111e] hover:bg-[#16223a] border border-[#1f2c48] text-sky-300 hover:text-sky-200 flex items-center justify-center cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Delete project from Google Drive"
+                                    aria-label={`Delete ${entry.name}`}
+                                    disabled={isDriveBusy}
+                                    onClick={() =>
+                                      setPendingDelete({
+                                        source: 'drive',
+                                        id: entry.driveFolderId,
+                                        name: entry.name,
+                                      })
+                                    }
+                                    className="w-8 h-8 rounded-md bg-[#0b111e] hover:bg-rose-500/15 border border-[#1f2c48] hover:border-rose-500/45 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )
+              )}
+
+              {/* LOCAL FILE / IMPORT & EXPORT TAB */}
+              {activeTab === 'local' && (
+                mode === 'save' ? (
+                  <div className="flex flex-col gap-3">
+                    <p className="text-[11.5px] text-slate-400 leading-relaxed">
+                      Download a complete <span className="font-mono text-cyan-300">.ssvision.json</span> backup file (circuit, wiring, camera{localWorkspaceType === 'microcontroller' ? ', and MCU firmware files' : ''}) or save to this browser.
+                    </p>
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="local-project-name" className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
+                        Project Name
+                      </label>
+                      <input
+                        id="local-project-name"
+                        type="text"
+                        value={projectName}
+                        onChange={(e) => setProjectName(e.target.value)}
+                        className="bg-[#141922] border border-[#1e293b] text-slate-100 text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                    <div className="rounded-lg bg-[#0b101b] border border-[#1e293b] p-3 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                      <span>Export Filename</span>
+                      <span className="font-mono text-cyan-300 truncate">
+                        {sanitizeProjectFilename(projectName)}
+                      </span>
                     </div>
                   </div>
                 ) : (
                   <div className="flex flex-col gap-4">
-                    <p className="text-[11px] text-slate-400 leading-relaxed">
-                      Drag & Drop an SSVisionLab project file below, or click to browse. This will parse and validate the schema before restoring your workspace.
-                    </p>
-
-                    {/* Drag and Drop Zone */}
                     <div
                       onDragEnter={handleDrag}
                       onDragOver={handleDrag}
                       onDragLeave={handleDrag}
                       onDrop={handleDrop}
-                      onClick={triggerFileSelect}
-                      className={`border-2 border-dashed rounded-xl p-8 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all ${
-                        dragActive 
-                          ? 'border-cyan-500 bg-cyan-950/20' 
+                      onClick={() => fileInputRef.current?.click()}
+                      className={`border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all ${
+                        dragActive
+                          ? 'border-cyan-500 bg-cyan-950/20'
                           : 'border-[#1e293b] bg-[#141922] hover:bg-[#1a212d] hover:border-slate-500'
                       }`}
                     >
                       <input
                         ref={fileInputRef}
                         type="file"
-                        accept=".json"
+                        accept=".json,.ssvision.json,application/json"
                         onChange={handleFileInputChange}
                         className="hidden"
                       />
-                      <Upload className={`w-8 h-8 ${dragActive ? 'text-cyan-400' : 'text-slate-500'}`} />
-                      <p className="text-xs font-semibold text-slate-300">
-                        {loadedFile ? loadedFile.name : 'Drag & drop project file, or browse'}
+                      <Upload className={`w-7 h-7 ${dragActive ? 'text-cyan-400' : 'text-slate-500'}`} />
+                      <p className="text-xs font-semibold text-slate-200 text-center">
+                        {loadedFile ? loadedFile.name : 'Drag & drop .json / .ssvision.json file, or click to browse'}
                       </p>
-                      <p className="text-[10px] text-slate-500">
-                        {loadedFile ? `${(loadedFile.size / 1024).toFixed(2)} KB` : 'Only accepts JSON file format'}
+                      <p className="text-[11px] text-slate-400 text-center">
+                        Restores components, wires{localWorkspaceType === 'microcontroller' ? ', MCU device & firmware files' : ', and settings'}.
                       </p>
                     </div>
 
-                    {/* Loaded Project Metadata Preview */}
-                    {parsedProject && (
-                      <div className="bg-[#0b0f19] border border-[#1e293b] rounded-lg p-3 text-xs flex flex-col gap-2">
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">Project Name:</span>
-                          <span className="font-semibold text-slate-200">{parsedProject.metadata?.name || 'Untitled'}</span>
+                    {parsedBundle && (
+                      <div className="bg-[#0b0f19] border border-cyan-500/35 rounded-lg p-3.5 text-xs flex flex-col gap-1.5">
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">Project Name</span>
+                          <span className="font-semibold text-white truncate">{parsedBundle.name}</span>
                         </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">Schema Version:</span>
-                          <span className="font-semibold text-cyan-400">{parsedProject.version}</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">Saved At:</span>
-                          <span className="font-semibold text-slate-200">
-                            {new Date(parsedProject.timestamp).toLocaleString()}
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">Workspace &amp; Contents</span>
+                          <span className="font-mono text-emerald-400 tabular-nums">
+                            {parsedBundle.workspaceType === 'microcontroller' ? 'MCU' : 'Circuit'} · {parsedBundle.circuit.components.length} Parts · {parsedBundle.circuit.wires?.length || 0} Wires
+                            {parsedBundle.firmwareFileCount > 0 ? ` · ${parsedBundle.firmwareFileCount} Files` : ''}
                           </span>
                         </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">Components Count:</span>
-                          <span className="font-semibold text-emerald-400">{parsedProject.components?.length || 0}</span>
-                        </div>
-                        {parsedProject.metadata?.description && (
-                          <div className="border-t border-[#1e293b] pt-1.5 mt-1.5 text-[11px] text-slate-400 leading-relaxed italic">
-                            "{parsedProject.metadata.description}"
-                          </div>
-                        )}
                       </div>
                     )}
+
+                    {/* Locally Saved Browser Projects List (with Open, Download & Delete) */}
+                    <div className="flex flex-col gap-2 pt-2 border-t border-[#1c2536]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Saved in This Browser
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                          {localProjects.length} saved
+                        </span>
+                      </div>
+                      {localProjects.length === 0 ? (
+                        <div className="py-4 text-center text-[11px] text-slate-500 border border-dashed border-[#1e293b] rounded-lg">
+                          No local saved projects yet. Use Save → Save Locally to store one here.
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-2">
+                          {localProjects.map((rec) => (
+                            <div
+                              key={rec.id}
+                              className="px-3 py-2.5 rounded-lg bg-[#121824] border border-[#1f2c48] flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white truncate">{rec.name}</div>
+                                <div className="text-[10.5px] font-mono text-slate-400 tabular-nums truncate">
+                                  {rec.componentCount} Parts · {rec.wireCount} Wires
+                                  {rec.firmwareFileCount > 0 ? ` · ${rec.firmwareFileCount} Files` : ''} · {new Date(rec.savedAt).toLocaleDateString()}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleLoadLocalRecord(rec)}
+                                  className="h-8 px-2.5 rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Open
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Download project JSON"
+                                  aria-label={`Download ${rec.name}`}
+                                  onClick={() => void downloadProjectBlob(sanitizeProjectFilename(rec.name), rec.bundleJson)}
+                                  className="w-8 h-8 rounded-md bg-[#0b111e] hover:bg-[#16223a] border border-[#1f2c48] text-sky-300 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Delete saved local project"
+                                  aria-label={`Delete ${rec.name}`}
+                                  onClick={() =>
+                                    setPendingDelete({
+                                      source: 'local',
+                                      id: rec.id,
+                                      name: rec.name,
+                                    })
+                                  }
+                                  className="w-8 h-8 rounded-md bg-[#0b111e] hover:bg-rose-500/15 border border-[#1f2c48] hover:border-rose-500/45 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )
               )}
 
-              {/* SHARE LINK TAB */}
+              {/* SHARE TAB */}
               {activeTab === 'share' && (
                 <div className="flex flex-col gap-3">
                   <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Generate an offline-compatible direct share link. It serializes the entire circuit layout directly into the URL hash, allowing anyone with the link to open the schematic instantly without a backend server!
+                    Generate a direct shareable link encoding this layout inside the URL hash.
                   </p>
-                  
                   {shareUrl ? (
-                    <div className="flex flex-col gap-2 mt-1">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Generated Shareable Link</label>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          readOnly
-                          value={shareUrl}
-                          className="bg-[#141922] border border-[#1e293b] text-slate-400 text-xs rounded-lg px-3 py-2 focus:outline-none flex-1 truncate font-mono text-[10px]"
-                        />
-                        <button
-                          onClick={handleCopyToClipboard}
-                          className="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 text-xs font-semibold rounded-lg text-white transition-all shadow-md shrink-0"
-                        >
-                          Copy
-                        </button>
-                      </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={shareUrl}
+                        className="bg-[#141922] border border-[#1e293b] text-slate-400 rounded-lg px-3 py-2 flex-1 truncate font-mono text-[10px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(shareUrl);
+                          setSuccessMsg('Copied to clipboard!');
+                        }}
+                        className="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 text-xs font-semibold rounded-lg text-white cursor-pointer border-none"
+                      >
+                        Copy
+                      </button>
                     </div>
                   ) : (
                     <div className="flex justify-center py-4">
                       <button
+                        type="button"
                         onClick={handleGenerateShareLink}
-                        className="px-5 py-2.5 bg-cyan-600 hover:bg-cyan-700 text-xs font-semibold rounded-lg text-white transition-all shadow-md flex items-center gap-2"
+                        className="px-5 py-2.5 bg-cyan-600 hover:bg-cyan-700 text-xs font-semibold rounded-lg text-white flex items-center gap-2 cursor-pointer border-none"
                       >
                         <Share2 className="w-4 h-4" />
-                        Generate Shareable Link URL
+                        Generate Shareable Link
                       </button>
                     </div>
                   )}
                 </div>
               )}
-
-              {/* CLOUD TAB (COMING SOON / ARCHITECTURE READY) */}
-              {activeTab === 'cloud' && (
-                <div className="flex flex-col items-center justify-center text-center p-6 gap-3">
-                  <div className="w-12 h-12 bg-cyan-950/30 border border-cyan-800 rounded-full flex items-center justify-center">
-                    <Cloud className="w-6 h-6 text-cyan-400 animate-pulse" />
-                  </div>
-                  <h3 className="text-xs font-semibold text-slate-200 uppercase tracking-wider">Cloud Synchronizer</h3>
-                  <p className="text-[11px] text-slate-400 leading-relaxed max-w-sm">
-                    Connect your project directly to Firebase Firestore for real-time collaboration, auto-saves, and persistent browser independent user profiles.
-                  </p>
-                  <div className="bg-[#141922] border border-[#1e293b] rounded-lg px-3 py-1.5 text-[9px] font-bold text-cyan-400 uppercase tracking-widest mt-2">
-                    Firebase Schema Prepared
-                  </div>
-                </div>
-              )}
-
-              {/* GIST TAB (COMING SOON / ARCHITECTURE READY) */}
-              {activeTab === 'gist' && (
-                <div className="flex flex-col items-center justify-center text-center p-6 gap-3">
-                  <div className="w-12 h-12 bg-slate-950/30 border border-slate-800 rounded-full flex items-center justify-center">
-                    <Code className="w-6 h-6 text-slate-400 animate-pulse" />
-                  </div>
-                  <h3 className="text-xs font-semibold text-slate-200 uppercase tracking-wider">GitHub Gists Integration</h3>
-                  <p className="text-[11px] text-slate-400 leading-relaxed max-w-sm">
-                    Publish your schematic as a GitHub Gist. Great for sharing Verilog or schematic layouts with friends or embedding live visual boards in GitHub README readmes.
-                  </p>
-                  <div className="bg-[#141922] border border-[#1e293b] rounded-lg px-3 py-1.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest mt-2">
-                    GitHub OAuth Scope Prepared
-                  </div>
-                </div>
-              )}
-
             </div>
 
-            {/* Footer Buttons */}
-            <div className="px-5 py-4 border-t border-[#1e293b] bg-[#0b0f19] flex items-center justify-end gap-3">
+            {/* Footer */}
+            <div className="px-5 py-4 border-t border-[#1e293b] bg-[#0b0f19] flex flex-wrap items-center justify-end gap-2.5">
               <button
+                type="button"
                 onClick={onClose}
-                className="px-4 py-2 bg-[#1e293b] text-xs font-medium rounded-lg hover:bg-slate-800 text-slate-300 transition-all"
+                className="px-4 py-2 bg-[#1e293b] text-xs font-medium rounded-lg hover:bg-slate-800 text-slate-300 cursor-pointer border-none"
               >
-                Cancel
+                Close
               </button>
+              {activeTab === 'drive' && mode === 'save' && (
+                <button
+                  type="button"
+                  onClick={() => void handleSaveToDrive()}
+                  disabled={isDriveBusy}
+                  className="px-4 py-2 bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-xs font-semibold rounded-lg text-white flex items-center gap-1.5 cursor-pointer border-none"
+                >
+                  {isDriveBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <HardDrive className="w-3.5 h-3.5" />}
+                  Save to Google Drive
+                </button>
+              )}
               {activeTab === 'local' && (
                 mode === 'save' ? (
-                  <button
-                    onClick={handleSaveLocal}
-                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 text-xs font-semibold rounded-lg text-white transition-all shadow-md flex items-center gap-1.5"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Download JSON File
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleSaveToLocalBrowser}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold rounded-lg text-white flex items-center gap-1.5 cursor-pointer border-none"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Save Locally
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadLocal()}
+                      className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-xs font-semibold rounded-lg text-white flex items-center gap-1.5 cursor-pointer border-none"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download JSON
+                    </button>
+                  </>
                 ) : (
                   <button
-                    onClick={handleLoadLocal}
-                    disabled={!parsedProject}
-                    className={`px-4 py-2 text-xs font-semibold rounded-lg text-white transition-all shadow-md flex items-center gap-1.5 ${
-                      parsedProject 
-                        ? 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer' 
+                    type="button"
+                    onClick={() => void handleLoadLocalFile()}
+                    disabled={!parsedBundle}
+                    className={`px-4 py-2 text-xs font-semibold rounded-lg text-white flex items-center gap-1.5 border-none ${
+                      parsedBundle
+                        ? 'bg-emerald-600 hover:bg-emerald-500 cursor-pointer'
                         : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                     }`}
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    Load Into Workspace
+                    Import &amp; Open
                   </button>
                 )
               )}
@@ -566,6 +1465,61 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
           </>
         )}
 
+        {/* Inline Delete Confirmation Overlay inside SaveLoadDialog */}
+        {pendingDelete && (
+          <div
+            className="absolute inset-0 z-20 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Confirm Project Deletion"
+            onClick={() => setPendingDelete(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl bg-[#0e1526] border border-rose-500/45 p-5 flex flex-col gap-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
+                  <AlertTriangle size={17} className="text-rose-400" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white">
+                    {pendingDelete.source === 'drive'
+                      ? 'Delete project from Google Drive?'
+                      : 'Delete saved local project?'}
+                  </h3>
+                  <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                    {pendingDelete.source === 'drive' ? (
+                      <>
+                        This will permanently remove <span className="font-semibold text-white">"{pendingDelete.name}"</span> and its manifest from <span className="text-slate-100">{DRIVE_ROOT_FOLDER_NAME}</span>.
+                      </>
+                    ) : (
+                      <>
+                        This will remove <span className="font-semibold text-white">"{pendingDelete.name}"</span> from your browser storage.
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingDelete(null)}
+                  className="h-9 px-4 rounded-lg bg-[#162038] hover:bg-[#1e2c4c] border border-[#2a3b61] text-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void confirmDeleteTarget()}
+                  className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 border border-rose-400/50 text-white text-xs font-bold cursor-pointer"
+                >
+                  {pendingDelete.source === 'drive' ? 'Delete from Drive' : 'Delete Project'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -48,9 +48,18 @@ export class SVGRenderer implements Renderer {
           }
           if (this.svgElement) {
             const appearanceEngine = ComponentAppearanceEngine.getInstance();
+            const innerSvg =
+              this.svgElement.tagName.toLowerCase() === 'svg'
+                ? this.svgElement
+                : (this.svgElement.querySelector('svg') || this.svgElement);
             if (appearanceEngine.hasProcessor(this.component.definitionId)) {
-              appearanceEngine.process(this.component as any, this.svgElement);
+              appearanceEngine.process(this.component as any, innerSvg);
             }
+            const resolvedOpacity =
+              this.component.visibility === false
+                ? '0'
+                : String(this.component.properties?.opacity ?? 1);
+            this.svgElement.setAttribute('opacity', resolvedOpacity);
           }
         }
       };
@@ -130,6 +139,11 @@ export class SVGRenderer implements Renderer {
       hoverGroup.setAttribute('opacity', '0');
     }
 
+    const legacyValueLabel = svg.querySelector('#value-label');
+    if (legacyValueLabel instanceof SVGElement) {
+      legacyValueLabel.setAttribute('opacity', '0');
+    }
+
     // Resolve Pin IDs and dynamic electrical colors
     this.component.pins.forEach(pin => {
       const pinName = pin.name;
@@ -144,6 +158,15 @@ export class SVGRenderer implements Renderer {
       const innerSvg = svg.tagName.toLowerCase() === 'svg' ? svg : (svg.querySelector('svg') || svg);
       appearanceEngine.process(this.component, innerSvg);
     }
+
+    // Ensure crisp visible color for stroke="currentColor" symbols and respect visibility/opacity properties
+    svg.style.color = '#f1f5f9';
+    svg.style.display = this.component.visibility === false ? 'none' : '';
+    const resolvedOpacity =
+      this.component.visibility === false
+        ? '0'
+        : String(this.component.properties?.opacity ?? 1);
+    svg.setAttribute('opacity', resolvedOpacity);
 
     // Attach SVG node to the corresponding layer container
     const targetLayer = context.layering.getLayerContainer('components');

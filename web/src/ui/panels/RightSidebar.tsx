@@ -1,34 +1,56 @@
-import React, { useState } from 'react';
-import { 
-  Trash2, 
-  Settings2, 
-  Info,
+import React, { useMemo, useState } from 'react';
+import {
+  Trash2,
+  Settings2,
   AlignLeft,
   AlignRight,
   AlignCenter,
   AlignHorizontalSpaceAround,
   AlignVerticalSpaceAround,
-  Layers,
   FolderPlus,
-  Eye,
-  EyeOff,
   Copy,
-  Check,
   Plus,
-  Zap,
-  Paintbrush,
-  Activity,
-  Maximize2,
   ChevronDown,
-  ChevronRight
+  RotateCw,
+  X,
+  CircleDot,
+  Wand2,
+  Merge,
+  AlertTriangle,
+  Zap,
+  Wrench,
 } from 'lucide-react';
 import { Component } from '../../electronics/component/Component';
 import { Workspace } from '../../editor/workspace/Workspace';
 import { getComponentSvgDimensions, transformLocalToWorkspace } from '../../electronics/component/ComponentTransform';
 import { StandardsManager } from '../../core/standards/StandardsManager';
 import { getComponentPropertySchemas, ComponentPropertySchema } from '../../core/properties/ComponentPropertyMetadata';
-import { Wire } from '../../types';
-import { DeleteWireCommand, UpdateComponentPropertiesCommand, PropertyDelta } from '../../editor/commands/Command';
+import { Wire, WireMaterial } from '../../types';
+import {
+  WIRE_AWG_TABLE,
+  WIRE_MATERIALS,
+  clearComponentSimulationState,
+  clearWireSimulationState,
+  formatCurrent,
+  formatResistance,
+  getAwgEntry,
+  getWireRealWorldSpec,
+  isSwitchDefinitionId,
+} from '../../electronics/electrical/realWorldSpecs';
+import {
+  DeleteWireCommand,
+  PlaceComponentCommand,
+  UpdateComponentPropertiesCommand,
+  UpdateWireCommand,
+  InsertJunctionOnWireCommand,
+  MergeJunctionCommand,
+  PropertyDelta,
+} from '../../editor/commands/Command';
+import {
+  buildComponentLabelMap,
+  getRoutedWirePoints,
+  splitWireBendPointsAtPoint,
+} from '../../editor/workspace/schematicAnnotations';
 
 const getPinWorldPosition = (workspace: Workspace, componentId: string, pinName: string) => {
   const component = workspace.componentManager.getComponent(componentId);
@@ -52,12 +74,15 @@ const getWireLength = (workspace: Workspace, wire: Wire): number => {
 
 const getUnitForKey = (key: string): string | null => {
   const k = key.toLowerCase();
-  if (k.includes('resistance') || k.includes('resistor') || k === 'ohm' || k === 'r') return 'Ω';
-  if (k.includes('voltage') || k.includes('volt') || k === 'v' || k === 'vcc' || k === 'vdd') return 'V';
+  if (k.includes('resistance') || k.includes('resistor') || k === 'ohm' || k === 'r' || k === 'esr' || k === 'rdson') return 'Ω';
+  if (k.includes('voltage') || k.includes('volt') || k === 'v' || k === 'vcc' || k === 'vdd' || k === 'v_max' || k.includes('vcemax') || k.includes('vdsmax') || k.includes('vgsmax')) return 'V';
+  if (k.includes('current') || k === 'icmax' || k === 'idmax') return 'A';
+  if (k.includes('capacitance')) return 'F';
+  if (k.includes('inductance')) return 'H';
+  if (k.includes('power')) return 'W';
   if (k.includes('frequency') || k.includes('freq') || k === 'hz' || k === 'clock') return 'Hz';
   if (k.includes('opacity') || k.includes('duty') || k.includes('percent')) return '%';
   if (k.includes('angle') || k.includes('rotation') || k === 'deg') return '°';
-  if (k.includes('width') || k.includes('height') || k.includes('radius') || k.includes('size') || k.includes('offset')) return 'px';
   return null;
 };
 
@@ -66,7 +91,9 @@ interface RightSidebarProps {
   readonly selectedComponent: Component | null;
   readonly onDeleteComponent: (id: string) => void;
   readonly onUpdate: () => void;
+  readonly onClose?: () => void;
   readonly width: number;
+  readonly hideDelete?: boolean;
 }
 
 export const RightSidebar: React.FC<RightSidebarProps> = ({
@@ -74,57 +101,151 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   selectedComponent: _selectedComponent,
   onDeleteComponent,
   onUpdate,
-  width
+  onClose,
+  width,
+  hideDelete = false,
 }) => {
   const selectedComponents = workspace.selection.selectedComponents;
-
-  // Collapsible sections states
-  const [isGeneralOpen, setIsGeneralOpen] = useState(true);
-  const [isTransformOpen, setIsTransformOpen] = useState(false);
-  const [isElectricalOpen, setIsElectricalOpen] = useState(false);
-  const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
-  const [isSimulationOpen, setIsSimulationOpen] = useState(false);
-
-  // General multi collapsible states (for multi selection)
-  const [isMultiGeneralOpen, setIsMultiGeneralOpen] = useState(true);
-  const [isMultiTransformOpen, setIsMultiTransformOpen] = useState(false);
-  const [isMultiAppearanceOpen, setIsMultiAppearanceOpen] = useState(false);
-
-  // Local state for copy feedback
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  // New custom parameter inputs
   const [newParamKey, setNewParamKey] = useState('');
   const [newParamVal, setNewParamVal] = useState('');
   const [showAddParam, setShowAddParam] = useState(false);
 
-  // Copy ID helper
-  const handleCopyId = (id: string) => {
-    navigator.clipboard.writeText(id);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
-  };
+  const labelMap = useMemo(
+    () => buildComponentLabelMap(workspace.componentManager.getAllComponents()),
+    [workspace.componentManager, selectedComponents.length]
+  );
 
   const selectedWire = workspace.selectedWireId ? workspace.wireManager.getWire(workspace.selectedWireId) : null;
   const selectedWireLength = selectedWire ? getWireLength(workspace, selectedWire) : 0;
 
   if (selectedWire) {
-    const startPinStr = `${selectedWire.startComponentId || selectedWire.from} [${selectedWire.startPin || selectedWire.fromPin}]`;
-    const endPinStr = `${selectedWire.endComponentId || selectedWire.to} [${selectedWire.endPin || selectedWire.toPin}]`;
+    const startId = selectedWire.startComponentId || selectedWire.from;
+    const endId = selectedWire.endComponentId || selectedWire.to;
+    const startRef = labelMap.get(startId)?.reference || startId;
+    const endRef = labelMap.get(endId)?.reference || endId;
+    const startPinStr = `${startRef}.${selectedWire.startPin || selectedWire.fromPin}`;
+    const endPinStr = `${endRef}.${selectedWire.endPin || selectedWire.toPin}`;
     const wireColor = selectedWire.color || '#10b981';
     const wireThickness = selectedWire.thickness || 2;
 
-    const handleColorChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-      selectedWire.color = e.target.value;
-      onUpdate();
+    const wireSpec = getWireRealWorldSpec(selectedWire, selectedWireLength);
+    const liveWireFlow = (workspace as any).simulationSummary?.wireFlows?.[selectedWire.id];
+
+    const commitWireSnapshot = (patch: Partial<{
+      color: string;
+      thickness: number;
+      awg: number;
+      material: WireMaterial;
+      lengthMeters: number | undefined;
+      insulationV: number;
+      maxTempC: number;
+    }>) => {
+      const bends = (selectedWire.bendPoints || []).map((p) => ({ ...p }));
+      const prevSnap = {
+        bendPoints: bends,
+        color: wireColor,
+        thickness: wireThickness,
+        awg: selectedWire.awg,
+        material: selectedWire.material,
+        lengthMeters: selectedWire.lengthMeters,
+        insulationV: selectedWire.insulationV,
+        maxTempC: selectedWire.maxTempC,
+      };
+      const nextSnap = {
+        ...prevSnap,
+        ...patch,
+      };
+      const cmd = new UpdateWireCommand(workspace, selectedWire.id, prevSnap, nextSnap, onUpdate);
+      void workspace.commandManager.execute(cmd);
+    };
+
+    const handleColorChange = (nextColor: string) => {
+      if (nextColor === wireColor) return;
+      commitWireSnapshot({ color: nextColor });
     };
 
     const handleThicknessChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       const val = parseInt(e.target.value, 10);
-      if (!isNaN(val) && val >= 1 && val <= 10) {
-        selectedWire.thickness = val;
-        onUpdate();
+      if (!isNaN(val) && val >= 1 && val <= 10 && val !== wireThickness) {
+        commitWireSnapshot({ thickness: val });
       }
+    };
+
+    const handleAwgChange = (nextAwg: number) => {
+      const entry = getAwgEntry(nextAwg);
+      commitWireSnapshot({
+        awg: entry.awg,
+        thickness: Math.max(1, Math.min(6, Math.round(entry.defaultThicknessPx))),
+      });
+    };
+
+    const handleMaterialChange = (nextMat: WireMaterial) => {
+      commitWireSnapshot({ material: nextMat, maxTempC: WIRE_MATERIALS[nextMat]?.maxTempC });
+    };
+
+    const handleLengthOverrideChange = (raw: string) => {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        commitWireSnapshot({ lengthMeters: undefined });
+        return;
+      }
+      const parsed = parseFloat(trimmed);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        commitWireSnapshot({ lengthMeters: parsed });
+      }
+    };
+
+    const handleInsulationChange = (raw: string) => {
+      const parsed = parseFloat(raw);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        commitWireSnapshot({ insulationV: parsed });
+      }
+    };
+
+    const handleRepairWire = () => {
+      clearWireSimulationState(selectedWire);
+      workspace.emit('stateRestore', { reason: 'simulation' });
+      onUpdate();
+    };
+
+    const handleSplitWireWithJunction = () => {
+      const start = getPinWorldPosition(workspace, startId, selectedWire.startPin || selectedWire.fromPin);
+      const end = getPinWorldPosition(workspace, endId, selectedWire.endPin || selectedWire.toPin);
+      const poly = getRoutedWirePoints(start, end, selectedWire.bendPoints || [], [], 14);
+      if (poly.length < 2) return;
+      const midSeg = Math.floor((poly.length - 1) / 2);
+      const a = poly[midSeg];
+      const b = poly[midSeg + 1];
+      const rawSnapped = workspace.grid.snapPosition((a.x + b.x) / 2, (a.y + b.y) / 2);
+      const junctionPos = { x: rawSnapped.x, y: rawSnapped.y };
+      if (Math.abs(a.y - b.y) < 0.5) junctionPos.y = a.y;
+      else if (Math.abs(a.x - b.x) < 0.5) junctionPos.x = a.x;
+      const splitBends = splitWireBendPointsAtPoint(poly, junctionPos, midSeg);
+      const junctionId = `wire_junction_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const cmd = new InsertJunctionOnWireCommand(
+        workspace,
+        junctionId,
+        junctionPos,
+        selectedWire,
+        splitBends.before,
+        splitBends.after,
+        undefined,
+        undefined,
+        onUpdate
+      );
+      void workspace.commandManager.execute(cmd);
+    };
+
+    const handleAutoRouteWire = () => {
+      const bends = (selectedWire.bendPoints || []).map((p) => ({ ...p }));
+      const cmd = new UpdateWireCommand(
+        workspace,
+        selectedWire.id,
+        { bendPoints: bends, color: wireColor, thickness: wireThickness },
+        { bendPoints: [], color: wireColor, thickness: wireThickness },
+        onUpdate
+      );
+      void workspace.commandManager.execute(cmd);
     };
 
     const handleDeleteWire = () => {
@@ -139,104 +260,240 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     return (
       <div
         id="wire-inspector"
-        className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full text-slate-200 overflow-y-auto"
+        className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full text-slate-200 overflow-y-auto select-none"
         style={{ width }}
       >
-        <div className="p-4 border-b border-[#1e293b]">
-          <div className="flex items-center justify-between mb-2">
-            <div>
-              <div className="text-[11px] font-bold uppercase tracking-[0.25em] text-cyan-400 font-mono">
-                Wire Inspector
-              </div>
-              <div className="text-[11px] text-slate-400 font-mono mt-0.5 flex items-center gap-1.5">
-                <span className="truncate max-w-[120px]">{selectedWire.id}</span>
-                <button
-                  onClick={() => handleCopyId(selectedWire.id)}
-                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
-                  title="Copy Wire ID"
-                >
-                  {copiedId === selectedWire.id ? (
-                    <Check className="w-3 h-3 text-emerald-400" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
-                </button>
-              </div>
-            </div>
+        <div className="px-3.5 py-2.5 border-b border-[#1e293b] flex items-center justify-between bg-[#0b0f19] shrink-0">
+          <div className="flex items-center gap-2">
+            <Settings2 className="w-4 h-4 text-cyan-400" />
+            <span className="font-bold text-slate-100 uppercase tracking-wider font-mono text-[11px]">
+              Wire
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            {!hideDelete && (
+              <button
+                id="delete-wire-btn"
+                onClick={handleDeleteWire}
+                className="p-1.5 rounded hover:bg-rose-950/60 text-rose-400 transition-colors cursor-pointer bg-transparent border-none"
+                title="Delete Wire"
+                aria-label="Delete Wire"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer bg-transparent border-none"
+                title="Close Inspector"
+                aria-label="Close Inspector"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="p-3.5 space-y-3">
+          <div className="grid grid-cols-2 gap-1.5">
             <button
-              id="delete-wire-btn"
-              onClick={handleDeleteWire}
-              className="p-1.5 rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors"
-              title="Delete Wire"
+              type="button"
+              onClick={handleSplitWireWithJunction}
+              className="h-9 rounded-lg bg-amber-950/50 hover:bg-amber-900/60 border border-amber-500/40 text-amber-200 flex items-center justify-center transition-colors cursor-pointer"
+              title="Add Junction"
+              aria-label="Add Junction"
             >
-              <Trash2 className="w-4 h-4" />
+              <CircleDot className="w-4 h-4 shrink-0" />
+            </button>
+            <button
+              type="button"
+              disabled={(selectedWire.bendPoints?.length || 0) === 0}
+              onClick={handleAutoRouteWire}
+              className="h-9 rounded-lg bg-[#111b2f] hover:bg-cyan-950/60 disabled:opacity-40 border border-[#1e293b] hover:border-cyan-500/40 text-cyan-200 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+              title="Auto Route"
+              aria-label="Auto Route"
+            >
+              <Wand2 className="w-4 h-4 shrink-0" />
             </button>
           </div>
-        </div>
 
-        <div className="p-4 space-y-4">
-          {/* Wire Details */}
-          <div className="space-y-3">
-            <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3">
-              <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1">Length</div>
-              <div className="text-sm font-semibold text-slate-100 font-mono">
-                {selectedWireLength.toFixed(1)} <span className="text-xs text-slate-500">px</span>
-              </div>
+          <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 px-3 py-2.5 flex items-center justify-between">
+            <span className="text-[10px] uppercase tracking-wider text-slate-400">Len</span>
+            <span className="text-xs font-semibold text-slate-100 font-mono tabular-nums">
+              {selectedWireLength.toFixed(0)} px
+            </span>
+          </div>
+
+          <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-1.5">
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Pins</div>
+            <div className="text-xs font-mono text-cyan-300 truncate" title={`${startPinStr} → ${endPinStr}`}>
+              {startPinStr} <span className="text-slate-500">→</span> {endPinStr}
             </div>
+          </div>
 
-            <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3">
-              <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1">Start Pin</div>
-              <div className="text-xs font-mono text-slate-200 truncate" title={startPinStr}>
-                {startPinStr}
+          {/* Live Fault / Telemetry Banner */}
+          {(selectedWire.broken || liveWireFlow) && (
+            <div
+              className={`rounded-lg border p-2.5 space-y-1.5 ${
+                selectedWire.broken || liveWireFlow?.faultCode === 'OV' || liveWireFlow?.faultCode === 'OC'
+                  ? 'bg-red-950/30 border-red-500/40 text-red-200'
+                  : liveWireFlow?.overheated || liveWireFlow?.faultCode === 'UV'
+                    ? 'bg-amber-950/25 border-amber-500/40 text-amber-200'
+                    : 'bg-emerald-950/20 border-emerald-500/30 text-emerald-200'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
+                  {selectedWire.broken || liveWireFlow?.overheated ? (
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                  ) : (
+                    <Zap className="w-3.5 h-3.5" />
+                  )}
+                  {liveWireFlow?.faultCode || (liveWireFlow?.currentMa >= 0.05 ? 'LIVE FLOW' : 'OPEN')}
+                </span>
+                {selectedWire.broken && (
+                  <button
+                    type="button"
+                    onClick={handleRepairWire}
+                    className="px-2 py-0.5 rounded bg-emerald-600/30 hover:bg-emerald-500/40 border border-emerald-400/50 text-emerald-100 text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Wrench className="w-3 h-3" /> Repair
+                  </button>
+                )}
               </div>
-            </div>
-
-            <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3">
-              <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1">End Pin</div>
-              <div className="text-xs font-mono text-slate-200 truncate" title={endPinStr}>
-                {endPinStr}
-              </div>
-            </div>
-
-            {/* Wire Settings (Editable) */}
-            <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-3">
-              <div>
-                <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5">Wire Color</div>
-                <div className="flex items-center gap-3">
-                  <input
-                    id="wire-color-picker"
-                    type="color"
-                    value={wireColor}
-                    onChange={handleColorChange}
-                    className="w-8 h-8 rounded border border-slate-700 bg-transparent cursor-pointer"
-                  />
-                  <input
-                    id="wire-color-text"
-                    type="text"
-                    value={wireColor}
-                    onChange={(e) => {
-                      selectedWire.color = e.target.value;
-                      onUpdate();
-                    }}
-                    className="flex-1 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
-                  />
+              {liveWireFlow && (
+                <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] font-mono tabular-nums">
+                  <div className="text-slate-400">I: <span className="text-slate-100">{formatCurrent(liveWireFlow.currentMa / 1000)}</span></div>
+                  <div className="text-slate-400">ΔV: <span className="text-amber-200">{(liveWireFlow.voltageDropV ?? 0).toFixed(3)} V</span></div>
+                  <div className="text-slate-400">P: <span className="text-slate-100">{((liveWireFlow.powerLossW ?? 0) * 1000).toFixed(1)} mW</span></div>
+                  <div className="text-slate-400">T: <span className={liveWireFlow.overheated ? 'text-orange-300 font-bold' : 'text-slate-100'}>{(liveWireFlow.temperatureC ?? 25).toFixed(0)}°C</span></div>
                 </div>
-              </div>
-
-              <div>
-                <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5">Wire Thickness ({wireThickness}px)</div>
-                <div className="flex items-center gap-3">
-                  <input
-                    id="wire-thickness-slider"
-                    type="range"
-                    min="1"
-                    max="10"
-                    value={wireThickness}
-                    onChange={handleThicknessChange}
-                    className="flex-1 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-                  />
+              )}
+              {(selectedWire.faultMessage || liveWireFlow?.faultMessage) && (
+                <div className="text-[10px] leading-snug font-sans opacity-90">
+                  {selectedWire.faultMessage || liveWireFlow?.faultMessage}
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* Real-World Conductor Physical Specs */}
+          <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-2.5">
+            <div className="text-[10px] uppercase tracking-wider font-bold text-cyan-300">
+              Conductor Specs
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                Gauge (AWG)
+              </label>
+              <select
+                aria-label="Wire Gauge AWG"
+                value={wireSpec.awg}
+                onChange={(e) => handleAwgChange(Number(e.target.value))}
+                className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1.5 text-xs font-mono outline-none focus:border-cyan-500 cursor-pointer"
+              >
+                {WIRE_AWG_TABLE.map((entry) => (
+                  <option key={entry.awg} value={entry.awg} className="bg-[#0f172a]">
+                    {entry.label} · {entry.diameterMm}mm
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                Material
+              </label>
+              <select
+                aria-label="Wire Material"
+                value={wireSpec.material}
+                onChange={(e) => handleMaterialChange(e.target.value as WireMaterial)}
+                className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1.5 text-xs font-mono outline-none focus:border-cyan-500 cursor-pointer"
+              >
+                {Object.values(WIRE_MATERIALS).map((mat) => (
+                  <option key={mat.id} value={mat.id} className="bg-[#0f172a]">
+                    {mat.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                  Length (m)
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.1"
+                  placeholder={wireSpec.lengthMeters.toFixed(2)}
+                  value={selectedWire.lengthMeters ?? ''}
+                  onChange={(e) => handleLengthOverrideChange(e.target.value)}
+                  className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1 text-xs font-mono tabular-nums outline-none focus:border-cyan-500"
+                />
               </div>
+              <div className="space-y-1">
+                <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                  Insulation (V)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="10"
+                  value={selectedWire.insulationV ?? wireSpec.insulationV}
+                  onChange={(e) => handleInsulationChange(e.target.value)}
+                  className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1 text-xs font-mono tabular-nums outline-none focus:border-cyan-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800 text-[10px] font-mono tabular-nums">
+              <div className="text-slate-400">R: <span className="text-cyan-300 font-semibold">{formatResistance(wireSpec.resistanceOhm)}</span></div>
+              <div className="text-slate-400">Ø: <span className="text-slate-200">{wireSpec.diameterMm} mm</span></div>
+              <div className="text-slate-400">Max: <span className="text-emerald-300">{formatCurrent(wireSpec.ampacityA)}</span></div>
+              <div className="text-slate-400">Melt: <span className="text-rose-300">{formatCurrent(wireSpec.meltCurrentA)}</span></div>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-3">
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Color</div>
+              <div className="flex items-center gap-2">
+                <input
+                  id="wire-color-picker"
+                  type="color"
+                  value={wireColor}
+                  onChange={(e) => handleColorChange(e.target.value)}
+                  className="w-7 h-7 rounded border border-slate-700 bg-transparent cursor-pointer"
+                />
+                <input
+                  id="wire-color-text"
+                  type="text"
+                  value={wireColor}
+                  onChange={(e) => handleColorChange(e.target.value)}
+                  className="flex-1 min-w-0 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">
+                <span>Width</span>
+                <span className="font-mono tabular-nums text-slate-200">{wireThickness}px</span>
+              </div>
+              <input
+                id="wire-thickness-slider"
+                type="range"
+                min="1"
+                max="10"
+                value={wireThickness}
+                onChange={handleThicknessChange}
+                className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+              />
             </div>
           </div>
         </div>
@@ -244,108 +501,148 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     );
   }
 
-  // 1. Zero components selected empty state
+  // Empty state (only reached when panel rendered explicitly without selection)
   if (selectedComponents.length === 0) {
     return (
-      <div 
-        className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full items-center justify-center p-6 text-center select-none"
+      <div
+        className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full text-slate-200 select-none"
         style={{ width }}
       >
-        <div className="p-4 rounded-full bg-slate-800/40 border border-slate-700/30 mb-4 animate-pulse">
-          <Settings2 className="w-8 h-8 text-[#475569]" />
+        <div className="px-3.5 py-2.5 border-b border-[#1e293b] flex items-center justify-between bg-[#0b0f19] shrink-0">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+            Inspector
+          </span>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Inspector"
+              className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 border-none bg-transparent cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
-        <span className="text-xs font-bold text-slate-300 font-sans mb-1 uppercase tracking-wider font-mono">
-          No Selection
-        </span>
-        <span className="text-[11px] text-[#64748b] font-sans max-w-[200px] leading-relaxed">
-          Select a component on the canvas or grid to inspect and tune its properties.
-        </span>
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
+          <div className="p-3.5 rounded-full bg-slate-800/40 border border-slate-700/30 mb-3">
+            <Settings2 className="w-6 h-6 text-slate-500" />
+          </div>
+          <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+            No Selection
+          </span>
+          <p className="mt-1.5 text-[11px] text-slate-500 leading-relaxed max-w-[200px]">
+            Tap or double-tap any part or wire to view live voltage and properties.
+          </p>
+        </div>
       </div>
     );
   }
 
-  // Helper: toggle visibility
-  const toggleVisibility = (comp: Component) => {
-    comp.setVisibility(!comp.visibility);
-    onUpdate();
-  };
-
-  // 2. Single Component Selection (Exactly 1)
+  // Single Component Selection
   if (selectedComponents.length === 1) {
     const activeComp = selectedComponents[0];
+    if (activeComp.definitionId === 'wire_junction') {
+      const connectedWires = workspace.wireManager
+        .getWires()
+        .filter((w) => w.from === activeComp.id || w.to === activeComp.id);
+      const canMerge = connectedWires.length === 2;
 
-    // Read or initialize custom parameters
+      const handleMergeJunction = () => {
+        if (!canMerge) return;
+        const cmd = new MergeJunctionCommand(
+          workspace,
+          activeComp,
+          connectedWires[0],
+          connectedWires[1],
+          undefined,
+          onUpdate
+        );
+        void workspace.commandManager.execute(cmd);
+      };
+
+      return (
+        <div
+          id="junction-inspector"
+          className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full text-slate-200 overflow-y-auto select-none font-sans"
+          style={{ width }}
+        >
+          <div className="px-3.5 py-2.5 border-b border-[#1e293b] flex items-center justify-between bg-[#0b0f19] shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <CircleDot className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="font-bold text-slate-100 uppercase tracking-wider font-mono text-[11px] truncate">
+                Node
+              </span>
+            </div>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer bg-transparent border-none shrink-0"
+                title="Close"
+                aria-label="Close"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="p-3.5 space-y-3">
+            <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 px-3 py-2.5 space-y-1.5 text-[11px]">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Wires</span>
+                <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                  {connectedWires.length}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Pos</span>
+                <span className="font-mono text-slate-200 tabular-nums">
+                  {Math.round(activeComp.transform.position.x)}, {Math.round(activeComp.transform.position.y)}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={!canMerge}
+                onClick={handleMergeJunction}
+                className="h-9 rounded-lg bg-[#111b2f] hover:bg-cyan-950/60 disabled:opacity-40 border border-[#1e293b] hover:border-cyan-500/40 text-cyan-200 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                title={canMerge ? 'Merge Wires' : 'Requires 2 Wires'}
+                aria-label="Merge Wires"
+              >
+                <Merge className="w-4 h-4 shrink-0" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onDeleteComponent(activeComp.id)}
+                className="h-9 rounded-lg bg-[#1a1017] hover:bg-rose-950/70 border border-rose-500/25 hover:border-rose-400/50 text-rose-300 flex items-center justify-center transition-colors cursor-pointer"
+                title="Delete Node"
+                aria-label="Delete Node"
+              >
+                <Trash2 className="w-4 h-4 shrink-0" />
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const labelInfo = labelMap.get(activeComp.id);
+    const reference = labelInfo?.reference || activeComp.definition.displayName;
     const metadata = activeComp.metadata || {};
     const properties = activeComp.properties || {};
-
-    const handleXChange = (val: number) => {
-      const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
-      const newTransform = {
-        ...prevTransform,
-        position: { ...prevTransform.position, x: val }
-      };
-      const delta: PropertyDelta = {
-        componentId: activeComp.id,
-        previousTransform: prevTransform,
-        newTransform: newTransform
-      };
-      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
-    };
-
-    const handleYChange = (val: number) => {
-      const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
-      const newTransform = {
-        ...prevTransform,
-        position: { ...prevTransform.position, y: val }
-      };
-      const delta: PropertyDelta = {
-        componentId: activeComp.id,
-        previousTransform: prevTransform,
-        newTransform: newTransform
-      };
-      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
-    };
-
-    const handleScaleXChange = (val: number) => {
-      const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
-      const scale = prevTransform.scale || { x: 1, y: 1 };
-      const newTransform = {
-        ...prevTransform,
-        scale: { ...scale, x: val }
-      };
-      const delta: PropertyDelta = {
-        componentId: activeComp.id,
-        previousTransform: prevTransform,
-        newTransform: newTransform
-      };
-      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
-    };
-
-    const handleScaleYChange = (val: number) => {
-      const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
-      const scale = prevTransform.scale || { x: 1, y: 1 };
-      const newTransform = {
-        ...prevTransform,
-        scale: { ...scale, y: val }
-      };
-      const delta: PropertyDelta = {
-        componentId: activeComp.id,
-        previousTransform: prevTransform,
-        newTransform: newTransform
-      };
-      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
-    };
 
     const handleRotationChange = (val: number) => {
       const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
       const newTransform = {
         ...prevTransform,
-        rotation: val
+        rotation: val,
       };
       const delta: PropertyDelta = {
         componentId: activeComp.id,
         previousTransform: prevTransform,
-        newTransform: newTransform
+        newTransform,
       };
       workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
     };
@@ -354,56 +651,28 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       const delta: PropertyDelta = {
         componentId: activeComp.id,
         previousName: activeComp.name,
-        newName: val
+        newName: val,
       };
-      workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
-    };
-
-    // Update single key in metadata/properties
-    const updateComponentKey = (key: string, value: any, isMeta: boolean) => {
-      const delta: PropertyDelta = {
-        componentId: activeComp.id
-      };
-      if (isMeta) {
-        delta.previousMetadata = JSON.parse(JSON.stringify(activeComp.metadata));
-        delta.newMetadata = {
-          ...delta.previousMetadata,
-          [key]: value
-        };
-      } else {
-        delta.previousProperties = JSON.parse(JSON.stringify(activeComp.properties));
-        delta.newProperties = {
-          ...delta.previousProperties,
-          [key]: value
-        };
-      }
       workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
     };
 
     const schemas = getComponentPropertySchemas(activeComp.definitionId);
-    const schemaKeys = new Set(schemas.map(s => s.key));
+    const schemaKeys = new Set(schemas.map((s) => s.key));
+    const parameterSchemas = schemas;
 
-    const electricalSchemas = schemas.filter(s => s.category === 'Electrical');
-    const appearanceSchemas = schemas.filter(s => s.category === 'Appearance');
-    const simulationSchemas = schemas.filter(s => s.category === 'Simulation');
-    const generalSchemas = schemas.filter(s => s.category === 'General' || s.category === 'Metadata');
-
-    // Helper to render property standard options, checkboxes, colors, ranges, or text fields dynamically
     const renderSchemaPropertyField = (schema: ComponentPropertySchema) => {
       const { key, type, unit, options, minimum, maximum, step, target } = schema;
-      
-      // Route reading based on target
+
       let rawVal: any;
       if (target === 'METADATA') {
         rawVal = activeComp.metadata[key];
-      } else { // PROPERTY
+      } else {
         rawVal = activeComp.properties[key];
-        // Backward compatibility: if it should be in PROPERTY but currently lives in METADATA
         if (rawVal === undefined && activeComp.metadata[key] !== undefined) {
           rawVal = activeComp.metadata[key];
         }
       }
-      
+
       let currentValue: any = rawVal !== undefined ? rawVal : schema.defaultValue;
       let isObjectStructure = false;
 
@@ -418,34 +687,65 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           finalVal = { ...(rawVal as object), value: val };
         }
 
-        switch (target) {
-          case 'METADATA':
-            activeComp.metadata[key] = finalVal;
-            break;
-          case 'PROPERTY':
-          default:
-            activeComp.properties[key] = finalVal;
-            // Clean up from metadata if it was stored there due to past bugs
-            if (activeComp.metadata[key] !== undefined) {
-              delete activeComp.metadata[key];
-            }
-            workspace.emit('DeviceStateChanged', { componentId: activeComp.id, key, value: finalVal });
-            break;
+        if (target === 'METADATA') {
+          const prevMetadata = JSON.parse(JSON.stringify(activeComp.metadata || {}));
+          const newMetadata = { ...prevMetadata, [key]: finalVal };
+          workspace.commandManager.execute(
+            new UpdateComponentPropertiesCommand(
+              workspace,
+              [{ componentId: activeComp.id, previousMetadata: prevMetadata, newMetadata }],
+              onUpdate
+            )
+          );
+          return;
         }
-        onUpdate();
+
+        const prevProperties = JSON.parse(JSON.stringify(activeComp.properties || {}));
+        const prevMetadata = JSON.parse(JSON.stringify(activeComp.metadata || {}));
+        const nextProperties: Record<string, any> = { ...prevProperties };
+        const nextMetadata: Record<string, any> = { ...prevMetadata };
+
+        if (key === 'state' && isSwitchDefinitionId(activeComp.definitionId)) {
+          const isClosed = val === 'closed' || val === 'on' || val === true;
+          nextProperties.state = isClosed ? 'closed' : 'open';
+          nextProperties.closed = isClosed;
+        } else {
+          nextProperties[key] = finalVal;
+        }
+
+        if (nextMetadata[key] !== undefined) {
+          delete nextMetadata[key];
+        }
+
+        workspace.commandManager.execute(
+          new UpdateComponentPropertiesCommand(
+            workspace,
+            [
+              {
+                componentId: activeComp.id,
+                previousProperties: prevProperties,
+                newProperties: nextProperties,
+                previousMetadata: prevMetadata,
+                newMetadata: nextMetadata,
+              },
+            ],
+            () => {
+              workspace.emit('stateRestore', { reason: 'simulation' });
+              onUpdate();
+            }
+          )
+        );
       };
 
       if (type === 'boolean') {
         return (
-          <div className="flex items-center">
-            <input
-              type="checkbox"
-              id={`prop-${key}`}
-              checked={!!currentValue}
-              onChange={(e) => handleChange(e.target.checked)}
-              className="w-4 h-4 text-cyan-500 accent-cyan-500 rounded bg-[#0f1319] border-[#1e293b] focus:ring-0 cursor-pointer"
-            />
-          </div>
+          <input
+            type="checkbox"
+            id={`prop-${key}`}
+            checked={!!currentValue}
+            onChange={(e) => handleChange(e.target.checked)}
+            className="w-4 h-4 text-cyan-500 accent-cyan-500 rounded bg-[#0f1319] border-[#1e293b] cursor-pointer"
+          />
         );
       }
 
@@ -456,7 +756,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               id={`prop-${key}`}
               value={currentValue}
               onChange={(e) => handleChange(e.target.value)}
-              className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-8 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono cursor-pointer appearance-none"
+              className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-7 py-1.5 text-xs outline-none focus:border-cyan-500/50 font-mono cursor-pointer appearance-none"
             >
               {options.map((opt) => {
                 const label = typeof opt === 'string' ? opt : opt.label;
@@ -468,16 +768,14 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 );
               })}
             </select>
-            <div className="absolute right-2 pointer-events-none flex items-center text-slate-500">
-              <ChevronDown className="w-3 h-3" />
-            </div>
+            <ChevronDown className="w-3 h-3 text-slate-500 absolute right-2 pointer-events-none" />
           </div>
         );
       }
 
       if (type === 'color') {
         return (
-          <div className="flex space-x-2 flex-1">
+          <div className="flex gap-2 flex-1">
             <input
               type="color"
               id={`prop-${key}-picker`}
@@ -498,7 +796,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
       if (type === 'number' && minimum !== undefined && maximum !== undefined) {
         return (
-          <div className="flex items-center space-x-3 flex-1">
+          <div className="flex items-center gap-2.5 flex-1">
             <input
               type="range"
               id={`prop-${key}`}
@@ -509,7 +807,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               onChange={(e) => handleChange(Number(e.target.value))}
               className="flex-1 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
             />
-            <span className="text-[10px] font-mono text-slate-400 min-w-[32px] text-right">
+            <span className="text-[11px] font-mono tabular-nums text-slate-300 min-w-[38px] text-right">
               {currentValue}
               {unit || ''}
             </span>
@@ -542,23 +840,34 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       }
 
       if (seriesOptions) {
+        const normalizedCurr = String(currentValue ?? '').trim().replace(/\s*[vVΩ]$/, '');
+        const matchedOpt = seriesOptions.find(
+          (opt) =>
+            String(opt.value) === String(currentValue) ||
+            String(opt.value) === normalizedCurr
+        );
+        const selectValue = matchedOpt ? String(matchedOpt.value) : String(currentValue ?? '');
+        const hasMatch = Boolean(matchedOpt);
         return (
           <div className="relative flex-1 flex items-center">
             <select
               id={`prop-${key}`}
-              value={currentValue}
+              value={selectValue}
               onChange={(e) => handleChange(e.target.value)}
-              className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-8 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono cursor-pointer appearance-none"
+              className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-7 py-1.5 text-xs outline-none focus:border-cyan-500/50 font-mono cursor-pointer appearance-none"
             >
+              {!hasMatch && currentValue !== undefined && currentValue !== '' && (
+                <option value={String(currentValue)} className="bg-[#0f1319]">
+                  {String(currentValue)}
+                </option>
+              )}
               {seriesOptions.map((opt) => (
                 <option key={opt.value} value={opt.value} className="bg-[#0f1319]">
                   {opt.label}
                 </option>
               ))}
             </select>
-            <div className="absolute right-2 pointer-events-none flex items-center text-slate-500">
-              <ChevronDown className="w-3 h-3" />
-            </div>
+            <ChevronDown className="w-3 h-3 text-slate-500 absolute right-2 pointer-events-none" />
           </div>
         );
       }
@@ -571,1223 +880,595 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             id={`prop-${key}`}
             value={currentValue !== undefined ? currentValue : ''}
             onChange={(e) => handleChange(type === 'number' ? Number(e.target.value) : e.target.value)}
-            className={`w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 ${displayUnit ? 'pr-8' : 'pr-2.5'} py-1 text-xs outline-none focus:border-cyan-500/50 font-mono`}
+            className={`w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 ${
+              displayUnit ? 'pr-7' : 'pr-2.5'
+            } py-1.5 text-xs outline-none focus:border-cyan-500/50 font-mono tabular-nums`}
           />
           {displayUnit && (
-            <span className="absolute right-2 text-[10px] font-mono text-slate-500 pointer-events-none font-bold">{displayUnit}</span>
+            <span className="absolute right-2 text-[10px] font-mono text-slate-500 pointer-events-none font-bold">
+              {displayUnit}
+            </span>
           )}
         </div>
       );
     };
 
-
-    // Add new dynamic parameter
     const handleAddParam = () => {
-      if (!newParamKey.trim()) return;
-      activeComp.properties[newParamKey.trim()] = newParamVal;
+      const k = newParamKey.trim();
+      if (!k) return;
+      const prevProperties = JSON.parse(JSON.stringify(activeComp.properties || {}));
+      const newProperties = { ...prevProperties, [k]: newParamVal };
       setNewParamKey('');
       setNewParamVal('');
       setShowAddParam(false);
-      onUpdate();
+      workspace.commandManager.execute(
+        new UpdateComponentPropertiesCommand(
+          workspace,
+          [{ componentId: activeComp.id, previousProperties: prevProperties, newProperties }],
+          onUpdate
+        )
+      );
     };
 
-    // Delete dynamic parameter
     const handleDeleteParam = (key: string, isMeta: boolean) => {
       if (isMeta) {
-        delete activeComp.metadata[key];
+        const prevMetadata = JSON.parse(JSON.stringify(activeComp.metadata || {}));
+        const newMetadata = { ...prevMetadata };
+        delete newMetadata[key];
+        workspace.commandManager.execute(
+          new UpdateComponentPropertiesCommand(
+            workspace,
+            [{ componentId: activeComp.id, previousMetadata: prevMetadata, newMetadata }],
+            onUpdate
+          )
+        );
       } else {
-        delete activeComp.properties[key];
+        const prevProperties = JSON.parse(JSON.stringify(activeComp.properties || {}));
+        const newProperties = { ...prevProperties };
+        delete newProperties[key];
+        workspace.commandManager.execute(
+          new UpdateComponentPropertiesCommand(
+            workspace,
+            [{ componentId: activeComp.id, previousProperties: prevProperties, newProperties }],
+            onUpdate
+          )
+        );
       }
-      onUpdate();
     };
 
-    // Resolve color
-    const activeColor = metadata.defaultColor || properties.color || properties.fill || '#ef4444';
-    const activeOpacity = properties.opacity !== undefined ? properties.opacity : (metadata.opacity !== undefined ? metadata.opacity : 1);
+    const isStandardKey = (k: string) =>
+      [
+        'id',
+        'name',
+        'x',
+        'y',
+        'rotation',
+        'scale',
+        'width',
+        'height',
+        'schematicWireframe',
+        'electrical',
+        'physical',
+        'label',
+        'reference',
+        'designator',
+        // Internal/runtime simulation flags — never show as raw editable params
+        '_sim',
+        'on',
+        'brightness',
+        'broken',
+        'blown',
+        'overheated',
+        'shortCircuit',
+        'spark',
+        'faultCode',
+        'faultMessage',
+        'closed',
+        'opacity',
+        'color',
+        'cathodeHighlight',
+        'orientation',
+        'voltage_value',
+        'v_forward',
+        'power_rating',
+        'max_current',
+        'current_rating',
+        'internal_resistance',
+        'voltage_rating',
+        'wiper_position',
+        'total_resistance',
+        'forward_voltage',
+        'reverse_voltage',
+        'vr_max',
+        'v_zener',
+        'power_dissipation',
+        'rds_on',
+        'hfe',
+        'vth',
+        '_gpioMode',
+      ].includes(k);
+
+    const fallbackKeys = Array.from(new Set([...Object.keys(properties), ...Object.keys(metadata)])).filter((k) => {
+      if (k.startsWith('_') || schemaKeys.has(k) || isStandardKey(k)) return false;
+      const v = properties[k] !== undefined ? properties[k] : metadata[k];
+      if (v && typeof v === 'object' && !('value' in v)) return false;
+      return true;
+    });
+
+    const showProgrammablePinOptions =
+      activeComp.definition.categoryId === 'mcu' ||
+      activeComp.definition.categoryId === 'fpga' ||
+      activeComp.pins.some((p) => p.electricalType === 'fpgaBank' || p.electricalType === 'bidirectional');
 
     return (
-      <div 
+      <div
         className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full select-none text-xs text-slate-300 overflow-hidden font-sans"
         style={{ width }}
       >
-        {/* Sleek Inspector Title Bar */}
-        <div className="p-3 border-b border-[#1e293b] flex items-center justify-between shrink-0 bg-[#0b0f19]">
-          <div className="flex items-center space-x-2">
-            <Settings2 className="w-4 h-4 text-cyan-400" />
-            <span className="font-bold text-slate-200 uppercase tracking-wider font-mono text-[11px]">
-              Properties Inspector
+        {/* Clean Single Header */}
+        <div className="px-3.5 py-2.5 border-b border-[#1e293b] flex items-center justify-between shrink-0 bg-[#0b0f19]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono font-bold text-cyan-300 text-xs shrink-0">{reference}</span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="font-semibold text-slate-200 truncate text-xs">
+              {activeComp.definition.displayName}
             </span>
           </div>
-          
-          <div className="flex items-center space-x-1">
-            <button
-              onClick={() => toggleVisibility(activeComp)}
-              className={`p-1.5 rounded hover:bg-slate-800 transition-colors ${
-                activeComp.visibility ? 'text-slate-400 hover:text-slate-200' : 'text-rose-400 hover:text-rose-300'
-              }`}
-              title={activeComp.visibility ? "Hide Component" : "Show Component"}
-            >
-              {activeComp.visibility ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            </button>
 
+          {onClose && (
             <button
-              onClick={() => onDeleteComponent(activeComp.id)}
-              className="p-1.5 rounded hover:bg-slate-800 text-rose-500 hover:text-rose-400 transition-colors"
-              title="Delete Component"
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer bg-transparent border-none shrink-0"
+              title="Close Inspector (Esc)"
+              aria-label="Close Inspector"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <X className="w-3.5 h-3.5" />
             </button>
-          </div>
+          )}
         </div>
 
-        {/* Scrollable Inspector Body */}
-        <div className="flex-1 overflow-y-auto p-3 space-y-3.5 scrollbar-thin scrollbar-thumb-slate-800 scrollbar-track-transparent">
+        {/* Canonical Component Quick Actions (Icon-Only; Delete hidden inside simulation inspect modal) */}
+        <div className={`px-3 py-2 border-b border-[#1e293b]/70 bg-[#0b1220] grid ${hideDelete ? 'grid-cols-2' : 'grid-cols-3'} gap-1.5 shrink-0`}>
+          <button
+            type="button"
+            onClick={() => handleRotationChange(((activeComp.transform.rotation || 0) + 90) % 360)}
+            className="h-9 rounded-lg bg-[#111b2f] hover:bg-cyan-950/60 border border-[#1e293b] hover:border-cyan-500/40 text-slate-200 hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer"
+            title="Rotate 90° (R)"
+            aria-label="Rotate"
+          >
+            <RotateCw className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const dupId = `${activeComp.definitionId}_${Date.now()}`;
+              const dupPos = workspace.grid.snapPosition(
+                activeComp.transform.position.x + 60,
+                activeComp.transform.position.y + 40
+              );
+              const cmd = new PlaceComponentCommand(
+                workspace,
+                dupId,
+                activeComp.definitionId,
+                {
+                  position: dupPos,
+                  rotation: activeComp.transform.rotation || 0,
+                  scale: { ...(activeComp.transform.scale || { x: 1, y: 1 }) },
+                },
+                { ...activeComp.properties },
+                { ...activeComp.metadata },
+                () => {},
+                onUpdate
+              );
+              void workspace.commandManager.execute(cmd);
+            }}
+            className="h-9 rounded-lg bg-[#111b2f] hover:bg-indigo-950/60 border border-[#1e293b] hover:border-indigo-400/40 text-slate-200 hover:text-indigo-200 flex items-center justify-center transition-colors cursor-pointer"
+            title="Copy"
+            aria-label="Copy"
+          >
+            <Copy className="w-4 h-4" />
+          </button>
+          {!hideDelete && (
+            <button
+              type="button"
+              onClick={() => onDeleteComponent(activeComp.id)}
+              className="h-9 rounded-lg bg-[#1a1017] hover:bg-rose-950/70 border border-rose-500/25 hover:border-rose-400/50 text-rose-300 hover:text-rose-200 flex items-center justify-center transition-colors cursor-pointer"
+              title="Delete (Del)"
+              aria-label="Delete"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+        </div>
 
-          {/* FPGA or MCU QUICK ENTER ACTIONS */}
+        {/* Focused Scrollable Body (Direct parameters — no multi-accordion clutter) */}
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-4 scrollbar-thin scrollbar-thumb-slate-800">
+          {/* Live Telemetry & Fault Repair Banner */}
           {(() => {
-            const defIdLower = activeComp.definitionId.toLowerCase();
-            const nameLower = (activeComp.name || '').toLowerCase();
-            const isFPGA = activeComp.definitionId === 'basys3_fpga' || defIdLower.includes('fpga');
-            const isMCU = defIdLower.includes('mcu') || 
-                          defIdLower.includes('esp32') || 
-                          defIdLower.includes('stm32') || 
-                          defIdLower.includes('atmega') || 
-                          defIdLower.includes('arduino') ||
-                          defIdLower.includes('pic') ||
-                          defIdLower.includes('8051') ||
-                          defIdLower.includes('msp430') ||
-                          defIdLower.includes('rp2040') ||
-                          defIdLower.includes('cpu') ||
-                          nameLower.includes('mcu') ||
-                          nameLower.includes('microcontroller') ||
-                          nameLower.includes('esp32') ||
-                          nameLower.includes('stm32');
-
-            if (isFPGA) {
-              return (
-                <div className="p-3.5 rounded-lg border border-purple-500/30 bg-gradient-to-br from-purple-950/40 to-pink-950/20 shadow-md flex flex-col gap-3">
-                  <div className="flex items-start gap-2">
-                    <div className="p-1.5 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-400">
-                      <Layers size={14} className="animate-pulse" />
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-slate-100 text-[11px] uppercase tracking-wide">FPGA Board Connected</h4>
-                      <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
-                        Design digital circuits using HDLs, write testbenches, and synthesize custom logic gates.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => {
-                      workspace.emit('openFPGAProject', {
-                        componentId: activeComp.id,
-                        definitionId: activeComp.definitionId,
-                        name: activeComp.properties?.name?.value || activeComp.name || 'Basys 3 FPGA Board'
-                      });
-                    }}
-                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded bg-purple-600 hover:bg-purple-500 text-white font-extrabold text-[10px] uppercase tracking-wider shadow-sm hover:shadow-purple-500/20 transition-all cursor-pointer border-none"
-                  >
-                    <span>Enter FPGA Development</span>
-                    <ChevronRight size={12} />
-                  </button>
-                </div>
-              );
-            }
-
-            if (isMCU) {
-              return (
-                <div className="p-3.5 rounded-lg border border-emerald-500/30 bg-gradient-to-br from-emerald-950/40 to-teal-950/20 shadow-md flex flex-col gap-3">
-                  <div className="flex items-start gap-2">
-                    <div className="p-1.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                      <Zap size={14} className="animate-pulse" />
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-slate-100 text-[11px] uppercase tracking-wide">Microcontroller Unit</h4>
-                      <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
-                        Write bare-metal register-level code, write startup scripts, and flash binary instructions.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => {
-                      workspace.emit('openEmbeddedProject', {
-                        componentId: activeComp.id,
-                        definitionId: activeComp.definitionId,
-                        name: activeComp.properties?.name?.value || activeComp.name || 'Microcontroller Unit'
-                      });
-                    }}
-                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[10px] uppercase tracking-wider shadow-sm hover:shadow-emerald-500/20 transition-all cursor-pointer border-none"
-                  >
-                    <span>Enter Firmware IDE</span>
-                    <ChevronRight size={12} />
-                  </button>
-                </div>
-              );
-            }
-
-            return null;
-          })()}
-
-          {/* 1. GENERAL SECTION */}
-          <div className="border border-[#1e293b]/60 rounded-lg overflow-hidden bg-[#0f1319]/40">
-            <button
-              onClick={() => setIsGeneralOpen(!isGeneralOpen)}
-              className="w-full flex items-center justify-between p-2.5 bg-[#0f1319]/80 border-b border-[#1e293b]/60 text-[10px] font-bold text-slate-400 hover:text-slate-200 uppercase tracking-wider font-mono"
-            >
-              <span className="flex items-center space-x-1.5">
-                <Info className="w-3.5 h-3.5 text-cyan-500" />
-                <span>General Metadata</span>
-              </span>
-              {isGeneralOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            </button>
-
-            {isGeneralOpen && (
-              <div className="p-3 space-y-3">
-                {/* ID field with Copy */}
-                <div>
-                  <label className="text-[9px] text-slate-500 font-mono block mb-1 uppercase tracking-wider">Component UUID</label>
-                  <div className="flex space-x-1">
-                    <input
-                      type="text"
-                      readOnly
-                      value={activeComp.id}
-                      className="flex-1 bg-slate-900/60 text-slate-400 border border-[#1e293b] rounded px-2 py-1 text-[11px] font-mono outline-none cursor-default select-all"
-                    />
+            const sim = activeComp.properties?._sim || (workspace as any).simulationSummary?.componentMetrics?.[activeComp.id];
+            const isBroken = !!activeComp.properties?.broken || !!activeComp.properties?.blown;
+            const faultCode = activeComp.properties?.faultCode || sim?.faultCode;
+            const faultMsg = activeComp.properties?.faultMessage || sim?.faultMessage;
+            if (!sim && !isBroken && !faultCode) return null;
+            return (
+              <div
+                className={`rounded-lg border p-2.5 space-y-1.5 ${
+                  isBroken || faultCode === 'SHORT' || faultCode === 'OV' || faultCode === 'OC' || faultCode === 'OP' || faultCode === 'REV' || faultCode === 'BLOWN'
+                    ? 'bg-red-950/30 border-red-500/40 text-red-200'
+                    : faultCode === 'HEAT' || faultCode === 'UV'
+                      ? 'bg-amber-950/25 border-amber-500/40 text-amber-200'
+                      : 'bg-emerald-950/20 border-emerald-500/30 text-emerald-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
+                    {isBroken || faultCode ? <AlertTriangle className="w-3.5 h-3.5" /> : <Zap className="w-3.5 h-3.5" />}
+                    {faultCode || (sim?.conducting ? 'CONDUCTING' : 'OPEN')}
+                  </span>
+                  {isBroken && (
                     <button
-                      onClick={() => handleCopyId(activeComp.id)}
-                      className="p-1 border border-[#1e293b] rounded bg-[#0f1319] hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-all"
-                      title="Copy ID to Clipboard"
+                      type="button"
+                      onClick={() => {
+                        clearComponentSimulationState(activeComp);
+                        workspace.emit('stateRestore', { reason: 'simulation' });
+                        onUpdate();
+                      }}
+                      className="px-2 py-0.5 rounded bg-emerald-600/30 hover:bg-emerald-500/40 border border-emerald-400/50 text-emerald-100 text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
                     >
-                      {copiedId === activeComp.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Display Name Input */}
-                <div>
-                  <label className="text-[9px] text-slate-500 font-mono block mb-1 uppercase tracking-wider">Display Label</label>
-                  <input
-                    type="text"
-                    value={activeComp.name}
-                    onChange={(e) => handleNameChange(e.target.value)}
-                    className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 transition-colors"
-                  />
-                </div>
-
-                {/* Dynamic General Schema Fields */}
-                {generalSchemas.map((schema) => (
-                  <div key={schema.key}>
-                    <label className="text-[9px] text-slate-500 font-mono block mb-1 uppercase tracking-wider">{schema.displayName}</label>
-                    {renderSchemaPropertyField(schema)}
-                  </div>
-                ))}
-
-                {/* Registry Type Info */}
-                <div className="grid grid-cols-2 gap-2 text-[10px] font-mono bg-slate-950/30 p-2 rounded border border-[#1e293b]/40">
-                  <div>
-                    <span className="text-slate-500 block uppercase text-[8px] tracking-wide">Registry Class</span>
-                    <span className="text-slate-300 truncate block">{activeComp.definitionId}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block uppercase text-[8px] tracking-wide">Category</span>
-                    <span className="text-cyan-500 truncate block">{activeComp.definition.categoryId.toUpperCase()}</span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 2. TRANSFORM SECTION */}
-          <div className="border border-[#1e293b]/60 rounded-lg overflow-hidden bg-[#0f1319]/40">
-            <button
-              onClick={() => setIsTransformOpen(!isTransformOpen)}
-              className="w-full flex items-center justify-between p-2.5 bg-[#0f1319]/80 border-b border-[#1e293b]/60 text-[10px] font-bold text-slate-400 hover:text-slate-200 uppercase tracking-wider font-mono"
-            >
-              <span className="flex items-center space-x-1.5">
-                <Maximize2 className="w-3.5 h-3.5 text-amber-500" />
-                <span>Transforms & Placement</span>
-              </span>
-              {isTransformOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            </button>
-
-            {isTransformOpen && (
-              <div className="p-3 space-y-3">
-                {/* Positions Grid */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[9px] text-slate-500 block mb-1 font-mono uppercase tracking-wider">Coord X</label>
-                    <div className="relative flex items-center">
-                      <input
-                        type="number"
-                        value={Math.round(activeComp.transform.position.x)}
-                        onChange={(e) => handleXChange(Number(e.target.value))}
-                        className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-8 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono"
-                      />
-                      <span className="absolute right-2 text-[10px] font-mono text-slate-500 pointer-events-none font-bold">px</span>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="text-[9px] text-slate-500 block mb-1 font-mono uppercase tracking-wider">Coord Y</label>
-                    <div className="relative flex items-center">
-                      <input
-                        type="number"
-                        value={Math.round(activeComp.transform.position.y)}
-                        onChange={(e) => handleYChange(Number(e.target.value))}
-                        className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-8 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono"
-                      />
-                      <span className="absolute right-2 text-[10px] font-mono text-slate-500 pointer-events-none font-bold">px</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Scales Grid */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[9px] text-slate-500 block mb-1 font-mono uppercase tracking-wider">Scale X</label>
-                    <div className="relative flex items-center">
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0.1"
-                        max="10"
-                        value={activeComp.transform.scale?.x !== undefined ? activeComp.transform.scale.x : 1}
-                        onChange={(e) => handleScaleXChange(Number(e.target.value))}
-                        className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-6 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono"
-                      />
-                      <span className="absolute right-2 text-[10px] font-mono text-slate-500 pointer-events-none">x</span>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="text-[9px] text-slate-500 block mb-1 font-mono uppercase tracking-wider">Scale Y</label>
-                    <div className="relative flex items-center">
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0.1"
-                        max="10"
-                        value={activeComp.transform.scale?.y !== undefined ? activeComp.transform.scale.y : 1}
-                        onChange={(e) => handleScaleYChange(Number(e.target.value))}
-                        className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-6 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono"
-                      />
-                      <span className="absolute right-2 text-[10px] font-mono text-slate-500 pointer-events-none">x</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Rotation range & snapper */}
-                <div>
-                  <div className="flex justify-between items-center mb-1">
-                    <label className="text-[9px] text-slate-500 font-mono uppercase tracking-wider">Rotation Angle</label>
-                    <span className="text-[10px] font-mono text-cyan-400 bg-cyan-950/40 px-1.5 py-0.5 rounded border border-cyan-500/10">
-                      {activeComp.transform.rotation}°
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="360"
-                    step="90"
-                    value={activeComp.transform.rotation}
-                    onChange={(e) => handleRotationChange(Number(e.target.value))}
-                    className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-                  />
-                  {/* Snaps shortcuts */}
-                  <div className="grid grid-cols-4 gap-1 mt-1.5">
-                    {[0, 90, 180, 270].map(deg => (
-                      <button
-                        key={deg}
-                        onClick={() => handleRotationChange(deg)}
-                        className={`py-0.5 rounded text-[9px] font-mono border transition-all ${
-                          activeComp.transform.rotation === deg
-                            ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-400'
-                            : 'bg-slate-900 border-[#1e293b] text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {deg}°
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 3. ELECTRICAL SECTION */}
-          <div className="border border-[#1e293b]/60 rounded-lg overflow-hidden bg-[#0f1319]/40">
-            <button
-              onClick={() => setIsElectricalOpen(!isElectricalOpen)}
-              className="w-full flex items-center justify-between p-2.5 bg-[#0f1319]/80 border-b border-[#1e293b]/60 text-[10px] font-bold text-slate-400 hover:text-slate-200 uppercase tracking-wider font-mono"
-            >
-              <span className="flex items-center space-x-1.5">
-                <Zap className="w-3.5 h-3.5 text-emerald-500" />
-                <span>Electrical Parameters</span>
-              </span>
-              {isElectricalOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            </button>
-
-            {isElectricalOpen && (
-              <div className="p-3 space-y-3.5">
-                
-                {/* Active operating properties list */}
-                <div className="space-y-2">
-                  <span className="text-[9px] text-slate-500 uppercase tracking-wider font-mono font-bold block mb-1">Customizable values</span>
-                  
-                  {/* Dynamic schema properties (Electrical) */}
-                  {electricalSchemas.map(schema => (
-                    <div key={schema.key} className="grid grid-cols-3 gap-2 items-center">
-                      <span className="text-[10px] text-slate-400 font-mono col-span-1" title={schema.description}>
-                        {schema.displayName}
-                      </span>
-                      <div className="col-span-2 flex items-center">
-                        {renderSchemaPropertyField(schema)}
-                      </div>
-                    </div>
-                  ))}
-
-                  {/* Fallback Customizable Values (unregistered keys) */}
-                  {(() => {
-                    const isStandardKey = (k: string) => {
-                      return ['id', 'name', 'x', 'y', 'rotation', 'scale', 'width', 'height', 'schematicWireframe'].includes(k);
-                    };
-                    const fallbackKeys = Array.from(new Set([
-                      ...Object.keys(properties),
-                      ...Object.keys(metadata)
-                    ])).filter(k => !schemaKeys.has(k) && !isStandardKey(k));
-
-                    return fallbackKeys.map(key => {
-                      const val = properties[key] !== undefined ? properties[key] : metadata[key];
-                      // Construct an ad-hoc schema for the fallback key
-                      const adhocSchema: ComponentPropertySchema = {
-                        key,
-                        displayName: key,
-                        type: typeof val === 'number' ? 'number' : (typeof val === 'boolean' ? 'boolean' : 'text'),
-                        defaultValue: val,
-                        category: 'Electrical',
-                        editable: true,
-                        target: properties[key] !== undefined ? 'PROPERTY' : 'METADATA'
-                      };
-                      return (
-                        <div key={key} className="grid grid-cols-3 gap-2 items-center">
-                          <span className="text-[10px] text-slate-400 font-mono col-span-1 truncate" title={key}>
-                            {key}
-                          </span>
-                          <div className="col-span-2 flex items-center space-x-1">
-                            {renderSchemaPropertyField(adhocSchema)}
-                            <button
-                              onClick={() => handleDeleteParam(key, metadata[key] !== undefined)}
-                              className="text-rose-500 hover:text-rose-400 px-1 text-[10px] font-bold font-mono"
-                              title="Delete Property"
-                            >
-                              ×
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    });
-                  })()}
-
-                  {/* Add parameter trigger form */}
-                  {showAddParam ? (
-                    <div className="p-2 border border-[#1e293b]/60 rounded space-y-2 bg-slate-950/20 mt-1">
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <input
-                          type="text"
-                          placeholder="Property name"
-                          value={newParamKey}
-                          onChange={(e) => setNewParamKey(e.target.value)}
-                          className="w-full bg-[#0b0f19] text-slate-200 border border-[#1e293b] rounded px-1.5 py-0.5 text-[10px] outline-none font-mono"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Value"
-                          value={newParamVal}
-                          onChange={(e) => setNewParamVal(e.target.value)}
-                          className="w-full bg-[#0b0f19] text-slate-200 border border-[#1e293b] rounded px-1.5 py-0.5 text-[10px] outline-none font-mono"
-                        />
-                      </div>
-                      <div className="flex justify-end space-x-1.5">
-                        <button
-                          onClick={() => setShowAddParam(false)}
-                          className="text-[9px] px-1.5 py-0.5 text-slate-400 hover:text-slate-200"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          onClick={handleAddParam}
-                          className="text-[9px] px-1.5 py-0.5 bg-cyan-600 hover:bg-cyan-500 text-slate-100 rounded"
-                        >
-                          Add
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => setShowAddParam(true)}
-                      className="w-full py-1 border border-dashed border-[#1e293b] hover:border-cyan-500/30 rounded text-[9.5px] font-mono text-slate-500 hover:text-cyan-400 flex items-center justify-center space-x-1.5 transition-colors"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Custom Parameter</span>
+                      <Wrench className="w-3 h-3" /> Repair
                     </button>
                   )}
                 </div>
+                {sim && (
+                  <div className="grid grid-cols-3 gap-1 text-[10px] font-mono tabular-nums">
+                    <span className="text-slate-400">V: <span className="text-slate-100">{sim.voltageAcrossV.toFixed(2)}</span></span>
+                    <span className="text-slate-400">I: <span className="text-slate-100">{formatCurrent(sim.currentMa / 1000)}</span></span>
+                    <span className="text-slate-400">P: <span className="text-slate-100">{sim.powerMw.toFixed(0)}mW</span></span>
+                  </div>
+                )}
+                {faultMsg && <div className="text-[10px] leading-snug font-sans opacity-90">{faultMsg}</div>}
+              </div>
+            );
+          })()}
 
-                {/* Pins sub-list */}
-                <div className="space-y-1.5 pt-1">
-                  <span className="text-[9px] text-slate-500 uppercase tracking-wider font-mono font-bold block mb-1">Pins Monitor ({activeComp.pins.length})</span>
-                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5 scrollbar-thin scrollbar-thumb-slate-800">
-                    {activeComp.pins.map(pin => (
-                      <div 
-                        key={pin.id}
-                        className="p-2 bg-[#0b0f19]/80 border border-[#1e293b]/60 rounded space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="min-w-0">
-                            <span className="text-[10px] font-bold text-slate-200 font-mono">{pin.name}</span>
-                            <span className="text-[8px] text-slate-500 font-mono ml-1.5">({pin.electricalType} • {pin.direction})</span>
-                          </div>
-                          <span className={`text-[8px] font-mono px-1 py-0.2 rounded uppercase ${
-                            pin.isConnected 
-                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
-                              : 'bg-slate-800 text-slate-500'
-                          }`}>
-                            {pin.isConnected ? 'connected' : 'floating'}
-                          </span>
-                        </div>
+          {/* Display Label & Orientation */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="comp-display-label" className="text-[11px] text-slate-400 w-20 shrink-0">
+                Label
+              </label>
+              <input
+                id="comp-display-label"
+                type="text"
+                value={activeComp.name}
+                onChange={(e) => handleNameChange(e.target.value)}
+                className="flex-1 min-w-0 bg-[#0f1319] text-slate-100 border border-[#1e293b] rounded px-2.5 py-1.5 text-xs outline-none focus:border-cyan-500/50"
+              />
+            </div>
 
-                        {/* Interactive fields for pins */}
-                        <div className="grid grid-cols-2 gap-2 text-[9px]">
-                          <div>
-                            <span className="text-[8px] text-slate-500 block font-mono">Voltage limits</span>
-                            <div className="relative flex items-center">
-                              <input
-                                type="number"
-                                step="0.1"
-                                value={pin.currentVoltage}
-                                onChange={(e) => {
-                                  pin.setVoltage(Number(e.target.value));
-                                  onUpdate();
-                                }}
-                                className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b]/60 rounded pl-1.5 pr-4 py-0.5 text-[9px] font-mono outline-none focus:border-cyan-500/50"
-                              />
-                              <span className="absolute right-1 text-[8.5px] font-mono text-slate-500 pointer-events-none font-bold">V</span>
-                            </div>
-                          </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-400 w-20 shrink-0">Angle</span>
+              <div className="flex-1 grid grid-cols-4 gap-1">
+                {[0, 90, 180, 270].map((deg) => (
+                  <button
+                    key={deg}
+                    type="button"
+                    onClick={() => handleRotationChange(deg)}
+                    className={`h-7 rounded text-[11px] font-mono border transition-colors cursor-pointer tabular-nums ${
+                      activeComp.transform.rotation === deg
+                        ? 'bg-cyan-500/15 border-cyan-500/45 text-cyan-300 font-semibold'
+                        : 'bg-[#0b0f19] border-[#1e293b] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {deg}°
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
 
-                          <div>
-                            <span className="text-[8px] text-slate-500 block font-mono">GPIO Mode</span>
-                            <select
-                              value={(pin as any)._gpioMode || 'digital'}
-                              onChange={(e) => {
-                                (pin as any)._gpioMode = e.target.value;
-                                onUpdate();
-                              }}
-                              className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b]/60 rounded px-1 py-0.5 text-[9px] font-mono outline-none focus:border-cyan-500/50 cursor-pointer"
-                            >
-                              <option value="digital">Digital IO</option>
-                              <option value="analog">Analog IN</option>
-                              <option value="pwm">PWM Out</option>
-                              <option value="i2c">I2C Serial</option>
-                              <option value="spi">SPI Bus</option>
-                            </select>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+          <div className="h-px bg-[#1e293b]/70" />
+
+          {/* Electrical & Device Values */}
+          <div className="space-y-2.5">
+            <div className="text-[11px] font-semibold text-slate-300">Params</div>
+
+            {parameterSchemas.map((schema) => (
+              <div key={schema.key} className="grid grid-cols-3 gap-2 items-center">
+                <span className="text-[11px] text-slate-400 col-span-1 truncate" title={schema.description}>
+                  {schema.displayName}
+                </span>
+                <div className="col-span-2 flex items-center">{renderSchemaPropertyField(schema)}</div>
+              </div>
+            ))}
+
+            {fallbackKeys.map((key) => {
+              const val = properties[key] !== undefined ? properties[key] : metadata[key];
+              const adhocSchema: ComponentPropertySchema = {
+                key,
+                displayName: key,
+                type: typeof val === 'number' ? 'number' : typeof val === 'boolean' ? 'boolean' : 'text',
+                defaultValue: val,
+                category: 'Electrical',
+                editable: true,
+                target: properties[key] !== undefined ? 'PROPERTY' : 'METADATA',
+              };
+              return (
+                <div key={key} className="grid grid-cols-3 gap-2 items-center">
+                  <span className="text-[11px] text-slate-400 col-span-1 truncate" title={key}>
+                    {key}
+                  </span>
+                  <div className="col-span-2 flex items-center gap-1">
+                    {renderSchemaPropertyField(adhocSchema)}
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteParam(key, metadata[key] !== undefined)}
+                      className="text-rose-400 hover:text-rose-300 px-1 text-xs font-bold cursor-pointer bg-transparent border-none"
+                      title="Delete Parameter"
+                    >
+                      ×
+                    </button>
                   </div>
                 </div>
+              );
+            })}
 
+            {showAddParam ? (
+              <div className="p-2 border border-[#1e293b] rounded-lg space-y-2 bg-[#0b0f19]/60">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    placeholder="Name"
+                    value={newParamKey}
+                    onChange={(e) => setNewParamKey(e.target.value)}
+                    className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2 py-1 text-[11px] outline-none font-mono"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Value"
+                    value={newParamVal}
+                    onChange={(e) => setNewParamVal(e.target.value)}
+                    className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2 py-1 text-[11px] outline-none font-mono"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddParam(false)}
+                    className="text-[11px] px-2 py-1 text-slate-400 hover:text-slate-200 bg-transparent border-none cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddParam}
+                    className="text-[11px] px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded border-none cursor-pointer font-semibold"
+                  >
+                    Add
+                  </button>
+                </div>
               </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowAddParam(true)}
+                title="Add Param"
+                aria-label="Add Param"
+                className="w-full h-8 border border-dashed border-[#1e293b] hover:border-cyan-500/40 rounded text-slate-400 hover:text-cyan-300 flex items-center justify-center transition-colors bg-transparent cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
             )}
           </div>
 
-          {/* 4. APPEARANCE SECTION */}
-          <div className="border border-[#1e293b]/60 rounded-lg overflow-hidden bg-[#0f1319]/40">
-            <button
-              onClick={() => setIsAppearanceOpen(!isAppearanceOpen)}
-              className="w-full flex items-center justify-between p-2.5 bg-[#0f1319]/80 border-b border-[#1e293b]/60 text-[10px] font-bold text-slate-400 hover:text-slate-200 uppercase tracking-wider font-mono"
-            >
-              <span className="flex items-center space-x-1.5">
-                <Paintbrush className="w-3.5 h-3.5 text-pink-500" />
-                <span>Appearance & Style</span>
-              </span>
-              {isAppearanceOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            </button>
+          <div className="h-px bg-[#1e293b]/70" />
 
-            {isAppearanceOpen && (
-              <div className="p-3 space-y-3.5">
-                {/* Dynamic Schema-Driven Appearance Fields */}
-                {appearanceSchemas.length > 0 ? (
-                  appearanceSchemas.map((schema) => (
-                    <div key={schema.key} className="space-y-1.5">
-                      <div className="flex justify-between items-center">
-                        <label className="text-[9px] text-slate-500 font-mono block uppercase tracking-wider">
-                          {schema.displayName}
-                        </label>
-                      </div>
-                      <div className="flex items-center">
-                        {renderSchemaPropertyField(schema)}
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <>
-                    {/* Fallback color picker */}
-                    <div>
-                      <label className="text-[9px] text-slate-500 font-mono block mb-1 uppercase tracking-wider">Device Color theme</label>
-                      <div className="flex space-x-2">
-                        <input
-                          type="color"
-                          value={activeColor}
-                          onChange={(e) => {
-                            const targetColor = e.target.value;
-                            if (metadata.defaultColor !== undefined) {
-                              updateComponentKey('defaultColor', targetColor, true);
-                            } else {
-                              updateComponentKey('color', targetColor, false);
-                            }
-                          }}
-                          className="w-7 h-7 bg-[#0f1319] border border-[#1e293b] rounded cursor-pointer p-0"
-                        />
-                        <input
-                          type="text"
-                          value={activeColor}
-                          onChange={(e) => {
-                            const targetColor = e.target.value;
-                            if (metadata.defaultColor !== undefined) {
-                              updateComponentKey('defaultColor', targetColor, true);
-                            } else {
-                              updateComponentKey('color', targetColor, false);
-                            }
-                          }}
-                          className="flex-1 bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono"
-                        />
-                      </div>
-                    </div>
+          {/* Clean Pins Status */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-slate-300">Pins</span>
+              <span className="font-mono tabular-nums text-slate-500">{activeComp.pins.length}</span>
+            </div>
 
-                    {/* Fallback opacity range slider */}
-                    <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <label className="text-[9px] text-slate-500 font-mono uppercase tracking-wider">Component Opacity</label>
-                        <span className="text-[10px] font-mono text-slate-400">
-                          {Math.round(activeOpacity * 100)}%
+            <div className="space-y-1.5">
+              {activeComp.pins.map((pin) => (
+                <div
+                  key={pin.id}
+                  className="px-2.5 py-2 bg-[#0b0f19]/70 border border-[#1e293b]/70 rounded-lg space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-mono font-semibold text-slate-200">{pin.name}</span>
+                    <span
+                      className={`font-mono text-[10px] ${
+                        pin.isConnected ? 'text-emerald-400' : 'text-slate-500'
+                      }`}
+                    >
+                      {pin.isConnected ? 'Connected' : 'Floating'}
+                    </span>
+                  </div>
+
+                  {showProgrammablePinOptions && (
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#1e293b]/50 text-[10px]">
+                      <div className="relative flex items-center">
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={pin.currentVoltage}
+                          onChange={(e) => {
+                            pin.setVoltage(Number(e.target.value));
+                            onUpdate();
+                          }}
+                          className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-1.5 pr-4 py-0.5 text-[10px] font-mono outline-none"
+                        />
+                        <span className="absolute right-1 text-[9px] font-mono text-slate-500 pointer-events-none">
+                          V
                         </span>
                       </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        value={activeOpacity}
+                      <select
+                        value={(pin as any)._gpioMode || 'digital'}
                         onChange={(e) => {
-                          const op = Number(e.target.value);
-                          updateComponentKey('opacity', op, false);
+                          (pin as any)._gpioMode = e.target.value;
+                          onUpdate();
                         }}
-                        className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-                      />
+                        className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-1.5 py-0.5 text-[10px] font-mono outline-none cursor-pointer"
+                      >
+                        <option value="digital">Digital IO</option>
+                        <option value="analog">Analog IN</option>
+                        <option value="pwm">PWM Out</option>
+                        <option value="i2c">I2C</option>
+                        <option value="spi">SPI</option>
+                      </select>
                     </div>
-                  </>
-                )}
-
-                {/* Solid/Outline styling flags */}
-                <div className="flex items-center justify-between p-2.5 bg-[#0b0f19] border border-[#1e293b]/60 rounded">
-                  <div className="flex flex-col">
-                    <span className="text-[10px] font-semibold text-slate-300">Render Outline only</span>
-                    <span className="text-[8.5px] text-slate-500">Enable wireframe schematic style</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={!!properties.schematicWireframe}
-                    onChange={(e) => updateComponentKey('schematicWireframe', e.target.checked, false)}
-                    className="w-4 h-4 text-cyan-500 accent-cyan-500 rounded bg-[#0f1319] border-[#1e293b] focus:ring-0 cursor-pointer"
-                  />
+                  )}
                 </div>
-              </div>
-            )}
+              ))}
+            </div>
           </div>
-
-          {/* 5. SIMULATION PLACEHOLDER SECTION */}
-          <div className="border border-[#1e293b]/60 rounded-lg overflow-hidden bg-[#0f1319]/40">
-            <button
-              onClick={() => setIsSimulationOpen(!isSimulationOpen)}
-              className="w-full flex items-center justify-between p-2.5 bg-[#0f1319]/80 border-b border-[#1e293b]/60 text-[10px] font-bold text-slate-400 hover:text-slate-200 uppercase tracking-wider font-mono"
-            >
-              <span className="flex items-center space-x-1.5">
-                <Activity className="w-3.5 h-3.5 text-cyan-500" />
-                <span>Simulation Parameters</span>
-              </span>
-              {isSimulationOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            </button>
-
-            {isSimulationOpen && (
-              <div className="p-3 space-y-3 font-mono text-[10px]">
-                {/* Dynamic Schema-Driven Simulation Fields */}
-                {simulationSchemas.map((schema) => (
-                  <div key={schema.key} className="space-y-1">
-                    <span className="text-slate-500 block uppercase text-[8px] tracking-wide">{schema.displayName}</span>
-                    <div className="flex items-center">
-                      {renderSchemaPropertyField(schema)}
-                    </div>
-                  </div>
-                ))}
-
-                <div>
-                  <span className="text-slate-500 block uppercase text-[8px] tracking-wide mb-1">Execution Mode</span>
-                  <select
-                    className="w-full bg-[#0f1319] text-slate-300 border border-[#1e293b] rounded px-1.5 py-1 outline-none text-[10px]"
-                    defaultValue="cycle"
-                  >
-                    <option value="cycle">Cycle-Accurate Delta</option>
-                    <option value="spice">Spice Transient</option>
-                    <option value="real">Real-Time Continuous</option>
-                  </select>
-                </div>
-
-                <div>
-                  <div className="flex justify-between items-center mb-1">
-                    <span className="text-slate-500 uppercase text-[8px] tracking-wide">Signal Frequency</span>
-                    <span className="text-cyan-500 text-[9px]">1.2 KHz</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="100"
-                    max="10000"
-                    step="100"
-                    className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-                    defaultValue="1200"
-                  />
-                </div>
-
-                <div className="p-2 border border-[#1e293b]/40 rounded bg-slate-950/40 text-[9.5px] leading-relaxed text-slate-400">
-                  <span className="text-emerald-500">✓ Diagnostic Ready</span>: Backend simulation class connected to <strong className="text-slate-300">{activeComp.definition.simulationClass.name}</strong>.
-                </div>
-              </div>
-            )}
-          </div>
-
         </div>
       </div>
     );
   }
 
-  // 3. Multi Component Selection (Exactly 2 or more components)
-  // Compute Type counts
+  // Multi Component Selection
   const typeCounts = selectedComponents.reduce((acc, comp) => {
     const name = comp.definition.displayName;
     acc[name] = (acc[name] || 0) + 1;
     return acc;
   }, {} as Record<string, number>);
 
-  // Compute shared positions and rotation
-  const firstX = Math.round(selectedComponents[0].transform.position.x);
-  const isXShared = selectedComponents.every(c => Math.round(c.transform.position.x) === firstX);
-
-  const firstY = Math.round(selectedComponents[0].transform.position.y);
-  const isYShared = selectedComponents.every(c => Math.round(c.transform.position.y) === firstY);
-
-  const firstScaleX = selectedComponents[0].transform.scale?.x !== undefined ? selectedComponents[0].transform.scale.x : 1;
-  const isScaleXShared = selectedComponents.every(c => (c.transform.scale?.x !== undefined ? c.transform.scale.x : 1) === firstScaleX);
-
-  const firstScaleY = selectedComponents[0].transform.scale?.y !== undefined ? selectedComponents[0].transform.scale.y : 1;
-  const isScaleYShared = selectedComponents.every(c => (c.transform.scale?.y !== undefined ? c.transform.scale.y : 1) === firstScaleY);
-
-  const firstRotation = selectedComponents[0].transform.rotation;
-  const isRotationShared = selectedComponents.every(c => c.transform.rotation === firstRotation);
-
-  const firstColor = selectedComponents[0].metadata?.defaultColor || selectedComponents[0].properties?.color || selectedComponents[0].properties?.fill || '#ef4444';
-  const isColorShared = selectedComponents.every(c => (c.metadata?.defaultColor || c.properties?.color || c.properties?.fill || '#ef4444') === firstColor);
-
-  const firstOpacity = selectedComponents[0].properties?.opacity !== undefined ? selectedComponents[0].properties.opacity : 1;
-  const isOpacityShared = selectedComponents.every(c => (c.properties?.opacity !== undefined ? c.properties.opacity : 1) === firstOpacity);
-
-  // Multi mutators
-  const handleMultiXChange = (val: number) => {
-    const deltas: PropertyDelta[] = selectedComponents.map(c => {
-      const prevTransform = JSON.parse(JSON.stringify(c.transform));
-      const newTransform = {
-        ...prevTransform,
-        position: { ...prevTransform.position, x: val }
-      };
-      return {
-        componentId: c.id,
-        previousTransform: prevTransform,
-        newTransform: newTransform
-      };
-    });
-    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
-  };
-
-  const handleMultiYChange = (val: number) => {
-    const deltas: PropertyDelta[] = selectedComponents.map(c => {
-      const prevTransform = JSON.parse(JSON.stringify(c.transform));
-      const newTransform = {
-        ...prevTransform,
-        position: { ...prevTransform.position, y: val }
-      };
-      return {
-        componentId: c.id,
-        previousTransform: prevTransform,
-        newTransform: newTransform
-      };
-    });
-    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
-  };
-
-  const handleMultiScaleXChange = (val: number) => {
-    const deltas: PropertyDelta[] = selectedComponents.map(c => {
-      const prevTransform = JSON.parse(JSON.stringify(c.transform));
-      const scale = prevTransform.scale || { x: 1, y: 1 };
-      const newTransform = {
-        ...prevTransform,
-        scale: { ...scale, x: val }
-      };
-      return {
-        componentId: c.id,
-        previousTransform: prevTransform,
-        newTransform: newTransform
-      };
-    });
-    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
-  };
-
-  const handleMultiScaleYChange = (val: number) => {
-    const deltas: PropertyDelta[] = selectedComponents.map(c => {
-      const prevTransform = JSON.parse(JSON.stringify(c.transform));
-      const scale = prevTransform.scale || { x: 1, y: 1 };
-      const newTransform = {
-        ...prevTransform,
-        scale: { ...scale, y: val }
-      };
-      return {
-        componentId: c.id,
-        previousTransform: prevTransform,
-        newTransform: newTransform
-      };
-    });
-    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
-  };
-
-  const handleMultiRotationChange = (val: number) => {
-    const deltas: PropertyDelta[] = selectedComponents.map(c => {
-      const prevTransform = JSON.parse(JSON.stringify(c.transform));
-      const newTransform = {
-        ...prevTransform,
-        rotation: val
-      };
-      return {
-        componentId: c.id,
-        previousTransform: prevTransform,
-        newTransform: newTransform
-      };
-    });
-    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
-  };
-
-  const handleMultiColorChange = (color: string) => {
-    const deltas: PropertyDelta[] = selectedComponents.map(c => {
-      const prevProperties = JSON.parse(JSON.stringify(c.properties));
-      const prevMetadata = JSON.parse(JSON.stringify(c.metadata));
-      const newProperties = { ...prevProperties };
-      const newMetadata = { ...prevMetadata };
-
-      if (c.metadata?.defaultColor !== undefined) {
-        newMetadata.defaultColor = color;
-      } else {
-        newProperties.color = color;
-      }
-
-      return {
-        componentId: c.id,
-        previousProperties: prevProperties,
-        newProperties: newProperties,
-        previousMetadata: prevMetadata,
-        newMetadata: newMetadata
-      };
-    });
-    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
-  };
-
-  const handleMultiOpacityChange = (val: number) => {
-    const deltas: PropertyDelta[] = selectedComponents.map(c => {
-      const prevProperties = JSON.parse(JSON.stringify(c.properties));
-      const newProperties = {
-        ...prevProperties,
-        opacity: val
-      };
-      return {
-        componentId: c.id,
-        previousProperties: prevProperties,
-        newProperties: newProperties
-      };
-    });
-    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
-  };
-
-  const handleMultiVisibilityToggle = (isVisible: boolean) => {
-    const deltas: PropertyDelta[] = selectedComponents.map(c => {
-      return {
-        componentId: c.id,
-        previousVisibility: c.isVisible !== false,
-        newVisibility: isVisible
-      };
-    });
-    workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate));
-  };
-
   return (
-    <div 
+    <div
       className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full select-none text-xs text-slate-300 overflow-hidden font-sans"
       style={{ width }}
     >
-      {/* Title Header with multi count */}
-      <div className="p-3 border-b border-[#1e293b] flex items-center justify-between shrink-0 bg-[#0b0f19]">
-        <div className="flex items-center space-x-2">
-          <Settings2 className="w-4 h-4 text-emerald-400" />
-          <div>
-            <span className="font-bold text-slate-200 uppercase tracking-wider font-mono text-[11px] block">
-              Multi-Selection
-            </span>
-            <span className="text-[9px] text-emerald-400 font-mono block mt-0.5 uppercase tracking-tight">
-              {selectedComponents.length} components selected
-            </span>
-          </div>
-        </div>
-        
-        <div className="flex items-center space-x-1.5">
+      <div className="px-3.5 py-2.5 border-b border-[#1e293b] flex items-center justify-between shrink-0 bg-[#0b0f19]">
+        <span className="font-bold text-slate-200 font-mono text-xs tabular-nums">
+          {selectedComponents.length} Selected
+        </span>
+        <div className="flex items-center gap-1">
           <button
-            onClick={() => handleMultiVisibilityToggle(true)}
-            className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200"
-            title="Show All Selected"
-          >
-            <Eye className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={() => handleMultiVisibilityToggle(false)}
-            className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200"
-            title="Hide All Selected"
-          >
-            <EyeOff className="w-3.5 h-3.5" />
-          </button>
-          <button
+            type="button"
             onClick={() => onDeleteComponent(selectedComponents[0].id)}
-            className="p-1.5 rounded bg-rose-950/20 hover:bg-rose-900/40 border border-rose-500/20 hover:border-rose-500/40 text-rose-400 transition-colors"
+            className="p-1.5 rounded hover:bg-rose-950/60 text-rose-400 transition-colors cursor-pointer bg-transparent border-none"
             title="Delete Selected Components"
+            aria-label="Delete Selected Components"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer bg-transparent border-none"
+              title="Close Inspector"
+              aria-label="Close Inspector"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Alignment Actions Bar (Figma / Altium style) */}
-      <div className="px-3 py-2 bg-[#0f1319]/50 border-b border-[#1e293b] flex flex-col gap-1.5 shrink-0">
-        <span className="text-[8.5px] font-bold text-slate-500 uppercase tracking-widest font-mono">CAD Quick Alignment</span>
-        
-        {/* Alignment controls */}
-        <div className="grid grid-cols-6 gap-1">
-          <button
-            onClick={() => workspace.selection.alignSelected('left')}
-            className="flex items-center justify-center p-1 bg-slate-900 hover:bg-slate-800 border border-[#1e293b]/80 rounded text-slate-400 hover:text-slate-200"
-            title="Align Left"
-          >
-            <AlignLeft className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={() => workspace.selection.alignSelected('center-h')}
-            className="flex items-center justify-center p-1 bg-slate-900 hover:bg-slate-800 border border-[#1e293b]/80 rounded text-slate-400 hover:text-slate-200"
-            title="Align Center Horizontally"
-          >
-            <AlignCenter className="w-3.5 h-3.5 rotate-90" />
-          </button>
-          <button
-            onClick={() => workspace.selection.alignSelected('right')}
-            className="flex items-center justify-center p-1 bg-slate-900 hover:bg-slate-800 border border-[#1e293b]/80 rounded text-slate-400 hover:text-slate-200"
-            title="Align Right"
-          >
-            <AlignRight className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={() => workspace.selection.alignSelected('top')}
-            className="flex items-center justify-center p-1 bg-slate-900 hover:bg-slate-800 border border-[#1e293b]/80 rounded text-slate-400 hover:text-slate-200"
-            title="Align Top"
-          >
-            <AlignLeft className="w-3.5 h-3.5 rotate-90" />
-          </button>
-          <button
-            onClick={() => workspace.selection.alignSelected('center-v')}
-            className="flex items-center justify-center p-1 bg-slate-900 hover:bg-slate-800 border border-[#1e293b]/80 rounded text-slate-400 hover:text-slate-200"
-            title="Align Center Vertically"
-          >
-            <AlignCenter className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={() => workspace.selection.alignSelected('bottom')}
-            className="flex items-center justify-center p-1 bg-slate-900 hover:bg-slate-800 border border-[#1e293b]/80 rounded text-slate-400 hover:text-slate-200"
-            title="Align Bottom"
-          >
-            <AlignRight className="w-3.5 h-3.5 rotate-90" />
-          </button>
-        </div>
-
-        {/* Distribution, Grouping and Locking */}
-        <div className="grid grid-cols-3 gap-1.5 text-[8px] font-mono mt-1">
-          <button
-            onClick={() => workspace.selection.distributeSelected('horizontal')}
-            className="flex items-center justify-center space-x-1 py-1 bg-[#1e293b]/30 hover:bg-slate-800 border border-[#1e293b]/80 text-slate-400 hover:text-slate-200 rounded"
-          >
-            <AlignHorizontalSpaceAround className="w-3 h-3 text-cyan-400" />
-            <span>Distribute H</span>
-          </button>
-
-          <button
-            onClick={() => workspace.selection.distributeSelected('vertical')}
-            className="flex items-center justify-center space-x-1 py-1 bg-[#1e293b]/30 hover:bg-slate-800 border border-[#1e293b]/80 text-slate-400 hover:text-slate-200 rounded"
-          >
-            <AlignVerticalSpaceAround className="w-3 h-3 text-cyan-400" />
-            <span>Distribute V</span>
-          </button>
-
-          <button
-            onClick={() => workspace.selection.groupSelected()}
-            className="flex items-center justify-center space-x-1 py-1 bg-[#1e293b]/30 hover:bg-slate-800 border border-[#1e293b]/80 text-slate-400 hover:text-slate-200 rounded"
-          >
-            <FolderPlus className="w-3 h-3 text-amber-500" />
-            <span>Group</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Scrollable multi selection inspector */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3.5 scrollbar-thin scrollbar-thumb-slate-800 scrollbar-track-transparent">
-        
-        {/* 1. SELECTION SUMMARY CARD */}
-        <div className="border border-[#1e293b]/60 rounded-lg overflow-hidden bg-[#0f1319]/40">
-          <button
-            onClick={() => setIsMultiGeneralOpen(!isMultiGeneralOpen)}
-            className="w-full flex items-center justify-between p-2.5 bg-[#0f1319]/80 border-b border-[#1e293b]/60 text-[10px] font-bold text-slate-400 hover:text-slate-200 uppercase tracking-wider font-mono"
-          >
-            <span className="flex items-center space-x-1.5">
-              <Info className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Selection Details</span>
-            </span>
-            {isMultiGeneralOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-          </button>
-
-          {isMultiGeneralOpen && (
-            <div className="p-3 space-y-2">
-              <span className="text-[9px] text-slate-500 uppercase tracking-wider font-mono font-bold block">Selected types breakdown</span>
-              <div className="flex flex-wrap gap-1">
-                {Object.entries(typeCounts).map(([name, count]) => (
-                  <span 
-                    key={name}
-                    className="bg-[#1e293b]/40 border border-[#1e293b]/80 text-slate-300 font-mono text-[9px] px-2 py-0.5 rounded flex items-center gap-1.5 shadow-sm"
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
-                    <span>{name}</span>
-                    <strong className="text-slate-100 font-bold">({count})</strong>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* 2. SHARED TRANSFORMS */}
-        <div className="border border-[#1e293b]/60 rounded-lg overflow-hidden bg-[#0f1319]/40">
-          <button
-            onClick={() => setIsMultiTransformOpen(!isMultiTransformOpen)}
-            className="w-full flex items-center justify-between p-2.5 bg-[#0f1319]/80 border-b border-[#1e293b]/60 text-[10px] font-bold text-slate-400 hover:text-slate-200 uppercase tracking-wider font-mono"
-          >
-            <span className="flex items-center space-x-1.5">
-              <Maximize2 className="w-3.5 h-3.5 text-amber-500" />
-              <span>Shared Transforms</span>
-            </span>
-            {isMultiTransformOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-          </button>
-
-          {isMultiTransformOpen && (
-            <div className="p-3 space-y-3">
-              {/* Pos X and Y with Mixed Value placeholders */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[9px] text-slate-500 block mb-1 font-mono uppercase tracking-wider">Position X</label>
-                  <input
-                    type="text"
-                    value={isXShared ? firstX : ''}
-                    placeholder={isXShared ? '' : 'Mixed Values'}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!isNaN(val) && e.target.value.trim() !== '') {
-                        handleMultiXChange(val);
-                      }
-                    }}
-                    className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono placeholder:text-slate-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-[9px] text-slate-500 block mb-1 font-mono uppercase tracking-wider">Position Y</label>
-                  <input
-                    type="text"
-                    value={isYShared ? firstY : ''}
-                    placeholder={isYShared ? '' : 'Mixed Values'}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!isNaN(val) && e.target.value.trim() !== '') {
-                        handleMultiYChange(val);
-                      }
-                    }}
-                    className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono placeholder:text-slate-500"
-                  />
-                </div>
-              </div>
-
-              {/* Scale X and Y */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[9px] text-slate-500 block mb-1 font-mono uppercase tracking-wider">Scale X</label>
-                  <input
-                    type="text"
-                    value={isScaleXShared ? firstScaleX : ''}
-                    placeholder={isScaleXShared ? '' : 'Mixed Values'}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!isNaN(val) && e.target.value.trim() !== '') {
-                        handleMultiScaleXChange(val);
-                      }
-                    }}
-                    className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono placeholder:text-slate-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-[9px] text-slate-500 block mb-1 font-mono uppercase tracking-wider">Scale Y</label>
-                  <input
-                    type="text"
-                    value={isScaleYShared ? firstScaleY : ''}
-                    placeholder={isScaleYShared ? '' : 'Mixed Values'}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!isNaN(val) && e.target.value.trim() !== '') {
-                        handleMultiScaleYChange(val);
-                      }
-                    }}
-                    className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono placeholder:text-slate-500"
-                  />
-                </div>
-              </div>
-
-              {/* Rotation Angle range */}
-              <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="text-[9px] text-slate-500 font-mono uppercase tracking-wider">Shared Rotation</label>
-                  <span className="text-[10px] font-mono text-cyan-400 bg-cyan-950/40 px-1.5 py-0.5 rounded border border-cyan-500/10">
-                    {isRotationShared ? `${firstRotation}°` : 'Mixed'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="360"
-                  step="90"
-                  value={isRotationShared ? firstRotation : 0}
-                  onChange={(e) => handleMultiRotationChange(Number(e.target.value))}
-                  className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* 3. SHARED APPEARANCE */}
-        <div className="border border-[#1e293b]/60 rounded-lg overflow-hidden bg-[#0f1319]/40">
-          <button
-            onClick={() => setIsMultiAppearanceOpen(!isMultiAppearanceOpen)}
-            className="w-full flex items-center justify-between p-2.5 bg-[#0f1319]/80 border-b border-[#1e293b]/60 text-[10px] font-bold text-slate-400 hover:text-slate-200 uppercase tracking-wider font-mono"
-          >
-            <span className="flex items-center space-x-1.5">
-              <Paintbrush className="w-3.5 h-3.5 text-pink-500" />
-              <span>Shared Styling</span>
-            </span>
-            {isMultiAppearanceOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-          </button>
-
-          {isMultiAppearanceOpen && (
-            <div className="p-3 space-y-3">
-              {/* Shared hex color picker */}
-              <div>
-                <label className="text-[9px] text-slate-500 font-mono block mb-1 uppercase tracking-wider">Multi Color theme</label>
-                <div className="flex space-x-2">
-                  <input
-                    type="color"
-                    value={isColorShared ? firstColor : '#000000'}
-                    onChange={(e) => handleMultiColorChange(e.target.value)}
-                    className="w-7 h-7 bg-[#0f1319] border border-[#1e293b] rounded cursor-pointer p-0"
-                  />
-                  <input
-                    type="text"
-                    value={isColorShared ? firstColor : ''}
-                    placeholder={isColorShared ? '' : 'Mixed Colors'}
-                    onChange={(e) => handleMultiColorChange(e.target.value)}
-                    className="flex-1 bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2.5 py-1 text-xs outline-none focus:border-cyan-500/50 font-mono placeholder:text-slate-500"
-                  />
-                </div>
-              </div>
-
-              {/* Shared Opacity */}
-              <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="text-[9px] text-slate-500 font-mono uppercase tracking-wider">Shared Opacity</label>
-                  <span className="text-[10px] font-mono text-slate-400">
-                    {isOpacityShared ? `${Math.round(firstOpacity * 100)}%` : 'Mixed'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  value={isOpacityShared ? firstOpacity : 1}
-                  onChange={(e) => handleMultiOpacityChange(Number(e.target.value))}
-                  className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* 4. FUTURE ARCHITECTURE LOGS */}
-        <div className="p-3 bg-[#0f1319]/20 border border-[#1e293b]/60 rounded-lg font-mono text-[9px] text-slate-500 space-y-1.5">
-          <div className="flex justify-between">
-            <span>Lock All selection:</span>
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+        <div className="space-y-2">
+          <span className="text-[11px] font-semibold text-slate-300 block">Align</span>
+          <div className="grid grid-cols-6 gap-1">
             <button
-              onClick={() => {
-                workspace.selection.lockSelected();
-                onUpdate();
-              }}
-              className="text-amber-500 hover:text-amber-400"
+              type="button"
+              onClick={() => workspace.selection.alignSelected('left')}
+              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+              title="Align Left"
             >
-              🔒 Lock All
+              <AlignLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => workspace.selection.alignSelected('center-h')}
+              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+              title="Align Center Horizontally"
+            >
+              <AlignCenter className="w-3.5 h-3.5 rotate-90" />
+            </button>
+            <button
+              type="button"
+              onClick={() => workspace.selection.alignSelected('right')}
+              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+              title="Align Right"
+            >
+              <AlignRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => workspace.selection.alignSelected('top')}
+              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+              title="Align Top"
+            >
+              <AlignLeft className="w-3.5 h-3.5 rotate-90" />
+            </button>
+            <button
+              type="button"
+              onClick={() => workspace.selection.alignSelected('center-v')}
+              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+              title="Align Center Vertically"
+            >
+              <AlignCenter className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => workspace.selection.alignSelected('bottom')}
+              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+              title="Align Bottom"
+            >
+              <AlignRight className="w-3.5 h-3.5 rotate-90" />
             </button>
           </div>
-          <div className="flex justify-between">
-            <span>Unlock All selection:</span>
+
+          <div className="grid grid-cols-3 gap-1.5">
             <button
-              onClick={() => {
-                workspace.selection.unlockComponents(workspace.selection.selectedComponentIds);
-                onUpdate();
-              }}
-              className="text-cyan-500 hover:text-cyan-400"
+              type="button"
+              onClick={() => workspace.selection.distributeSelected('horizontal')}
+              title="Distribute H"
+              aria-label="Distribute H"
+              className="h-8 flex items-center justify-center bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] text-slate-300 rounded cursor-pointer"
             >
-              🔓 Unlock All
+              <AlignHorizontalSpaceAround className="w-3.5 h-3.5 text-cyan-400" />
             </button>
-          </div>
-          <div className="border-t border-[#1e293b]/30 pt-1.5 mt-1.5 flex items-center gap-1">
-            <Layers className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-            <span>Ready for future grouping/locking models</span>
+            <button
+              type="button"
+              onClick={() => workspace.selection.distributeSelected('vertical')}
+              title="Distribute V"
+              aria-label="Distribute V"
+              className="h-8 flex items-center justify-center bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] text-slate-300 rounded cursor-pointer"
+            >
+              <AlignVerticalSpaceAround className="w-3.5 h-3.5 text-cyan-400" />
+            </button>
+            <button
+              type="button"
+              onClick={() => workspace.selection.groupSelected()}
+              title="Group"
+              aria-label="Group"
+              className="h-8 flex items-center justify-center bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] text-slate-300 rounded cursor-pointer"
+            >
+              <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
+            </button>
           </div>
         </div>
 
+        <div className="h-px bg-[#1e293b]/70" />
+
+        <div className="space-y-1.5">
+          <span className="text-[11px] font-semibold text-slate-300 block">Parts</span>
+          {Object.entries(typeCounts).map(([name, count]) => (
+            <div
+              key={name}
+              className="flex items-center justify-between px-2.5 py-1.5 bg-[#0b0f19]/60 border border-[#1e293b]/70 rounded text-[11px]"
+            >
+              <span className="text-slate-300">{name}</span>
+              <span className="font-mono tabular-nums text-cyan-300 font-semibold">{count}</span>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

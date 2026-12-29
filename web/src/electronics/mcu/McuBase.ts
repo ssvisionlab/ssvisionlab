@@ -1,5 +1,4 @@
-import { GpioManager, McuPinModel, McuPinMode } from './McuPin';
-import { SignalState } from '../simulation/SignalState';
+import { GpioManager } from './McuPin';
 import { McuClockTree } from './McuClock';
 import { InterruptController, InterruptSource } from './McuInterrupt';
 import { McuMemoryMap } from './McuMemory';
@@ -49,7 +48,6 @@ export abstract class McuSimulationBase {
   private peripherals: McuPeripheral[] = [];
   public currentFirmwareName: string = 'None';
   public currentSymbols: Map<string, number> = new Map();
-  public delayMsRemaining: number = 0;
 
   constructor() {
     this.registerPeripherals();
@@ -87,7 +85,6 @@ export abstract class McuSimulationBase {
     this.flags.carry = false;
     this.flags.negative = false;
     this.flags.interruptsEnabled = true;
-    this.delayMsRemaining = 0;
 
     for (const p of this.peripherals) {
       p.reset();
@@ -121,12 +118,7 @@ export abstract class McuSimulationBase {
     this.scheduleDma(ticks);
 
     // 4. Simulate instruction fetch & execution pipelines
-    if (this.delayMsRemaining > 0) {
-      this.delayMsRemaining -= ticks;
-      if (this.delayMsRemaining < 0) this.delayMsRemaining = 0;
-    } else {
-      this.executeCpuInstructions(ticks);
-    }
+    this.executeCpuInstructions(ticks);
 
     // 5. Dispatch pending interrupts
     this.dispatchInterrupts();
@@ -172,9 +164,6 @@ export abstract class McuSimulationBase {
 
   private executeCpuInstructions(ticks: number): void {
     for (let i = 0; i < ticks; i++) {
-      if (this.delayMsRemaining > 0) {
-        break;
-      }
       const instruction = this.memory.readByte(this.pc);
       
       if (instruction === 0x01) { // NOP
@@ -197,48 +186,6 @@ export abstract class McuSimulationBase {
         const val = this.memory.readByte(this.pc + 2);
         this.r[regIdx] = val;
         this.pc += 3;
-      } else if (instruction === 0x10) { // OUT_PIN <pinIdx> <val>
-        const pinIdx = this.memory.readByte(this.pc + 1);
-        const val = this.memory.readByte(this.pc + 2);
-        const pinNames = [
-          'PA0', 'PA1', 'PA2', 'PA3', 'PB0', 'PB1', 'PB2', 'PB3', 'PC0', 'PC1', 'PC2', 'PC3', 'PC13',
-          'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13'
-        ];
-        const pinName = pinNames[pinIdx];
-        if (pinName) {
-          let pin = this.gpio.getPin(pinName);
-          if (!pin) {
-            pin = new McuPinModel({ id: pinName, name: pinName });
-            this.gpio.registerPin(pin);
-          }
-          pin.mode = McuPinMode.OUTPUT;
-          pin.outputValue = val === 1 ? SignalState.HIGH : SignalState.LOW;
-        }
-        this.pc += 3;
-      } else if (instruction === 0x11) { // DELAY_MS <valL> <valH>
-        const valL = this.memory.readByte(this.pc + 1);
-        const valH = this.memory.readByte(this.pc + 2);
-        this.delayMsRemaining = valL | (valH << 8);
-        this.pc += 3;
-        break;
-      } else if (instruction === 0x12) { // IN_PIN <pinIdx> <regIdx>
-        const pinIdx = this.memory.readByte(this.pc + 1);
-        const regIdx = this.memory.readByte(this.pc + 2) % 16;
-        const pinNames = [
-          'PA0', 'PA1', 'PA2', 'PA3', 'PB0', 'PB1', 'PB2', 'PB3', 'PC0', 'PC1', 'PC2', 'PC3', 'PC13',
-          'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13'
-        ];
-        const pinName = pinNames[pinIdx];
-        if (pinName) {
-          let pin = this.gpio.getPin(pinName);
-          if (!pin) {
-            pin = new McuPinModel({ id: pinName, name: pinName });
-            this.gpio.registerPin(pin);
-          }
-          pin.mode = McuPinMode.INPUT;
-          this.r[regIdx] = pin.inputValue === SignalState.HIGH ? 1 : 0;
-        }
-          this.pc += 3;
       } else {
         this.pc++;
         if (this.pc >= 32768) {

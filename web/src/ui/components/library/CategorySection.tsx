@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { ComponentCategory } from '../../../electronics/component/ComponentCategory';
 import { ComponentDefinition } from '../../../electronics/component/ComponentDefinition';
 import { ComponentCard } from './ComponentCard';
@@ -28,29 +28,20 @@ export const CategorySection: React.FC<CategorySectionProps> = ({
   if (components.length === 0) return null;
 
   return (
-    <div className="flex flex-col space-y-0.5">
-      {/* Category Header */}
+    <div className="flex flex-col gap-1.5">
+      {/* Clean Uppercase Section Heading */}
       <button
+        type="button"
         onClick={onToggle}
-        className="w-full flex items-center justify-between py-1 px-1.5 hover:bg-[#1e293b]/50 rounded text-left select-none text-[10px] font-bold text-slate-400 hover:text-slate-200 uppercase tracking-wider font-mono transition-colors border border-transparent focus:border-slate-700/50 outline-none"
+        className="w-full flex items-center justify-between px-1 py-0.5 text-left select-none text-[9.5px] font-bold text-slate-400 hover:text-slate-200 uppercase tracking-[0.08em] bg-transparent border-none cursor-pointer outline-none transition-colors"
       >
-        <div className="flex items-center space-x-1.5 min-w-0">
-          {isCollapsed ? (
-            <Folder className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-          ) : (
-            <FolderOpen className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-          )}
-          <span className="truncate">{category.displayName}</span>
-        </div>
-        <div className="flex items-center space-x-1.5 text-slate-500">
-          <span className="text-[9px] font-normal lowercase font-mono">({components.length})</span>
-          {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-        </div>
+        <span className="truncate">{category.displayName}</span>
+        {isCollapsed ? <ChevronRight className="w-3 h-3 text-slate-500 shrink-0" /> : <ChevronDown className="w-3 h-3 text-slate-500 shrink-0" />}
       </button>
 
-      {/* List of Component Cards */}
+      {/* 2-Column Compact Component Grid */}
       {!isCollapsed && (
-        <div className="flex flex-col pl-2 mt-0.5 space-y-0.5 border-l border-[#1e293b]/40">
+        <div className="grid grid-cols-2 gap-1.5">
           {components.map(comp => (
             <ComponentCard
               key={comp.id}

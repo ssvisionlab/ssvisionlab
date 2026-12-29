@@ -177,6 +177,8 @@ export function getVisibleArtworkBounds(comp: any): BoundingBox {
     knownBounds = { x: -23, y: -11, width: 46, height: 14 };
   } else if (lowerId.includes('switch')) {
     knownBounds = { x: -23, y: -8, width: 46, height: 11 };
+  } else if (lowerId.includes('junction')) {
+    knownBounds = { x: -8, y: -8, width: 16, height: 16 };
   }
 
   if (knownBounds) {

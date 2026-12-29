@@ -1,10 +1,18 @@
 import { eventBus } from '../events/EventBus';
-import { getFirebaseIdToken } from '../services/firebase';
+import { isDevProxyHost } from './apiConfig';
+import {
+  DEFAULT_WS_URL,
+  getReconnectDelayMs,
+  readEnvWsUrl,
+  readSafeStoredWsUrl,
+  resolveWebSocketUrl,
+} from './wsConfig';
 
 export interface WebSocketServiceOptions {
   url?: string;
   reconnectInterval?: number;
   maxReconnectAttempts?: number;
+  maxReconnectDelay?: number;
 }
 
 /**
@@ -16,50 +24,103 @@ class WebSocketService {
   private url: string;
   private reconnectInterval: number;
   private maxReconnectAttempts: number;
+  private maxReconnectDelay: number;
   private reconnectAttempts: number = 0;
-  private reconnectTimer: any = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private intentionallyClosed: boolean = false;
-  private connecting: boolean = false;
-  private connectionGeneration: number = 0;
+  private hasConnectedOnce: boolean = false;
+  private hasLoggedOfflineWarning: boolean = false;
 
   constructor(options: WebSocketServiceOptions = {}) {
-    // Default to the Render backend, but allow override via environment variables
-    const defaultUrl = import.meta.env.VITE_WS_URL || 'wss://ssvisionlab.onrender.com/ws';
-    this.url = options.url || defaultUrl;
+    const loc = typeof window !== 'undefined' ? window.location : null;
+    const resolved = resolveWebSocketUrl({
+      explicitUrl: options.url,
+      envUrl: readEnvWsUrl(),
+      storedUrl: readSafeStoredWsUrl(),
+      location: loc,
+    });
+    this.url = this.rewriteForDevProxy(resolved, loc);
     this.reconnectInterval = options.reconnectInterval || 3000;
     this.maxReconnectAttempts = options.maxReconnectAttempts || 10;
+    this.maxReconnectDelay = options.maxReconnectDelay || 30000;
+  }
+
+  private rewriteForDevProxy(rawUrl: string, loc: Location | null): string {
+    if (!rawUrl || !loc || !isDevProxyHost(loc.hostname)) {
+      return rawUrl;
+    }
+    try {
+      const parsed = new URL(rawUrl);
+      const defaultParsed = new URL(DEFAULT_WS_URL);
+      if (parsed.hostname === defaultParsed.hostname && parsed.pathname === defaultParsed.pathname) {
+        const wsProtocol = loc.protocol === 'https:' ? 'wss:' : 'ws:';
+        return `${wsProtocol}//${loc.host}${parsed.pathname}${parsed.search}`;
+      }
+    } catch {
+      // Leave unparseable URLs untouched
+    }
+    return rawUrl;
+  }
+
+  public setUrl(url: string): void {
+    const loc = typeof window !== 'undefined' ? window.location : null;
+    const resolved = this.rewriteForDevProxy(
+      resolveWebSocketUrl({
+        explicitUrl: url,
+        location: loc,
+      }),
+      loc
+    );
+    if (resolved !== this.url) {
+      this.url = resolved;
+      this.hasLoggedOfflineWarning = false;
+      this.hasConnectedOnce = false;
+      this.reconnectAttempts = 0;
+    }
+  }
+
+  public getUrl(): string {
+    return this.url;
   }
 
   public connect(): void {
-    if (this.connecting || (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING))) {
+    if (typeof WebSocket === 'undefined' || !this.url) {
       return;
     }
 
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
     this.intentionallyClosed = false;
-    this.connecting = true;
-    const generation = ++this.connectionGeneration;
-    const targetUrl = this.url;
-    void getFirebaseIdToken().then(token => {
-      if (generation !== this.connectionGeneration || this.intentionallyClosed || targetUrl !== this.url) {
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(this.url);
+    } catch (err) {
+      if (!this.hasLoggedOfflineWarning) {
+        this.hasLoggedOfflineWarning = true;
+        console.warn(`[WebSocketService] Unable to open ${this.url}; continuing in offline mode.`, err);
+      }
+      eventBus.emit('ws:error', err);
+      return;
+    }
+
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (this.ws !== socket || this.intentionallyClosed) {
+        socket.close(1000, 'Client disconnected');
         return;
       }
-      this.ws = new WebSocket(targetUrl, ['ek-auth', token]);
-      this.connecting = false;
-      this.attachHandlers();
-    }).catch(error => {
-      if (generation !== this.connectionGeneration) return;
-      this.connecting = false;
-      eventBus.emit('ws:error', error);
-    });
-  }
-
-  private attachHandlers(): void {
-    if (!this.ws) return;
-    this.ws.onopen = () => {
-      if (process.env.NODE_ENV !== 'production') {
-        console.log(`[WebSocketService] Connected to ${this.url}`);
-      }
+      console.log(`[WebSocketService] Connected to ${this.url}`);
       this.reconnectAttempts = 0;
+      this.hasConnectedOnce = true;
+      this.hasLoggedOfflineWarning = false;
       if (this.reconnectTimer) {
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
@@ -67,60 +128,63 @@ class WebSocketService {
       eventBus.emit('ws:connected');
     };
 
-    this.ws.onmessage = (event) => {
+    socket.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
         eventBus.emit('ws:message', data);
-        
+
         // Dispatch specific event type if available (e.g. data.type)
         if (data && data.type) {
           eventBus.emit(`ws:message:${data.type}`, data);
         }
-      } catch (e) {
+      } catch {
         console.warn('[WebSocketService] Failed to parse message', event.data);
       }
     };
 
-    this.ws.onclose = (event) => {
-      if (process.env.NODE_ENV !== 'production') {
-        console.log(`[WebSocketService] Disconnected. Code: ${event.code}`);
+    socket.onclose = (event) => {
+      if (this.ws === socket) {
+        this.ws = null;
       }
       eventBus.emit('ws:disconnected', event);
-      this.ws = null;
 
-      if (!this.intentionallyClosed) {
+      if (!this.intentionallyClosed && this.hasConnectedOnce) {
         this.scheduleReconnect();
       }
     };
 
-    this.ws.onerror = (error) => {
-      console.warn('[WebSocketService] Connection status update (WS optional fallback active):', error);
+    socket.onerror = (error) => {
+      if (this.ws !== socket || this.intentionallyClosed) {
+        return;
+      }
+      if (!this.hasLoggedOfflineWarning) {
+        this.hasLoggedOfflineWarning = true;
+        console.warn(`[WebSocketService] Backend WebSocket unavailable (${this.url}); falling back to REST/local mode.`);
+      }
       eventBus.emit('ws:error', error);
     };
   }
 
-  public setUrl(url: string): void {
-    if (this.url === url) return;
-    this.disconnect();
-    this.url = url;
-    this.connect();
-  }
-
-  public getUrl(): string {
-    return this.url;
-  }
-
   public disconnect(): void {
     this.intentionallyClosed = true;
-    this.connectionGeneration++;
-    this.connecting = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
+    const socket = this.ws;
+    this.ws = null;
+    if (socket) {
+      socket.onmessage = null;
+      socket.onerror = null;
+      socket.onclose = null;
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.close(1000, 'Client disconnected');
+      } else if (socket.readyState === WebSocket.CONNECTING) {
+        // Closing a CONNECTING WebSocket triggers a browser error warning; wait for open first.
+        socket.onopen = () => {
+          socket.close(1000, 'Client disconnected');
+        };
+      }
     }
   }
 
@@ -138,19 +202,22 @@ class WebSocketService {
 
   private scheduleReconnect(): void {
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.warn('[WebSocketService] Maximum reconnect attempts reached. Continuing with REST fallback.');
+      console.warn('[WebSocketService] Maximum reconnect attempts reached; staying in offline mode.');
       eventBus.emit('ws:max_reconnect_attempts_reached');
       return;
     }
 
     this.reconnectAttempts++;
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(`[WebSocketService] Attempting to reconnect (${this.reconnectAttempts}/${this.maxReconnectAttempts}) in ${this.reconnectInterval}ms...`);
-    }
-    
+    const delayMs = getReconnectDelayMs(
+      this.reconnectAttempts,
+      this.reconnectInterval,
+      this.maxReconnectDelay
+    );
+    console.warn(`[WebSocketService] Attempting to reconnect (${this.reconnectAttempts}/${this.maxReconnectAttempts}) in ${delayMs}ms...`);
+
     this.reconnectTimer = setTimeout(() => {
       this.connect();
-    }, this.reconnectInterval);
+    }, delayMs);
   }
 }
 

@@ -1,17 +1,11 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
-import { useWorkbenchStore, WorkbenchLayoutState } from '../state/useWorkbenchStore';
+import React, { createContext, useCallback, useContext, useState, ReactNode } from 'react';
+import {
+  defaultWorkbenchLayout,
+  useWorkbenchStore,
+  WorkbenchLayoutState,
+} from '../state/useWorkbenchStore';
 
-export type WorkspaceType = 'schematic' | 'logic_simulation' | 'fpga_development';
-
-export const defaultLayout: WorkbenchLayoutState = {
-  activityBarVisible: true,
-  sidebarVisible: true,
-  sidebarWidth: 280,
-  bottomPanelVisible: true,
-  bottomPanelHeight: 200,
-  activeSidebarPanel: 'explorer',
-  activeBottomPanel: 'terminal',
-};
+export type WorkspaceType = 'schematic' | 'logic_simulation' | 'fpga_development' | 'microcontroller';
 
 interface WorkspaceContextProps {
   activeWorkspace: WorkspaceType;
@@ -24,26 +18,29 @@ interface WorkspaceContextProps {
 const WorkspaceContext = createContext<WorkspaceContextProps | undefined>(undefined);
 
 export const WorkspaceProvider: React.FC<{ readonly children: ReactNode }> = ({ children }) => {
-  const activeWorkspaceInternal = useWorkbenchStore((state) => state.activeWorkspace);
-  const setActiveWorkspaceInternal = useWorkbenchStore((state) => state.setActiveWorkspace);
+  const [activeWorkspaceInternal, setActiveWorkspaceInternal] = useState<WorkspaceType>('schematic');
 
   const storeLayout = useWorkbenchStore((state) => state.layout);
-  const currentLayout = storeLayout || defaultLayout;
+  const currentLayout = storeLayout || defaultWorkbenchLayout;
 
-  const updateLayout = (_newLayout: Partial<WorkbenchLayoutState>) => {
+  const updateLayout = useCallback((_newLayout: Partial<WorkbenchLayoutState>) => {
     // Stubbed until IDE shell is fully integrated
-  };
+  }, []);
 
-  const setWorkspace = (type: WorkspaceType, _workspaceInstance?: any) => {
+  const setWorkspace = useCallback((type: WorkspaceType, _workspaceInstance?: any) => {
     setActiveWorkspaceInternal(type);
-  };
+  }, []);
 
   const getWorkspaceLabel = (type: WorkspaceType): string => {
     switch (type) {
-      case 'schematic': return 'Schematic Design';
-      case 'logic_simulation': return 'Logic Simulation';
-      case 'fpga_development': return 'FPGA Development';
-      default: return 'Workspace';
+      case 'fpga_development':
+        return 'FPGA';
+      case 'microcontroller':
+        return 'Microcontroller';
+      case 'schematic':
+      case 'logic_simulation':
+      default:
+        return 'Circuit Simulation';
     }
   };
 

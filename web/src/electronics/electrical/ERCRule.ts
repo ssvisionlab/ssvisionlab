@@ -49,10 +49,14 @@ export function getERCPinType(pin: any, parentComponent: any): ERCPinType {
     nameUpper === 'GND' || 
     nameUpper === 'GROUND' || 
     nameUpper === 'GND_PIN' ||
+    nameUpper === 'NEG' ||
+    nameUpper === 'NEGATIVE' ||
+    nameUpper === 'V-' ||
     nameUpper === '-' || 
     idUpper.includes('GND') ||
     idUpper.includes('GROUND') ||
-    idUpper === 'NEGATIVE'
+    idUpper === 'NEGATIVE' ||
+    idUpper === 'NEG'
   ) {
     return 'GROUND';
   }
@@ -66,16 +70,26 @@ export function getERCPinType(pin: any, parentComponent: any): ERCPinType {
     nameUpper === '5V' || 
     nameUpper === '3V3' || 
     nameUpper === '12V' || 
+    nameUpper === 'POS' ||
+    nameUpper === 'POSITIVE' ||
+    nameUpper === 'V+' ||
     nameUpper === '+' || 
     idUpper.includes('POSITIVE') ||
+    idUpper === 'POS' ||
     idUpper === 'VCC' ||
     idUpper === 'VDD'
   ) {
     // Determine if parent is a power source (e.g. Battery, DC Source, Voltage Regulator output)
+    const parentDefUpper = (parentComponent?.definitionId || '').toUpperCase();
     const parentIdUpper = (parentComponent?.definition?.id || parentComponent?.id || '').toUpperCase();
     const parentTypeUpper = (parentComponent?.definition?.metadata?.electrical?.type || parentComponent?.type || '').toUpperCase();
 
     const isPowerSource = 
+      parentDefUpper.includes('BATTERY') ||
+      parentDefUpper.includes('DC_VOLTAGE') ||
+      parentDefUpper.includes('AC_VOLTAGE') ||
+      parentDefUpper.includes('POWER_SOURCE') ||
+      parentDefUpper.includes('VOLTAGE_REF') ||
       parentIdUpper.includes('BATTERY') || 
       parentIdUpper.includes('SOURCE') || 
       parentIdUpper.includes('SUPPLY') ||
@@ -83,6 +97,7 @@ export function getERCPinType(pin: any, parentComponent: any): ERCPinType {
       parentTypeUpper.includes('SOURCE') || 
       parentTypeUpper.includes('DC_SOURCE') ||
       idUpper === 'POSITIVE' || 
+      nameUpper === 'POS' ||
       nameUpper === '+';
 
     return isPowerSource ? 'POWER_OUT' : 'POWER_IN';

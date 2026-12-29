@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="220" height="180" viewBox="0 0 220 180">
-  <rect x="5" y="5" width="210" height="170" rx="8" fill="#0b2c4e" stroke="#1d4ed8" stroke-width="2" />
+  <rect x="5" y="5" width="210" height="170" rx="8" fill="#0d2e27" stroke="#115e59" stroke-width="2" />
   <rect x="15" y="2" width="40" height="10" rx="1" fill="#1e293b" stroke="#0f172a" />
   <rect x="165" y="2" width="40" height="10" rx="1" fill="#1e293b" stroke="#0f172a" />
   <rect x="2" y="50" width="10" height="16" rx="1.5" fill="#475569" stroke="#334155" />
@@ -55,5 +55,5 @@
   <g transform="translate(170.6, 142)"><rect x="0" y="0" width="8" height="16" rx="1" fill="#1e293b" stroke="#334155" stroke-width="0.5" /><rect x="1.5" y="2" width="5" height="5" rx="0.5" fill="#475569" /></g>
   <g transform="translate(182.8, 142)"><rect x="0" y="0" width="8" height="16" rx="1" fill="#1e293b" stroke="#334155" stroke-width="0.5" /><rect x="1.5" y="2" width="5" height="5" rx="0.5" fill="#475569" /></g>
   <g transform="translate(195, 142)"><rect x="0" y="0" width="8" height="16" rx="1" fill="#1e293b" stroke="#334155" stroke-width="0.5" /><rect x="1.5" y="2" width="5" height="5" rx="0.5" fill="#475569" /></g>
-  <text x="110" y="120" font-size="7" font-family="sans-serif" fill="#60a5fa" font-weight="bold" text-anchor="middle">BASYS 3 FPGA</text>
+  <text x="110" y="120" font-size="7" font-family="sans-serif" fill="#115e59" font-weight="bold" text-anchor="middle">BASYS 3 FPGA</text>
 </svg>

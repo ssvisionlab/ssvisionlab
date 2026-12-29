@@ -139,8 +139,7 @@ export const INITIAL_EMBEDDED_FILES: Record<string, EmbeddedFile> = {
     name: 'main.c',
     path: 'src/main.c',
     language: 'c',
-    content: `#include "main.h"
-#include <stdio.h>
+    content: `#include "../include/main.h"
 
 // Core System Entry point
 int main(void) {
@@ -149,18 +148,18 @@ int main(void) {
     gpio_init();
     serial_init();
 
-    printf("--- SSVisionLab Embedded platform boot complete ---\\n");
-    printf("Target Running Loop: Toggle PIN_LED0, Echo UART RX0\\n");
+    serial_print("--- SSVisionLab Embedded platform boot complete ---\\n");
+    serial_print("Target Running Loop: Toggle PIN_LED0, Echo UART RX0\\n");
 
     int toggle_state = 0;
-    
+
     // 2. Continuous super-loop running on device CPU
     while (1) {
         toggle_state = !toggle_state;
         gpio_write(PIN_LED0, toggle_state);
-        
-        printf("[MCU] PIN_LED0 status: %s\\n", toggle_state ? "HIGH" : "LOW");
-        
+
+        serial_print(toggle_state ? "[MCU] PIN_LED0 status: HIGH\\n" : "[MCU] PIN_LED0 status: LOW\\n");
+
         // Block for 500ms
         delay_ms(500);
     }
@@ -187,6 +186,7 @@ void sys_clock_init(void);
 void gpio_init(void);
 void gpio_write(int pin, int level);
 void serial_init(void);
+void serial_print(const char *msg);
 void delay_ms(unsigned int ms);
 
 #endif // __MAIN_H__
@@ -196,7 +196,7 @@ void delay_ms(unsigned int ms);
     name: 'gpio.c',
     path: 'drivers/gpio.c',
     language: 'c',
-    content: `#include "main.h"
+    content: `#include "../include/main.h"
 
 void sys_clock_init(void) {
     // Mock registers mapping system clock configuration
@@ -224,20 +224,18 @@ void delay_ms(unsigned int ms) {
     name: 'serial.c',
     path: 'libraries/serial.c',
     language: 'c',
-    content: `#include "main.h"
-#include <stdio.h>
+    content: `#include "../include/main.h"
 
 void serial_init(void) {
     // Configure UART Baud rate registers
     // Bind TXD0 and RXD0 multiplexer pins
 }
 
-// Redirect standard C output printf to hardware UART
-int _write(int file, char *ptr, int len) {
-    for (int i = 0; i < len; i++) {
-        // Send byte to UART Data Buffer register
+void serial_print(const char *msg) {
+    while (msg && *msg) {
+        // Send byte *msg to UART Data Buffer register
+        msg++;
     }
-    return len;
 }
 `
   },

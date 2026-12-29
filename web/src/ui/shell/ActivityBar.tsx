@@ -1,6 +1,6 @@
 import React from 'react';
 import { useWorkbenchStore } from '../../core/state/useWorkbenchStore';
-import { Files, Search, Play, Settings, Cpu } from 'lucide-react';
+import { Files, Search, Play, Settings, Box } from 'lucide-react';
 
 export const ActivityBar: React.FC = () => {
   const activePanel = useWorkbenchStore(state => state.layout.activeSidebarPanel);
@@ -12,7 +12,7 @@ export const ActivityBar: React.FC = () => {
     { id: 'explorer', icon: Files, title: 'Explorer' },
     { id: 'search', icon: Search, title: 'Search' },
     { id: 'simulation', icon: Play, title: 'Simulation' },
-    { id: 'hardware', icon: Cpu, title: 'Virtual Board' }
+    { id: 'hardware', icon: Box, title: 'Hardware' }
   ];
 
   const bottomItems = [
@@ -27,7 +27,7 @@ export const ActivityBar: React.FC = () => {
     }
   };
 
-  const NavButton = ({ item, isActive }: { item: any; isActive: boolean; key?: any }) => (
+  const NavButton = ({ item, isActive }: { item: any; isActive: boolean }) => (
     <button
       onClick={() => handlePanelClick(item.id)}
       title={item.title}

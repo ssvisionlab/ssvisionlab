@@ -18,6 +18,9 @@ import {
   EmbeddedFlashResult
 } from './ResponseTypes';
 import { apiClient } from '../api/ApiClient';
+import { KernelUnavailableError } from '../api/apiError';
+import { readEnvApiUrl, resolveApiBaseUrl } from '../api/apiConfig';
+import { sessionIdMap } from '../cloud/sessionIdMap';
 import { getFirebaseIdToken } from '../services/firebase';
 
 // ── Diagnostic types (matches POST /api/v1/diagnostics response) ─────────────
@@ -99,6 +102,76 @@ export interface ToolsAvailability {
   openFPGALoader: boolean;
 }
 
+// ── Universal Circuit Solver (POST /api/solve-circuit) ───────────────────────
+export type SolveCircuitAnalysis = 'mna' | 'thevenin' | 'superposition' | 'diff' | 'logic';
+
+export type ComplexPhasor = {
+  mag: number;
+  deg: number;
+  real?: number;
+  imag?: number;
+};
+
+export type SolveValue = number | ComplexPhasor;
+
+export interface LogicGateInput {
+  id: string;
+  type: string;
+  in: string[];
+}
+
+export interface SolveCircuitPayload {
+  project?: Record<string, any>;
+  analysis: SolveCircuitAnalysis;
+  freq_hz?: number;
+  port?: [string, string];
+  include_real_world?: boolean;
+  gates?: LogicGateInput[];
+  inputs?: Record<string, number>;
+}
+
+export interface SolveMnaResult {
+  valid: boolean;
+  error?: string;
+  mode?: 'AC' | 'DC';
+  freq_hz?: number;
+  nodeVoltages?: Record<string, SolveValue>;
+  branchCurrents?: Record<string, SolveValue>;
+  powers?: Record<string, number>;
+  branches?: Record<string, {
+    type: string;
+    v_drop: SolveValue;
+    current_n1_to_n2: SolveValue;
+    power_w: number;
+  }>;
+  kcl_max_residual_a?: number;
+  warnings?: string[];
+}
+
+export interface SolveCircuitResponse extends SolveMnaResult {
+  // Diff mode
+  ideal?: SolveMnaResult;
+  realWorld?: SolveMnaResult;
+  // Thevenin / Norton / MPT mode
+  port?: [string, string];
+  v_th?: SolveValue;
+  z_th?: SolveValue;
+  i_norton?: SolveValue;
+  z_load_mpt?: SolveValue;
+  p_max_w?: number | null;
+  // Superposition mode
+  contributions?: Array<{
+    active_source: string;
+    nodeVoltages: Record<string, SolveValue>;
+    valid: boolean;
+  }>;
+  total?: SolveMnaResult;
+  // Digital Logic mode
+  values?: Record<string, number>;
+  // Shared derivations
+  steps?: string[];
+}
+
 // ── System metrics (GET /api/v1/metrics) ─────────────────────────────────────
 export interface KernelMetrics {
   schedulerDepth: number;
@@ -111,29 +184,25 @@ export class EngineeringAPI {
   private baseUrl: string = '';
 
   constructor(baseUrl?: string) {
-    if (baseUrl) {
-      this.baseUrl = baseUrl;
-    } else {
-      this.baseUrl = import.meta.env.VITE_API_URL || 'https://ssvisionlab.onrender.com';
-    }
+    this.baseUrl = resolveApiBaseUrl({
+      explicitUrl: baseUrl,
+      envUrl: readEnvApiUrl(),
+      location: typeof window !== 'undefined' ? window.location : null,
+    });
     apiClient.setBaseUrl(this.baseUrl);
   }
 
   public setBaseUrl(url: string): void {
-    this.baseUrl = url;
-    apiClient.setBaseUrl(url);
+    this.baseUrl = resolveApiBaseUrl({
+      explicitUrl: url,
+      envUrl: readEnvApiUrl(),
+      location: typeof window !== 'undefined' ? window.location : null,
+    });
+    apiClient.setBaseUrl(this.baseUrl);
   }
 
   public getBaseUrl(): string {
     return this.baseUrl;
-  }
-
-  public resolveProjectId(projectId: string): string {
-    return apiClient.getProjectId(projectId);
-  }
-
-  public registerProjectId(localId: string, serverId: string): void {
-    apiClient.registerProjectId(localId, serverId);
   }
 
   /**
@@ -143,22 +212,36 @@ export class EngineeringAPI {
   public async request<Req = any, Res = any>(
     endpoint: string,
     method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'POST',
-    payload?: Req
+    payload?: Req,
+    options?: { silent?: boolean }
   ): Promise<Res> {
     try {
       apiClient.setBaseUrl(this.baseUrl);
       switch (method) {
-        case 'GET':    return await apiClient.get<Res>(endpoint);
-        case 'POST':   return await apiClient.post<Res>(endpoint, payload);
-        case 'PUT':    return await apiClient.put<Res>(endpoint, payload);
-        case 'DELETE': return await apiClient.delete<Res>(endpoint);
+        case 'GET':    return await apiClient.get<Res>(endpoint, undefined, options);
+        case 'POST':   return await apiClient.post<Res>(endpoint, payload, undefined, options);
+        case 'PUT':    return await apiClient.put<Res>(endpoint, payload, undefined, options);
+        case 'DELETE': return await apiClient.delete<Res>(endpoint, undefined, options);
         default: throw new Error(`Unsupported method ${method}`);
       }
     } catch (err: any) {
-      console.warn(
-        `[EngineeringAPI] Kernel offline / unreachable – ` +
-        `${method} ${endpoint}: ${err?.message ?? err}`
-      );
+      if (!options?.silent) {
+        console.warn(
+          `[EngineeringAPI] Kernel offline / unreachable – ` +
+          `${method} ${endpoint}: ${err?.message ?? err}`
+        );
+      }
+      if (err instanceof KernelUnavailableError) {
+        throw new KernelUnavailableError(
+          `Engineering Kernel Offline (${err.message})`,
+          {
+            status: err.status,
+            isRateLimited: err.isRateLimited,
+            isChallenge: err.isChallenge,
+            isOffline: err.isOffline,
+          }
+        );
+      }
       throw new Error(`Engineering Kernel Offline (${err?.message ?? String(err)})`);
     }
   }
@@ -167,58 +250,153 @@ export class EngineeringAPI {
 
   /** GET /api/v1/health */
   public async getHealth(): Promise<{ status: string }> {
-    return this.request('/api/v1/health', 'GET');
+    return this.request('/api/v1/health', 'GET', undefined, { silent: true });
   }
 
   /** GET /api/v1/tools */
   public async getTools(): Promise<ToolsAvailability> {
-    return this.request('/api/v1/tools', 'GET');
+    return this.request('/api/v1/tools', 'GET', undefined, { silent: true });
   }
 
   // ── §3.2 Project Management ───────────────────────────────────────────────
 
-  /** GET /api/v1/project/list */
-  public async listProjects(): Promise<any[]> {
-    return await this.request<void, any[]>('/api/v1/project/list', 'GET');
+  private safeGetStorage(key: string): string | null {
+    try {
+      return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    } catch {
+      return null;
+    }
   }
 
-  /** POST /api/v1/project/create  body: { name, example } */
+  private safeSetStorage(key: string, value: string): void {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(key, value);
+      }
+    } catch {
+      // Ignore storage quota or SSR absence
+    }
+  }
+
+  /** GET /api/v1/project/list */
+  public async listProjects(): Promise<any[]> {
+    try {
+      return await this.request<void, any[]>('/api/v1/project/list', 'GET');
+    } catch {
+      const raw = this.safeGetStorage('ssvisionlab_projects');
+      if (raw) {
+        try {
+          const list = JSON.parse(raw);
+          if (Array.isArray(list)) return list;
+        } catch { /* ignore */ }
+      }
+      return [];
+    }
+  }
+
+  /** POST /api/v1/project/create  body: { name, example? } */
   public async createProject(name: string, example?: string): Promise<any> {
-    return await this.request<{ name: string; example?: string }, any>(
-      '/api/v1/project/create', 'POST', { name, example }
-    );
+    const payload: { name: string; example?: string } = { name };
+    if (example && example.trim()) {
+      payload.example = example.trim();
+    }
+    try {
+      const proj = await this.request<{ name: string; example?: string }, any>(
+        '/api/v1/project/create', 'POST', payload, { silent: true }
+      );
+      // Mirror into localStorage for offline fallback
+      const raw = this.safeGetStorage('ssvisionlab_projects');
+      let list: any[] = [];
+      try { list = raw ? JSON.parse(raw) : []; } catch { /* ignore */ }
+      if (!Array.isArray(list)) list = [];
+      list.push(proj);
+      this.safeSetStorage('ssvisionlab_projects', JSON.stringify(list));
+      return proj;
+    } catch {
+      const id = 'local_' + Math.random().toString(36).substr(2, 9);
+      const proj = { id, name };
+      const raw = this.safeGetStorage('ssvisionlab_projects');
+      let list: any[] = [];
+      try { list = raw ? JSON.parse(raw) : []; } catch { /* ignore */ }
+      if (!Array.isArray(list)) list = [];
+      list.push(proj);
+      this.safeSetStorage('ssvisionlab_projects', JSON.stringify(list));
+      return proj;
+    }
   }
 
   /** POST /api/v1/project/open  body: { projectId } */
   public async loadProject(req: LoadProjectRequest): Promise<any> {
-    return await this.request<{ projectId: string }, any>(
-      '/api/v1/project/open', 'POST', { projectId: req.projectId }
-    );
+    sessionIdMap.assertNotDriveProjectId(req.projectId, 'POST /api/v1/project/open');
+    if (req.projectId.startsWith('local_')) {
+      const raw = this.safeGetStorage(`ssvisionlab_project_${req.projectId}`);
+      if (raw) {
+        try { return JSON.parse(raw); } catch { /* ignore */ }
+      }
+      throw new Error('Local project not found in browser storage');
+    }
+    try {
+      return await this.request<{ projectId: string }, any>(
+        '/api/v1/project/open', 'POST', { projectId: req.projectId }, { silent: true }
+      );
+    } catch (err) {
+      const raw = this.safeGetStorage(`ssvisionlab_project_${req.projectId}`);
+      if (raw) {
+        try { return JSON.parse(raw); } catch { /* ignore */ }
+      }
+      throw err;
+    }
+  }
+
+  /** POST /api/v1/project/save  body: { projectId, files[] } */
+  public async saveProjectFiles(
+    projectId: string,
+    files: ProjectFile[]
+  ): Promise<{ success: boolean; projectId: string }> {
+    sessionIdMap.assertNotDriveProjectId(projectId, 'POST /api/v1/project/save');
+    if (projectId.startsWith('local_')) {
+      return { success: false, projectId };
+    }
+    return await this.request<
+      { projectId: string; files: ProjectFile[] },
+      { success: boolean; projectId: string }
+    >('/api/v1/project/save', 'POST', { projectId, files }, { silent: true });
   }
 
   /** POST /api/v1/project/save  body: { projectId, files[] } */
   public async saveProject(req: SaveProjectRequest): Promise<{ success: boolean; projectId: string }> {
     const proj = req.project;
-    const files: ProjectFile[] = proj?.files
-      ? Object.values(proj.files).map((f: any) => ({ path: f.path ?? f.name, content: f.content }))
-      : [];
-    return await this.request<{ projectId: string; files: ProjectFile[] }, { success: boolean; projectId: string }>(
-      '/api/v1/project/save', 'POST', { projectId: proj?.id, files }
-    );
+    if (proj?.id) {
+      sessionIdMap.assertNotDriveProjectId(proj.id, 'POST /api/v1/project/save');
+    }
+    try {
+      const files: ProjectFile[] = proj?.files
+        ? Object.values(proj.files).map((f: any) => ({ path: f.path ?? f.name, content: f.content }))
+        : [];
+      return await this.saveProjectFiles(proj?.id, files);
+    } catch {
+      if (proj?.id) {
+        this.safeSetStorage(`ssvisionlab_project_${proj.id}`, JSON.stringify(proj));
+      }
+      return { success: true, projectId: proj?.id ?? 'local' };
+    }
   }
 
   /** POST /api/v1/project/:id/rename */
   public async renameProject(projectId: string, name: string): Promise<any> {
+    sessionIdMap.assertNotDriveProjectId(projectId, 'POST /api/v1/project/:id/rename');
     return this.request<{ name: string }, any>(`/api/v1/project/${projectId}/rename`, 'POST', { name });
   }
 
   /** POST /api/v1/project/:id/clone */
   public async cloneProject(projectId: string, name: string): Promise<any> {
+    sessionIdMap.assertNotDriveProjectId(projectId, 'POST /api/v1/project/:id/clone');
     return this.request<{ name: string }, any>(`/api/v1/project/${projectId}/clone`, 'POST', { name });
   }
 
   /** DELETE /api/v1/project/:id */
   public async deleteProject(projectId: string): Promise<any> {
+    sessionIdMap.assertNotDriveProjectId(projectId, 'DELETE /api/v1/project/:id');
     return this.request<void, any>(`/api/v1/project/${projectId}`, 'DELETE');
   }
 
@@ -305,8 +483,12 @@ export class EngineeringAPI {
   public async downloadArtifact(artifactId: string): Promise<Blob> {
     // Raw fetch for binary download (not routed through apiClient json helper)
     const url = `${this.baseUrl}/api/v1/artifact/${artifactId}/download`;
-    const token = await getFirebaseIdToken();
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const idToken = await getFirebaseIdToken();
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
     if (!res.ok) throw new Error(`Download failed: ${res.statusText}`);
     return res.blob();
   }
@@ -396,11 +578,12 @@ export class EngineeringAPI {
 
   /** POST /api/v1/compile */
   public async compileRTL(req: CompileRTLRequest): Promise<EngineeringJobResponse<CompileRTLResult>> {
+    sessionIdMap.assertNotDriveProjectId(req.project.id, 'POST /api/v1/compile');
     const projectFiles = Object.values(req.project.files ?? {}).map((f: any) => ({
       path: f.path ?? f.name,
       content: f.content
     }));
-    const topModule = req.project.topModule || (req.project.name?.replace(/[^a-zA-Z0-9_]/g, '_') ?? 'top');
+    const topModule = (req.project as any).topModule ?? req.project.name?.replace(/[^a-zA-Z0-9_]/g, '_') ?? 'top';
     return this.request<any, EngineeringJobResponse<CompileRTLResult>>(
       '/api/v1/compile', 'POST',
       { projectId: req.project.id, files: projectFiles, topModule }
@@ -409,11 +592,12 @@ export class EngineeringAPI {
 
   /** POST /api/v1/simulate */
   public async simulateRTL(req: SimulateRTLRequest): Promise<EngineeringJobResponse<SimulateRTLResult>> {
+    sessionIdMap.assertNotDriveProjectId(req.project.id, 'POST /api/v1/simulate');
     const projectFiles = Object.values(req.project.files ?? {}).map((f: any) => ({
       path: f.path ?? f.name,
       content: f.content
     }));
-    const topModule = req.project.topModule || (req.project.name?.replace(/[^a-zA-Z0-9_]/g, '_') ?? 'top');
+    const topModule = (req.project as any).topModule ?? req.project.name?.replace(/[^a-zA-Z0-9_]/g, '_') ?? 'top';
     return this.request<any, EngineeringJobResponse<SimulateRTLResult>>(
       '/api/v1/simulate', 'POST',
       { projectId: req.project.id, files: projectFiles, topModule }
@@ -467,6 +651,13 @@ export class EngineeringAPI {
   public async flashFirmware(req: FlashFirmwareRequest): Promise<EngineeringJobResponse<EmbeddedFlashResult>> {
     return this.request<FlashFirmwareRequest, EngineeringJobResponse<EmbeddedFlashResult>>(
       '/api/flash-firmware', 'POST', req
+    );
+  }
+
+  /** POST /api/solve-circuit — universal Python MNA / AC RLC / Thevenin / Superposition / Diff / Logic solver */
+  public async solveCircuit(payload: SolveCircuitPayload): Promise<SolveCircuitResponse> {
+    return this.request<SolveCircuitPayload, SolveCircuitResponse>(
+      '/api/solve-circuit', 'POST', payload
     );
   }
 

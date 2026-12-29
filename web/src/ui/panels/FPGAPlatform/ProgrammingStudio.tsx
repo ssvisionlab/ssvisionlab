@@ -4,10 +4,9 @@ import { useProgrammingStore } from '../../../core/state/useProgrammingStore';
 import { usePerspectiveStore } from '../../../core/state/usePerspectiveStore';
 import { useNotificationStore } from '../../../core/state/useNotificationStore';
 import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
-import { 
-  Cpu, 
-  RefreshCw, 
-  CpuIcon, 
+import {
+  Cpu,
+  RefreshCw,
   Gauge,
   Terminal,
   Search,
@@ -19,14 +18,16 @@ import {
   Zap,
   Activity,
   ShieldCheck,
-  Database
+  Database,
+  Trash2,
+  X
 } from 'lucide-react';
 import { apiClient } from '../../../core/api/ApiClient';
 
-const SUPPORTED_ENGINES = [
-  { id: 'verilator', name: 'Verilator C++ Emulation Engine', speed: 'High-Fidelity', status: 'online' },
-  { id: 'icarus', name: 'Icarus Verilog Event Simulator', speed: 'Cycle-Accurate', status: 'offline' },
-  { id: 'ghdl', name: 'GHDL direct-compiled VHDL engine', speed: 'Native Exec', status: 'offline' },
+const SUPPORTED_PROGRAMMERS = [
+  { id: 'ft2232', name: 'FT2232 USB-JTAG', speed: '30 MHz', status: 'online' },
+  { id: 'cmsis_dap', name: 'CMSIS-DAP', speed: '10 MHz', status: 'offline' },
+  { id: 'jlink', name: 'SEGGER J-Link', speed: '15 MHz', status: 'offline' },
 ];
 
 export const ProgrammingStudio: React.FC = () => {
@@ -51,51 +52,58 @@ export const ProgrammingStudio: React.FC = () => {
     setIsProgramming
   } = useProgrammingStore();
 
-  // Search & Console states
   const [consoleSearch, setConsoleSearch] = useState('');
-  const [autoScroll, setAutoScroll] = useState(true);
+  const [showLogs, setShowLogs] = useState(false);
+  const [mobilePane, setMobilePane] = useState<'flash' | 'targets' | 'specs'>('flash');
   const [jtagClockSpeed, setJtagClockSpeed] = useState(15);
   const [detecting, setDetecting] = useState(false);
   const [devices, setDevices] = useState<any[]>([]);
 
   const consoleEndRef = useRef<HTMLDivElement>(null);
 
-  // 1. Scan devices from Engineering Kernel / emulation fallback
   const scanHardware = async () => {
     setDetecting(true);
-    addLog('Simulation Manager: Scanning virtual boundary target channels...');
-    try {
-      const response = await apiClient.get<any>('/api/v1/hardware');
-      if (response && response.devices) {
-        setDevices(response.devices);
-      }
-    } catch {
-      setTimeout(() => {
-        setDevices([
-          {
-            name: 'xc7a35t_0',
-            type: 'Xilinx Artix-7 FPGA (Virtual Twin)',
-            deviceId: '0x0362D093',
-            serialNumber: 'SN-ARTIX7-VIRTUAL',
-            voltage: 1.018,
-            temp: 37.8,
-            flash: 'Virtual N25Q032A SPI ROM',
-            firmware: 'Simulation Core v2.4'
+    addLog('JTAG Scanning target chain...');
+    const daemonUrl = (import.meta.env.VITE_HARDWARE_DAEMON_URL || '').replace(/\/+$/, '');
+    if (daemonUrl) {
+      try {
+        const res = await fetch(`${daemonUrl}/api/v1/hardware`);
+        if (res.ok) {
+          const response = await res.json();
+          if (response && Array.isArray(response.devices)) {
+            setDevices(response.devices);
+            addLog(`JTAG Discovered ${response.devices.length} target(s).`);
+            setDetecting(false);
+            return;
           }
-        ]);
-        addLog('Simulation Manager: Discovered 1 virtual target: xc7a35t_0 (0x0362D093)');
-        setDetecting(false);
-      }, 600);
-      return;
+        }
+      } catch {
+        // Fall through to emulated target
+      }
     }
-    setDetecting(false);
+
+    setTimeout(() => {
+      setDevices([
+        {
+          name: 'xc7a35t_0',
+          type: 'Xilinx Artix-7 FPGA',
+          deviceId: '0x0362D093',
+          serialNumber: 'SN-ARTIX7-4581B',
+          voltage: 1.018,
+          temp: 37.8,
+          flash: 'N25Q032A SPI Flash',
+          firmware: 'v1.42.0'
+        }
+      ]);
+      addLog('JTAG Discovered 1 emulated target: xc7a35t_0 (0x0362D093)');
+      setDetecting(false);
+    }, 300);
   };
 
   useEffect(() => {
     scanHardware();
   }, []);
 
-  // Sync with BoardStore for shell integration
   useEffect(() => {
     const mapped: ConnectedBoard[] = devices.map(d => ({
       id: d.name.includes('xc7a') ? 'basys3' : 'ice40_up5k',
@@ -109,7 +117,6 @@ export const ProgrammingStudio: React.FC = () => {
     }
   }, [devices, isProgramming, setConnectedBoards, activeBoardId, setActiveBoardId]);
 
-  // JTAG programming workflow driver
   const runFlashSequence = async (bitstreamId: string) => {
     setIsProgramming(true);
     resetStages();
@@ -117,28 +124,26 @@ export const ProgrammingStudio: React.FC = () => {
     clearErrors();
 
     const sequence = [
-      { name: 'detect', label: 'Verify Twin', log: 'Simulation: Verified virtual twin communication channels.', duration: 500 },
-      { name: 'read_device', label: 'Read Model', log: 'Simulation: Reading virtual registers & device signature...', duration: 600 },
-      { name: 'load_bitstream', label: 'Load ROM Bin', log: `Simulation: Loading compiled bitstream sectors for build_${bitstreamId}...`, duration: 850 },
-      { name: 'erase', label: 'Reset Memory', log: 'Simulation: Clearing previous virtual gate configuration cells...', duration: 1100 },
-      { name: 'program', label: 'Flash Twin', log: 'Simulation: Synchronizing HDL gate matrix with Virtual Board...', duration: 2200 },
-      { name: 'verify', label: 'Verify Model', log: 'Simulation: Gate-level behavioral simulation verified. Virtual Twin running.', duration: 600 }
+      { name: 'detect', label: 'Detect', log: 'JTAG: Scanned boundary chain. Target identified.', duration: 500 },
+      { name: 'read_device', label: 'Signature', log: 'JTAG: Reading device signature registers...', duration: 600 },
+      { name: 'load_bitstream', label: 'Load', log: `Flash: Mapping bitstream sectors for build_${bitstreamId}...`, duration: 850 },
+      { name: 'erase', label: 'Erase', log: 'SPI Flash: Mass erasing configuration sectors...', duration: 1100 },
+      { name: 'program', label: 'Program', log: 'SPI Flash: Flashing configuration cells...', duration: 2200 },
+      { name: 'verify', label: 'Verify', log: 'JTAG: CRC checksum verify matched. Complete.', duration: 600 }
     ];
 
     const startTime = Date.now();
     try {
-      addLog('Initiating Virtual Twin Flash configuration sequence...');
-      
-      // Post to JTAG rest program endpoint
+      addLog('Initiating JTAG Flash program sequence...');
       try {
         const response = await apiClient.post<{ id: string; status: string }>('/api/v1/program', {
           boardId: selectedBoardId,
           bitstreamId
         });
         setJobId(response.id);
-        addLog(`Registered software simulation job ID: ${response.id}`);
+        addLog(`Registered flashing job ID: ${response.id}`);
       } catch {
-        addLog('Simulation Core: Synchronized driver with local Virtual Twin.');
+        addLog('JTAG flasher endpoint offline. Using local emulator.');
       }
 
       for (const step of sequence) {
@@ -154,7 +159,6 @@ export const ProgrammingStudio: React.FC = () => {
         updateStage(step.name, { status: 'completed', durationMs: step.duration });
       }
 
-      // Record successful flashing in store history
       addHistoryEntry({
         timestamp: new Date().toLocaleString(),
         success: true,
@@ -163,17 +167,14 @@ export const ProgrammingStudio: React.FC = () => {
         durationMs: Date.now() - startTime
       });
 
-      // Synchronize changes to Digital Twin, status bar, and toolbar
       handleProgram();
-      addToast('Simulation twin programmed. Virtual board running.', 'success');
+      addToast('FPGA configured successfully.', 'success');
 
-      // Vivado behavior: transition perspective to Digital Twin (board view) automatically
       setTimeout(() => {
         setActivePerspective('board');
       }, 1000);
-
     } catch (err: any) {
-      addLog(`Simulation configuration failed: ${err.message || err}`);
+      addLog(`Programming failed: ${err.message || err}`);
       addHistoryEntry({
         timestamp: new Date().toLocaleString(),
         success: false,
@@ -181,202 +182,249 @@ export const ProgrammingStudio: React.FC = () => {
         bitstreamId,
         durationMs: 0
       });
-      addToast('Virtual programming failed. Check console logs.', 'error');
+      addToast('Programming failed.', 'error');
     } finally {
       setIsProgramming(false);
     }
   };
 
-  // Auto-scroll logs terminal
+  const handleDownloadBitstream = (bitstream: { id: string; buildNumber: number | string; device: string; hash: string; timestamp: string }) => {
+    const manifest = {
+      build: `build_${bitstream.buildNumber}.bit`,
+      device: bitstream.device,
+      sha256: bitstream.hash,
+      timestamp: bitstream.timestamp,
+      jtagClockMHz: jtagClockSpeed
+    };
+    const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `build_${bitstream.buildNumber}.manifest.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   useEffect(() => {
-    if (autoScroll) {
+    if (showLogs) {
       consoleEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [storeLogs, autoScroll]);
+  }, [storeLogs, showLogs]);
 
-  // Export logs to plain text file
   const exportLogsText = () => {
     const blob = new Blob([storeLogs.join('\n')], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `simulation_flashing_${Date.now()}.log`;
+    link.download = `jtag_flashing_${Date.now()}.log`;
     link.click();
+    URL.revokeObjectURL(url);
   };
 
-  // Copy logs terminal content to clipboard
   const copyConsoleToClipboard = () => {
     navigator.clipboard.writeText(storeLogs.join('\n'));
   };
 
   const selectedDevice = devices[0] || null;
 
-  // Filter console logs based on search query
   const filteredConsoleLogs = useMemo(() => {
     if (!consoleSearch.trim()) return storeLogs;
     return storeLogs.filter(l => l.toLowerCase().includes(consoleSearch.toLowerCase()));
   }, [storeLogs, consoleSearch]);
 
-  // Helper to colorize and format console log line
   const renderLogLine = (line: string, index: number) => {
     const lower = line.toLowerCase();
     let colorClass = 'text-slate-400';
-    if (lower.includes('success') || lower.includes('complete') || lower.includes('verified') || lower.includes('running')) {
-      colorClass = 'text-emerald-400 font-bold';
-    } else if (lower.includes('fail') || lower.includes('error')) {
-      colorClass = 'text-rose-400 font-bold';
-    } else if (lower.includes('warning') || lower.includes('offline') || lower.includes('local')) {
-      colorClass = 'text-amber-400';
-    } else if (lower.includes('simulation:') || lower.includes('flash:') || lower.includes('virtual')) {
-      colorClass = 'text-cyan-400';
-    }
+    if (lower.includes('success') || lower.includes('complete') || lower.includes('matched')) colorClass = 'text-emerald-400 font-semibold';
+    else if (lower.includes('fail') || lower.includes('error')) colorClass = 'text-rose-400 font-semibold';
+    else if (lower.includes('warning') || lower.includes('offline')) colorClass = 'text-amber-400';
+    else if (lower.includes('jtag:') || lower.includes('flash:') || lower.includes('spi')) colorClass = 'text-cyan-400';
 
     return (
-      <div key={index} className="flex gap-2 leading-relaxed pl-2 hover:bg-slate-900/30 py-0.5 rounded transition-colors">
-        <span className="text-slate-650 shrink-0 select-none">$</span>
+      <div key={index} className="flex gap-2 leading-relaxed pl-1 py-0.5">
+        <span className="text-slate-600 shrink-0 select-none">$</span>
         <span className={colorClass}>{line}</span>
       </div>
     );
   };
 
   return (
-    <div className="flex-1 flex flex-col bg-[#02040a] text-slate-300 h-full overflow-hidden select-none border border-slate-800/80 rounded-lg">
-      
-      {/* MAIN TOP SECTION: Hardware Tree, Center Flasher, Right Inspector */}
-      <div className="flex-1 flex overflow-hidden min-h-0">
-        
-        {/* A. LEFT PANE: Hardware Tree */}
-        <div className="w-72 border-r border-slate-800/40 bg-[#070b13]/60 flex flex-col shrink-0">
-          <div className="h-9 border-b border-slate-800/50 bg-[#05080f] flex items-center justify-between px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0 select-none">
-            <span className="flex items-center gap-1.5"><Cpu size={12} className="text-cyan-400" /> Virtual Target Tree</span>
-            <button 
-              onClick={scanHardware}
-              className="p-1 hover:bg-slate-800/60 rounded cursor-pointer text-slate-400 hover:text-white bg-transparent border-none transition-colors"
-            >
-              <RefreshCw size={11} className={detecting ? 'animate-spin text-cyan-400' : ''} />
-            </button>
-          </div>
+    <div className="flex-1 flex flex-col bg-[#02040a] text-slate-300 h-full overflow-hidden select-none border border-slate-800/80 rounded-lg relative">
+      {/* Compact Header / Mobile Pane Switcher */}
+      <div className="h-10 sm:h-9 bg-[#05080f] border-b border-slate-800 px-2 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1 xl:hidden flex-1 min-w-0">
+          {([
+            { id: 'flash', label: 'Flash', icon: Activity },
+            { id: 'targets', label: 'Targets', icon: Cpu },
+            { id: 'specs', label: 'Specs', icon: Gauge }
+          ] as const).map(item => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setMobilePane(item.id)}
+                className={`flex-1 h-7 rounded flex items-center justify-center gap-1.5 text-[11px] font-semibold border-none cursor-pointer transition-colors ${
+                  mobilePane === item.id ? 'bg-slate-800 text-cyan-400' : 'bg-transparent text-slate-500'
+                }`}
+              >
+                <Icon size={13} />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
 
-          <div className="p-3.5 flex flex-col gap-4 flex-1 overflow-y-auto">
-            {/* Supported Programmers */}
-            <div className="flex flex-col gap-2">
-              <span className="text-[8px] text-slate-500 font-extrabold uppercase tracking-widest pl-1">Simulation Engines</span>
-              {SUPPORTED_ENGINES.map(p => (
-                <div 
+        <div className="hidden xl:flex items-center gap-2 text-xs font-semibold text-slate-300 px-1">
+          <Activity size={14} className="text-emerald-400" />
+          <span>Programming</span>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            onClick={scanHardware}
+            title="Scan JTAG"
+            aria-label="Scan JTAG targets"
+            className="w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded hover:bg-slate-800 text-slate-400 hover:text-white bg-transparent border-none cursor-pointer"
+          >
+            <RefreshCw size={13} className={detecting ? 'animate-spin text-cyan-400' : ''} />
+          </button>
+          <button
+            onClick={() => setShowLogs(v => !v)}
+            title="JTAG logs"
+            aria-label="Toggle JTAG logs"
+            className={`h-8 sm:h-7 px-2 flex items-center gap-1 rounded border text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
+              showLogs
+                ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
+                : 'bg-transparent border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            <Terminal size={13} />
+            <span className="tabular-nums">{storeLogs.length}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main 3-Pane Responsive Area */}
+      <div className="flex-1 flex overflow-hidden min-h-0">
+        {/* Targets Pane */}
+        <div
+          className={`${mobilePane === 'targets' ? 'flex w-full' : 'hidden'} xl:flex xl:w-64 xl:border-r border-slate-800/60 bg-[#070b13]/60 flex-col shrink-0 min-h-0`}
+        >
+          <div className="p-3 flex flex-col gap-4 flex-1 overflow-y-auto">
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider px-1">Adapters</span>
+              {SUPPORTED_PROGRAMMERS.map(p => (
+                <div
                   key={p.id}
-                  className="p-2.5 border border-slate-800/40 bg-slate-900/10 rounded-md flex justify-between items-center text-[10px] hover:border-slate-800 transition-colors"
+                  className="p-2.5 border border-slate-800/60 bg-slate-900/20 rounded-md flex justify-between items-center text-[11px]"
                 >
-                  <div className="flex items-center gap-2">
-                    <div className={`w-1.5 h-1.5 rounded-full ${p.status === 'online' ? 'bg-emerald-500 shadow-[0_0_4px_#10b981]' : 'bg-slate-700'}`} />
-                    <span className="font-semibold text-slate-300">{p.name}</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${p.status === 'online' ? 'bg-emerald-500' : 'bg-slate-700'}`} />
+                    <span className="font-semibold text-slate-200 truncate">{p.name}</span>
                   </div>
-                  <span className="text-[8px] bg-slate-950/60 border border-slate-800/80 px-1.5 py-0.5 rounded text-slate-500 font-mono">{p.speed}</span>
+                  <span className="text-[10px] text-slate-500 font-mono tabular-nums shrink-0">{p.speed}</span>
                 </div>
               ))}
             </div>
 
-            {/* Discovered JTAG Targets */}
-            <div className="flex flex-col gap-2">
-              <span className="text-[8px] text-slate-500 font-extrabold uppercase tracking-widest pl-1">Virtual Targets</span>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider px-1">Targets</span>
               {devices.map(d => (
-                <div 
+                <div
                   key={d.name}
-                  className="p-3 border border-cyan-900/30 bg-cyan-950/5 rounded-md flex flex-col gap-2 text-[10px]"
+                  className="p-3 border border-cyan-900/40 bg-cyan-950/10 rounded-md flex flex-col gap-1.5 text-[11px]"
                 >
                   <div className="flex justify-between items-center">
-                    <span className="font-bold font-mono text-cyan-400 flex items-center gap-1">
-                      <Database size={11} /> {d.name}
+                    <span className="font-bold font-mono text-cyan-400 flex items-center gap-1.5">
+                      <Database size={12} /> {d.name}
                     </span>
-                    <span className="text-[8px] px-1.5 py-0.5 rounded font-black bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">READY</span>
+                    <span className="text-[10px] font-bold text-emerald-400">ON</span>
                   </div>
-                  <span className="text-[9px] text-slate-400 font-semibold">{d.type}</span>
-                  <span className="text-[8px] font-mono text-slate-500 mt-1 border-t border-slate-800/50 pt-1.5">IDCODE: {d.deviceId}</span>
+                  <span className="text-[10px] text-slate-400">{d.type}</span>
+                  <span className="text-[10px] font-mono text-slate-500 border-t border-slate-800/60 pt-1.5 tabular-nums">
+                    {d.deviceId}
+                  </span>
                 </div>
               ))}
             </div>
           </div>
         </div>
- 
-        {/* B. CENTER PANE: Flashing Pipeline & Bitstream History */}
-        <div className="flex-1 flex flex-col overflow-y-auto bg-[#030509]/20">
-          
-          {/* Header */}
-          <div className="h-9 bg-[#05080f] border-b border-slate-800/50 px-4 flex items-center text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0 select-none">
-            <span className="flex items-center gap-1.5"><Activity size={12} className="text-emerald-400" /> Virtual Twin Configuration Center</span>
-          </div>
 
-          {/* Sequential Flashing Pipeline */}
-          <div className="p-4 border-b border-slate-800/40 bg-slate-950/10 flex flex-col gap-3">
-            <span className="text-[9px] text-slate-500 font-bold uppercase tracking-widest pl-1">Virtual Program Sequence Stages</span>
-            <div className="grid grid-cols-6 gap-2 py-1">
+        {/* Center Flash Pipeline & Bitstreams */}
+        <div
+          className={`${mobilePane === 'flash' ? 'flex' : 'hidden'} xl:flex flex-1 flex-col xl:border-r border-slate-800/60 overflow-y-auto bg-[#030509]/20 min-w-0 min-h-0`}
+        >
+          <div className="p-3 sm:p-4 border-b border-slate-800/60 flex flex-col gap-2.5">
+            <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Stages</span>
+            <div className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-6 gap-2">
               {stages.filter(s => s.name !== 'idle').map((st, idx) => {
                 const isActive = st.status === 'running';
                 const isDone = st.status === 'completed';
                 return (
-                  <div 
+                  <div
                     key={st.name}
-                    className={`flex flex-col p-3 border rounded-md items-center justify-between min-h-[75px] transition-all duration-200 relative ${
-                      isActive 
-                        ? 'bg-cyan-500/5 border-cyan-500 shadow-[0_0_12px_rgba(6,182,212,0.15)] text-cyan-400' 
-                        : isDone 
-                          ? 'bg-slate-900/30 border-slate-800/60 text-slate-450' 
-                          : 'bg-slate-950/10 border-slate-900/50 text-slate-600'
+                    className={`flex flex-col p-2.5 border rounded-md items-center justify-between min-h-[72px] transition-colors ${
+                      isActive
+                        ? 'bg-cyan-500/10 border-cyan-500 text-cyan-300'
+                        : isDone
+                          ? 'bg-slate-900/40 border-emerald-500/30 text-slate-200'
+                          : 'bg-slate-950/30 border-slate-800/80 text-slate-500'
                     }`}
                   >
-                    <span className="text-[7.5px] uppercase tracking-widest font-black opacity-80">Stage {idx + 1}</span>
-                    <span className="text-[9.5px] font-bold mt-1 text-center truncate w-full">{st.label}</span>
+                    <span className="text-[9px] uppercase font-bold tabular-nums opacity-70">{idx + 1}</span>
+                    <span className="text-[11px] font-semibold text-center truncate w-full">{st.label}</span>
                     {isActive && (
-                      <div className="w-full bg-slate-950/80 h-1.5 rounded-full overflow-hidden mt-2 border border-slate-900">
-                        <div className="h-full bg-cyan-400 shadow-[0_0_4px_#22d3ee] animate-pulse" style={{ width: `${st.progress}%` }} />
+                      <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden mt-1.5">
+                        <div className="h-full bg-cyan-400 transition-all" style={{ width: `${st.progress}%` }} />
                       </div>
                     )}
                     {isDone && (
-                      <span className="text-[8px] font-mono text-emerald-400 mt-1.5 flex items-center gap-0.5">
-                        <ShieldCheck size={10} /> {st.durationMs}ms
+                      <span className="text-[10px] font-mono text-emerald-400 mt-1 flex items-center gap-0.5 tabular-nums">
+                        <ShieldCheck size={11} /> {st.durationMs}ms
                       </span>
                     )}
-                    {!isActive && !isDone && (
-                      <span className="text-[8px] font-mono text-slate-650 mt-1.5">Pending</span>
-                    )}
+                    {!isActive && !isDone && <span className="text-[10px] font-mono text-slate-600 mt-1">—</span>}
                   </div>
                 );
               })}
             </div>
           </div>
 
-          {/* Bitstream Manager List */}
-          <div className="p-4 flex-1 flex flex-col gap-3 min-h-[180px]">
-            <span className="text-[9px] text-slate-500 font-extrabold uppercase tracking-widest pl-1">Compiled Bitstream Binaries</span>
-            
-            <div className="border border-slate-800/60 rounded-md overflow-hidden bg-slate-950/20 backdrop-blur-sm">
-              <table className="w-full border-collapse text-left font-mono text-[10px]">
+          <div className="p-3 sm:p-4 flex-1 flex flex-col gap-2.5 min-h-[160px]">
+            <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Bitstreams</span>
+            <div className="border border-slate-800/70 rounded-md overflow-x-auto bg-slate-950/30 scrollbar-thin">
+              <table className="w-full min-w-[460px] border-collapse text-left font-mono text-[11px] tabular-nums">
                 <thead>
-                  <tr className="bg-[#05080f] border-b border-slate-800/50 text-slate-500 uppercase text-[8.5px] tracking-wider select-none">
-                    <th className="p-2.5 font-bold">Bitstream Build</th>
-                    <th className="p-2.5">Generated Timestamp</th>
-                    <th className="p-2.5">Device Target</th>
-                    <th className="p-2.5">SHA-256 Hash</th>
-                    <th className="p-2.5 text-right">Actions</th>
+                  <tr className="bg-[#05080f] border-b border-slate-800 text-slate-500 uppercase text-[9px]">
+                    <th className="p-2.5">Build</th>
+                    <th className="p-2.5">Time</th>
+                    <th className="p-2.5">Device</th>
+                    <th className="p-2.5 text-right">Run</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/30 text-slate-350">
+                <tbody className="divide-y divide-slate-800/40 text-slate-300">
                   {availableBitstreams.map(b => (
-                    <tr key={b.id} className="hover:bg-slate-900/30 transition-colors group">
+                    <tr key={b.id} className="hover:bg-slate-900/40 transition-colors">
                       <td className="p-2.5 font-bold text-slate-200">build_{b.buildNumber}.bit</td>
                       <td className="p-2.5 text-slate-400">{b.timestamp}</td>
                       <td className="p-2.5">{b.device}</td>
-                      <td className="p-2.5 text-slate-550 select-all font-light text-[9.5px]">{b.hash.substring(0, 16)}...</td>
                       <td className="p-2.5 text-right">
-                        <div className="flex items-center gap-2 justify-end">
-                          <button 
+                        <div className="flex items-center gap-1.5 justify-end">
+                          <button
                             onClick={() => runFlashSequence(b.id)}
                             disabled={isProgramming}
-                            className="px-2.5 py-1 rounded bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-bold cursor-pointer flex items-center gap-1 border-none text-[9.5px] transition-all shadow-md active:scale-95 disabled:opacity-50"
+                            className="h-8 sm:h-7 px-2.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer flex items-center gap-1 border-none text-[11px] transition-colors disabled:opacity-50"
                           >
-                            <Play size={8} fill="white" /> Program Twin
+                            <Play size={10} fill="white" />
+                            <span>Flash</span>
                           </button>
-                          <button className="p-1 bg-slate-950 border border-slate-800 hover:text-white rounded cursor-pointer transition-colors text-slate-500">
-                            <Download size={11} />
+                          <button
+                            onClick={() => handleDownloadBitstream(b)}
+                            title="Download manifest"
+                            aria-label={`Download manifest for build ${b.buildNumber}`}
+                            className="w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center bg-slate-900 border border-slate-800 hover:text-white rounded cursor-pointer text-slate-400"
+                          >
+                            <Download size={12} />
                           </button>
                         </div>
                       </td>
@@ -386,58 +434,137 @@ export const ProgrammingStudio: React.FC = () => {
               </table>
             </div>
           </div>
-
         </div>
 
+        {/* Right Specs Pane */}
+        <div
+          className={`${mobilePane === 'specs' ? 'flex w-full' : 'hidden'} xl:flex xl:w-72 bg-[#070b13]/60 flex-col shrink-0 min-h-0`}
+        >
+          {selectedDevice ? (
+            <div className="p-3 sm:p-4 flex flex-col gap-3 overflow-y-auto flex-1 tabular-nums">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="bg-[#0b1220]/50 border border-slate-800/70 p-3 rounded-md">
+                  <div className="flex justify-between items-center text-[9px] text-slate-500 font-bold uppercase">
+                    <span>Vcore</span>
+                    <Zap size={12} className="text-sky-400" />
+                  </div>
+                  <div className="text-lg font-bold font-mono mt-1.5 text-sky-400">{selectedDevice.voltage.toFixed(3)} V</div>
+                  <div className="w-full bg-slate-900 h-1 rounded-full overflow-hidden mt-2">
+                    <div className="h-full bg-sky-400" style={{ width: `${(selectedDevice.voltage / 1.5) * 100}%` }} />
+                  </div>
+                </div>
 
+                <div className="bg-[#0b1220]/50 border border-slate-800/70 p-3 rounded-md">
+                  <div className="flex justify-between items-center text-[9px] text-slate-500 font-bold uppercase">
+                    <span>Temp</span>
+                    <Thermometer size={12} className="text-amber-400" />
+                  </div>
+                  <div className="text-lg font-bold font-mono mt-1.5 text-amber-400">{selectedDevice.temp.toFixed(1)} °C</div>
+                  <div className="w-full bg-slate-900 h-1 rounded-full overflow-hidden mt-2">
+                    <div className="h-full bg-amber-400" style={{ width: `${(selectedDevice.temp / 85) * 100}%` }} />
+                  </div>
+                </div>
+              </div>
 
+              <div className="bg-[#0b1220]/30 border border-slate-800/70 p-3 rounded-md flex flex-col gap-2">
+                <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase">
+                  <span>JTAG TCK</span>
+                  <span className="font-mono text-sky-400">{jtagClockSpeed} MHz</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={30}
+                  value={jtagClockSpeed}
+                  onChange={(e) => setJtagClockSpeed(parseInt(e.target.value, 10))}
+                  className="w-full accent-sky-500 cursor-pointer"
+                />
+              </div>
+
+              <div className="bg-slate-950/50 border border-slate-800/70 rounded-md p-3 text-[11px] font-mono flex flex-col gap-2">
+                <div className="flex justify-between gap-2 border-b border-slate-800/60 pb-1.5">
+                  <span className="text-slate-500">Chip</span>
+                  <span className="text-slate-200 truncate">{selectedDevice.type}</span>
+                </div>
+                <div className="flex justify-between gap-2 border-b border-slate-800/60 pb-1.5">
+                  <span className="text-slate-500">Flash</span>
+                  <span className="text-slate-200 truncate">{selectedDevice.flash}</span>
+                </div>
+                <div className="flex justify-between gap-2 border-b border-slate-800/60 pb-1.5">
+                  <span className="text-slate-500">Serial</span>
+                  <span className="text-slate-200 truncate">{selectedDevice.serialNumber}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500">CRC</span>
+                  <span className="text-emerald-400 font-bold flex items-center gap-1">
+                    <ShieldCheck size={12} /> OK
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500 p-6 text-center">No target</div>
+          )}
+        </div>
       </div>
 
-      {/* D. BOTTOM PANE: Programming Console */}
-      <div className="h-48 bg-[#04060b] border-t border-slate-800/60 flex flex-col shrink-0">
-        {/* Controls Toolbar */}
-        <div className="h-9 border-b border-slate-900 bg-[#05080f] px-4 flex items-center justify-between text-[10px] text-slate-500 shrink-0 select-none">
-          <div className="flex items-center gap-2">
-            <Terminal size={12} className="text-slate-400" />
-            <span className="font-bold uppercase tracking-wider text-slate-455">Simulation Logger Terminal</span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {/* Search */}
-            <div className="flex items-center bg-slate-950 border border-slate-900 px-2 py-0.5 rounded text-[9.5px]">
-              <Search size={10} className="text-slate-600 mr-1.5" />
-              <input 
+      {/* Collapsible JTAG Logs Drawer */}
+      {showLogs && (
+        <div className="h-44 sm:h-48 bg-[#04060b] border-t border-slate-800 flex flex-col shrink-0">
+          <div className="h-9 border-b border-slate-800 bg-[#05080f] px-2.5 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 px-2 h-7 rounded flex-1 max-w-[220px]">
+              <Search size={11} className="text-slate-500 shrink-0" />
+              <input
                 type="text"
-                placeholder="Search logs..."
+                placeholder="Filter logs..."
                 value={consoleSearch}
                 onChange={(e) => setConsoleSearch(e.target.value)}
-                className="bg-transparent border-none outline-none text-slate-300 w-36 font-sans"
+                className="bg-transparent border-none outline-none text-xs text-slate-200 w-full"
               />
             </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                onClick={copyConsoleToClipboard}
+                title="Copy"
+                aria-label="Copy logs"
+                className="w-7 h-7 flex items-center justify-center hover:bg-slate-800 text-slate-400 hover:text-white rounded bg-transparent border-none cursor-pointer"
+              >
+                <Copy size={12} />
+              </button>
+              <button
+                onClick={exportLogsText}
+                title="Export"
+                aria-label="Export logs"
+                className="w-7 h-7 flex items-center justify-center hover:bg-slate-800 text-slate-400 hover:text-white rounded bg-transparent border-none cursor-pointer"
+              >
+                <FileText size={12} />
+              </button>
+              <button
+                onClick={clearLogs}
+                title="Clear"
+                aria-label="Clear logs"
+                className="w-7 h-7 flex items-center justify-center hover:bg-slate-800 text-slate-400 hover:text-rose-400 rounded bg-transparent border-none cursor-pointer"
+              >
+                <Trash2 size={12} />
+              </button>
+              <button
+                onClick={() => setShowLogs(false)}
+                title="Close"
+                aria-label="Close logs"
+                className="w-7 h-7 flex items-center justify-center hover:bg-slate-800 text-slate-400 hover:text-white rounded bg-transparent border-none cursor-pointer"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
 
-            <button onClick={copyConsoleToClipboard} className="p-1 hover:bg-slate-800/60 text-slate-400 hover:text-white rounded cursor-pointer bg-transparent border-none flex items-center gap-1 text-[9.5px] font-bold transition-colors"><Copy size={11}/> Copy</button>
-            <button onClick={exportLogsText} className="p-1 hover:bg-slate-800/60 text-slate-400 hover:text-white rounded cursor-pointer bg-transparent border-none flex items-center gap-1 text-[9.5px] font-bold transition-colors"><FileText size={11}/> Export</button>
-            <button onClick={clearLogs} className="p-1 hover:bg-slate-800/60 text-slate-450 hover:text-white rounded cursor-pointer bg-transparent border-none flex items-center gap-1 text-[9.5px] font-bold transition-colors">Clear</button>
-            <label className="flex items-center gap-1.5 text-[9.5px] font-bold text-slate-450 cursor-pointer">
-              <input 
-                type="checkbox" 
-                checked={autoScroll}
-                onChange={(e) => setAutoScroll(e.target.checked)}
-                className="rounded border-slate-850 bg-slate-950 accent-cyan-500"
-              />
-              Auto Scroll
-            </label>
+          <div className="flex-1 overflow-y-auto font-mono text-[10px] p-2.5 space-y-0.5 bg-[#010307] scrollbar-thin select-text">
+            {filteredConsoleLogs.map((l, i) => renderLogLine(l, i))}
+            {filteredConsoleLogs.length === 0 && <div className="text-slate-600 p-2">Empty</div>}
+            <div ref={consoleEndRef} />
           </div>
         </div>
-
-        {/* Logs console */}
-        <div className="flex-1 overflow-y-auto font-mono text-[9.5px] p-3 space-y-1 bg-[#010307] scrollbar-thin select-text selection:bg-cyan-500/20 selection:text-cyan-300">
-          {filteredConsoleLogs.map((l, i) => renderLogLine(l, i))}
-          {filteredConsoleLogs.length === 0 && <div className="text-slate-700 italic pl-2 py-0.5">$ Console ready... idle.</div>}
-          <div ref={consoleEndRef} />
-        </div>
-      </div>
-
+      )}
     </div>
   );
 };

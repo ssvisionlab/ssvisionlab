@@ -56,6 +56,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     python3-pip \
     && pip3 install --no-cache-dir --break-system-packages --prefer-binary esptool \
+    && pip3 install --no-cache-dir --break-system-packages numpy \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user for security best practices.
@@ -69,6 +70,7 @@ USER appuser
 
 # Copy the compiled binary from the builder stage to a standard location.
 COPY --from=builder /engineering-kernel /usr/local/bin/engineering-kernel
+COPY --chown=appuser:appuser solver/solve_circuit_cli.py /app/solver/solve_circuit_cli.py
 
 # Expose Gin API Server Port
 EXPOSE 8080

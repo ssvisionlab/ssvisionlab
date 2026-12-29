@@ -1,5 +1,5 @@
 import { Workspace } from './Workspace';
-import { DeleteComponentCommand, DuplicateComponentCommand, DeleteWireCommand } from '../commands/Command';
+import { DeleteComponentCommand, DuplicateComponentCommand, DeleteWireCommand, UpdateComponentPropertiesCommand } from '../commands/Command';
 import { Component } from '../../electronics/component/Component';
 
 export class ShortcutManager {
@@ -42,6 +42,31 @@ export class ShortcutManager {
     }
 
     const isCtrlOrMeta = e.ctrlKey || e.metaKey;
+
+    // R -> Rotate selected components 90° clockwise
+    if ((e.key === 'r' || e.key === 'R') && !isCtrlOrMeta && !e.altKey) {
+      const selectedComps = this.workspace.selection.selectedComponents;
+      if (selectedComps.length > 0) {
+        e.preventDefault();
+        const deltas = selectedComps.map(comp => {
+          const prevTransform = JSON.parse(JSON.stringify(comp.transform));
+          return {
+            componentId: comp.id,
+            previousTransform: prevTransform,
+            newTransform: {
+              ...prevTransform,
+              rotation: ((prevTransform.rotation || 0) + 90) % 360,
+            },
+          };
+        });
+        void this.workspace.commandManager.execute(
+          new UpdateComponentPropertiesCommand(this.workspace, deltas, () => {
+            this.workspace.emit('stateRestore', { reason: 'simulation' });
+          })
+        );
+      }
+      return;
+    }
 
     // Ctrl + Z -> Undo
     if ((e.key === 'z' || e.key === 'Z') && isCtrlOrMeta && !e.shiftKey) {
@@ -116,24 +141,34 @@ export class ShortcutManager {
         (this.workspace as any).currentTool = null;
         this.workspace.emit('toolChange' as any, { tool: null });
       } else {
+        this.workspace.selectedWireId = null;
         this.workspace.selection.clear();
+        this.workspace.emit('stateRestore', { reason: 'simulation' });
       }
       return;
     }
 
     // W -> Set tool to wire
-    if ((e.key === 'w' || e.key === 'W') && !isCtrlOrMeta) {
-      const activeEl = document.activeElement;
-      const isTyping = activeEl && (
-        activeEl.tagName === 'INPUT' || 
-        activeEl.tagName === 'TEXTAREA' || 
-        activeEl.getAttribute('contenteditable') === 'true'
-      );
-      if (!isTyping) {
-        e.preventDefault();
-        (this.workspace as any).currentTool = 'wire';
-        this.workspace.emit('toolChange' as any, { tool: 'wire' });
-      }
+    if ((e.key === 'w' || e.key === 'W') && !isCtrlOrMeta && !e.altKey) {
+      e.preventDefault();
+      (this.workspace as any).currentTool = 'wire';
+      this.workspace.emit('toolChange' as any, { tool: 'wire' });
+      return;
+    }
+
+    // J -> Set tool to junction node
+    if ((e.key === 'j' || e.key === 'J') && !isCtrlOrMeta && !e.altKey) {
+      e.preventDefault();
+      (this.workspace as any).currentTool = 'junction';
+      this.workspace.emit('toolChange' as any, { tool: 'junction' });
+      return;
+    }
+
+    // V or S -> Set tool back to default Select/Move tool
+    if ((e.key === 'v' || e.key === 'V' || e.key === 's' || e.key === 'S') && !isCtrlOrMeta && !e.altKey) {
+      e.preventDefault();
+      (this.workspace as any).currentTool = null;
+      this.workspace.emit('toolChange' as any, { tool: null });
       return;
     }
 

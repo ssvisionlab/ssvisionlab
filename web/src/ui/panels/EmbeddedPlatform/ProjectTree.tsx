@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { 
-  Folder, 
-  FolderOpen, 
-  FileCode, 
-  File, 
-  Plus, 
-  Trash2, 
-  ChevronDown, 
+import {
+  Folder,
+  FolderOpen,
+  FileCode,
+  File,
+  Plus,
+  Trash2,
+  ChevronDown,
   ChevronRight,
-  Cpu
+  Cpu,
+  X,
+  Check
 } from 'lucide-react';
 import { EmbeddedProject, EmbeddedFile } from './types';
 
@@ -18,6 +20,7 @@ interface ProjectTreeProps {
   onSelectFile: (path: string) => void;
   onCreateFile: (path: string, content: string) => void;
   onDeleteFile: (path: string) => void;
+  onClose?: () => void;
 }
 
 const SUPPORTED_FOLDERS = [
@@ -37,36 +40,32 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   deviceName,
   onSelectFile,
   onCreateFile,
-  onDeleteFile
+  onDeleteFile,
+  onClose
 }) => {
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({
-    'src': true,
-    'include': true,
-    'drivers': true,
-    'libraries': true,
-    'settings': true
+    src: true,
+    include: true,
+    drivers: true,
+    libraries: true,
+    settings: true
   });
   const [showAddModal, setShowAddModal] = useState<string | null>(null);
   const [newFileName, setNewFileName] = useState('');
+  const [pendingDeletePath, setPendingDeletePath] = useState<string | null>(null);
 
   const toggleFolder = (folder: string) => {
     setExpandedFolders(prev => ({ ...prev, [folder]: !prev[folder] }));
   };
 
-  // Group files into standardized folders
   const filesByFolder = React.useMemo(() => {
     const groups: Record<string, EmbeddedFile[]> = {};
     SUPPORTED_FOLDERS.forEach(f => { groups[f] = []; });
 
     Object.entries(project.files).forEach(([path, file]) => {
-      const parts = path.split('/');
-      const folder = parts[0];
-      if (groups[folder]) {
-        groups[folder].push(file as EmbeddedFile);
-      } else {
-        if (!groups['src']) groups['src'] = [];
-        groups['src'].push(file as EmbeddedFile);
-      }
+      const folder = path.split('/')[0];
+      if (groups[folder]) groups[folder].push(file);
+      else groups.src.push(file);
     });
 
     return groups;
@@ -74,28 +73,24 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   const handleCreateFile = (folder: string) => {
     if (!newFileName.trim()) return;
-    
-    let extension = '.c';
-    if (folder === 'include') {
-      extension = '.h';
-    } else if (folder === 'settings') {
-      extension = '.json';
-    } else if (folder === 'build') {
-      extension = '.makefile';
-    }
 
-    const cleanName = newFileName.trim().endsWith(extension) 
-      ? newFileName.trim() 
+    let extension = '.c';
+    if (folder === 'include') extension = '.h';
+    else if (folder === 'settings') extension = '.json';
+    else if (folder === 'build') extension = '.makefile';
+
+    const cleanName = newFileName.trim().endsWith(extension)
+      ? newFileName.trim()
       : `${newFileName.trim()}${extension}`;
 
     const path = `${folder}/${cleanName}`;
-    
+
     let defaultContent = '';
     if (folder === 'src' || folder === 'drivers' || folder === 'libraries') {
-      defaultContent = `// Embedded System Module: ${cleanName}\n#include "main.h"\n\nvoid ${cleanName.replace(/\.(c|cpp)$/, '')}_init(void) {\n    // Initialize peripheral\n}\n`;
+      defaultContent = `// Module: ${cleanName}\n#include "main.h"\n\nvoid ${cleanName.replace(/\.(c|cpp)$/, '')}_init(void) {\n    // Init\n}\n`;
     } else if (folder === 'include') {
       const macroGuard = `__${cleanName.replace(/\.h$/, '').toUpperCase()}_H__`;
-      defaultContent = `#ifndef ${macroGuard}\n#define ${macroGuard}\n\n// Module Prototypes\nvoid ${cleanName.replace(/\.h$/, '')}_init(void);\n\n#endif // ${macroGuard}\n`;
+      defaultContent = `#ifndef ${macroGuard}\n#define ${macroGuard}\n\nvoid ${cleanName.replace(/\.h$/, '')}_init(void);\n\n#endif\n`;
     } else if (folder === 'settings') {
       defaultContent = `{\n  "name": "${cleanName.replace(/\.json$/, '')}"\n}\n`;
     }
@@ -106,103 +101,117 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#05080f] border-r border-slate-800 text-slate-300 w-full select-none" id="embedded-project-tree">
-      <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800 bg-[#020408] shrink-0">
-        <div className="flex items-center gap-1.5">
-          <Cpu size={14} className="text-amber-400" />
-          <span className="font-extrabold text-[10px] uppercase tracking-wider text-slate-200">Embedded Manager</span>
+    <div className="flex flex-col h-full w-full md:w-56 bg-[#05080f] border-r border-slate-800 text-slate-300 select-none shrink-0" id="embedded-project-tree">
+      <div className="h-10 sm:h-9 flex items-center justify-between px-3 border-b border-slate-800 bg-[#020408] shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Cpu size={14} className="text-amber-400 shrink-0" />
+          <span className="font-bold text-[11px] uppercase tracking-wider text-slate-200 truncate" title={deviceName}>
+            {deviceName.split(' ')[0] || 'Files'}
+          </span>
         </div>
-        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 font-bold border border-amber-400/20 truncate max-w-[100px]" title={deviceName}>
-          {deviceName.split(' ')[0] || 'MCU'}
-        </span>
+        {onClose && (
+          <button
+            onClick={onClose}
+            className="md:hidden p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white bg-transparent border-none cursor-pointer"
+            aria-label="Close files"
+          >
+            <X size={14} />
+          </button>
+        )}
       </div>
 
-      {/* Directory List */}
-      <div className="flex-1 overflow-y-auto py-2 px-1 space-y-1 scrollbar-thin">
+      <div className="flex-1 overflow-y-auto py-2 px-1.5 space-y-0.5 scrollbar-thin">
         {SUPPORTED_FOLDERS.map(folder => {
           const isExpanded = expandedFolders[folder];
           const files = filesByFolder[folder] || [];
 
           return (
             <div key={folder} className="flex flex-col">
-              {/* Folder Row */}
-              <div 
-                className="flex items-center justify-between group px-1 py-1 rounded hover:bg-slate-800/50 cursor-pointer"
+              <div
+                className="flex items-center justify-between group px-1.5 py-1.5 rounded hover:bg-slate-800/50 cursor-pointer"
                 onClick={() => toggleFolder(folder)}
               >
-                <div className="flex items-center gap-1.5 text-xs text-slate-300">
-                  {isExpanded ? <ChevronDown size={14} className="text-slate-500" /> : <ChevronRight size={14} className="text-slate-500" />}
+                <div className="flex items-center gap-1.5 text-xs text-slate-300 min-w-0">
+                  {isExpanded ? <ChevronDown size={13} className="text-slate-500 shrink-0" /> : <ChevronRight size={13} className="text-slate-500 shrink-0" />}
                   {isExpanded ? (
-                    <FolderOpen size={14} className="text-amber-500 fill-amber-500/10" />
+                    <FolderOpen size={14} className="text-amber-500 shrink-0" />
                   ) : (
-                    <Folder size={14} className="text-amber-500 fill-amber-500/5" />
+                    <Folder size={14} className="text-amber-500 shrink-0" />
                   )}
-                  <span className="font-semibold">{folder}/</span>
-                  <span className="text-[10px] text-slate-500">({files.length})</span>
+                  <span className="font-semibold truncate">{folder}</span>
+                  <span className="text-[10px] text-slate-500 tabular-nums">{files.length}</span>
                 </div>
 
-                {/* Add file button on hover */}
                 {['src', 'include', 'drivers', 'libraries'].includes(folder) && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       setShowAddModal(folder);
                     }}
-                    className="p-0.5 hover:bg-slate-700 hover:text-white rounded text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity bg-transparent border-none cursor-pointer"
+                    title={`New file in ${folder}`}
+                    aria-label={`New file in ${folder}`}
+                    className="p-1 hover:bg-slate-700 hover:text-white rounded text-slate-400 opacity-70 md:opacity-0 md:group-hover:opacity-100 transition-opacity bg-transparent border-none cursor-pointer"
                   >
-                    <Plus size={12} />
+                    <Plus size={13} />
                   </button>
                 )}
               </div>
 
-              {/* Add file modal/inline input */}
               {showAddModal === folder && (
                 <div className="p-2 m-1 rounded bg-[#0b0f19] border border-slate-800 flex flex-col gap-1.5">
-                  <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400">Add to {folder}/</span>
                   <input
                     type="text"
                     value={newFileName}
                     onChange={(e) => setNewFileName(e.target.value)}
                     placeholder="filename"
-                    className="w-full px-2 py-1 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100 outline-none focus:border-amber-500"
+                    className="w-full px-2 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100 outline-none focus:border-amber-500"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleCreateFile(folder);
                       if (e.key === 'Escape') setShowAddModal(null);
                     }}
                     autoFocus
                   />
-                  <div className="flex justify-end gap-1.5">
-                    <button 
+                  <div className="flex justify-end gap-1">
+                    <button
                       onClick={() => setShowAddModal(null)}
-                      className="px-2 py-0.5 text-[10px] rounded hover:bg-slate-800 text-slate-400 bg-transparent border-none cursor-pointer"
+                      aria-label="Cancel"
+                      className="p-1 rounded hover:bg-slate-800 text-slate-400 bg-transparent border-none cursor-pointer"
                     >
-                      Cancel
+                      <X size={13} />
                     </button>
-                    <button 
+                    <button
                       onClick={() => handleCreateFile(folder)}
-                      className="px-2 py-0.5 text-[10px] rounded bg-amber-600 hover:bg-amber-500 text-white font-bold border-none cursor-pointer"
+                      aria-label="Create"
+                      className="px-2 py-1 text-[11px] rounded bg-amber-600 hover:bg-amber-500 text-white font-bold border-none cursor-pointer flex items-center gap-1"
                     >
-                      Create
+                      <Check size={12} /> Add
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* Files in folder */}
               {isExpanded && (
                 <div className="pl-4 flex flex-col gap-0.5 mt-0.5">
                   {files.length === 0 ? (
-                    <span className="text-[10px] text-slate-600 italic py-0.5 pl-5">Empty folder</span>
+                    <span className="text-[10px] text-slate-600 py-1 pl-5">—</span>
                   ) : (
                     files.map(file => {
                       const isActive = project.activeFilePath === file.path;
                       const fileExt = file.name.split('.').pop();
-                      
+                      const confirming = pendingDeletePath === file.path;
+
                       return (
                         <div
                           key={file.path}
-                          className={`flex items-center justify-between group px-1.5 py-1 rounded cursor-pointer transition-colors ${isActive ? 'bg-amber-600 text-white font-bold' : 'hover:bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                          onClick={() => onSelectFile(file.path)}
+                          className={`flex items-center justify-between group px-2 py-1.5 rounded cursor-pointer transition-colors ${
+                            isActive
+                              ? 'bg-amber-500/20 text-amber-300 font-semibold'
+                              : 'hover:bg-slate-800/60 text-slate-400 hover:text-slate-200'
+                          }`}
+                          onClick={() => {
+                            setPendingDeletePath(null);
+                            onSelectFile(file.path);
+                          }}
                         >
                           <div className="flex items-center gap-1.5 text-xs truncate flex-1 min-w-0">
                             {fileExt === 'h' ? (
@@ -214,23 +223,43 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                             )}
                             <span className="truncate flex-1">{file.name}</span>
                             {file.isDirty && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0 mr-1" title="Modified/Dirty" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="Modified" />
                             )}
                           </div>
 
-                          {/* Delete button (prevent deleting key files to avoid complete blank states) */}
                           {file.name !== 'main.c' && file.name !== 'main.h' && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (confirm(`Are you sure you want to delete ${file.name}?`)) {
-                                  onDeleteFile(file.path);
-                                }
-                              }}
-                              className={`p-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity bg-transparent border-none cursor-pointer ${isActive ? 'hover:bg-amber-700 text-white' : 'hover:bg-slate-800 text-rose-400'}`}
-                            >
-                              <Trash2 size={11} />
-                            </button>
+                            confirming ? (
+                              <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  onClick={() => {
+                                    onDeleteFile(file.path);
+                                    setPendingDeletePath(null);
+                                  }}
+                                  aria-label="Confirm delete"
+                                  className="p-1 rounded bg-rose-600/80 text-white border-none cursor-pointer"
+                                >
+                                  <Check size={11} />
+                                </button>
+                                <button
+                                  onClick={() => setPendingDeletePath(null)}
+                                  aria-label="Cancel delete"
+                                  className="p-1 rounded bg-slate-800 text-slate-300 border-none cursor-pointer"
+                                >
+                                  <X size={11} />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPendingDeletePath(file.path);
+                                }}
+                                aria-label={`Delete ${file.name}`}
+                                className="p-1 rounded opacity-60 md:opacity-0 md:group-hover:opacity-100 transition-opacity bg-transparent border-none cursor-pointer hover:bg-slate-800 text-rose-400"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )
                           )}
                         </div>
                       );

@@ -66,6 +66,32 @@ export class SimulationEngine {
     const kernel = SimulationKernel.getInstance();
     kernel.stop();
 
+    if (this.context && this.context.workspace) {
+      const comps = this.context.workspace.componentManager.getAllComponents();
+      comps.forEach((comp) => {
+        if (comp.definitionId === 'led' && comp.properties) {
+          comp.properties.on = false;
+          comp.properties.brightness = 0;
+        }
+      });
+      const prevSummary = (this.context.workspace as any).simulationSummary;
+      if (prevSummary) {
+        const idleFlows: Record<string, any> = {};
+        for (const [wid, wf] of Object.entries<any>(prevSummary.wireFlows || {})) {
+          idleFlows[wid] = { ...wf, currentMa: 0, state: 'idle' };
+        }
+        (this.context.workspace as any).simulationSummary = {
+          ...prevSummary,
+          loopState: 'IDLE',
+          statusLabel: 'IDLE',
+          totalCurrentMa: 0,
+          activeLedsCount: 0,
+          wireFlows: idleFlows,
+        };
+      }
+      this.context.workspace.emit('stateRestore', { reason: 'simulation' });
+    }
+
     this.stateManager.setRunState('stopped');
     this.events.emit('stateChange', this.state, { reason: 'stop' });
     this.events.emit('SimulationStopped', this.state);

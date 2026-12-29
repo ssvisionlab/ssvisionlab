@@ -112,8 +112,15 @@ export class LedSimulationComponent implements SimulationComponent {
 
     const shouldIlluminate = isAnodeHigh && isCathodeLow;
 
+    if (this.component.properties?.broken) {
+      this.component.properties.on = false;
+      this.component.properties.brightness = 0;
+      return;
+    }
+
     // Write to component properties so that the Appearance Engine (LedProcessor) picks up the visual illumination
     this.component.properties.on = shouldIlluminate;
+    this.component.properties.brightness = shouldIlluminate ? 1 : 0;
   }
 
   public commit(_context: SimulationContext): void {
@@ -122,9 +129,16 @@ export class LedSimulationComponent implements SimulationComponent {
 
   public reset(): void {
     this.component.properties.on = false;
+    this.component.properties.brightness = 0;
+    this.component.properties.broken = false;
+    this.component.properties.spark = false;
+    this.component.properties.faultCode = undefined;
+    this.component.properties.faultMessage = undefined;
+    this.component.properties._sim = undefined;
   }
 
   public cleanup(): void {
     this.component.properties.on = false;
+    this.component.properties.brightness = 0;
   }
 }

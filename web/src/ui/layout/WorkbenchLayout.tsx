@@ -1,6 +1,6 @@
 import React from 'react';
 
-interface WorkbenchLayoutProps {
+export interface WorkbenchLayoutProps {
   readonly header: React.ReactNode;
   readonly sidebar?: React.ReactNode;
   readonly editor: React.ReactNode;
@@ -17,9 +17,13 @@ export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
   inspector,
   console: consolePanel,
   statusBar,
+  activeWorkspace,
 }) => {
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden">
+    <div
+      className="flex flex-col h-screen w-screen overflow-hidden"
+      data-workspace={activeWorkspace}
+    >
       <header className="h-12 border-b shrink-0 z-30 shadow-md">
         {header}
       </header>
@@ -55,4 +59,5 @@ export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
     </div>
   );
 };
+
 export default WorkbenchLayout;

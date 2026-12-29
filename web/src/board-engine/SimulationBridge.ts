@@ -1,7 +1,6 @@
 import { FPGAProject, WaveformSignal } from '../ui/panels/FPGAPlatform/types';
 import { HardwareEvaluator } from '../core/tal/HardwareEvaluator';
 import { BoardDefinition } from './types';
-import { ProjectManager } from '../core/tal/ProjectManager';
 
 export class SimulationBridge {
   /**
@@ -22,8 +21,7 @@ export class SimulationBridge {
     }
 
     // 1. Locate and parse constraint file (.xdc) to map physical pins to logical ports
-    const model = ProjectManager.getInstance().getProjectModel();
-    const xdcFile = model ? model.constraints[0] : Object.values(project.files).find(f => f.path.endsWith('.xdc'));
+    const xdcFile = Object.values(project.files).find(f => f.path.endsWith('.xdc'));
     const pinToPort = xdcFile ? HardwareEvaluator.parseXDC(xdcFile.content) : {};
 
     // 2. Compute current simulation time (each clock cycle is 10ns)

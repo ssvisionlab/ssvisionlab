@@ -59,6 +59,15 @@ export interface Component {
   rotation?: number; // rotation in degrees: 0, 90, 180, 270
 }
 
+export type WireMaterial =
+  | 'copper'
+  | 'tinned_copper'
+  | 'aluminum'
+  | 'silver'
+  | 'nichrome'
+  | 'brass'
+  | 'steel';
+
 export interface Wire {
   id: string;
   from: string; // componentId
@@ -77,6 +86,20 @@ export interface Wire {
   style?: string;
   selected?: boolean;
   bendPoints?: Array<{ x: number; y: number }>;
+
+  // Real-world physical conductor specifications
+  awg?: number; // American Wire Gauge (e.g., 10..40; default 22 AWG hookup wire)
+  material?: WireMaterial; // Conductor material (default 'copper')
+  lengthMeters?: number; // Explicit physical length in meters (auto-estimated if omitted)
+  insulationV?: number; // Insulation breakdown voltage rating (default 300V)
+  maxTempC?: number; // Max safe conductor temperature (default 80°C)
+
+  // Runtime simulation fault flags (cleared on Simulation Reset)
+  broken?: boolean;
+  overheated?: boolean;
+  spark?: boolean;
+  faultCode?: string;
+  faultMessage?: string;
 }
 
 export interface SimEvent {

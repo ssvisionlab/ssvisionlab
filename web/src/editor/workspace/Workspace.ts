@@ -29,6 +29,7 @@ export class Workspace {
   public readonly shortcutManager = new ShortcutManager(this);
   public readonly wireManager = new WireManager();
   public selectedWireId: string | null = null;
+  public showComponentLabels: boolean = true;
   
   /**
    * Currently hovered component ID for visual outline rendering.

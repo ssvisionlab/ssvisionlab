@@ -1,4 +1,3 @@
-export * from './components/MenuBar';
 export * from './components/StatusBar';
 export * from './components/Toolbar';
 export * from './panels/BottomConsole';

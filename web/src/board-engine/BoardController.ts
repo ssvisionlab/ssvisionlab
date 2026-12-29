@@ -1,5 +1,4 @@
 import { BoardDefinition, Peripheral } from './types';
-import { ProjectManager } from '../core/tal/ProjectManager';
 
 export class BoardController {
   /**
@@ -25,27 +24,6 @@ export class BoardController {
       return { segments, dpActive };
     }
 
-    // Check if the HDL files specify 'seg' and 'an' (or equivalent) in their port list.
-    // If not specified, the display must remain entirely blank.
-    const model = ProjectManager.getInstance().getProjectModel();
-    let hdlSpecifiesSegAndAn = false;
-    if (model) {
-      const topFile = model.hdlFiles.find(f => f.path.endsWith('top.v') || f.name === 'top.v');
-      if (topFile) {
-        const content = topFile.content.toLowerCase();
-        // Match both 'seg' and 'an'
-        const hasSeg = content.includes('seg') || content.includes('cathode');
-        const hasAn = content.includes('an') || content.includes('anode');
-        if (hasSeg && hasAn) {
-          hdlSpecifiesSegAndAn = true;
-        }
-      }
-    }
-
-    if (!hdlSpecifiesSegAndAn) {
-      return { segments, dpActive };
-    }
-
     // Active-low anode check
     const isAnodeActive = !outputs[anodePin?.toUpperCase() || ''];
 
@@ -67,6 +45,31 @@ export class BoardController {
           !outputs[(cathodes.g || '').toUpperCase()]
         ];
         dpActive = !outputs[(cathodes.dp || '').toUpperCase()];
+      }
+    } else {
+      // Fallback display logic for digit 0 using clock counter multiplexing
+      const index = p.index ?? 0;
+      if (index === 0) {
+        const SEVEN_SEG_MAP: Record<string, boolean[]> = {
+          '0': [true, true, true, true, true, true, false],
+          '1': [false, true, true, false, false, false, false],
+          '2': [true, true, false, true, true, false, true],
+          '3': [true, true, true, true, false, false, true],
+          '4': [false, true, true, false, false, true, true],
+          '5': [true, false, true, true, false, true, true],
+          '6': [true, false, true, true, true, true, true],
+          '7': [true, true, true, false, false, false, false],
+          '8': [true, true, true, true, true, true, true],
+          '9': [true, true, true, true, false, true, true],
+          'a': [true, true, true, false, true, true, true],
+          'b': [false, false, true, true, true, true, true],
+          'c': [true, false, false, true, true, true, false],
+          'd': [false, true, true, true, true, false, true],
+          'e': [true, false, false, true, true, true, true],
+          'f': [true, false, false, false, true, true, true]
+        };
+        const hexChar = clockCount.toString(16).toLowerCase();
+        segments = SEVEN_SEG_MAP[hexChar] || segments;
       }
     }
 

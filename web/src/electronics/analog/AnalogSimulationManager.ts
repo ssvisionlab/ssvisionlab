@@ -3,23 +3,15 @@ import { MnaMatrix, solveLinearSystem } from './AnalogSolver';
 import { SignalState } from '../simulation/SignalState';
 import { ElectricalConnectivityEngine } from '../electrical/ElectricalConnectivityEngine';
 import { NetManager } from '../electrical/NetManager';
+import {
+  CircuitSimulationSummary,
+  getRealWorldSpec,
+  parseElectricalValue,
+} from '../electrical/realWorldSpecs';
+import { solveRealWorldCircuit } from '../simulation/RealWorldCircuitSolver';
 
 export function parseValue(val: any): number {
-  if (typeof val === 'number') return val;
-  if (typeof val !== 'string') return 0;
-  const str = val.trim().toLowerCase();
-  if (str === '') return 0;
-  const num = parseFloat(str);
-  if (isNaN(num)) return 0;
-
-  if (str.endsWith('k')) return num * 1e3;
-  if (str.endsWith('m') && !str.endsWith('meg')) return num * 1e-3;
-  if (str.endsWith('u') || str.endsWith('μ')) return num * 1e-6;
-  if (str.endsWith('n')) return num * 1e-9;
-  if (str.endsWith('p')) return num * 1e-12;
-  if (str.endsWith('meg')) return num * 1e6;
-  if (str.endsWith('g')) return num * 1e9;
-  return num;
+  return parseElectricalValue(val, 0);
 }
 
 export function getPinNetRobust(pinKey: string, connectivityEngine: any, simulationContext?: any): any {
@@ -85,8 +77,10 @@ export function getPinNetRobust(pinKey: string, connectivityEngine: any, simulat
 export class AnalogSimulationManager {
   private static instance: AnalogSimulationManager | null = null;
   public readonly context = new AnalogContext();
+  public readonly realWorldHistory = new Map<string, number>();
   public stampedComponentsCount = 0;
   public lastSolveSuccess = false;
+  public lastSummary: CircuitSimulationSummary | null = null;
 
   private constructor() {}
 
@@ -97,9 +91,17 @@ export class AnalogSimulationManager {
     return AnalogSimulationManager.instance;
   }
 
+  public reset(): void {
+    this.context.reset();
+    this.realWorldHistory.clear();
+    this.lastSummary = null;
+    this.stampedComponentsCount = 0;
+    this.lastSolveSuccess = false;
+  }
+
   /**
    * Main entry point called during the deterministic scheduler tick.
-   * Maps components, stamps the MNA matrix, solves, and syncs mixed-signal bridges.
+   * Executes the unified RealWorldCircuitSolver for physical circuits and stamps advanced analog/mixed-signal devices.
    */
   public tick(simulationContext: any, deltaTimeNs: number): void {
     const getNormalizedId = (definitionId: string): string => {
@@ -125,7 +127,7 @@ export class AnalogSimulationManager {
       if (id === 'zener_diode') {
         return 'zener_diode_analog';
       }
-      if (id === 'spst_switch' || id === 'switch' || id === 'push_button') {
+      if (id === 'spst_switch' || id === 'switch' || id === 'switch_spst' || id === 'push_button') {
         return 'ideal_switch_analog';
       }
       if (id === 'battery') {
@@ -161,9 +163,38 @@ export class AnalogSimulationManager {
       return id;
     };
 
-    const componentManager = simulationContext.workspace.componentManager;
-    const connectivityEngine = simulationContext.workspace.connectivityEngine || ElectricalConnectivityEngine.getInstance();
+    const workspace = simulationContext.workspace;
+    const componentManager = workspace.componentManager;
+    const connectivityEngine = workspace.connectivityEngine || ElectricalConnectivityEngine.getInstance();
     const allComponents = componentManager.getAllComponents();
+    const allWires = workspace.wireManager ? workspace.wireManager.getWires() : [];
+
+    // Execute physical RealWorldCircuitSolver if there are analog sources/components
+    const hasAnalogSource = allComponents.some((comp: any) => {
+      const fam = getRealWorldSpec(comp).family;
+      return fam === 'source_dc' || fam === 'source_ac' || fam === 'source_current';
+    });
+
+    if (hasAnalogSource) {
+      const kernelState = typeof window !== 'undefined' ? (window as any).__SSVisionLab_SimulationKernel?.getState() : 'RUNNING';
+      const isRunning = kernelState === 'RUNNING' || kernelState === 'STEPPING' || this.lastSolveSuccess || deltaTimeNs > 0;
+      const dtSeconds = Math.max(1e-6, deltaTimeNs / 1e9);
+      const timeSeconds = (simulationContext.simulationTime || 0) / 1e9;
+      const summary = solveRealWorldCircuit(allComponents, allWires, {
+        dtSeconds,
+        timeSeconds,
+        isRunning,
+        mutateComponents: true,
+        preserveHistory: this.realWorldHistory,
+      });
+      this.lastSummary = summary;
+      (workspace as any).simulationSummary = summary;
+      this.stampedComponentsCount = allComponents.length;
+      this.lastSolveSuccess = true;
+    } else {
+      this.lastSummary = null;
+      (workspace as any).simulationSummary = null;
+    }
 
     const getCompNode = (comp: any, pinName: string): number => {
       const aliases: Record<string, string[]> = {

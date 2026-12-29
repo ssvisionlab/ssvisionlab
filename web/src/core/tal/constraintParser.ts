@@ -24,58 +24,54 @@ export class ConstraintParser {
     };
 
     for (let line of lines) {
-      try {
-        line = line.trim();
-        if (!line || line.startsWith('#')) continue;
+      line = line.trim();
+      if (!line || line.startsWith('#')) continue;
 
-        // 1. Match standard set_property PACKAGE_PIN
-        // e.g. set_property PACKAGE_PIN V17 [get_ports {sw[0]}] or set_property PACKAGE_PIN P22 [get_ports clk]
-        const pinMatch = line.match(/set_property\s+PACKAGE_PIN\s+([A-Z0-9_]+)\s+\[get_ports\s+\{?([a-zA-Z0-9_[\]:-]+)\}?\]/i);
-        if (pinMatch) {
-          const pin = pinMatch[1].toUpperCase();
-          const port = pinMatch[2];
-          const constr = getOrCreate(port);
-          constr.packagePin = pin;
-          continue;
-        }
+      // 1. Match standard set_property PACKAGE_PIN
+      // e.g. set_property PACKAGE_PIN V17 [get_ports {sw[0]}] or set_property PACKAGE_PIN P22 [get_ports clk]
+      const pinMatch = line.match(/set_property\s+PACKAGE_PIN\s+([A-Z0-9_]+)\s+\[get_ports\s+\{?([a-zA-Z0-9_[\]:-]+)\}?\]/i);
+      if (pinMatch) {
+        const pin = pinMatch[1].toUpperCase();
+        const port = pinMatch[2];
+        const constr = getOrCreate(port);
+        constr.packagePin = pin;
+        continue;
+      }
 
-        // 2. Match standard set_property IOSTANDARD
-        // e.g. set_property IOSTANDARD LVCMOS33 [get_ports {sw[0]}]
-        const ioMatch = line.match(/set_property\s+IOSTANDARD\s+([A-Z0-9_]+)\s+\[get_ports\s+\{?([a-zA-Z0-9_[\]:-]+)\}?\]/i);
-        if (ioMatch) {
-          const standard = ioMatch[1];
-          const port = ioMatch[2];
-          const constr = getOrCreate(port);
-          constr.ioStandard = standard;
-          continue;
-        }
+      // 2. Match standard set_property IOSTANDARD
+      // e.g. set_property IOSTANDARD LVCMOS33 [get_ports {sw[0]}]
+      const ioMatch = line.match(/set_property\s+IOSTANDARD\s+([A-Z0-9_]+)\s+\[get_ports\s+\{?([a-zA-Z0-9_[\]:-]+)\}?\]/i);
+      if (ioMatch) {
+        const standard = ioMatch[1];
+        const port = ioMatch[2];
+        const constr = getOrCreate(port);
+        constr.ioStandard = standard;
+        continue;
+      }
 
-        // 3. Match create_clock
-        // e.g. create_clock -add -name sys_clk_pin -period 10.00 -waveform {0 5} [get_ports clk]
-        const clockMatch = line.match(/create_clock\s+.*-period\s+([0-9.]+)\s+.*\[get_ports\s+\{?([a-zA-Z0-9_[\]:-]+)\}?\]/i);
-        if (clockMatch) {
-          const period = parseFloat(clockMatch[1]);
-          const port = clockMatch[2];
-          const constr = getOrCreate(port);
-          constr.isClock = true;
-          constr.clockPeriod = period;
-          continue;
-        }
+      // 3. Match create_clock
+      // e.g. create_clock -add -name sys_clk_pin -period 10.00 -waveform {0 5} [get_ports clk]
+      const clockMatch = line.match(/create_clock\s+.*-period\s+([0-9.]+)\s+.*\[get_ports\s+\{?([a-zA-Z0-9_[\]:-]+)\}?\]/i);
+      if (clockMatch) {
+        const period = parseFloat(clockMatch[1]);
+        const port = clockMatch[2];
+        const constr = getOrCreate(port);
+        constr.isClock = true;
+        constr.clockPeriod = period;
+        continue;
+      }
 
-        // 4. Match dict format set_property -dict
-        // e.g. set_property -dict { PACKAGE_PIN P22 IOSTANDARD LVCMOS33 } [get_ports clk]
-        const dictMatch = line.match(/set_property\s+-dict\s+\{\s*PACKAGE_PIN\s+([A-Z0-9_]+)\s+IOSTANDARD\s+([A-Z0-9_]+)\s*\}\s+\[get_ports\s+\{?([a-zA-Z0-9_[\]:-]+)\}?\]/i);
-        if (dictMatch) {
-          const pin = dictMatch[1].toUpperCase();
-          const standard = dictMatch[2];
-          const port = dictMatch[3];
-          const constr = getOrCreate(port);
-          constr.packagePin = pin;
-          constr.ioStandard = standard;
-          continue;
-        }
-      } catch (err) {
-        console.warn('Malformed line in XDC file:', line, err);
+      // 4. Match dict format set_property -dict
+      // e.g. set_property -dict { PACKAGE_PIN P22 IOSTANDARD LVCMOS33 } [get_ports clk]
+      const dictMatch = line.match(/set_property\s+-dict\s+\{\s*PACKAGE_PIN\s+([A-Z0-9_]+)\s+IOSTANDARD\s+([A-Z0-9_]+)\s*\}\s+\[get_ports\s+\{?([a-zA-Z0-9_[\]:-]+)\}?\]/i);
+      if (dictMatch) {
+        const pin = dictMatch[1].toUpperCase();
+        const standard = dictMatch[2];
+        const port = dictMatch[3];
+        const constr = getOrCreate(port);
+        constr.packagePin = pin;
+        constr.ioStandard = standard;
+        continue;
       }
     }
 

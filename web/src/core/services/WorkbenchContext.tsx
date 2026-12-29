@@ -2,7 +2,7 @@ import React, { createContext, useContext, useMemo } from 'react';
 import { EngineeringAPI } from '../kernel/EngineeringAPI';
 import { EngineeringSocket } from '../kernel/EngineeringSocket';
 import { EngineeringKernel } from '../kernel/EngineeringKernel';
-import { WorkspaceRegistry } from '../workspace/WorkspaceRegistry';
+import { WorkspaceRegistry } from '../registry/WorkspaceRegistry';
 import { SVGParser } from './render/SVGParser';
 
 export interface WorkbenchServices {

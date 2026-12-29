@@ -1,0 +1,261 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { computeCircuitDesignSignature, verifyCircuitDesign } from './circuitVerification';
+
+describe('circuitVerification', () => {
+  it('fails verification when circuit has no parts or no wires', () => {
+    const empty = verifyCircuitDesign([], []);
+    assert.equal(empty.passed, false);
+    assert.equal(empty.status, 'failed');
+
+    const unwired = verifyCircuitDesign(
+      [
+        {
+          id: 'r1',
+          definitionId: 'resistor',
+          transform: { position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+          pins: [
+            { id: '1', name: '1', electricalType: 'passive' },
+            { id: '2', name: '2', electricalType: 'passive' },
+          ],
+          properties: { resistance: '10k' },
+        },
+      ],
+      []
+    );
+    assert.equal(unwired.passed, false);
+    assert.equal(unwired.status, 'failed');
+  });
+
+  it('passes verification for a valid wired circuit and rejects shorted power-to-ground rails', () => {
+    const battery = {
+      id: 'bat1',
+      definitionId: 'battery',
+      transform: { position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [
+        { id: 'positive', name: '+', electricalType: 'power' },
+        { id: 'negative', name: '-', electricalType: 'ground' },
+      ],
+      properties: { voltage: '9' },
+    };
+    const resistor = {
+      id: 'res1',
+      definitionId: 'resistor',
+      transform: { position: { x: 120, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [
+        { id: '1', name: '1', electricalType: 'passive' },
+        { id: '2', name: '2', electricalType: 'passive' },
+      ],
+      properties: { resistance: '10k' },
+    };
+    const gnd = {
+      id: 'gnd1',
+      definitionId: 'ground',
+      transform: { position: { x: 240, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [{ id: 'gnd', name: 'GND', electricalType: 'ground' }],
+      properties: {},
+    };
+
+    const validResult = verifyCircuitDesign(
+      [battery, resistor, gnd],
+      [
+        { id: 'w1', from: 'bat1', fromPin: '+', to: 'res1', toPin: '1' },
+        { id: 'w2', from: 'res1', fromPin: '2', to: 'gnd1', toPin: 'GND' },
+      ]
+    );
+    assert.equal(validResult.passed, true);
+    assert.equal(validResult.status, 'verified');
+    assert.equal(validResult.errorCount, 0);
+
+    const shortedResult = verifyCircuitDesign(
+      [battery, gnd],
+      [{ id: 'w_short', from: 'bat1', fromPin: '+', to: 'gnd1', toPin: 'GND' }]
+    );
+    assert.equal(shortedResult.passed, false);
+    assert.equal(shortedResult.status, 'failed');
+    assert.ok(shortedResult.errorCount >= 1);
+  });
+
+  it('changes topology signature when parts, values, or wires change', () => {
+    const comp = {
+      id: 'r1',
+      definitionId: 'resistor',
+      transform: { position: { x: 100, y: 100 }, rotation: 0, scale: { x: 1, y: 1 } },
+      properties: { resistance: '10k' },
+    };
+    const w1 = { id: 'w1', from: 'r1', fromPin: '1', to: 'c1', toPin: '1' };
+    const sigA = computeCircuitDesignSignature([comp], [w1]);
+    const sigB = computeCircuitDesignSignature(
+      [{ ...comp, properties: { resistance: '4.7k' } }],
+      [w1]
+    );
+    const sigC = computeCircuitDesignSignature([comp], []);
+    assert.notEqual(sigA, sigB);
+    assert.notEqual(sigA, sigC);
+
+    const sigThinWire = computeCircuitDesignSignature([comp], [{ ...w1, awg: 36, material: 'nichrome', lengthMeters: 2 }]);
+    assert.notEqual(sigA, sigThinWire);
+  });
+
+  it('models finite wire resistance, voltage drop through thin wires, and thin-wire burnout', async () => {
+    const { solveRealWorldCircuit } = await import('../simulation/RealWorldCircuitSolver');
+    const makeBattery = (v = '9') => ({
+      id: 'bat',
+      definitionId: 'battery',
+      transform: { position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [
+        { id: 'pos', name: '+', electricalType: 'power' },
+        { id: 'neg', name: '-', electricalType: 'ground' },
+      ],
+      properties: { voltage: v, internalResistance: '0.2', maxSafeCurrent: '5' },
+    });
+    const makeLed = () => ({
+      id: 'led1',
+      definitionId: 'led',
+      transform: { position: { x: 200, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [
+        { id: 'a', name: 'A', electricalType: 'passive' },
+        { id: 'k', name: 'K', electricalType: 'passive' },
+      ],
+      properties: { forwardVoltage: '2.0', maxCurrent: '0.03', maxReverseVoltage: '5' },
+    });
+
+    // 1. Healthy LED + 330Ω resistor + standard 22 AWG copper wire
+    const res = {
+      id: 'r1',
+      definitionId: 'resistor',
+      transform: { position: { x: 100, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [
+        { id: '1', name: '1', electricalType: 'passive' },
+        { id: '2', name: '2', electricalType: 'passive' },
+      ],
+      properties: { resistance: '330', powerRating: '0.25' },
+    };
+    const healthy = solveRealWorldCircuit(
+      [makeBattery('9'), res, makeLed()],
+      [
+        { id: 'w1', from: 'bat', fromPin: '+', to: 'r1', toPin: '1', awg: 22, material: 'copper', lengthMeters: 0.2 },
+        { id: 'w2', from: 'r1', fromPin: '2', to: 'led1', toPin: 'A', awg: 22, material: 'copper', lengthMeters: 0.2 },
+        { id: 'w3', from: 'led1', fromPin: 'K', to: 'bat', toPin: '-', awg: 22, material: 'copper', lengthMeters: 0.2 },
+      ],
+      { mutateComponents: false }
+    );
+    assert.equal(healthy.loopState, 'CLOSED');
+    assert.equal(healthy.activeLedsCount, 1);
+    assert.equal(healthy.faultCount, 0);
+    assert.ok((healthy.wireFlows.w1.voltageDropV ?? 0) < 0.05);
+
+    // 2. Thin high-resistivity 40 AWG nichrome wire drops major voltage across the wire!
+    const thinWireRun = solveRealWorldCircuit(
+      [makeBattery('5'), makeLed()],
+      [
+        { id: 'w1', from: 'bat', fromPin: '+', to: 'led1', toPin: 'A', awg: 40, material: 'nichrome', lengthMeters: 1.0 },
+        { id: 'w2', from: 'led1', fromPin: 'K', to: 'bat', toPin: '-', awg: 22, material: 'copper', lengthMeters: 0.2 },
+      ],
+      { mutateComponents: false }
+    );
+    assert.ok((thinWireRun.wireFlows.w1.resistanceOhm ?? 0) > 100);
+    assert.ok((thinWireRun.wireFlows.w1.voltageDropV ?? 0) > 1.0);
+
+    // 3. Direct LED across 9V with thick copper wire burns out LED with spark
+    const ledBurn = solveRealWorldCircuit(
+      [makeBattery('9'), makeLed()],
+      [
+        { id: 'w1', from: 'bat', fromPin: '+', to: 'led1', toPin: 'A', awg: 22, material: 'copper' },
+        { id: 'w2', from: 'led1', fromPin: 'K', to: 'bat', toPin: '-', awg: 22, material: 'copper' },
+      ],
+      { mutateComponents: false }
+    );
+    assert.equal(ledBurn.loopState, 'FAULT');
+    assert.equal(ledBurn.hasSpark, true);
+    assert.equal(ledBurn.componentMetrics.led1.broken, true);
+    assert.equal(ledBurn.componentMetrics.led1.spark, true);
+
+    // 4. Reverse polarity 9V across LED triggers REV breakdown
+    const ledRev = solveRealWorldCircuit(
+      [makeBattery('9'), makeLed()],
+      [
+        { id: 'w1', from: 'bat', fromPin: '+', to: 'led1', toPin: 'K', awg: 22, material: 'copper' },
+        { id: 'w2', from: 'led1', fromPin: 'A', to: 'bat', toPin: '-', awg: 22, material: 'copper' },
+      ],
+      { mutateComponents: false }
+    );
+    assert.equal(ledRev.componentMetrics.led1.faultCode, 'REV');
+    assert.equal(ledRev.componentMetrics.led1.broken, true);
+
+    // 5. Thin 36 AWG copper wire shorting 5V melts open with spark
+    const wireMelt = solveRealWorldCircuit(
+      [makeBattery('5')],
+      [
+        { id: 'w_thin', from: 'bat', fromPin: '+', to: 'bat', toPin: '-', awg: 36, material: 'copper', lengthMeters: 0.1 },
+      ],
+      { mutateComponents: false }
+    );
+    assert.equal(wireMelt.wireFlows.w_thin.broken, true);
+    assert.equal(wireMelt.wireFlows.w_thin.spark, true);
+    assert.equal(wireMelt.wireFlows.w_thin.faultCode, 'OC');
+  });
+
+  it('handles open/closed switch, fuse blowing, and resistor overpower burnout', async () => {
+    const { solveRealWorldCircuit } = await import('../simulation/RealWorldCircuitSolver');
+    const bat = {
+      id: 'bat',
+      definitionId: 'battery',
+      transform: { position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [
+        { id: 'pos', name: '+', electricalType: 'power' },
+        { id: 'neg', name: '-', electricalType: 'ground' },
+      ],
+      properties: { voltage: '12', internalResistance: '0.1', maxSafeCurrent: '5' },
+    };
+    const fuse = {
+      id: 'f1',
+      definitionId: 'fuse',
+      transform: { position: { x: 80, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [
+        { id: '1', name: '1', electricalType: 'passive' },
+        { id: '2', name: '2', electricalType: 'passive' },
+      ],
+      properties: { currentRating: '0.5' },
+    };
+    const sw = {
+      id: 'sw1',
+      definitionId: 'switch',
+      transform: { position: { x: 140, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [
+        { id: '1', name: '1', electricalType: 'passive' },
+        { id: '2', name: '2', electricalType: 'passive' },
+      ],
+      properties: { closed: false },
+    };
+    const lowR = {
+      id: 'r_burn',
+      definitionId: 'resistor',
+      transform: { position: { x: 200, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [
+        { id: '1', name: '1', electricalType: 'passive' },
+        { id: '2', name: '2', electricalType: 'passive' },
+      ],
+      properties: { resistance: '10', powerRating: '0.25' },
+    };
+    const wires = [
+      { id: 'w1', from: 'bat', fromPin: '+', to: 'f1', toPin: '1' },
+      { id: 'w2', from: 'f1', fromPin: '2', to: 'sw1', toPin: '1' },
+      { id: 'w3', from: 'sw1', fromPin: '2', to: 'r_burn', toPin: '1' },
+      { id: 'w4', from: 'r_burn', fromPin: '2', to: 'bat', toPin: '-' },
+    ];
+
+    const openRes = solveRealWorldCircuit([bat, fuse, sw, lowR], wires, { mutateComponents: false });
+    assert.equal(openRes.loopState, 'OPEN');
+
+    const closedRes = solveRealWorldCircuit(
+      [bat, fuse, { ...sw, properties: { closed: true } }, lowR],
+      wires,
+      { mutateComponents: false }
+    );
+    assert.equal(closedRes.componentMetrics.f1.blown, true);
+    assert.equal(closedRes.componentMetrics.f1.faultCode, 'BLOWN');
+    assert.equal(closedRes.componentMetrics.r_burn.broken, true);
+    assert.equal(closedRes.componentMetrics.r_burn.faultCode, 'OP');
+  });
+});

@@ -8,12 +8,13 @@ interface LeftSidebarProps {
   readonly workspace: Workspace;
   readonly registry: ComponentRegistry;
   readonly width: number;
+  readonly onClose?: () => void;
 }
 
-export const LeftSidebar: React.FC<LeftSidebarProps> = ({ workspace, registry, width }) => {
+export const LeftSidebar: React.FC<LeftSidebarProps> = ({ workspace, registry, width, onClose }) => {
   return (
     <div className="h-full shrink-0 overflow-hidden" style={{ width }}>
-      <ComponentLibrary workspace={workspace} registry={registry} />
+      <ComponentLibrary workspace={workspace} registry={registry} onClose={onClose} />
     </div>
   );
 };

@@ -16,7 +16,6 @@ export interface FPGAProject {
   activeFilePath: string | null;
   openFilePaths: string[];
   recentProjects?: string[];
-  topModule?: string;
   settings: {
     optimization: 'area' | 'speed' | 'balanced';
     timescale: string;

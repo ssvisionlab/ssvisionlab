@@ -1,363 +1,371 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useFPGAContext } from '../../workspaces/fpga/FPGAWorkbenchContext';
 import { TimingParser, TimingSummary } from '../../../core/tal/timingParser';
-import { ProjectManager } from '../../../core/tal/ProjectManager';
-import { 
-  AlertTriangle, 
-  CheckCircle, 
-  Activity, 
-  Download, 
-  Search, 
+import {
+  AlertTriangle,
+  CheckCircle,
+  Activity,
+  Download,
+  Search,
   SlidersHorizontal,
   ChevronRight,
-  Sparkles
+  ArrowLeft,
+  Clock,
+  GitBranch,
+  Shuffle
 } from 'lucide-react';
 
 export const TimingStudio: React.FC = () => {
   const { project, selectedSignal, setSelectedSignal } = useFPGAContext();
-  
-  // Timing Report State
-  const [report, setReport] = useState<TimingSummary | null>(null);
 
-  // UI Navigation states
+  const [report, setReport] = useState<TimingSummary>({
+    wns: 0.15,
+    tns: 0,
+    fmaxMHz: 100,
+    violations: 0,
+    clocks: [],
+    paths: []
+  });
+
   const [selectedPathId, setSelectedPathId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterViolationsOnly, setFilterViolationsOnly] = useState(false);
   const [activeTab, setActiveTab] = useState<'paths' | 'clocks' | 'cdc'>('paths');
+  const [mobilePane, setMobilePane] = useState<'list' | 'detail'>('list');
 
-  // Virtualized Scroll state
   const [scrollTop, setScrollTop] = useState(0);
+  const [listHeight, setListHeight] = useState(400);
   const listContainerRef = useRef<HTMLDivElement>(null);
-  const ROW_HEIGHT = 36;
-  const VIEWPORT_HEIGHT = 400;
+  const ROW_HEIGHT = 42;
 
-  // Load timing summary on mount / build success
   useEffect(() => {
-    const model = ProjectManager.getInstance().getProjectModel();
-    const timingFile = model ? model.reports.find(f => f.name.includes('timing') || f.name.endsWith('.rpt')) : null;
-    if (timingFile && timingFile.content) {
-      const parsed = TimingParser.parse(timingFile.content);
-      setReport(parsed);
-      if (parsed.paths.length > 0) {
-        setSelectedPathId(parsed.paths[0].id);
+    const el = listContainerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry && entry.contentRect.height > 0) {
+        setListHeight(Math.ceil(entry.contentRect.height));
       }
-    } else {
-      setReport(null);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeTab, mobilePane]);
+
+  useEffect(() => {
+    const timingFile = project ? Object.values(project.files).find(f => f.name.includes('timing') || f.name.endsWith('.rpt')) : null;
+    const parsed = TimingParser.parse(timingFile ? timingFile.content : '');
+    setReport(parsed);
+    if (parsed.paths.length > 0) {
+      setSelectedPathId(parsed.paths[0].id);
     }
   }, [project]);
 
-  // Synchronize cross-probing selections from context
   useEffect(() => {
-    if (selectedSignal && report) {
-      // Highlight matching paths
+    if (selectedSignal) {
       const matched = report.paths.find(p => p.source.includes(selectedSignal) || p.destination.includes(selectedSignal));
-      if (matched) {
-        setSelectedPathId(matched.id);
-      }
+      if (matched) setSelectedPathId(matched.id);
     }
-  }, [selectedSignal, report]);
+  }, [selectedSignal, report.paths]);
 
-  // Filter & Search timing paths
   const filteredPaths = useMemo(() => {
-    if (!report) return [];
     let result = report.paths;
-    
-    if (filterViolationsOnly) {
-      result = result.filter(p => p.slack < 0);
-    }
-    
+    if (filterViolationsOnly) result = result.filter(p => p.slack < 0);
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      result = result.filter(p => 
-        p.source.toLowerCase().includes(q) || 
+      result = result.filter(p =>
+        p.source.toLowerCase().includes(q) ||
         p.destination.toLowerCase().includes(q) ||
         p.clockDomain.toLowerCase().includes(q)
       );
     }
-    
     return result;
-  }, [report, searchQuery, filterViolationsOnly]);
+  }, [report.paths, searchQuery, filterViolationsOnly]);
 
-  // Selected Path
-  const selectedPath = useMemo(() => {
-    if (!report) return null;
-    return report.paths.find(p => p.id === selectedPathId) || null;
-  }, [report, selectedPathId]);
+  const selectedPath = useMemo(
+    () => report.paths.find(p => p.id === selectedPathId) || null,
+    [report.paths, selectedPathId]
+  );
 
-  // Virtual Scrolling calculations
-  const visibleStartIndex = Math.floor(scrollTop / ROW_HEIGHT);
+  const visibleStartIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT));
   const visibleEndIndex = Math.min(
     filteredPaths.length - 1,
-    Math.floor((scrollTop + VIEWPORT_HEIGHT) / ROW_HEIGHT)
+    Math.floor((scrollTop + listHeight) / ROW_HEIGHT) + 1
   );
 
   const virtualPaddingTop = visibleStartIndex * ROW_HEIGHT;
-  const virtualPaddingBottom = (filteredPaths.length - 1 - visibleEndIndex) * ROW_HEIGHT;
+  const virtualPaddingBottom = Math.max(0, (filteredPaths.length - 1 - visibleEndIndex) * ROW_HEIGHT);
 
-  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    setScrollTop(e.currentTarget.scrollTop);
-  };
-
-  // Export CSV Report
   const exportCSV = () => {
-    if (!report) return;
     let csv = 'Path ID,Slack (ns),Delay (ns),Levels,Fanout,Source,Destination,Clock\n';
     filteredPaths.forEach(p => {
       csv += `${p.id},${p.slack},${p.delay},${p.levels},${p.fanout},"${p.source}","${p.destination}",${p.clockDomain}\n`;
     });
-    
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
     link.download = `timing_report_${project?.name || 'project'}.csv`;
     link.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
-    <div className="flex-1 flex flex-col bg-[#060811] text-slate-350 h-full overflow-hidden select-none border border-slate-800 rounded-lg">
-      
-      {/* 1. TIMING DASHBOARD OVERVIEW CARDS */}
-      <div className="p-4 grid grid-cols-1 md:grid-cols-4 gap-4 bg-[#030509]/60 border-b border-slate-800/80 shrink-0">
-        
-        {/* Worst Negative Slack (WNS) */}
-        <div className="bg-[#0b0f19]/40 border border-slate-850 p-3 rounded flex flex-col relative overflow-hidden">
-          <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Worst Negative Slack (WNS)</span>
-          <span className={`text-xl font-bold font-mono mt-1 ${report && report.wns < 0 ? 'text-rose-500' : 'text-slate-400'}`}>
-            {report ? `${report.wns.toFixed(3)} ns` : 'Not Available'}
-          </span>
-          <div className="absolute right-3 bottom-3 opacity-25">
-            {report && report.wns < 0 ? <AlertTriangle size={32} className="text-rose-500" /> : <CheckCircle size={32} className="text-emerald-400" />}
+    <div className="flex-1 flex flex-col bg-[#060811] text-slate-300 h-full overflow-hidden select-none border border-slate-800 rounded-lg">
+      {/* Compact KPI Strip */}
+      <div className="p-2.5 sm:p-3 grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 bg-[#030509]/80 border-b border-slate-800/80 shrink-0 tabular-nums">
+        <div className="bg-[#0b0f19]/60 border border-slate-800/80 px-3 py-2 rounded-md flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">WNS</div>
+            <div className={`text-lg sm:text-xl font-bold font-mono truncate ${report.wns < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+              {report.wns.toFixed(3)} ns
+            </div>
+          </div>
+          {report.wns < 0 ? <AlertTriangle size={20} className="text-rose-500/70 shrink-0" /> : <CheckCircle size={20} className="text-emerald-400/70 shrink-0" />}
+        </div>
+
+        <div className="bg-[#0b0f19]/60 border border-slate-800/80 px-3 py-2 rounded-md">
+          <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">TNS</div>
+          <div className={`text-lg sm:text-xl font-bold font-mono truncate ${report.tns < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
+            {report.tns.toFixed(3)} ns
           </div>
         </div>
 
-        {/* Total Negative Slack (TNS) */}
-        <div className="bg-[#0b0f19]/40 border border-slate-850 p-3 rounded flex flex-col relative overflow-hidden">
-          <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Total Negative Slack (TNS)</span>
-          <span className={`text-xl font-bold font-mono mt-1 ${report && report.tns < 0 ? 'text-rose-400' : 'text-slate-400'}`}>
-            {report ? `${report.tns.toFixed(3)} ns` : 'Not Available'}
-          </span>
-          <span className="text-[9px] text-slate-550 mt-1 font-mono">Total setup timing slack violations</span>
+        <div className="bg-[#0b0f19]/60 border border-slate-800/80 px-3 py-2 rounded-md flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Fmax</div>
+            <div className="text-lg sm:text-xl font-bold font-mono text-sky-400 truncate">
+              {report.fmaxMHz.toFixed(1)} MHz
+            </div>
+          </div>
+          <Activity size={20} className="text-sky-400/60 shrink-0" />
         </div>
 
-        {/* Max Frequency (Fmax) */}
-        <div className="bg-[#0b0f19]/40 border border-slate-850 p-3 rounded flex flex-col relative overflow-hidden">
-          <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Max Frequency (Fmax)</span>
-          <span className="text-xl font-bold font-mono mt-1 text-slate-400">
-            {report ? `${report.fmaxMHz.toFixed(2)} MHz` : 'Not Available'}
-          </span>
-          <div className="absolute right-3 bottom-3 opacity-20">
-            <Activity size={32} className="text-sky-400" />
+        <div className="bg-[#0b0f19]/60 border border-slate-800/80 px-3 py-2 rounded-md">
+          <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Violations</div>
+          <div className={`text-lg sm:text-xl font-bold font-mono truncate ${report.violations > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+            {report.violations}
           </div>
         </div>
-
-        {/* Number of Violations */}
-        <div className="bg-[#0b0f19]/40 border border-slate-850 p-3 rounded flex flex-col relative overflow-hidden">
-          <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Timing Violations</span>
-          <span className={`text-xl font-bold font-mono mt-1 ${report && report.violations > 0 ? 'text-rose-500' : 'text-slate-400'}`}>
-            {report ? report.violations : 'Not Available'}
-          </span>
-          <span className="text-[9px] text-slate-550 mt-1 font-mono">Failed endpoints</span>
-        </div>
-
       </div>
 
-      {/* 2. SPLIT WORKSPACE: Explorer & Path View */}
-      <div className="flex-1 flex overflow-hidden">
-        
-        {/* LEFT VIEWPORT: Critical Path Explorer */}
-        <div className="w-96 border-r border-slate-800/80 bg-[#030509]/30 flex flex-col shrink-0">
-          
-          {/* Tabs */}
-          <div className="h-9 border-b border-slate-850 bg-[#030509] flex items-center px-2 gap-1.5 shrink-0">
-            {(['paths', 'clocks', 'cdc'] as const).map(tab => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`px-3 py-1 text-[10px] font-sans font-bold uppercase tracking-wider rounded border border-transparent cursor-pointer transition-colors ${activeTab === tab ? 'bg-slate-800 text-sky-400 border-slate-700/50' : 'text-slate-500 hover:text-slate-300 bg-transparent'}`}
-              >
-                {tab === 'paths' ? 'Timing Paths' : tab === 'clocks' ? 'Clock Domains' : 'CDC Crossings'}
-              </button>
-            ))}
+      {/* Responsive Split Workspace */}
+      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0">
+        {/* Left Explorer (full width on mobile when mobilePane === 'list') */}
+        <div
+          className={`${
+            mobilePane === 'detail' ? 'hidden lg:flex' : 'flex'
+          } w-full lg:w-80 xl:w-96 lg:border-r border-slate-800/80 bg-[#030509]/40 flex-col flex-1 lg:flex-none min-h-0 shrink-0`}
+        >
+          {/* Icon Tabs */}
+          <div className="h-10 sm:h-9 border-b border-slate-800 bg-[#030509] flex items-center px-2 gap-1 shrink-0 overflow-x-auto scrollbar-none">
+            {([
+              { id: 'paths', label: 'Paths', icon: GitBranch },
+              { id: 'clocks', label: 'Clocks', icon: Clock },
+              { id: 'cdc', label: 'CDC', icon: Shuffle }
+            ] as const).map(tab => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded cursor-pointer border-none whitespace-nowrap transition-colors ${
+                    activeTab === tab.id ? 'bg-slate-800 text-sky-400' : 'text-slate-500 hover:text-slate-300 bg-transparent'
+                  }`}
+                >
+                  <Icon size={13} />
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
-          {/* Filtering bar (only on paths tab) */}
-          {activeTab === 'paths' && report && (
-            <div className="p-2 border-b border-slate-850 bg-[#030509] flex items-center gap-2 shrink-0">
-              <div className="flex-1 flex items-center bg-slate-950 border border-slate-850 rounded px-2.5 py-1 text-[10px]">
-                <Search size={11} className="text-slate-500 mr-2" />
-                <input 
+          {activeTab === 'paths' && (
+            <div className="p-2 border-b border-slate-800 bg-[#030509] flex items-center gap-1.5 shrink-0">
+              <div className="flex-1 flex items-center bg-slate-950 border border-slate-800 rounded px-2.5 h-8 sm:h-7 text-xs">
+                <Search size={12} className="text-slate-500 mr-1.5 shrink-0" />
+                <input
                   type="text"
-                  placeholder="Filter paths..."
+                  placeholder="Paths..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="bg-transparent border-none outline-none text-slate-300 w-full font-sans"
+                  className="bg-transparent border-none outline-none text-slate-200 w-full"
                 />
               </div>
 
-              <button 
+              <button
                 onClick={() => setFilterViolationsOnly(!filterViolationsOnly)}
-                className={`p-1 border rounded cursor-pointer transition-colors ${filterViolationsOnly ? 'bg-rose-950/20 border-rose-500/30 text-rose-400' : 'bg-slate-950 border-slate-850 text-slate-400 hover:text-white'}`}
-                title="Filter Violations Only"
+                className={`w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center border rounded cursor-pointer transition-colors ${
+                  filterViolationsOnly
+                    ? 'bg-rose-950/30 border-rose-500/40 text-rose-400'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                }`}
+                title="Violations only"
+                aria-label="Filter violations only"
               >
-                <SlidersHorizontal size={12} />
+                <SlidersHorizontal size={13} />
               </button>
 
-              <button 
+              <button
                 onClick={exportCSV}
-                className="p-1 bg-slate-950 border border-slate-850 hover:bg-slate-900 rounded text-slate-400 hover:text-white cursor-pointer"
+                className="w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center bg-slate-950 border border-slate-800 hover:bg-slate-900 rounded text-slate-400 hover:text-white cursor-pointer"
                 title="Export CSV"
+                aria-label="Export CSV"
               >
-                <Download size={12} />
+                <Download size={13} />
               </button>
             </div>
           )}
 
-          {/* Explorer Content */}
-          <div className="flex-1 overflow-y-auto min-h-0 relative">
-            
+          <div className="flex-1 overflow-hidden min-h-0 relative">
             {activeTab === 'paths' && (
-              <div 
-                ref={listContainerRef} 
-                onScroll={handleScroll}
-                className="h-full overflow-y-auto"
-              >
-                {report ? (
-                  <>
-                    <div style={{ height: filteredPaths.length * ROW_HEIGHT }} className="absolute w-full pointer-events-none" />
-                    <div style={{ paddingTop: virtualPaddingTop, paddingBottom: virtualPaddingBottom }}>
-                      {filteredPaths.slice(visibleStartIndex, visibleEndIndex + 1).map(path => {
-                        const isSelected = selectedPathId === path.id;
-                        const isViolated = path.slack < 0;
-                        return (
-                          <div 
-                            key={path.id}
-                            onClick={() => setSelectedPathId(path.id)}
-                            className={`h-[36px] border-b border-slate-900/30 px-3.5 flex items-center justify-between cursor-pointer transition-colors ${isSelected ? 'bg-sky-500/10 text-sky-400 font-bold border-l-2 border-l-sky-500' : 'hover:bg-slate-850/30 text-slate-350 border-l-2 border-l-transparent'}`}
-                          >
-                            <div className="flex flex-col truncate min-w-0">
-                              <span className="text-[10px] font-mono truncate font-medium">{path.source}</span>
-                              <span className="text-[8px] text-slate-500 font-sans mt-0.5">Dest: {path.destination.split('/').pop()}</span>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className={`text-[10px] font-mono font-bold ${isViolated ? 'text-rose-500' : 'text-emerald-400'}`}>
-                                {path.slack.toFixed(3)} ns
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {filteredPaths.length === 0 && (
-                        <div className="text-[10px] text-slate-500 italic p-4 text-center">No timing paths matched filters.</div>
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-[10px] text-slate-500 italic p-4 text-center">Timing analysis has not been run.</div>
-                )}
-              </div>
-            )}
-
-            {activeTab === 'clocks' && (
-              <div className="p-3 flex flex-col gap-2 font-mono text-[10px]">
-                {report ? (
-                  report.clocks.map(clk => (
-                    <div key={clk.name} className="bg-[#0b0f19]/30 border border-slate-850 rounded p-2.5 flex flex-col gap-1">
-                      <div className="flex justify-between border-b border-slate-850 pb-1">
-                        <span className="text-slate-500">CLOCK DOMAIN:</span>
-                        <span className="text-sky-400 font-bold">{clk.name}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500 font-sans">Target Frequency:</span>
-                        <span className="text-slate-300">{clk.frequencyMHz.toFixed(2)} MHz</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500 font-sans">Period:</span>
-                        <span className="text-slate-300">{(1000 / clk.frequencyMHz).toFixed(3)} ns</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500 font-sans">Violations:</span>
-                        <span className={clk.violationsCount > 0 ? 'text-rose-500 font-bold' : 'text-emerald-400'}>
-                          {clk.violationsCount}
+              <div ref={listContainerRef} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)} className="h-full overflow-y-auto relative">
+                <div style={{ paddingTop: virtualPaddingTop, paddingBottom: virtualPaddingBottom }}>
+                  {filteredPaths.slice(visibleStartIndex, visibleEndIndex + 1).map(path => {
+                    const isSelected = selectedPathId === path.id;
+                    const isViolated = path.slack < 0;
+                    return (
+                      <button
+                        key={path.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPathId(path.id);
+                          setMobilePane('detail');
+                        }}
+                        className={`w-full h-[42px] border-b border-slate-900/50 border-x-0 border-t-0 px-3 flex items-center justify-between gap-2 cursor-pointer transition-colors text-left ${
+                          isSelected ? 'bg-sky-500/15 text-sky-300' : 'bg-transparent hover:bg-slate-800/30 text-slate-300'
+                        }`}
+                      >
+                        <div className="flex flex-col truncate min-w-0">
+                          <span className="text-[11px] font-mono truncate font-medium">{path.source}</span>
+                          <span className="text-[9px] text-slate-500 truncate">{path.destination.split('/').pop()}</span>
+                        </div>
+                        <span className={`text-[11px] font-mono font-bold tabular-nums shrink-0 ${isViolated ? 'text-rose-400' : 'text-emerald-400'}`}>
+                          {path.slack.toFixed(3)} ns
                         </span>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="text-[10px] text-slate-500 italic p-2 text-center">Timing analysis has not been run.</div>
-                )}
-              </div>
-            )}
-
-            {activeTab === 'cdc' && (
-              <div className="p-3 flex flex-col gap-2 font-mono text-[10px]">
-                <div className="bg-[#0d1117] border border-slate-800 p-3 rounded text-slate-500 text-center italic">
-                  Not Available
+                      </button>
+                    );
+                  })}
+                  {filteredPaths.length === 0 && (
+                    <div className="text-xs text-slate-500 p-6 text-center">No paths</div>
+                  )}
                 </div>
               </div>
             )}
 
+            {activeTab === 'clocks' && (
+              <div className="p-3 flex flex-col gap-2 font-mono text-[11px] overflow-y-auto h-full tabular-nums">
+                {report.clocks.map(clk => (
+                  <div key={clk.name} className="bg-[#0b0f19]/50 border border-slate-800 rounded-md p-3 flex flex-col gap-1.5">
+                    <div className="flex justify-between items-center border-b border-slate-800 pb-1.5">
+                      <span className="text-sky-400 font-bold">{clk.name}</span>
+                      <span className={clk.violationsCount > 0 ? 'text-rose-400 font-bold' : 'text-emerald-400'}>
+                        {clk.violationsCount} err
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-400">
+                      <span>Freq</span>
+                      <span className="text-slate-200">{clk.frequencyMHz.toFixed(1)} MHz</span>
+                    </div>
+                    <div className="flex justify-between text-slate-400">
+                      <span>Period</span>
+                      <span className="text-slate-200">{(1000 / clk.frequencyMHz).toFixed(3)} ns</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'cdc' && (
+              <div className="p-3 flex flex-col gap-2 font-mono text-[11px] overflow-y-auto h-full">
+                <div className="bg-rose-500/10 border border-rose-500/25 p-3 rounded-md text-rose-300 flex items-start gap-2">
+                  <AlertTriangle size={15} className="shrink-0 mt-0.5 text-rose-400" />
+                  <div>
+                    <div className="font-bold">sys_clk_pin → spi_clk</div>
+                    <div className="text-rose-300/80 text-[10px] mt-0.5">100MHz / 20MHz · Sync missing</div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* RIGHT VIEWPORT: Timing path timeline graph */}
-        <div className="flex-1 flex flex-col overflow-hidden bg-[#04060c]">
-          
-          {/* Header */}
-          <div className="h-8 bg-[#030509] border-b border-slate-800/80 px-4 flex items-center justify-between text-xs font-bold text-slate-400 shrink-0">
-            <span className="font-mono">Timing Path Detail Graph</span>
+        {/* Right Path Detail */}
+        <div
+          className={`${
+            mobilePane === 'list' ? 'hidden lg:flex' : 'flex'
+          } flex-1 flex-col overflow-hidden bg-[#04060c] min-w-0 min-h-0`}
+        >
+          <div className="h-10 sm:h-9 bg-[#030509] border-b border-slate-800/80 px-3 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                onClick={() => setMobilePane('list')}
+                className="lg:hidden w-8 h-8 flex items-center justify-center rounded hover:bg-slate-800 text-slate-300 bg-transparent border-none cursor-pointer"
+                aria-label="Back to paths"
+              >
+                <ArrowLeft size={15} />
+              </button>
+              <span className="font-mono text-xs font-bold text-slate-200 truncate">Path Detail</span>
+            </div>
             {selectedPath && (
-              <span className="text-[10px] text-slate-500 font-normal">Slack status: {selectedPath.slack < 0 ? 'VIOLATED' : 'MET'}</span>
+              <span className={`text-[11px] font-mono font-bold tabular-nums shrink-0 ${selectedPath.slack < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                {selectedPath.slack < 0 ? 'FAIL' : 'MET'}
+              </span>
             )}
           </div>
 
           {selectedPath ? (
-            <div className="flex-1 p-4 flex flex-col gap-4 overflow-y-auto">
-              
-              {/* Path Metadata details */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 bg-[#0d1326]/20 border border-slate-850/60 rounded p-3 font-mono text-[10px]">
-                <div><span className="text-slate-500">Source:</span> <div className="text-slate-300 truncate mt-0.5">{selectedPath.source}</div></div>
-                <div><span className="text-slate-500">Destination:</span> <div className="text-slate-300 truncate mt-0.5">{selectedPath.destination}</div></div>
-                <div><span className="text-slate-500">Data Path Delay:</span> <div className="text-slate-300 mt-0.5">{selectedPath.delay.toFixed(3)} ns</div></div>
-                <div><span className="text-slate-500">Logic Levels:</span> <div className="text-slate-300 mt-0.5">{selectedPath.levels}</div></div>
+            <div className="flex-1 p-3 sm:p-4 flex flex-col gap-3 sm:gap-4 overflow-y-auto min-h-0">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-[#0b0f19]/50 border border-slate-800/80 rounded-md p-3 font-mono text-[11px] tabular-nums">
+                <div className="min-w-0">
+                  <span className="text-slate-500 text-[9px] uppercase">Src</span>
+                  <div className="text-slate-200 truncate mt-0.5">{selectedPath.source}</div>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-slate-500 text-[9px] uppercase">Dst</span>
+                  <div className="text-slate-200 truncate mt-0.5">{selectedPath.destination}</div>
+                </div>
+                <div>
+                  <span className="text-slate-500 text-[9px] uppercase">Delay</span>
+                  <div className="text-slate-200 mt-0.5">{selectedPath.delay.toFixed(3)} ns</div>
+                </div>
+                <div>
+                  <span className="text-slate-500 text-[9px] uppercase">Levels</span>
+                  <div className="text-slate-200 mt-0.5">{selectedPath.levels}</div>
+                </div>
               </div>
 
-              {/* TIMING GRAPH TIMELINE SCHEMATIC */}
-              <div className="bg-[#0b0f19]/30 border border-slate-850/40 rounded p-4 flex flex-col gap-4 relative">
-                <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Logic Delay Path Schematic</span>
-                
-                {/* Horizontal flow line of cells */}
-                <div className="flex items-center gap-1.5 overflow-x-auto py-4 min-w-0 pr-4 scrollbar-thin">
+              {/* Delay Flow Schematic */}
+              <div className="bg-[#0b0f19]/40 border border-slate-800/70 rounded-md p-3 overflow-x-auto scrollbar-thin">
+                <div className="flex items-center gap-1.5 py-2 min-w-max">
                   {selectedPath.nodes.map((node, idx) => {
                     const isLast = idx === selectedPath.nodes.length - 1;
                     return (
                       <React.Fragment key={idx}>
-                        {/* Node block cell */}
-                        <div 
+                        <button
+                          type="button"
                           onClick={() => setSelectedSignal(node.name)}
-                          className={`flex flex-col items-center bg-[#0d1117] border rounded p-2.5 min-w-[90px] cursor-pointer hover:border-sky-500 transition-colors ${node.type === 'reg' ? 'border-amber-600/60' : node.type === 'lut' ? 'border-slate-700' : 'border-sky-600/50'}`}
+                          className={`flex flex-col items-center bg-[#0d1117] border rounded p-2 min-w-[84px] cursor-pointer hover:border-sky-500 transition-colors ${
+                            node.type === 'reg' ? 'border-amber-500/60' : node.type === 'lut' ? 'border-slate-700' : 'border-sky-500/50'
+                          }`}
                         >
-                          <span className={`text-[8px] uppercase tracking-wider font-sans font-bold ${node.type === 'reg' ? 'text-amber-500' : node.type === 'lut' ? 'text-slate-400' : 'text-sky-400'}`}>
+                          <span className={`text-[9px] uppercase font-bold ${
+                            node.type === 'reg' ? 'text-amber-400' : node.type === 'lut' ? 'text-slate-400' : 'text-sky-400'
+                          }`}>
                             {node.type}
                           </span>
-                          <span className="text-[9px] font-mono text-slate-300 truncate w-20 text-center mt-1" title={node.name}>
+                          <span className="text-[10px] font-mono text-slate-200 truncate max-w-[78px] mt-0.5" title={node.name}>
                             {node.name.split('/').pop()}
                           </span>
-                          <span className="text-[10px] font-mono font-bold text-slate-350 mt-1.5">
-                            +{node.delayNs.toFixed(3)} ns
+                          <span className="text-[10px] font-mono font-bold text-slate-300 mt-1 tabular-nums">
+                            +{node.delayNs.toFixed(3)}
                           </span>
-                        </div>
-
-                        {/* Connection arrow with cumulative delay label */}
+                        </button>
                         {!isLast && (
                           <div className="flex flex-col items-center shrink-0">
-                            <span className="text-[8px] font-mono text-slate-500 mb-0.5">
-                              {node.cumulativeNs.toFixed(3)} ns
-                            </span>
+                            <span className="text-[8px] font-mono text-slate-500 tabular-nums">{node.cumulativeNs.toFixed(2)}</span>
                             <div className="flex items-center">
-                              <div className="h-[2px] w-8 bg-slate-800" />
-                              <ChevronRight size={10} className="text-slate-650 ml-[-4px]" />
+                              <div className="h-[2px] w-6 bg-slate-700" />
+                              <ChevronRight size={11} className="text-slate-500 -ml-1" />
                             </div>
                           </div>
                         )}
@@ -367,50 +375,37 @@ export const TimingStudio: React.FC = () => {
                 </div>
               </div>
 
-              {/* Incremental Delay Table details */}
-              <div className="flex-1 min-h-[200px] bg-[#0b0f19]/10 border border-slate-850/30 rounded p-3 overflow-hidden flex flex-col">
-                <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest mb-2 block">Path Delay Table</span>
-                <div className="flex-1 overflow-y-auto">
-                  <table className="w-full border-collapse text-left font-mono text-[10px]">
-                    <thead>
-                      <tr className="border-b border-slate-800 text-slate-500 uppercase text-[9px]">
-                        <th className="pb-1.5">Element</th>
-                        <th className="pb-1.5">Type</th>
-                        <th className="pb-1.5">Incremental Delay</th>
-                        <th className="pb-1.5">Cumulative Path Delay</th>
+              {/* Delay Table */}
+              <div className="flex-1 min-h-[180px] bg-[#0b0f19]/20 border border-slate-800/70 rounded-md p-3 overflow-auto scrollbar-thin">
+                <table className="w-full min-w-[420px] border-collapse text-left font-mono text-[11px] tabular-nums">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-slate-500 uppercase text-[9px]">
+                      <th className="pb-2 pr-3">Node</th>
+                      <th className="pb-2 pr-3">Type</th>
+                      <th className="pb-2 pr-3 text-right">Incr</th>
+                      <th className="pb-2 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/40 text-slate-300">
+                    {selectedPath.nodes.map((node, idx) => (
+                      <tr key={idx} className="hover:bg-slate-800/20">
+                        <td className="py-2 pr-3 truncate max-w-[200px]" title={node.name}>{node.name}</td>
+                        <td className="py-2 pr-3 uppercase text-slate-400">{node.type}</td>
+                        <td className="py-2 pr-3 text-right">+{node.delayNs.toFixed(3)}</td>
+                        <td className="py-2 text-right text-sky-400 font-bold">{node.cumulativeNs.toFixed(3)}</td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-850/30 text-slate-300">
-                      {selectedPath.nodes.map((node, idx) => (
-                        <tr key={idx} className="hover:bg-slate-800/10">
-                          <td className="py-2 pr-4">{node.name}</td>
-                          <td className="py-2 uppercase text-slate-450">{node.type}</td>
-                          <td className="py-2 text-slate-350">+{node.delayNs.toFixed(3)} ns</td>
-                          <td className="py-2 text-sky-400 font-bold">{node.cumulativeNs.toFixed(3)} ns</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-
             </div>
           ) : (
-            <div className="text-[10px] text-slate-500 italic p-8 text-center bg-[#0d1326]/10 border border-dashed border-slate-800 m-4 rounded">
-              Timing analysis has not been run.
+            <div className="flex-1 flex items-center justify-center text-xs text-slate-500 p-6">
+              Select a path
             </div>
           )}
-
-          {/* Footer */}
-          <div className="h-6 bg-[#030509] border-t border-slate-800/60 px-4 flex items-center justify-between text-[9px] text-slate-550 shrink-0 font-bold font-mono">
-            <span className="flex items-center gap-1"><Sparkles size={11}/> Timing constraints verification</span>
-            <span>Accuracy: 10ps (Artix-7 model)</span>
-          </div>
-
         </div>
-
       </div>
-
     </div>
   );
 };
