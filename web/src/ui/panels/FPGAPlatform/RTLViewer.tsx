@@ -114,11 +114,34 @@ export const RTLViewer: React.FC = () => {
     });
 
     activeModule.instances.forEach(inst => {
+      const subMod = parsedModules.find(m => m.name === inst.moduleType);
+      const topOutNames = new Set(
+        activeModule.ports.filter(p => p.direction === 'output').map(p => p.name)
+      );
+      const instInputs: string[] = [];
+      const instOutputs: string[] = [];
+      Object.entries(inst.connections).forEach(([portName, sigName]) => {
+        if (!sigName) return;
+        const subPort = subMod?.ports.find(p => p.name === portName);
+        if (subPort) {
+          if (subPort.direction === 'output') instOutputs.push(sigName);
+          else if (subPort.direction === 'inout') {
+            instInputs.push(sigName);
+            instOutputs.push(sigName);
+          } else {
+            instInputs.push(sigName);
+          }
+        } else if (topOutNames.has(sigName)) {
+          instOutputs.push(sigName);
+        } else {
+          instInputs.push(sigName);
+        }
+      });
       layouts.push({
         id: inst.name, label: inst.name, type: 'instance', subType: inst.moduleType,
-        x: 0, y: 0, width: 120, height: 58,
-        inputs: Object.values(inst.connections),
-        outputs: Object.keys(inst.connections),
+        x: 0, y: 0, width: 132, height: Math.max(58, Math.max(instInputs.length, instOutputs.length, 1) * 16 + 26),
+        inputs: Array.from(new Set(instInputs)),
+        outputs: Array.from(new Set(instOutputs)),
         topologicalLevel: 2
       });
     });
@@ -163,15 +186,24 @@ export const RTLViewer: React.FC = () => {
     });
 
     return layouts;
-  }, [activeModule]);
+  }, [activeModule, parsedModules]);
 
   const netConnections = useMemo(() => {
     if (!activeModule) return [];
-    const conns: Array<{ from: NodeLayout; to: NodeLayout; signal: string }> = [];
+    const conns: Array<{
+      from: NodeLayout;
+      to: NodeLayout;
+      signal: string;
+      fromPortIdx: number;
+      toPortIdx: number;
+    }> = [];
     nodeLayouts.forEach(node => {
-      node.inputs.forEach(inputSignal => {
+      node.inputs.forEach((inputSignal, toPortIdx) => {
         const producer = nodeLayouts.find(p => p.outputs.includes(inputSignal) && p.id !== node.id);
-        if (producer) conns.push({ from: producer, to: node, signal: inputSignal });
+        if (producer) {
+          const fromPortIdx = Math.max(0, producer.outputs.indexOf(inputSignal));
+          conns.push({ from: producer, to: node, signal: inputSignal, fromPortIdx, toPortIdx });
+        }
       });
     });
     return conns;
@@ -349,13 +381,15 @@ export const RTLViewer: React.FC = () => {
 
     netConnections.forEach(conn => {
       const isHighlighted = tracedSignalFlow.nets.has(conn.signal) || selectedSignal === conn.signal;
-      ctx.strokeStyle = isHighlighted ? '#22d3ee' : '#334155';
-      ctx.lineWidth = isHighlighted ? 1.8 : 1.0;
+      ctx.strokeStyle = isHighlighted ? '#22d3ee' : '#475569';
+      ctx.lineWidth = isHighlighted ? 2.0 : 1.1;
 
+      const outCount = Math.max(1, conn.from.outputs.length);
+      const inCount = Math.max(1, conn.to.inputs.length);
       const x1 = conn.from.x + conn.from.width;
-      const y1 = conn.from.y + conn.from.height / 2;
+      const y1 = conn.from.y + ((conn.fromPortIdx + 1) / (outCount + 1)) * conn.from.height;
       const x2 = conn.to.x;
-      const y2 = conn.to.y + conn.to.height / 2;
+      const y2 = conn.to.y + ((conn.toPortIdx + 1) / (inCount + 1)) * conn.to.height;
       const midX = x1 + (x2 - x1) / 2;
 
       ctx.beginPath();
@@ -365,12 +399,19 @@ export const RTLViewer: React.FC = () => {
       ctx.lineTo(x2, y2);
       ctx.stroke();
 
-      ctx.fillStyle = isHighlighted ? '#22d3ee' : '#334155';
+      ctx.fillStyle = isHighlighted ? '#22d3ee' : '#475569';
       ctx.beginPath();
       ctx.moveTo(x2, y2);
-      ctx.lineTo(x2 - 4, y2 - 3);
-      ctx.lineTo(x2 - 4, y2 + 3);
+      ctx.lineTo(x2 - 5, y2 - 3);
+      ctx.lineTo(x2 - 5, y2 + 3);
       ctx.fill();
+
+      if (isHighlighted) {
+        ctx.fillStyle = '#67e8f9';
+        ctx.font = 'bold 8px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(conn.signal, midX, Math.min(y1, y2) - 4);
+      }
     });
 
     nodeLayouts.forEach(node => {
@@ -396,13 +437,22 @@ export const RTLViewer: React.FC = () => {
         ctx.textAlign = 'center';
         ctx.fillText(node.label, node.x + node.width / 2, node.y + 14);
       } else if (node.type === 'gate') {
-        ctx.fillStyle = '#1e293b';
+        const isDff = node.subType === 'DFF';
+        const isMux = node.subType === 'MUX';
+        ctx.fillStyle = isDff ? '#1e1b4b' : isMux ? '#172554' : '#1e293b';
         ctx.fillRect(node.x, node.y, node.width, node.height);
         ctx.strokeRect(node.x, node.y, node.width, node.height);
-        ctx.fillStyle = '#e2e8f0';
+        if (isDff) {
+          ctx.beginPath();
+          ctx.moveTo(node.x, node.y + node.height - 12);
+          ctx.lineTo(node.x + 7, node.y + node.height - 8);
+          ctx.lineTo(node.x, node.y + node.height - 4);
+          ctx.stroke();
+        }
+        ctx.fillStyle = isDff ? '#c7d2fe' : isMux ? '#bfdbfe' : '#e2e8f0';
         ctx.font = 'bold 9px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(node.label, node.x + node.width / 2, node.y + 21);
+        ctx.fillText(node.label, node.x + node.width / 2, node.y + node.height / 2 + 3);
       } else if (node.type === 'instance') {
         ctx.fillStyle = '#0f172a';
         ctx.fillRect(node.x, node.y, node.width, node.height);

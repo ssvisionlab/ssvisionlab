@@ -796,10 +796,23 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
         setOutputs(session.outputs || {});
 
         keepAliveInterval = setInterval(async () => {
+          if (!active || !currentSessionId) return;
           try {
-            await kernel.api.keepAlive(session.sessionId);
-          } catch {
-            // Ignored
+            await kernel.api.keepAlive(currentSessionId);
+          } catch (keepAliveErr: any) {
+            const msg = String(keepAliveErr?.message ?? '').toLowerCase();
+            if (keepAliveErr?.status === 404 || msg.includes('not found')) {
+              if (keepAliveInterval) {
+                clearInterval(keepAliveInterval);
+                keepAliveInterval = null;
+              }
+              currentSessionId = null;
+              setSessionId(null);
+              toolchain.current.invalidateProjectMapping(project.id);
+              if (active) {
+                void startSession();
+              }
+            }
           }
         }, 10000);
       } catch {
@@ -1291,7 +1304,13 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
 
       const countSame = modules.filter((m) => m.type === type).length + 1;
       const localMods = modules.map((m) => ({ ...m, x: m.x - originOffsetX, y: m.y - originOffsetY }));
-      const pos = computeNextModulePlacement(localMods, placementBox, preferredAnchor);
+      const extraBoardObstacles = placedBoards
+        .filter((b) => !activeBoard || b.instanceId !== activeBoard.instanceId)
+        .map((b) => {
+          const d = getBoardDimensions(b.boardKey);
+          return { x: b.x - originOffsetX, y: b.y - originOffsetY, width: d.width, height: d.height };
+        });
+      const pos = computeNextModulePlacement(localMods, placementBox, preferredAnchor, type, extraBoardObstacles);
       const created: TwinExternalModule = {
         id: newModId,
         type,

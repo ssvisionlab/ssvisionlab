@@ -166,6 +166,14 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
   const solverInteractionRef = useRef<FloatingPanelInteraction | null>(null);
   const [tooltip, setTooltip] = useState<HoverTooltipState | null>(null);
   const [, setDesignTick] = useState(0);
+  const [userLlmKey, setUserLlmKey] = useState(() => {
+    try {
+      return typeof window !== 'undefined' ? window.localStorage.getItem('ssvisionlab_user_llm_key') || '' : '';
+    } catch {
+      return '';
+    }
+  });
+  const [showLlmKey, setShowLlmKey] = useState(false);
 
   const family: WorkspaceFamily = getWorkspaceFamily(activeWorkspace);
   const tabs =
@@ -526,6 +534,51 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                   <HardDrive size={14} />
                   <span>Drive Save</span>
                 </button>
+              </div>
+
+              <div className="flex flex-col gap-2.5 pt-2 border-t border-[#182235]">
+                <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-indigo-300">
+                  AI Tutor (Optional BYOK)
+                </span>
+                <div className="p-2.5 rounded-lg bg-[#0e1526] border border-[#1d2942] flex flex-col gap-2">
+                  <label className="text-[11px] font-semibold text-white">
+                    Use Your Own API Key (Gemini / OpenRouter)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type={showLlmKey ? 'text' : 'password'}
+                      value={userLlmKey}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setUserLlmKey(val);
+                        try {
+                          if (val.trim()) window.localStorage.setItem('ssvisionlab_user_llm_key', val.trim());
+                          else window.localStorage.removeItem('ssvisionlab_user_llm_key');
+                        } catch {
+                          // ignore storage errors
+                        }
+                      }}
+                      placeholder="AIza... or sk-or-..."
+                      autoComplete="off"
+                      className="flex-1 min-w-0 px-2 py-1.5 rounded bg-[#090f1d] border border-[#1f2d47] text-[11px] font-mono text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-indigo-400/60"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLlmKey((s) => !s)}
+                      className="px-2 py-1.5 rounded bg-[#141d31] border border-[#24324d] text-[10px] text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      {showLlmKey ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-slate-400 leading-snug">
+                    Stored only in your browser (<span className="font-mono text-slate-300">localStorage</span>). Sent per request and never saved on the server.
+                  </p>
+                  <ol className="text-[10px] text-slate-300 leading-snug space-y-1 list-decimal list-inside rounded bg-[#090f1d] border border-[#1a253d] p-2">
+                    <li>Open <span className="text-cyan-300 font-semibold">Google AI Studio</span> (aistudio.google.com).</li>
+                    <li>Click <span className="text-cyan-300 font-semibold">Get API key → Create API key</span> (free tier).</li>
+                    <li>Paste it above for unlimited AI explanations.</li>
+                  </ol>
+                </div>
               </div>
             </div>
           )}

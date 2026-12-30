@@ -1031,25 +1031,59 @@ export function solveDigitalTwinCircuit(
     }
 
     // Potentiometer / Sensor / Relay updates
+    // Physical rule: NO active device or divider outputs a valid voltage unless both VCC and GND are wired!
     for (const mod of modules) {
+      const hasModPinWire = (pid: string): boolean => {
+        const pk = makeModulePinNodeKey(mod.id, pid);
+        return normalizedWires.some((w) => w.fromKey === pk || w.toKey === pk);
+      };
+      const isModPinGndRef = (pid: string): boolean => {
+        const ci = compMap.get(makeModulePinNodeKey(mod.id, pid));
+        return ci !== undefined && (components[ci] || []).some((node) => fixedGroundNodes.has(node));
+      };
+
       if (mod.type === 'potentiometer') {
-        const vVcc = nodeVoltages[makeModulePinNodeKey(mod.id, 'VCC')] ?? 5.0;
-        const vGnd = nodeVoltages[makeModulePinNodeKey(mod.id, 'GND')] ?? 0;
-        const pct = Math.max(0, Math.min(100, mod.potPercent ?? 50)) / 100;
         const outKey = makeModulePinNodeKey(mod.id, 'OUT');
-        const effectiveSpan = vVcc > vGnd ? vVcc - vGnd : 3.3;
-        nodeVoltages[outKey] = Number((vGnd + pct * effectiveSpan).toFixed(2));
-        fixedSupplyNodes.set(outKey, nodeVoltages[outKey]);
+        const vccWired = hasModPinWire('VCC');
+        const gndWired = hasModPinWire('GND') && isModPinGndRef('GND');
+        const vVcc = vccWired ? (nodeVoltages[makeModulePinNodeKey(mod.id, 'VCC')] ?? 0) : 0;
+        const vGnd = gndWired ? (nodeVoltages[makeModulePinNodeKey(mod.id, 'GND')] ?? 0) : 0;
+        if (vccWired && gndWired && vVcc > vGnd + 0.1) {
+          const pct = Math.max(0, Math.min(100, mod.potPercent ?? 50)) / 100;
+          nodeVoltages[outKey] = Number((vGnd + pct * (vVcc - vGnd)).toFixed(2));
+          fixedSupplyNodes.set(outKey, nodeVoltages[outKey]);
+        } else {
+          nodeVoltages[outKey] = 0;
+          fixedSupplyNodes.delete(outKey);
+        }
       } else if (mod.type === 'ultrasonic') {
-        const cm = Math.max(2, Math.min(400, mod.distanceCm ?? 45));
         const echoKey = makeModulePinNodeKey(mod.id, 'ECHO');
-        const echoV = Number((Math.min(5, Math.max(0.2, (cm / 150) * 3.3))).toFixed(2));
-        nodeVoltages[echoKey] = echoV;
-        fixedSupplyNodes.set(echoKey, echoV);
+        const vccWired = hasModPinWire('VCC');
+        const gndWired = hasModPinWire('GND') && isModPinGndRef('GND');
+        const vVcc = vccWired ? (nodeVoltages[makeModulePinNodeKey(mod.id, 'VCC')] ?? 0) : 0;
+        const vGnd = gndWired ? (nodeVoltages[makeModulePinNodeKey(mod.id, 'GND')] ?? 0) : 0;
+        if (vccWired && gndWired && vVcc >= 2.7 && vGnd <= 0.8) {
+          const cm = Math.max(2, Math.min(400, mod.distanceCm ?? 45));
+          const echoV = Number((Math.min(5, Math.max(0.2, (cm / 150) * 3.3))).toFixed(2));
+          nodeVoltages[echoKey] = echoV;
+          fixedSupplyNodes.set(echoKey, echoV);
+        } else {
+          nodeVoltages[echoKey] = 0;
+          fixedSupplyNodes.delete(echoKey);
+        }
       } else if (mod.type === 'dht11') {
         const dataKey = makeModulePinNodeKey(mod.id, 'DATA');
-        nodeVoltages[dataKey] = 3.3;
-        fixedSupplyNodes.set(dataKey, 3.3);
+        const vccWired = hasModPinWire('VCC');
+        const gndWired = hasModPinWire('GND') && isModPinGndRef('GND');
+        const vVcc = vccWired ? (nodeVoltages[makeModulePinNodeKey(mod.id, 'VCC')] ?? 0) : 0;
+        const vGnd = gndWired ? (nodeVoltages[makeModulePinNodeKey(mod.id, 'GND')] ?? 0) : 0;
+        if (vccWired && gndWired && vVcc >= 2.7 && vGnd <= 0.8) {
+          nodeVoltages[dataKey] = 3.3;
+          fixedSupplyNodes.set(dataKey, 3.3);
+        } else {
+          nodeVoltages[dataKey] = 0;
+          fixedSupplyNodes.delete(dataKey);
+        }
       } else if (mod.type === 'relay_spdt') {
         const coilTarget = mod.coilVolts ?? 5;
         const vIn = nodeVoltages[makeModulePinNodeKey(mod.id, 'IN')] ?? 0;
@@ -1334,17 +1368,31 @@ export function solveDigitalTwinCircuit(
     if (mod.type === 'led') {
       const vf = mod.ledColor === 'blue' ? 2.4 : 1.8;
       const va = pinVoltages.A ?? 0;
-      const vk = isPinWired('K') ? pinVoltages.K ?? 0 : 0;
-      const vDiff = va - vk;
-      const conducting = vDiff >= vf;
+      const hasClosedReturn =
+        isPinWired('A') &&
+        isPinWired('K') &&
+        (isPinGroundReferenced('A') || isPinGroundReferenced('K'));
+      const vk = hasClosedReturn ? (pinVoltages.K ?? 0) : va;
+      const vDiff = hasClosedReturn ? va - vk : 0;
+      const conducting = hasClosedReturn && vDiff >= vf;
       const extR = getAttachedResistorOhm('A') ?? getAttachedResistorOhm('K');
       const seriesR = extR ?? 220;
       const currentMa = conducting ? Math.max(0, ((vDiff - vf) / seriesR) * 1000) : 0;
       const powerMw = Math.max(0, vDiff) * currentMa;
-      const overVoltage = vDiff > 5.5;
+      const overVoltage = hasClosedReturn && vDiff > 5.5;
       const overCurrent = conducting && currentMa > 25;
-      const reverseBreakdown = vDiff <= -5.0;
-      const reverseBias = vDiff <= -1.5;
+      const reverseBreakdown = hasClosedReturn && vDiff <= -5.0;
+      const reverseBias = hasClosedReturn && vDiff <= -1.5;
+
+      if (!hasClosedReturn && wiredToMod.length > 0 && va > 0.5) {
+        pushIssue({
+          id: `led_return_${mod.id}`,
+          severity: 'warning',
+          code: 'OPEN_RETURN',
+          targetId: mod.id,
+          message: `${mod.label} has no complete ground return. Connect its cathode (K / −) to GND or the supply negative.`,
+        });
+      }
 
       if (overVoltage) {
         pushIssue({
@@ -1419,13 +1467,27 @@ export function solveDigitalTwinCircuit(
 
     if (mod.type === 'lamp') {
       const vp = pinVoltages['+'] ?? 0;
-      const vn = isPinWired('-') ? pinVoltages['-'] ?? 0 : 0;
-      const vDiff = Math.abs(vp - vn);
+      const hasClosedReturn =
+        isPinWired('+') &&
+        isPinWired('-') &&
+        (isPinGroundReferenced('+') || isPinGroundReferenced('-'));
+      const vn = pinVoltages['-'] ?? 0;
+      const vDiff = hasClosedReturn ? Math.abs(vp - vn) : 0;
       const rated = Math.max(3, mod.ratedVolts ?? 12);
-      const lit = vDiff >= Math.max(1.5, rated * 0.25);
-      const overVoltage = vDiff > rated * 1.35;
-      const underVoltage = wiredToMod.length > 0 && vDiff > 0.5 && !lit;
+      const lit = hasClosedReturn && vDiff >= Math.max(1.5, rated * 0.25);
+      const overVoltage = hasClosedReturn && vDiff > rated * 1.35;
+      const underVoltage = hasClosedReturn && vDiff > 0.5 && !lit;
       const currentMa = lit ? Number(((vDiff / (rated * 3.75)) * 1000).toFixed(1)) : 0;
+
+      if (!hasClosedReturn && wiredToMod.length > 0 && vp > 0.5) {
+        pushIssue({
+          id: `lamp_return_${mod.id}`,
+          severity: 'warning',
+          code: 'OPEN_RETURN',
+          targetId: mod.id,
+          message: `${mod.label} has no complete ground return. Connect its − terminal to GND or the supply negative.`,
+        });
+      }
 
       if (overVoltage) {
         pushIssue({
@@ -1544,7 +1606,14 @@ export function solveDigitalTwinCircuit(
     if (mod.type === 'servo_motor') {
       const vPwm = pinVoltages.PWM ?? 0;
       const vVcc = pinVoltages.VCC ?? 0;
-      const pwmDriven = vPwm > 0.2;
+      const vGnd = pinVoltages.GND ?? 0;
+      const hasPowerAndReturn =
+        isPinWired('VCC') &&
+        vVcc >= 3.0 &&
+        isPinWired('GND') &&
+        isPinGroundReferenced('GND') &&
+        vGnd <= 0.8;
+      const pwmDriven = hasPowerAndReturn && vPwm > 0.2;
       const hasManualOverride = typeof mod.testAngleDeg === 'number' && Number.isFinite(mod.testAngleDeg);
       const angle = pwmDriven
         ? Math.round(Math.max(0, Math.min(180, (vPwm / 3.3) * 180)))
@@ -1554,6 +1623,16 @@ export function solveDigitalTwinCircuit(
       const active = pwmDriven || hasManualOverride;
       const overVoltage = vVcc > 6.5 || vPwm > 5.5;
       const underVoltage = isPinWired('VCC') && vVcc > 0.5 && vVcc < 4.2;
+
+      if (!hasPowerAndReturn && vPwm > 0.2 && !hasManualOverride) {
+        pushIssue({
+          id: `servo_return_${mod.id}`,
+          severity: 'warning',
+          code: 'OPEN_RETURN',
+          targetId: mod.id,
+          message: `${mod.label} needs powered VCC (>=3V) and a wired GND return to move from PWM.`,
+        });
+      }
 
       if (vVcc > 6.5) {
         pushIssue({
@@ -1605,15 +1684,29 @@ export function solveDigitalTwinCircuit(
 
     if (mod.type === 'buzzer') {
       const vp = pinVoltages['+'] ?? 0;
-      const vn = isPinWired('-') ? pinVoltages['-'] ?? 0 : 0;
-      const vSigned = vp - vn;
+      const hasClosedReturn =
+        isPinWired('+') &&
+        isPinWired('-') &&
+        (isPinGroundReferenced('+') || isPinGroundReferenced('-'));
+      const vn = pinVoltages['-'] ?? 0;
+      const vSigned = hasClosedReturn ? vp - vn : 0;
       const vDiff = Math.abs(vSigned);
-      const active = vDiff >= 1.6 || Boolean(mod.on);
+      const active = (hasClosedReturn && vDiff >= 1.6) || Boolean(mod.on);
       const toneHz = Math.round(Math.max(200, Math.min(5000, mod.buzzerHz ?? 2400)));
-      const effectiveV = vDiff >= 1.6 ? vDiff : mod.on ? 3.3 : vDiff;
+      const effectiveV = hasClosedReturn && vDiff >= 1.6 ? vDiff : mod.on ? 3.3 : 0;
       const currentMa = active ? Number(((effectiveV / 150) * 1000).toFixed(1)) : 0;
-      const overVoltage = vDiff > 9;
-      const reverseBias = vSigned < -1.5;
+      const overVoltage = hasClosedReturn && vDiff > 9;
+      const reverseBias = hasClosedReturn && vSigned < -1.5;
+
+      if (!hasClosedReturn && wiredToMod.length > 0 && vp > 0.5 && !mod.on) {
+        pushIssue({
+          id: `buzzer_return_${mod.id}`,
+          severity: 'warning',
+          code: 'OPEN_RETURN',
+          targetId: mod.id,
+          message: `${mod.label} has no complete ground return. Connect its − terminal to GND or the supply negative.`,
+        });
+      }
 
       if (overVoltage) {
         pushIssue({
@@ -1701,8 +1794,39 @@ export function solveDigitalTwinCircuit(
       const v1 = pinVoltages.P1 ?? 0;
       const v2 = pinVoltages.P2 ?? 0;
       const bothWired = isPinWired('P1') && isPinWired('P2');
-      const vDrop = bothWired ? Math.abs(v1 - v2) : Math.max(v1, v2);
-      const currentMa = Number(((vDrop / r) * 1000).toFixed(1));
+      let vDrop = bothWired ? Math.abs(v1 - v2) : 0;
+      let currentMa = Number(((vDrop / r) * 1000).toFixed(1));
+
+      // KVL series-load check: if this resistor feeds a conducting LED on either leg,
+      // compute the true series current & drop across R so V_R + V_LED = V_supply.
+      if (bothWired && vDrop < 0.05) {
+        const c1 = nodeToCompIdx.get(makeModulePinNodeKey(mod.id, 'P1'));
+        const c2 = nodeToCompIdx.get(makeModulePinNodeKey(mod.id, 'P2'));
+        for (const ledMod of modules) {
+          if (ledMod.type !== 'led') continue;
+          const ledA = nodeToCompIdx.get(makeModulePinNodeKey(ledMod.id, 'A'));
+          const ledK = nodeToCompIdx.get(makeModulePinNodeKey(ledMod.id, 'K'));
+          const connectedInSeries =
+            (ledA !== undefined && (ledA === c1 || ledA === c2)) ||
+            (ledK !== undefined && (ledK === c1 || ledK === c2));
+          if (!connectedInSeries) continue;
+          const va = pinVoltages.P1 !== undefined ? Math.max(v1, v2) : 0;
+          const vk = nodeVoltages[makeModulePinNodeKey(ledMod.id, 'K')] ?? 0;
+          const vf = ledMod.ledColor === 'blue' ? 2.4 : 1.8;
+          const ledAComp = ledA !== undefined ? finalComponents[ledA] || [] : [];
+          const ledKComp = ledK !== undefined ? finalComponents[ledK] || [] : [];
+          const hasReturn =
+            ledAComp.some((n) => fixedGroundNodes.has(n)) ||
+            ledKComp.some((n) => fixedGroundNodes.has(n));
+          if (hasReturn && va - vk >= vf) {
+            const vTotalDrop = va - vk - vf;
+            vDrop = vTotalDrop;
+            currentMa = Number(((vTotalDrop / r) * 1000).toFixed(1));
+            break;
+          }
+        }
+      }
+
       const powerMw = Number((((vDrop * vDrop) / r) * 1000).toFixed(1));
       const overPower = powerMw > 250;
       const thermalFail = powerMw > 1000;
@@ -1749,8 +1873,9 @@ export function solveDigitalTwinCircuit(
 
     if (mod.type === 'capacitor') {
       const vp = pinVoltages['+'] ?? 0;
-      const vn = isPinWired('-') ? pinVoltages['-'] ?? 0 : 0;
-      const vSigned = Number((vp - vn).toFixed(2));
+      const bothWired = isPinWired('+') && isPinWired('-');
+      const vn = pinVoltages['-'] ?? 0;
+      const vSigned = bothWired ? Number((vp - vn).toFixed(2)) : 0;
       const vAbs = Math.abs(vSigned);
       const uf = mod.capacitanceUf ?? 100;
       const overVoltage = vAbs > 16;
@@ -1865,8 +1990,24 @@ export function solveDigitalTwinCircuit(
     if (mod.type === 'ultrasonic') {
       const cm = Math.max(2, Math.min(400, mod.distanceCm ?? 45));
       const vVcc = pinVoltages.VCC ?? 0;
+      const vGnd = pinVoltages.GND ?? 0;
+      const powered =
+        isPinWired('VCC') &&
+        vVcc >= 2.7 &&
+        isPinWired('GND') &&
+        isPinGroundReferenced('GND') &&
+        vGnd <= 0.8;
       const overVoltage = vVcc > 5.8;
       const underVoltage = isPinWired('VCC') && vVcc > 0.5 && vVcc < 4.5;
+      if (!powered && wiredToMod.length > 0 && isPinWired('TRIG')) {
+        pushIssue({
+          id: `us_return_${mod.id}`,
+          severity: 'warning',
+          code: 'OPEN_RETURN',
+          targetId: mod.id,
+          message: `${mod.label} needs powered VCC and a wired GND return to range.`,
+        });
+      }
       if (overVoltage) {
         pushIssue({
           id: `ov_${mod.id}`,
@@ -1887,13 +2028,13 @@ export function solveDigitalTwinCircuit(
       moduleReadings[mod.id] = {
         connectedPin,
         connectedBoardId,
-        volts: pinVoltages.ECHO ?? 0,
-        currentMa: wiredToMod.length > 0 ? 15 : 0,
-        powerMw: 75,
-        high: true,
-        brightness: 0.7,
+        volts: powered ? (pinVoltages.ECHO ?? 0) : 0,
+        currentMa: powered ? 15 : 0,
+        powerMw: powered ? Number((vVcc * 15).toFixed(1)) : 0,
+        high: powered,
+        brightness: powered ? 0.7 : 0,
         overVoltage,
-        statusTag: overVoltage ? 'OV!' : `${cm}cm`,
+        statusTag: !powered ? 'OPEN' : overVoltage ? 'OV!' : `${cm}cm`,
         pinVoltages,
       };
       continue;
@@ -1903,8 +2044,24 @@ export function solveDigitalTwinCircuit(
       const temp = Math.max(0, Math.min(60, mod.tempC ?? 25));
       const humidity = Math.max(10, Math.min(95, mod.humidityPct ?? 52));
       const vVcc = pinVoltages.VCC ?? 0;
+      const vGnd = pinVoltages.GND ?? 0;
+      const powered =
+        isPinWired('VCC') &&
+        vVcc >= 2.7 &&
+        isPinWired('GND') &&
+        isPinGroundReferenced('GND') &&
+        vGnd <= 0.8;
       const overVoltage = vVcc > 5.8;
       const underVoltage = isPinWired('VCC') && vVcc > 0.5 && vVcc < 3.0;
+      if (!powered && wiredToMod.length > 0 && isPinWired('DATA')) {
+        pushIssue({
+          id: `dht_return_${mod.id}`,
+          severity: 'warning',
+          code: 'OPEN_RETURN',
+          targetId: mod.id,
+          message: `${mod.label} needs powered VCC and a wired GND return to output DATA.`,
+        });
+      }
       if (overVoltage) {
         pushIssue({
           id: `ov_${mod.id}`,
@@ -1925,22 +2082,23 @@ export function solveDigitalTwinCircuit(
       moduleReadings[mod.id] = {
         connectedPin,
         connectedBoardId,
-        volts: pinVoltages.DATA ?? 3.3,
-        currentMa: wiredToMod.length > 0 ? 2.5 : 0,
-        powerMw: 8,
-        high: true,
-        brightness: 0.7,
+        volts: powered ? (pinVoltages.DATA ?? 0) : 0,
+        currentMa: powered ? 2.5 : 0,
+        powerMw: powered ? Number((vVcc * 2.5).toFixed(1)) : 0,
+        high: powered,
+        brightness: powered ? 0.7 : 0,
         overVoltage,
-        statusTag: overVoltage ? 'OV!' : `${temp}°C · ${humidity}%`,
+        statusTag: !powered ? 'OPEN' : overVoltage ? 'OV!' : `${temp}°C · ${humidity}%`,
         pinVoltages,
       };
       continue;
     }
 
-    // volt_probe
+    // volt_probe (requires both V+ and GND leads connected for a real differential reading)
+    const probeClosed = isPinWired('V+') && isPinWired('GND');
     const vp = pinVoltages['V+'] ?? 0;
-    const vg = isPinWired('GND') ? pinVoltages.GND ?? 0 : 0;
-    const vRead = Number((vp - vg).toFixed(2));
+    const vg = pinVoltages.GND ?? 0;
+    const vRead = probeClosed ? Number((vp - vg).toFixed(2)) : 0;
     moduleReadings[mod.id] = {
       connectedPin,
       connectedBoardId,
@@ -2021,8 +2179,33 @@ export function evaluateExternalModule(
 export function computeNextModulePlacement(
   existingModules: readonly TwinExternalModule[],
   boardDims: { width: number; height: number },
-  preferredPinAnchorPct?: { xPct: number; yPct: number } | null
+  preferredPinAnchorPct?: { xPct: number; yPct: number } | null,
+  newModuleType: TwinExternalModuleType = 'led',
+  extraBoardObstacles: readonly Rect2D[] = []
 ): { x: number; y: number } {
+  const newHalf = getModuleBoxHalfSize(newModuleType);
+  const pad = 24;
+
+  const overlapsAny = (cx: number, cy: number): boolean => {
+    const aL = cx - newHalf.halfW - pad;
+    const aR = cx + newHalf.halfW + pad;
+    const aT = cy - newHalf.halfH - pad;
+    const aB = cy + newHalf.halfH + pad;
+
+    for (const m of existingModules) {
+      const hs = getModuleBoxHalfSize(m.type);
+      if (aL < m.x + hs.halfW && aR > m.x - hs.halfW && aT < m.y + hs.halfH && aB > m.y - hs.halfH) {
+        return true;
+      }
+    }
+    for (const ob of extraBoardObstacles) {
+      if (aL < ob.x + ob.width && aR > ob.x && aT < ob.y + ob.height && aB > ob.y) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const slots: Array<{ x: number; y: number }> = [
     { x: -135, y: 120 },
     { x: -135, y: 240 },
@@ -2045,14 +2228,25 @@ export function computeNextModulePlacement(
   }
 
   for (const slot of slots) {
-    const occupied = existingModules.some((m) => Math.hypot(m.x - slot.x, m.y - slot.y) < 88);
-    if (!occupied) return slot;
+    if (!overlapsAny(slot.x, slot.y)) return slot;
+  }
+
+  // Guaranteed non-overlapping outer ring expansion
+  for (let ring = 1; ring <= 12; ring++) {
+    const colOffset = 135 + ring * 165;
+    for (let row = 0; row < 6; row++) {
+      const y = 90 + row * 120;
+      const leftX = -colOffset;
+      if (!overlapsAny(leftX, y)) return { x: leftX, y };
+      const rightX = boardDims.width + colOffset;
+      if (!overlapsAny(rightX, y)) return { x: rightX, y };
+    }
   }
 
   const idx = existingModules.length;
   return {
-    x: idx % 2 === 0 ? -135 - Math.floor(idx / 4) * 130 : boardDims.width + 135 + Math.floor(idx / 4) * 130,
-    y: 90 + (idx % 4) * 110,
+    x: idx % 2 === 0 ? -135 - Math.floor(idx / 4) * 165 : boardDims.width + 135 + Math.floor(idx / 4) * 165,
+    y: 90 + (idx % 4) * 120,
   };
 }
 

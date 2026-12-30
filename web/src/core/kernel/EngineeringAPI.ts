@@ -194,15 +194,23 @@ export interface SolveCircuitResponse extends SolveMnaResult {
 // ── AI Tutor Circuit Explanation (POST /api/explain-circuit) ──────────────
 export interface ExplainCircuitPayload {
   analysis: SolveCircuitAnalysis;
+  circuit?: Record<string, any>;
   project?: Record<string, any>;
   solverOutput: SolveCircuitResponse;
+  question?: string;
   studentQuestion?: string;
+  userApiKey?: string;
 }
 
 export interface ExplainCircuitResponse {
   explanation: string;
-  provider: 'gemini' | 'groq' | string;
+  provider: 'gemini' | 'openrouter' | 'groq' | 'gemini-byok' | 'openrouter-byok' | 'groq-byok' | 'deterministic-tutor' | string;
   keyTakeaways: string[];
+  steps?: string[];
+  cached?: boolean;
+  rateLimited?: boolean;
+  remainingDailyCalls?: number;
+  notice?: string;
 }
 
 // ── System metrics (GET /api/v1/metrics) ─────────────────────────────────────

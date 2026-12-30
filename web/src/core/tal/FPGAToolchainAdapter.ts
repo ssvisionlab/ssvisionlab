@@ -312,6 +312,36 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
     return result;
   }
 
+  private isProjectNotFoundError(err: any): boolean {
+    const status = err?.status;
+    const msg = String(err?.message ?? err ?? '').toLowerCase();
+    return status === 404 || msg.includes('project not found');
+  }
+
+  public invalidateProjectMapping(frontendId: string): void {
+    FPGAToolchainAdapter._serverIdCache.delete(frontendId);
+    if (sessionIdMap.isDriveFolderId(frontendId)) {
+      sessionIdMap.deleteDriveMapping(frontendId);
+    }
+  }
+
+  private async recreateBackendProject(project: FPGAProject): Promise<string> {
+    const kernel = EngineeringKernel.getInstance();
+    this.invalidateProjectMapping(project.id);
+    const serverProj = await kernel.projectService.createProject(project.name);
+    const serverId = String(serverProj.id ?? serverProj.projectId ?? '');
+    if (!serverId || serverId.startsWith('local_')) {
+      throw new Error('Backend did not return a valid project ID during session recovery.');
+    }
+    if (sessionIdMap.isDriveFolderId(project.id)) {
+      sessionIdMap.setMapping(project.id, serverId);
+    } else {
+      FPGAToolchainAdapter._serverIdCache.set(project.id, serverId);
+    }
+    kernel.socket.setProjectId(serverId);
+    return serverId;
+  }
+
   // ── compile ─────────────────────────────────────────────────────────────
   public async compile(project: FPGAProject): Promise<CompilationResult> {
     if (apiClient.isKernelCoolingDown()) {
@@ -319,11 +349,7 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
     }
 
     const kernel = EngineeringKernel.getInstance();
-    try {
-      const projectId = await this.ensureProject(project);
-      if (projectId.startsWith('local_') || apiClient.isKernelCoolingDown()) {
-        return compileVerilogLocally(project, 'remote kernel offline');
-      }
+    const runCompileRemote = async (projectId: string): Promise<CompilationResult> => {
       sessionIdMap.assertNotDriveProjectId(projectId, 'compile');
       const files = projectToBackendFiles(project);
       await kernel.api.saveProjectFiles(projectId, files);
@@ -346,8 +372,23 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
         errors: success ? [] : res.logs.filter(l => l.type === 'error'),
         diagnostics: []
       };
+    };
+
+    try {
+      let projectId = await this.ensureProject(project);
+      if (projectId.startsWith('local_') || apiClient.isKernelCoolingDown()) {
+        return compileVerilogLocally(project, 'remote kernel offline');
+      }
+      try {
+        return await runCompileRemote(projectId);
+      } catch (firstErr: any) {
+        if (!this.isProjectNotFoundError(firstErr)) throw firstErr;
+        // Backend restarted or wiped ephemeral project: recreate and retry directly on backend
+        projectId = await this.recreateBackendProject(project);
+        return await runCompileRemote(projectId);
+      }
     } catch (err: any) {
-      if (isKernelUnavailableError(err)) {
+      if (isKernelUnavailableError(err) && !this.isProjectNotFoundError(err)) {
         return compileVerilogLocally(project, err?.message);
       }
       return {
@@ -512,11 +553,7 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
     }
 
     const kernel = EngineeringKernel.getInstance();
-    try {
-      const projectId = await this.ensureProject(project);
-      if (projectId.startsWith('local_') || apiClient.isKernelCoolingDown()) {
-        return synthesizeVerilogLocally(project, 'remote kernel offline');
-      }
+    const runSynthRemote = async (projectId: string): Promise<SynthesisResult> => {
       sessionIdMap.assertNotDriveProjectId(projectId, 'synthesize');
       await this.syncDesignFilesOnly({ ...project, id: projectId });
 
@@ -554,8 +591,23 @@ export class FPGAToolchainAdapter implements IFPGAToolchainAdapter {
         logs,
         metrics,
       };
+    };
+
+    try {
+      let projectId = await this.ensureProject(project);
+      if (projectId.startsWith('local_') || apiClient.isKernelCoolingDown()) {
+        return synthesizeVerilogLocally(project, 'remote kernel offline');
+      }
+      try {
+        return await runSynthRemote(projectId);
+      } catch (firstErr: any) {
+        if (!this.isProjectNotFoundError(firstErr)) throw firstErr;
+        // Backend restarted or wiped ephemeral project: recreate and retry directly on backend
+        projectId = await this.recreateBackendProject(project);
+        return await runSynthRemote(projectId);
+      }
     } catch (err: any) {
-      if (isKernelUnavailableError(err)) {
+      if (isKernelUnavailableError(err) && !this.isProjectNotFoundError(err)) {
         return synthesizeVerilogLocally(project, err?.message);
       }
       const emptyMetrics = synthesizeVerilogLocally(project).metrics;

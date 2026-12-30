@@ -279,22 +279,23 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
     setExplainError(null);
     setExplainLoading(true);
     try {
+      const userApiKey =
+        typeof window !== 'undefined'
+          ? (window.localStorage.getItem('ssvisionlab_user_llm_key') || '').trim()
+          : '';
+      const q = studentQuestion.trim() || undefined;
       const res = await api.explainCircuit({
         analysis,
+        circuit: lastProjectData,
         project: lastProjectData,
         solverOutput: result,
-        studentQuestion: studentQuestion.trim() || undefined,
+        question: q,
+        studentQuestion: q,
+        userApiKey: userApiKey || undefined,
       });
       setExplainResult(res);
     } catch (err: any) {
-      const msg = err?.message || String(err);
-      if (err?.status === 503 || msg.toLowerCase().includes('api key not configured')) {
-        setExplainError(
-          'AI Tutor is not configured yet on the backend. Add GEMINI_API_KEY (or GROQ_API_KEY) to engineering-kernel/.env to enable plain-English explanations.'
-        );
-      } else {
-        setExplainError(msg);
-      }
+      setExplainError(err?.message || String(err));
     } finally {
       setExplainLoading(false);
     }
@@ -655,14 +656,36 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
 
           {explainResult && (
             <div className="space-y-2 border-t border-[#1e293b] pt-2.5 font-sans">
-              <div className="flex items-center justify-between text-[10px] uppercase tracking-wider">
+              {explainResult.notice && (
+                <div className={`rounded border p-2 text-[11px] flex items-start gap-2 ${
+                  explainResult.rateLimited
+                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                    : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-200'
+                }`}>
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{explainResult.notice}</span>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] uppercase tracking-wider">
                 <span className="font-bold text-indigo-300 flex items-center gap-1">
                   <Sparkles className="w-3 h-3" />
                   AI Tutor Explanation
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 font-mono">
-                  {explainResult.provider}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {explainResult.cached && (
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono">
+                      cached
+                    </span>
+                  )}
+                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 font-mono">
+                    {explainResult.provider}
+                  </span>
+                  {typeof explainResult.remainingDailyCalls === 'number' && (
+                    <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono normal-case">
+                      {explainResult.remainingDailyCalls} left/day
+                    </span>
+                  )}
+                </div>
               </div>
               <p className="text-[12px] leading-relaxed text-slate-200 whitespace-pre-wrap">
                 {explainResult.explanation}

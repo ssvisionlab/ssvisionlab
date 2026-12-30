@@ -111,6 +111,14 @@ def solve_mna(components, freq_hz=0.0):
             return round(float(vc.real), 6)
         return {"mag": round(abs(vc), 6), "deg": round(math.degrees(cmath.phase(vc)), 3)}
 
+    def fmt_str(vc, unit=""):
+        if not is_ac:
+            val_r = round(float(vc.real), 6)
+            return f"{val_r:g} {unit}".strip()
+        mag = round(abs(vc), 6)
+        deg = round(math.degrees(cmath.phase(vc)), 2)
+        return f"{mag:g} ∠ {deg:g}° {unit}".strip()
+
     for c in comps:
         t, n1, n2, val = c["type"], c["n1"], c["n2"], float(c["value"])
         vd = nv[n1] - nv[n2]
@@ -132,15 +140,58 @@ def solve_mna(components, freq_hz=0.0):
         pr = (vd * ib.conjugate()).real if is_ac else (vd.real * ib.real)
         branches[c["id"]] = {"type": t, "v_drop": fmt(vd), "current_n1_to_n2": fmt(ib), "power_w": round(float(pr), 6)}
 
+    node_voltages_out = {"0": 0.0 if not is_ac else {"mag": 0.0, "deg": 0.0}}
+    for n, v in nv.items():
+        if n != "0":
+            node_voltages_out[n] = fmt(v)
+
+    kcl_max = float(max((abs(v) for v in kcl.values()), default=0.0))
+
+    steps = []
+    if is_ac:
+        steps.append(f"1. AC Phasor MNA at f = {freq_hz:g} Hz (ω = 2πf = {w:.3f} rad/s); node 0 = 0 V reference.")
+        for c in comps:
+            t, val = c["type"], float(c["value"])
+            if t == "L":
+                xl = w * val
+                steps.append(f"2. Inductive reactance ({c['id']}): Z_L = jωL = j·{xl:.4g} Ω")
+            elif t == "C":
+                xc = 1.0 / max(1e-18, w * val)
+                steps.append(f"2. Capacitive reactance ({c['id']}): Z_C = 1/(jωC) = -j·{xc:.4g} Ω")
+    else:
+        steps.append("1. DC Modified Nodal Analysis (MNA) applying KCL & KVL with reference node 0 = 0.0 V (f = 0.0 Hz).")
+
+    nv_summary = ", ".join(f"V({n}) = {fmt_str(nv[n], 'V')}" for n in ["0", *non_gnd])
+    steps.append(f"3. Solved node voltages: {nv_summary}")
+
+    for c in comps:
+        cid = c["id"]
+        t = c["type"]
+        br = branches[cid]
+        if t == "R":
+            steps.append(
+                f"4. Ohm's Law ({cid}, {float(c['value']):g} Ω): "
+                f"I = V/R = ({fmt_str(nv[c['n1']] - nv[c['n2']], 'V')}) / {float(c['value']):g} Ω = {fmt_str(nv[c['n1']] - nv[c['n2']] if False else (nv[c['n1']] - nv[c['n2']]) / float(c['value']), 'A')}, "
+                f"P = {br['power_w']:g} W"
+            )
+        elif t in ("V", "I"):
+            steps.append(
+                f"4. Source ({cid}, {t}): V = {fmt_str(nv[c['n1']] - nv[c['n2']], 'V')}, "
+                f"I = {br['current_n1_to_n2']} A, P = {br['power_w']:g} W"
+            )
+
+    steps.append(f"5. KCL verification across all non-reference nodes: max residual = {kcl_max:.2e} A.")
+
     return {
         "valid": True,
         "mode": "AC" if is_ac else "DC",
-        "freq_hz": freq_hz,
-        "nodeVoltages": {n: fmt(v) for n, v in nv.items()},
+        "freq_hz": float(freq_hz) if is_ac else 0.0,
+        "nodeVoltages": node_voltages_out,
         "branchCurrents": {k: v["current_n1_to_n2"] for k, v in branches.items()},
         "powers": {k: v["power_w"] for k, v in branches.items()},
         "branches": branches,
-        "kcl_max_residual_a": float(max((abs(v) for v in kcl.values()), default=0.0)),
+        "kcl_max_residual_a": kcl_max,
+        "steps": steps,
     }
 
 def solve_thevenin(components, port_a, port_b="0", freq_hz=0.0):
@@ -187,12 +238,28 @@ def solve_thevenin(components, port_a, port_b="0", freq_hz=0.0):
 def solve_superposition(components, freq_hz=0.0):
     sources = [c for c in components if c["type"].upper() in ("V", "I")]
     contributions = []
-    for src in sources:
+    steps = [
+        f"1. Superposition Theorem: analyze {len(sources)} independent source(s) one at a time (short other voltage sources, open other current sources)."
+    ]
+    for i, src in enumerate(sources, start=2):
         sub = [{**c, "value": c["value"] if c["id"] == src["id"] else 0.0} if c["type"].upper() in ("V", "I") else dict(c) for c in components]
         res = solve_mna(sub, freq_hz)
-        contributions.append({"active_source": src["id"], "nodeVoltages": res.get("nodeVoltages", {}), "valid": res["valid"]})
+        nv = res.get("nodeVoltages", {})
+        contributions.append({"active_source": src["id"], "nodeVoltages": nv, "valid": res["valid"]})
+        summary = ", ".join(f"V({n})={v}" for n, v in sorted(nv.items()) if n != "0")
+        steps.append(f"{i}. With only {src['id']} active: {summary or 'no non-ground nodes'}")
     total = solve_mna(components, freq_hz)
-    return {"valid": total["valid"], "contributions": contributions, "total": total}
+    if total.get("valid"):
+        total_summary = ", ".join(f"V({n})={v}" for n, v in sorted(total.get("nodeVoltages", {}).items()) if n != "0")
+        steps.append(f"{len(sources) + 2}. Sum of individual node voltage contributions: {total_summary} (KCL residual = {total.get('kcl_max_residual_a', 0.0):.2e} A).")
+    return {
+        "valid": total["valid"],
+        "mode": total.get("mode", "DC" if freq_hz == 0.0 else "AC"),
+        "freq_hz": float(freq_hz) if freq_hz > 0.0 else 0.0,
+        "contributions": contributions,
+        "total": total,
+        "steps": steps,
+    }
 
 def solve_logic(gates, inputs):
     vals = {k: int(v) for k, v in inputs.items()}
@@ -483,10 +550,33 @@ def main():
     if analysis == "diff":
         ideal_c, w_i = build_comps(include_real_world=False)
         real_c, w_r = build_comps(include_real_world=True)
+        ideal_res = solve_mna(ideal_c, freq_hz)
+        real_res = solve_mna(real_c, freq_hz)
+        diff_steps = [
+            f"1. Ideal Pass ({ideal_res.get('mode', 'DC')}, f = {0.0 if freq_hz == 0.0 else float(freq_hz):g} Hz): zero-ohm wires, zero R_int/ESR/DCR; KCL residual = {ideal_res.get('kcl_max_residual_a', 0.0):.2e} A.",
+        ]
+        if ideal_res.get("valid") and real_res.get("valid"):
+            for bid, ib in ideal_res.get("branches", {}).items():
+                rb = real_res.get("branches", {}).get(bid)
+                if rb and ib.get("type") in ("R", "L", "C"):
+                    diff_steps.append(
+                        f"2. Branch {bid}: I_ideal = {ib['current_n1_to_n2']} A vs I_real = {rb['current_n1_to_n2']} A (P_ideal = {ib['power_w']:g} W, P_real = {rb['power_w']:g} W)."
+                    )
+            for bid, rb in real_res.get("branches", {}).items():
+                if bid.endswith("_RINT") or bid.endswith("_ESR") or bid.endswith("_DCR") or bid.startswith("W_"):
+                    diff_steps.append(
+                        f"3. Parasitic loss ({bid}): V_drop = {rb['v_drop']} V, P_loss = {rb['power_w']:g} W."
+                    )
+            diff_steps.append(
+                f"4. Real-World KCL verification: max residual = {real_res.get('kcl_max_residual_a', 0.0):.2e} A."
+            )
         out = {
-            "valid": True,
-            "ideal": solve_mna(ideal_c, freq_hz),
-            "realWorld": solve_mna(real_c, freq_hz),
+            "valid": bool(ideal_res.get("valid") and real_res.get("valid")),
+            "mode": "AC" if freq_hz > 0.0 else "DC",
+            "freq_hz": float(freq_hz) if freq_hz > 0.0 else 0.0,
+            "ideal": ideal_res,
+            "realWorld": real_res,
+            "steps": diff_steps,
             "warnings": sorted(set(w_i + w_r)),
         }
     else:

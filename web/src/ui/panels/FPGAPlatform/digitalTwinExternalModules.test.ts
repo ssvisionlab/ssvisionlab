@@ -30,19 +30,123 @@ describe('digitalTwinExternalModules', () => {
       y: 100,
       ledColor: 'green',
     };
-    const wires: TwinExternalWire[] = [
+    // Anode-only wire (no GND return) MUST stay OFF
+    const openWires: TwinExternalWire[] = [
       { id: 'w1', pinName: 'JA1', moduleId: 'mod_led_1', color: '#22c55e' },
     ];
+    const openReading = evaluateExternalModule(mod, openWires, true, () => ({ high: true, volts: 3.3 }));
+    assert.equal(openReading.high, false);
+    assert.equal(openReading.currentMa, 0);
 
-    const onReading = evaluateExternalModule(mod, wires, true, () => ({ high: true, volts: 3.3 }));
+    // Properly closed loop with GND return MUST turn ON with exact current
+    const gnd: TwinExternalModule = {
+      id: 'mod_gnd_1',
+      type: 'gnd_rail',
+      label: 'GND1',
+      x: 220,
+      y: 100,
+    };
+    const closedWires: TwinExternalWire[] = [
+      {
+        id: 'w_a',
+        from: { kind: 'board_pin', boardId: 'b1', pinName: 'JA1' },
+        to: { kind: 'module_pin', moduleId: 'mod_led_1', pinId: 'A' },
+        color: '#22c55e',
+      },
+      {
+        id: 'w_k',
+        from: { kind: 'module_pin', moduleId: 'mod_led_1', pinId: 'K' },
+        to: { kind: 'module_pin', moduleId: 'mod_gnd_1', pinId: 'GND' },
+        color: '#64748b',
+      },
+    ];
+    const onSolved = solveDigitalTwinCircuit([mod, gnd], closedWires, () => ({ high: true, volts: 3.3 }));
+    const onReading = onSolved.moduleReadings.mod_led_1;
     assert.equal(onReading.high, true);
     assert.equal(onReading.overVoltage, false);
     assert.ok(onReading.currentMa > 6 && onReading.currentMa < 7.5);
     assert.equal(onReading.statusTag, 'ON');
 
-    const offReading = evaluateExternalModule(mod, wires, true, () => ({ high: false, volts: 0 }));
+    const offSolved = solveDigitalTwinCircuit([mod, gnd], closedWires, () => ({ high: false, volts: 0 }));
+    const offReading = offSolved.moduleReadings.mod_led_1;
     assert.equal(offReading.high, false);
     assert.equal(offReading.statusTag, 'OFF');
+  });
+
+  it('requires real closed GND return across all active MCU/digital-twin devices (no fake ground)', () => {
+    const supply: TwinExternalModule = { id: 'v1', type: 'dc_supply', label: 'V1', x: 0, y: 0, supplyVolts: 5, on: true };
+    const gnd: TwinExternalModule = { id: 'g1', type: 'gnd_rail', label: 'GND', x: 0, y: 80 };
+    const lamp: TwinExternalModule = { id: 'lp1', type: 'lamp', label: 'LP1', x: 100, y: 0, ratedVolts: 5 };
+    const buzzer: TwinExternalModule = { id: 'bz1', type: 'buzzer', label: 'BZ1', x: 100, y: 60, buzzerHz: 2400 };
+    const servo: TwinExternalModule = { id: 'sv1', type: 'servo_motor', label: 'SV1', x: 100, y: 120 };
+    const pot: TwinExternalModule = { id: 'pot1', type: 'potentiometer', label: 'RV1', x: 100, y: 180, potPercent: 50 };
+    const us: TwinExternalModule = { id: 'us1', type: 'ultrasonic', label: 'US1', x: 100, y: 240, distanceCm: 50 };
+    const dht: TwinExternalModule = { id: 'dht1', type: 'dht11', label: 'TH1', x: 100, y: 300, tempC: 26, humidityPct: 60 };
+    const res: TwinExternalModule = { id: 'r1', type: 'resistor', label: 'R1', x: 100, y: 360, resistanceOhm: 1000 };
+    const cap: TwinExternalModule = { id: 'c1', type: 'capacitor', label: 'C1', x: 100, y: 420, capacitanceUf: 100 };
+    const probe: TwinExternalModule = { id: 'vm1', type: 'volt_probe', label: 'VM1', x: 100, y: 480 };
+
+    const openOnlyPosWires: TwinExternalWire[] = [
+      { id: 'w1', from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' }, to: { kind: 'module_pin', moduleId: 'lp1', pinId: '+' }, color: '#ef4444' },
+      { id: 'w2', from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' }, to: { kind: 'module_pin', moduleId: 'bz1', pinId: '+' }, color: '#ef4444' },
+      { id: 'w3', from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' }, to: { kind: 'module_pin', moduleId: 'sv1', pinId: 'PWM' }, color: '#38bdf8' },
+      { id: 'w4', from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' }, to: { kind: 'module_pin', moduleId: 'pot1', pinId: 'VCC' }, color: '#ef4444' },
+      { id: 'w5', from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' }, to: { kind: 'module_pin', moduleId: 'us1', pinId: 'VCC' }, color: '#ef4444' },
+      { id: 'w6', from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' }, to: { kind: 'module_pin', moduleId: 'dht1', pinId: 'VCC' }, color: '#ef4444' },
+      { id: 'w7', from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' }, to: { kind: 'module_pin', moduleId: 'r1', pinId: 'P1' }, color: '#ef4444' },
+      { id: 'w8', from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' }, to: { kind: 'module_pin', moduleId: 'c1', pinId: '+' }, color: '#ef4444' },
+      { id: 'w9', from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' }, to: { kind: 'module_pin', moduleId: 'vm1', pinId: 'V+' }, color: '#ef4444' },
+    ];
+
+    const openSolved = solveDigitalTwinCircuit(
+      [supply, gnd, lamp, buzzer, servo, pot, us, dht, res, cap, probe],
+      openOnlyPosWires,
+      () => ({ high: false, volts: 0 })
+    );
+    assert.equal(openSolved.moduleReadings.lp1.high, false);
+    assert.equal(openSolved.moduleReadings.bz1.high, false);
+    assert.equal(openSolved.moduleReadings.sv1.high, false);
+    assert.equal(openSolved.moduleReadings.pot1.volts, 0);
+    assert.equal(openSolved.moduleReadings.us1.high, false);
+    assert.equal(openSolved.moduleReadings.us1.volts, 0);
+    assert.equal(openSolved.moduleReadings.dht1.high, false);
+    assert.equal(openSolved.moduleReadings.dht1.volts, 0);
+    assert.equal(openSolved.moduleReadings.r1.volts, 0);
+    assert.equal(openSolved.moduleReadings.r1.currentMa, 0);
+    assert.equal(openSolved.moduleReadings.c1.volts, 0);
+    assert.equal(openSolved.moduleReadings.vm1.volts, 0);
+
+    // Now tie every device's GND / - / P2 to g1 -> every device MUST come alive accurately
+    const closedWires: TwinExternalWire[] = [
+      ...openOnlyPosWires,
+      { id: 'g_lp', from: { kind: 'module_pin', moduleId: 'lp1', pinId: '-' }, to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' }, color: '#64748b' },
+      { id: 'g_bz', from: { kind: 'module_pin', moduleId: 'bz1', pinId: '-' }, to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' }, color: '#64748b' },
+      { id: 'v_sv', from: { kind: 'module_pin', moduleId: 'v1', pinId: '+' }, to: { kind: 'module_pin', moduleId: 'sv1', pinId: 'VCC' }, color: '#ef4444' },
+      { id: 'g_sv', from: { kind: 'module_pin', moduleId: 'sv1', pinId: 'GND' }, to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' }, color: '#64748b' },
+      { id: 'g_pot', from: { kind: 'module_pin', moduleId: 'pot1', pinId: 'GND' }, to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' }, color: '#64748b' },
+      { id: 'g_us', from: { kind: 'module_pin', moduleId: 'us1', pinId: 'GND' }, to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' }, color: '#64748b' },
+      { id: 'g_dht', from: { kind: 'module_pin', moduleId: 'dht1', pinId: 'GND' }, to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' }, color: '#64748b' },
+      { id: 'g_r', from: { kind: 'module_pin', moduleId: 'r1', pinId: 'P2' }, to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' }, color: '#64748b' },
+      { id: 'g_c', from: { kind: 'module_pin', moduleId: 'c1', pinId: '-' }, to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' }, color: '#64748b' },
+      { id: 'g_vm', from: { kind: 'module_pin', moduleId: 'vm1', pinId: 'GND' }, to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' }, color: '#64748b' },
+    ];
+    const closedSolved = solveDigitalTwinCircuit(
+      [supply, gnd, lamp, buzzer, servo, pot, us, dht, res, cap, probe],
+      closedWires,
+      () => ({ high: false, volts: 0 })
+    );
+    assert.equal(closedSolved.moduleReadings.lp1.high, true);
+    assert.equal(closedSolved.moduleReadings.bz1.high, true);
+    assert.equal(closedSolved.moduleReadings.sv1.high, true);
+    assert.equal(closedSolved.moduleReadings.pot1.volts, 2.5);
+    assert.equal(closedSolved.moduleReadings.us1.high, true);
+    assert.ok(closedSolved.moduleReadings.us1.volts > 0);
+    assert.equal(closedSolved.moduleReadings.dht1.high, true);
+    assert.equal(closedSolved.moduleReadings.dht1.volts, 3.3);
+    assert.equal(closedSolved.moduleReadings.r1.volts, 5);
+    assert.equal(closedSolved.moduleReadings.r1.currentMa, 5);
+    assert.equal(closedSolved.moduleReadings.c1.volts, 5);
+    assert.equal(closedSolved.moduleReadings.vm1.volts, 5);
   });
 
   it('drives connected board pin voltage when external push button is pressed', () => {
@@ -347,7 +451,20 @@ describe('digitalTwinExternalModules', () => {
     assert.equal(solved.moduleReadings['bz1'].high, true);
     assert.equal(solved.moduleReadings['bz1'].toneHz, 3200);
     assert.equal(solved.moduleReadings['q1'].high, true);
-    assert.equal(solved.moduleReadings['th1'].statusTag, '31°C · 68%');
+    // Unpowered DHT11 stays OPEN until both VCC and GND are wired
+    assert.equal(solved.moduleReadings['th1'].statusTag, 'OPEN');
+    const poweredSolved = solveDigitalTwinCircuit(
+      modules,
+      [
+        ...wires,
+        { id: 'w_th_vcc', from: { kind: 'board_pin', boardId: 'b1', pinName: 'D5' }, to: { kind: 'module_pin', moduleId: 'th1', pinId: 'VCC' }, color: '#ef4444' },
+        { id: 'w_th_gnd', from: { kind: 'module_pin', moduleId: 'th1', pinId: 'GND' }, to: { kind: 'module_pin', moduleId: 'g1', pinId: 'GND' }, color: '#64748b' },
+      ],
+      (pin) => (pin === 'D5' ? { high: true, volts: 5 } : { high: false, volts: 0 }),
+      () => true,
+      'b1'
+    );
+    assert.equal(poweredSolved.moduleReadings['th1'].statusTag, '31°C · 68%');
     assert.equal(solved.moduleReadings['m_ccw'].spinDirection, 'CCW');
   });
 
