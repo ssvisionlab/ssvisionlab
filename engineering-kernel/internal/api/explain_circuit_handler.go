@@ -30,10 +30,10 @@ const (
 	defaultExplainCacheDir     = "/data/jobs/explain_cache"
 	defaultExplainDailyLimit   = 5
 	openRouterEndpoint         = "https://openrouter.ai/api/v1/chat/completions"
-	openRouterFreeModel        = "meta-llama/llama-3.3-70b-instruct:free"
+	openRouterFreeModel        = "openrouter/free"
 	groqEndpoint               = "https://api.groq.com/openai/v1/chat/completions"
 	groqDefaultModel           = "llama-3.3-70b-versatile"
-	geminiDefaultModel         = "gemini-2.5-flash"
+	geminiDefaultModel         = "gemini-3.5-flash-lite"
 )
 
 const explainStrictSystemPrompt = `You are an electronics tutor for SSVISIONLAB. Explain ONLY the exact numeric values inside solverOutput in simple, student-friendly English. Cover:
@@ -631,6 +631,7 @@ func callOpenAICompatExplain(ctx context.Context, endpoint, apiKey, model, syste
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	httpReq.Header.Set("User-Agent", "ssvisionlab-engineering-kernel/1.0")
 
 	resp, err := http.DefaultClient.Do(httpReq)
 	if err != nil {
