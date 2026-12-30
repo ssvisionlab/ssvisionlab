@@ -35,13 +35,69 @@ def parse_eng(val, default=0.0):
         return default
     return float(m.group(1)) * UNIT_MULT.get(m.group(2), 1.0)
 
+def fmt_si(val, unit):
+    if isinstance(val, dict):
+        return f"{val['mag']:g} ∠ {val['deg']:g}° {unit}".strip()
+    x = float(val)
+    ax = abs(x)
+    if ax == 0.0:
+        return f"0 {unit}"
+    if unit == "A":
+        if ax >= 1.0:
+            return f"{x:.4f} A"
+        if ax >= 1e-3:
+            return f"{x * 1e3:.3f} mA"
+        return f"{x * 1e6:.2f} µA"
+    if unit == "W":
+        if ax >= 1.0:
+            return f"{x:.4f} W"
+        if ax >= 1e-3:
+            return f"{x * 1e3:.3f} mW"
+        return f"{x * 1e6:.2f} µW"
+    if unit == "V":
+        if ax >= 1.0:
+            return f"{x:.4f} V"
+        if ax >= 1e-3:
+            return f"{x * 1e3:.3f} mV"
+        return f"{x * 1e6:.2f} µV"
+    if unit == "Ω":
+        if ax >= 1e6:
+            return f"{x / 1e6:.3f} MΩ"
+        if ax >= 1e3:
+            return f"{x / 1e3:.3f} kΩ"
+        return f"{x:.3f} Ω"
+    return f"{x:g} {unit}".strip()
+
+def deduplicate_comp_ids(components):
+    """Ensure every component gets a unique readable ID (e.g. R1, R2, R3, V1) so branches never overwrite each other."""
+    seen = set()
+    type_counts = {}
+    out = []
+    generic_names = {"resistor", "capacitor", "inductor", "dc voltage source", "ac voltage source", "battery", "dc current source", "ac current source"}
+    prefix_map = {"R": "R", "C": "C", "L": "L", "V": "V", "I": "I"}
+    for c in components:
+        item = dict(c)
+        t = str(item.get("type", "")).upper()
+        raw_id = str(item.get("id", "")).strip()
+        is_generic = (not raw_id) or (raw_id.lower() in generic_names) or (raw_id in seen)
+        if is_generic:
+            pfx = prefix_map.get(t, t or "X")
+            n = type_counts.get(pfx, 0) + 1
+            while f"{pfx}{n}" in seen:
+                n += 1
+            type_counts[pfx] = n
+            item["id"] = f"{pfx}{n}"
+        seen.add(item["id"])
+        out.append(item)
+    return out
+
 def solve_mna(components, freq_hz=0.0):
     def norm(n):
         s = str(n).strip()
         return "0" if s.upper() in ("0", "GND", "GROUND") else s
 
     comps, nodes_set, v_sources = [], set(), []
-    for c in components:
+    for c in deduplicate_comp_ids(components):
         item = dict(c)
         item["n1"], item["n2"], item["type"] = norm(c["n1"]), norm(c["n2"]), c["type"].upper()
         comps.append(item)
@@ -148,39 +204,53 @@ def solve_mna(components, freq_hz=0.0):
     kcl_max = float(max((abs(v) for v in kcl.values()), default=0.0))
 
     steps = []
+    step_no = 1
     if is_ac:
-        steps.append(f"1. AC Phasor MNA at f = {freq_hz:g} Hz (ω = 2πf = {w:.3f} rad/s); node 0 = 0 V reference.")
+        steps.append(f"{step_no}. AC Phasor MNA at f = {freq_hz:g} Hz (ω = 2πf = {w:.3f} rad/s); node 0 = 0 V reference.")
+        step_no += 1
         for c in comps:
             t, val = c["type"], float(c["value"])
             if t == "L":
                 xl = w * val
-                steps.append(f"2. Inductive reactance ({c['id']}): Z_L = jωL = j·{xl:.4g} Ω")
+                steps.append(f"{step_no}. Inductive reactance ({c['id']}): Z_L = jωL = j·{fmt_si(xl, 'Ω')}")
+                step_no += 1
             elif t == "C":
                 xc = 1.0 / max(1e-18, w * val)
-                steps.append(f"2. Capacitive reactance ({c['id']}): Z_C = 1/(jωC) = -j·{xc:.4g} Ω")
+                steps.append(f"{step_no}. Capacitive reactance ({c['id']}): Z_C = 1/(jωC) = -j·{fmt_si(xc, 'Ω')}")
+                step_no += 1
     else:
-        steps.append("1. DC Modified Nodal Analysis (MNA) applying KCL & KVL with reference node 0 = 0.0 V (f = 0.0 Hz).")
+        steps.append(f"{step_no}. DC Modified Nodal Analysis (MNA): apply KCL & KVL with reference node 0 = 0.0 V (f = 0.0 Hz).")
+        step_no += 1
 
-    nv_summary = ", ".join(f"V({n}) = {fmt_str(nv[n], 'V')}" for n in ["0", *non_gnd])
-    steps.append(f"3. Solved node voltages: {nv_summary}")
+    nv_summary = ", ".join(f"V({n}) = {fmt_si(fmt(nv[n]), 'V')}" for n in ["0", *non_gnd])
+    steps.append(f"{step_no}. Node Voltages: {nv_summary}")
+    step_no += 1
 
     for c in comps:
         cid = c["id"]
         t = c["type"]
         br = branches[cid]
         if t == "R":
+            if cid.startswith("W_") or cid.endswith("_RINT") or cid.endswith("_ESR") or cid.endswith("_DCR"):
+                continue
+            r_val = float(c["value"])
             steps.append(
-                f"4. Ohm's Law ({cid}, {float(c['value']):g} Ω): "
-                f"I = V/R = ({fmt_str(nv[c['n1']] - nv[c['n2']], 'V')}) / {float(c['value']):g} Ω = {fmt_str(nv[c['n1']] - nv[c['n2']] if False else (nv[c['n1']] - nv[c['n2']]) / float(c['value']), 'A')}, "
-                f"P = {br['power_w']:g} W"
+                f"{step_no}. Ohm's Law — {cid} ({fmt_si(r_val, 'Ω')}): "
+                f"V = {fmt_si(br['v_drop'], 'V')}, "
+                f"I = V/R = {fmt_si(br['current_n1_to_n2'], 'A')}, "
+                f"P = {fmt_si(br['power_w'], 'W')}"
             )
+            step_no += 1
         elif t in ("V", "I"):
             steps.append(
-                f"4. Source ({cid}, {t}): V = {fmt_str(nv[c['n1']] - nv[c['n2']], 'V')}, "
-                f"I = {br['current_n1_to_n2']} A, P = {br['power_w']:g} W"
+                f"{step_no}. Source — {cid} ({t}): "
+                f"V = {fmt_si(br['v_drop'], 'V')}, "
+                f"I = {fmt_si(br['current_n1_to_n2'], 'A')}, "
+                f"P = {fmt_si(br['power_w'], 'W')}"
             )
+            step_no += 1
 
-    steps.append(f"5. KCL verification across all non-reference nodes: max residual = {kcl_max:.2e} A.")
+    steps.append(f"{step_no}. KCL Check across all non-reference nodes: max residual = {kcl_max:.2e} A.")
 
     return {
         "valid": True,
@@ -228,10 +298,13 @@ def solve_thevenin(components, port_a, port_b="0", freq_hz=0.0):
         "z_load_mpt": fmt(zth.conjugate()) if freq_hz > 0 else round(float(zth.real), 6),
         "p_max_w": round(float(p_max), 6) if p_max is not None else None,
         "steps": [
-            f"1. Open-circuit voltage across ({port_a}, {port_b}): V_th = {fmt(vth)}",
-            f"2. Zero all independent sources, inject 1 A test source from {port_b} to {port_a}: Z_th = {fmt(zth)}",
-            f"3. Norton equivalent current: I_N = V_th / Z_th = {fmt(in_sc)}",
-            f"4. Maximum power transfer: P_max = {round(float(p_max), 6) if p_max is not None else 'N/A'} W",
+            f"1. Open-circuit voltage across ({port_a}, {port_b}): V_th = {fmt_si(fmt(vth), 'V')}",
+            f"2. Zero independent sources & inject 1 A test source ({port_b} → {port_a}): Z_th = {fmt_si(fmt(zth), 'Ω')}"
+            + (" (0 Ω because port sits directly across an ideal voltage source — try a load/divider node like N002 or N003)" if abs(zth) <= 1e-9 else ""),
+            f"3. Norton equivalent current: I_N = V_th / Z_th = "
+            + (f"{fmt_si(fmt(in_sc), 'A')}" if abs(zth) > 1e-12 else "∞ (ideal voltage source short)"),
+            f"4. Maximum power transfer: P_max = "
+            + (f"{fmt_si(p_max, 'W')} at Z_load = {fmt_si(fmt(zth.conjugate()) if freq_hz > 0 else round(float(zth.real), 6), 'Ω')}" if p_max is not None else "N/A (Z_th = 0 Ω)"),
         ],
     }
 
@@ -552,23 +625,43 @@ def main():
         real_c, w_r = build_comps(include_real_world=True)
         ideal_res = solve_mna(ideal_c, freq_hz)
         real_res = solve_mna(real_c, freq_hz)
-        diff_steps = [
-            f"1. Ideal Pass ({ideal_res.get('mode', 'DC')}, f = {0.0 if freq_hz == 0.0 else float(freq_hz):g} Hz): zero-ohm wires, zero R_int/ESR/DCR; KCL residual = {ideal_res.get('kcl_max_residual_a', 0.0):.2e} A.",
-        ]
+        diff_steps = []
+        s_no = 1
+        diff_steps.append(
+            f"{s_no}. Ideal Pass ({ideal_res.get('mode', 'DC')}, f = {0.0 if freq_hz == 0.0 else float(freq_hz):g} Hz): zero-ohm wires, zero R_int/ESR/DCR; KCL residual = {ideal_res.get('kcl_max_residual_a', 0.0):.2e} A."
+        )
+        s_no += 1
         if ideal_res.get("valid") and real_res.get("valid"):
+            wire_count = 0
+            wire_total_vdrop = 0.0
+            wire_total_ploss = 0.0
             for bid, ib in ideal_res.get("branches", {}).items():
                 rb = real_res.get("branches", {}).get(bid)
                 if rb and ib.get("type") in ("R", "L", "C"):
                     diff_steps.append(
-                        f"2. Branch {bid}: I_ideal = {ib['current_n1_to_n2']} A vs I_real = {rb['current_n1_to_n2']} A (P_ideal = {ib['power_w']:g} W, P_real = {rb['power_w']:g} W)."
+                        f"{s_no}. {bid}: I_ideal = {fmt_si(ib['current_n1_to_n2'], 'A')} vs I_real = {fmt_si(rb['current_n1_to_n2'], 'A')} "
+                        f"| P_ideal = {fmt_si(ib['power_w'], 'W')} vs P_real = {fmt_si(rb['power_w'], 'W')}"
                     )
+                    s_no += 1
             for bid, rb in real_res.get("branches", {}).items():
-                if bid.endswith("_RINT") or bid.endswith("_ESR") or bid.endswith("_DCR") or bid.startswith("W_"):
+                if bid.endswith("_RINT") or bid.endswith("_ESR") or bid.endswith("_DCR"):
+                    label = "Source R_int" if bid.endswith("_RINT") else "Capacitor ESR" if bid.endswith("_ESR") else "Inductor DCR"
                     diff_steps.append(
-                        f"3. Parasitic loss ({bid}): V_drop = {rb['v_drop']} V, P_loss = {rb['power_w']:g} W."
+                        f"{s_no}. {label} loss ({bid}): V_drop = {fmt_si(rb['v_drop'], 'V')}, P_loss = {fmt_si(rb['power_w'], 'W')}"
                     )
+                    s_no += 1
+                elif bid.startswith("W_"):
+                    wire_count += 1
+                    vd = rb.get("v_drop", 0.0)
+                    wire_total_vdrop += abs(vd["mag"] if isinstance(vd, dict) else float(vd))
+                    wire_total_ploss += abs(float(rb.get("power_w", 0.0)))
+            if wire_count > 0:
+                diff_steps.append(
+                    f"{s_no}. AWG22 Wire Drops ({wire_count} wire{'s' if wire_count != 1 else ''}): total ΔV = {fmt_si(wire_total_vdrop, 'V')}, total P_loss = {fmt_si(wire_total_ploss, 'W')}"
+                )
+                s_no += 1
             diff_steps.append(
-                f"4. Real-World KCL verification: max residual = {real_res.get('kcl_max_residual_a', 0.0):.2e} A."
+                f"{s_no}. Real-World KCL Check: max residual = {real_res.get('kcl_max_residual_a', 0.0):.2e} A."
             )
         out = {
             "valid": bool(ideal_res.get("valid") and real_res.get("valid")),

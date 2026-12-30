@@ -1,5 +1,6 @@
 import { buildIsolatedNets } from './RealWorldCircuitSolver';
 import { getRealWorldSpec, getWireRealWorldSpec } from '../electrical/realWorldSpecs';
+import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
 import type { Workspace } from '../../editor/workspace/Workspace';
 
 export interface CanonicalNetlistComponent {
@@ -63,6 +64,7 @@ export function buildCanonicalNetlist(workspace: Workspace): CanonicalNetlist {
   const wires = workspace.wireManager ? workspace.wireManager.getWires() : [];
 
   const nets = buildIsolatedNets(components, wires);
+  const labelMap = buildComponentLabelMap(components);
 
   const groundIds = new Set(
     components
@@ -93,7 +95,7 @@ export function buildCanonicalNetlist(workspace: Workspace): CanonicalNetlist {
     }
 
     const spec = getRealWorldSpec(comp);
-    const name = comp.name || comp.id;
+    const name = labelMap.get(comp.id)?.reference || comp.name || comp.id;
 
     if (spec.family === 'resistor') {
       const p1 = findPinKey(comp, ['1', 'P1', 'A'], 0);
