@@ -835,12 +835,13 @@ func runSolverSanityCheck(ctx context.Context, internal CustomICInternal) bool {
 	return RunSolverSanityCheck(ctx, internal, nil)
 }
 
-func registerCustomICRoutes(router *gin.Engine, store *CustomICStore, log *slog.Logger) {
+func registerCustomICRoutes(router *gin.Engine, store *CustomICStore, defStore *ComponentDefinitionStore, log *slog.Logger) {
 	grp := router.Group("/api/custom-ics")
 	// Per-IP rate limit on public list/search endpoints to prevent bulk library scraping.
-	grp.GET("", middleware.GzipResponse(), middleware.IPRateLimit(60, time.Minute), listCustomICsHandler(store, log))
+	grp.GET("", middleware.GzipResponse(), middleware.IPRateLimit(120, time.Minute), listCustomICsHandler(store, log))
 	grp.POST("/publish", publishCustomICHandler(store, log))
-	grp.GET("/:id/internals", middleware.GzipResponse(), getCustomICInternalsHandler(store))
+	// Generous separate bucket for X-Ray nested /internals drill-down requests.
+	grp.GET("/:id/internals", middleware.GzipResponse(), middleware.IPRateLimit(600, time.Minute), getCustomICInternalsHandler(store, defStore))
 	grp.POST("/:id/fork", forkCustomICHandler(store))
 	grp.POST("/:id/star", starCustomICHandler(store))
 }
@@ -922,10 +923,9 @@ func listCustomICsHandler(store *CustomICStore, log *slog.Logger) gin.HandlerFun
 	}
 }
 
-func getCustomICInternalsHandler(store *CustomICStore) gin.HandlerFunc {
+func getCustomICInternalsHandler(store *CustomICStore, defStore *ComponentDefinitionStore) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		icID := c.Param("id")
-		resolved, err := store.ResolveVersion(c.Request.Context(), icID, 0)
+		resolved, err := resolveICByIDSlugOrName(c.Request.Context(), store, c.Param("id"))
 		if err != nil {
 			if errors.Is(err, ErrCustomICNotFound) {
 				c.JSON(http.StatusNotFound, gin.H{"error": "custom IC not found"})
@@ -941,12 +941,13 @@ func getCustomICInternalsHandler(store *CustomICStore) gin.HandlerFunc {
 			return
 		}
 
+		hydrated := hydrateInternalPorts(c.Request.Context(), resolved.Internal, store, defStore)
 		c.JSON(http.StatusOK, gin.H{
 			"id":         resolved.ID,
 			"version":    resolved.Version,
 			"authorName": resolved.AuthorName,
 			"ports":      resolved.Ports,
-			"internal":   resolved.Internal,
+			"internal":   hydrated,
 		})
 	}
 }

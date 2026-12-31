@@ -140,7 +140,7 @@ func TestCustomICLockedIPProtection(t *testing.T) {
 		}
 		c.Next()
 	})
-	registerCustomICRoutes(r, store, nil)
+	registerCustomICRoutes(r, store, NewComponentDefinitionStore(nil), nil)
 
 	pubBody := `{
 		"displayName": "Secret Divider",
@@ -347,6 +347,85 @@ func TestCatalogInternalsEndpointAndLocked403(t *testing.T) {
 	r.ServeHTTP(wLocked, httptest.NewRequest(http.MethodGet, "/api/catalog/"+lockedIC.ID+"/internals", nil))
 	if wLocked.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for locked official IC internals, got %d", wLocked.Code)
+	}
+}
+
+func TestNestedCMOSNORSlugAndPortHydration(t *testing.T) {
+	cipher, err := crypto.NewDevFallbackCipher("nested-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewCustomICStore(nil, cipher)
+	defStore := NewComponentDefinitionStore(nil)
+	ctx := context.Background()
+
+	_, err = store.PublishIC(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		DisplayName: "CMOS NOR",
+		Category:    "digital",
+		Visibility:  "public_open",
+		Ports: []CustomICPort{
+			{Name: "A", Direction: "in", Side: "left", Order: 0},
+			{Name: "B", Direction: "in", Side: "left", Order: 1},
+			{Name: "Y", Direction: "out", Side: "right", Order: 0},
+		},
+		Internal: CustomICInternal{
+			Components: json.RawMessage(`[{"id":"MN1","definitionId":"mosfet_n"}]`),
+			Wires:      json.RawMessage(`[]`),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = store.PublishIC(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		DisplayName: "SR Latch (NOR)",
+		Category:    "sequential",
+		Visibility:  "public_open",
+		Ports: []CustomICPort{
+			{Name: "S", Direction: "in", Side: "left", Order: 0},
+			{Name: "R", Direction: "in", Side: "left", Order: 1},
+			{Name: "Q", Direction: "out", Side: "right", Order: 0},
+			{Name: "Q_bar", Direction: "out", Side: "right", Order: 1},
+		},
+		Internal: CustomICInternal{
+			Components: json.RawMessage(`[{"id":"U1","type":"custom_ic","definitionId":"custom_ic","icId":"cmos_nor"}]`),
+			Wires:      json.RawMessage(`[]`),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	registerCatalogRoute(r, store, defStore, nil)
+	registerCustomICRoutes(r, store, defStore, nil)
+
+	// 1. CMOS NOR resolves via underscore slug, hyphen slug, AND display name on both endpoints.
+	for _, path := range []string{
+		"/api/catalog/cmos_nor/internals",
+		"/api/catalog/cmos-nor/internals",
+		"/api/custom-ics/cmos_nor/internals",
+		"/api/custom-ics/cmos-nor/internals",
+		"/api/catalog/CMOS%20NOR/internals",
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s expected 200, got %d: %s", path, w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), `"ports"`) {
+			t.Fatalf("%s expected hydrated ports in response: %s", path, w.Body.String())
+		}
+	}
+
+	// 2. SR Latch (NOR) response hydrates nested CMOS NOR ports[] automatically.
+	wLatch := httptest.NewRecorder()
+	r.ServeHTTP(wLatch, httptest.NewRequest(http.MethodGet, "/api/catalog/sr_latch_nor/internals", nil))
+	if wLatch.Code != http.StatusOK {
+		t.Fatalf("sr_latch_nor expected 200, got %d: %s", wLatch.Code, wLatch.Body.String())
+	}
+	if !strings.Contains(wLatch.Body.String(), `"side":"left"`) || !strings.Contains(wLatch.Body.String(), `"side":"right"`) {
+		t.Fatalf("expected nested cmos_nor ports (left/right) hydrated inside SR Latch: %s", wLatch.Body.String())
 	}
 }
 

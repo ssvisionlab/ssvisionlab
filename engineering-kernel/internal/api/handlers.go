@@ -153,7 +153,7 @@ func RegisterBackendV2Routes(
 	registerCatalogRoute(router, customICStore, defStore, log)
 	registerExplainCircuitRoute(router, log, quotaStore)
 	registerAuthGoogleExchangeRoute(router, quotaStore, isProduction)
-	registerCustomICRoutes(router, customICStore, log)
+	registerCustomICRoutes(router, customICStore, defStore, log)
 	registerSimulateBlackboxRoute(router, customICStore, defStore, log)
 }
 

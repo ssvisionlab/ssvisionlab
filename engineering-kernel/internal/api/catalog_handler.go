@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -490,39 +491,147 @@ func builtinOfficialICs() []CatalogOfficialIC {
 	}
 }
 
+func normalizeICKey(s string) string {
+	r := strings.ToLower(strings.TrimSpace(s))
+	r = strings.ReplaceAll(r, "-", "_")
+	r = strings.ReplaceAll(r, " ", "_")
+	for strings.Contains(r, "__") {
+		r = strings.ReplaceAll(r, "__", "_")
+	}
+	return r
+}
+
 func officialICDisplayNameBySlug(slug string) string {
-	target := strings.ToLower(strings.TrimSpace(slug))
+	raw := strings.ToLower(strings.TrimSpace(slug))
+	norm := normalizeICKey(slug)
 	for _, ic := range builtinOfficialICs() {
-		if strings.ToLower(ic.ID) == target {
+		if strings.ToLower(ic.ID) == raw || normalizeICKey(ic.ID) == norm ||
+			strings.ToLower(ic.DisplayName) == raw || normalizeICKey(ic.DisplayName) == norm {
 			return ic.DisplayName
 		}
 	}
 	return ""
 }
 
+func officialICPortsBySlug(slug string) []CatalogPort {
+	norm := normalizeICKey(slug)
+	for _, ic := range builtinOfficialICs() {
+		if normalizeICKey(ic.ID) == norm || normalizeICKey(ic.DisplayName) == norm {
+			return ic.Ports
+		}
+	}
+	return nil
+}
+
+// resolveICByIDSlugOrName resolves an IC by UUID, canonical slug (cmos_nor / cmos-nor),
+// or display_name ("CMOS NOR") so nested subcircuit references never 404.
+func resolveICByIDSlugOrName(ctx context.Context, store *CustomICStore, idOrSlug string) (*CustomICResolvedVersion, error) {
+	if store == nil {
+		return nil, ErrCustomICNotFound
+	}
+	trimmed := strings.TrimSpace(idOrSlug)
+	// 1. Direct UUID lookup
+	if resolved, err := store.ResolveVersion(ctx, trimmed, 0); err == nil {
+		return resolved, nil
+	}
+	// 2. Canonical slug / normalized display_name lookup against built-in official catalog
+	if displayName := officialICDisplayNameBySlug(trimmed); displayName != "" {
+		if dbID, found, fErr := store.FindByAuthorAndName(ctx, OfficialCatalogAuthorID, displayName); fErr == nil && found {
+			return store.ResolveVersion(ctx, dbID, 0)
+		}
+	}
+	// 3. Direct official display_name lookup
+	if dbID, found, fErr := store.FindByAuthorAndName(ctx, OfficialCatalogAuthorID, trimmed); fErr == nil && found {
+		return store.ResolveVersion(ctx, dbID, 0)
+	}
+	// 4. Normalized fallback scan across official DB items (handles cmos-nor, etc.)
+	norm := normalizeICKey(trimmed)
+	if items, err := store.List(ctx, "mine", "", OfficialCatalogAuthorID); err == nil {
+		for _, item := range items {
+			if normalizeICKey(item.DisplayName) == norm || normalizeICKey(item.ID) == norm {
+				return store.ResolveVersion(ctx, item.ID, 0)
+			}
+		}
+	}
+	return nil, ErrCustomICNotFound
+}
+
+// hydrateInternalPorts attaches ports[] metadata to every nested component inside
+// an IC's internal schematic so the frontend X-Ray renderer knows exact pin sides & names.
+func hydrateInternalPorts(ctx context.Context, internal CustomICInternal, store *CustomICStore, defStore *ComponentDefinitionStore) CustomICInternal {
+	if len(internal.Components) == 0 {
+		return internal
+	}
+	var comps []map[string]any
+	if err := json.Unmarshal(internal.Components, &comps); err != nil {
+		return internal
+	}
+	changed := false
+	for _, comp := range comps {
+		if existing, ok := comp["ports"].([]any); ok && len(existing) > 0 {
+			continue
+		}
+		ctype := strings.ToLower(strings.TrimSpace(strField(comp, "type")))
+		defID := strings.ToLower(strings.TrimSpace(strField(comp, "definitionId")))
+		if ctype == "custom_ic" || defID == "custom_ic" {
+			ref := strings.TrimSpace(strField(comp, "icId"))
+			if ref == "" {
+				ref = strings.TrimSpace(strField(comp, "refSlug"))
+			}
+			if ref != "" {
+				if ports := officialICPortsBySlug(ref); len(ports) > 0 {
+					comp["ports"] = ports
+					changed = true
+					continue
+				}
+				if store != nil {
+					if nested, err := resolveICByIDSlugOrName(ctx, store, ref); err == nil && len(nested.Ports) > 0 {
+						comp["ports"] = nested.Ports
+						changed = true
+						continue
+					}
+				}
+			}
+		}
+		if defStore != nil {
+			key := strings.TrimSpace(strField(comp, "componentId"))
+			if key == "" {
+				key = defID
+			}
+			if key == "" {
+				key = ctype
+			}
+			if def, ok := defStore.Get(key); ok && len(def.Ports) > 0 {
+				comp["ports"] = def.Ports
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return internal
+	}
+	if updated, err := json.Marshal(comps); err == nil {
+		internal.Components = updated
+	}
+	return internal
+}
+
 func registerCatalogRoute(router *gin.Engine, store *CustomICStore, defStore *ComponentDefinitionStore, log *slog.Logger) {
-	router.GET("/api/catalog", middleware.GzipResponse(), middleware.IPRateLimit(120, time.Minute), catalogHandler(store, defStore, log))
-	router.GET("/api/catalog/:id/internals", middleware.GzipResponse(), middleware.IPRateLimit(120, time.Minute), catalogInternalsHandler(store))
+	// Generous separate rate-limit buckets for read-only catalog & X-Ray drill-down routes.
+	router.GET("/api/catalog", middleware.GzipResponse(), middleware.IPRateLimit(600, time.Minute), catalogHandler(store, defStore, log))
+	router.GET("/api/catalog/:id/internals", middleware.GzipResponse(), middleware.IPRateLimit(600, time.Minute), catalogInternalsHandler(store, defStore))
 }
 
 // catalogInternalsHandler serves the same JSON contract as GET /api/custom-ics/:id/internals
-// for official catalog ICs (accepting either DB UUID or catalog slug such as "cmos_nand",
-// "lm741_opamp", "timer_555", "half_adder", "full_adder"). Still blocks public_locked ICs.
-func catalogInternalsHandler(store *CustomICStore) gin.HandlerFunc {
+// for official catalog ICs (accepting UUID, slug like "cmos_nor" / "cmos-nor", or display_name "CMOS NOR").
+// Still strictly blocks public_locked ICs for non-owners.
+func catalogInternalsHandler(store *CustomICStore, defStore *ComponentDefinitionStore) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if store == nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "catalog store unavailable"})
 			return
 		}
-		icID := strings.TrimSpace(c.Param("id"))
-		resolved, err := store.ResolveVersion(c.Request.Context(), icID, 0)
-		if err != nil {
-			if displayName := officialICDisplayNameBySlug(icID); displayName != "" {
-				if dbID, found, fErr := store.FindByAuthorAndName(c.Request.Context(), OfficialCatalogAuthorID, displayName); fErr == nil && found {
-					resolved, err = store.ResolveVersion(c.Request.Context(), dbID, 0)
-				}
-			}
-		}
+		resolved, err := resolveICByIDSlugOrName(c.Request.Context(), store, c.Param("id"))
 		if err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "official IC internals not found"})
 			return
@@ -532,12 +641,13 @@ func catalogInternalsHandler(store *CustomICStore) gin.HandlerFunc {
 			c.JSON(http.StatusForbidden, gin.H{"error": "internals are locked for this official IC"})
 			return
 		}
+		hydrated := hydrateInternalPorts(c.Request.Context(), resolved.Internal, store, defStore)
 		c.JSON(http.StatusOK, gin.H{
 			"id":         resolved.ID,
 			"version":    resolved.Version,
 			"authorName": resolved.AuthorName,
 			"ports":      resolved.Ports,
-			"internal":   resolved.Internal,
+			"internal":   hydrated,
 		})
 	}
 }
