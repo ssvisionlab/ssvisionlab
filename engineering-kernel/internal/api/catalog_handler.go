@@ -259,37 +259,100 @@ func builtinOfficialICs() []CatalogOfficialIC {
 			},
 			Inspectable: true, Visibility: "public_open", Verified: true,
 		},
-		// Level 2: Composite Gates
+		// Single Gate Primitives (schematic.shape = "gate", NO DIP-14 wrapper, NO 74xx part number)
 		{
-			ID: "and_gate", DisplayName: "AND Gate", Category: "digital", RenderType: "ic_box",
+			ID: "and_gate", DisplayName: "AND Gate", Category: "digital", RenderType: "symbol",
 			Ports: []CatalogPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
 				{Name: "B", Direction: "in", Side: "left", Order: 1},
 				{Name: "Y", Direction: "out", Side: "right", Order: 0},
 			},
+			Schematic:     map[string]any{"shape": "gate"},
 			DefaultParams: map[string]any{"level": 2},
 			Inspectable:   true, Visibility: "public_open", Verified: true,
 		},
 		{
-			ID: "or_gate", DisplayName: "OR Gate", Category: "digital", RenderType: "ic_box",
+			ID: "or_gate", DisplayName: "OR Gate", Category: "digital", RenderType: "symbol",
 			Ports: []CatalogPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
 				{Name: "B", Direction: "in", Side: "left", Order: 1},
 				{Name: "Y", Direction: "out", Side: "right", Order: 0},
 			},
+			Schematic:     map[string]any{"shape": "gate"},
 			DefaultParams: map[string]any{"level": 2},
 			Inspectable:   true, Visibility: "public_open", Verified: true,
 		},
 		{
-			ID: "xor_gate", DisplayName: "XOR Gate", Category: "digital", RenderType: "ic_box",
+			ID: "nand_gate", DisplayName: "NAND Gate", Category: "digital", RenderType: "symbol",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true},
+			},
+			Schematic:     map[string]any{"shape": "gate"},
+			DefaultParams: map[string]any{"level": 1},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "nor_gate", DisplayName: "NOR Gate", Category: "digital", RenderType: "symbol",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true},
+			},
+			Schematic:     map[string]any{"shape": "gate"},
+			DefaultParams: map[string]any{"level": 1},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "xor_gate", DisplayName: "XOR Gate", Category: "digital", RenderType: "symbol",
 			Ports: []CatalogPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
 				{Name: "B", Direction: "in", Side: "left", Order: 1},
 				{Name: "Y", Direction: "out", Side: "right", Order: 0},
 			},
+			Schematic:     map[string]any{"shape": "gate"},
 			DefaultParams: map[string]any{"level": 2},
 			Inspectable:   true, Visibility: "public_open", Verified: true,
 		},
+		{
+			ID: "xnor_gate", DisplayName: "XNOR Gate", Category: "digital", RenderType: "symbol",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true},
+			},
+			Schematic:     map[string]any{"shape": "gate"},
+			DefaultParams: map[string]any{"level": 2},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "not_gate", DisplayName: "NOT Gate", Category: "digital", RenderType: "symbol",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true},
+			},
+			Schematic:     map[string]any{"shape": "gate"},
+			DefaultParams: map[string]any{"level": 1},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "buffer_gate", DisplayName: "Buffer Gate", Category: "digital", RenderType: "symbol",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			Schematic:     map[string]any{"shape": "gate"},
+			DefaultParams: map[string]any{"level": 2},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		// Full 74HC DIP-14 Packages (all 14 pins, 4 or 6 internal single gates)
+		make74HCQuadCatalog("sn74hc00", "SN74HC00 Quad NAND", "cmos_nand"),
+		make74HCQuadCatalog("sn74hc02", "SN74HC02 Quad NOR", "cmos_nor"),
+		make74HCHexNotCatalog(),
+		make74HCQuadCatalog("sn74hc08", "SN74HC08 Quad AND", "and_gate"),
+		make74HCQuadCatalog("sn74hc32", "SN74HC32 Quad OR", "or_gate"),
+		make74HCQuadCatalog("sn74hc86", "SN74HC86 Quad XOR", "xor_gate"),
 		{
 			ID: "sr_latch_nor", DisplayName: "SR Latch (NOR)", Category: "sequential", RenderType: "ic_box",
 			Ports: []CatalogPort{
@@ -552,6 +615,62 @@ func builtinOfficialICs() []CatalogOfficialIC {
 			DefaultParams: map[string]any{"resistance": 1000, "capacitance": 100e-9},
 			Inspectable:   true, Visibility: "public_open", Verified: true,
 		},
+	}
+}
+
+func make74HCQuadCatalog(id, displayName, gateRef string) CatalogOfficialIC {
+	ports := []CatalogPort{
+		{Name: "1A", Direction: "in", Side: "left", Order: 0, PhysicalPin: 1},
+		{Name: "1B", Direction: "in", Side: "left", Order: 1, PhysicalPin: 2},
+		{Name: "1Y", Direction: "out", Side: "right", Order: 0, PhysicalPin: 3},
+		{Name: "2A", Direction: "in", Side: "left", Order: 2, PhysicalPin: 4},
+		{Name: "2B", Direction: "in", Side: "left", Order: 3, PhysicalPin: 5},
+		{Name: "2Y", Direction: "out", Side: "right", Order: 1, PhysicalPin: 6},
+		{Name: "GND", Direction: "inout", Side: "bottom", Order: 0, PhysicalPin: 7},
+		{Name: "3Y", Direction: "out", Side: "right", Order: 2, PhysicalPin: 8},
+		{Name: "3A", Direction: "in", Side: "left", Order: 4, PhysicalPin: 9},
+		{Name: "3B", Direction: "in", Side: "left", Order: 5, PhysicalPin: 10},
+		{Name: "4Y", Direction: "out", Side: "right", Order: 3, PhysicalPin: 11},
+		{Name: "4A", Direction: "in", Side: "left", Order: 6, PhysicalPin: 12},
+		{Name: "4B", Direction: "in", Side: "left", Order: 7, PhysicalPin: 13},
+		{Name: "VCC", Direction: "in", Side: "top", Order: 0, PhysicalPin: 14},
+	}
+	return CatalogOfficialIC{
+		ID: id, DisplayName: displayName, Category: "digital", RenderType: "ic_box",
+		Ports:         ports,
+		DefaultParams: map[string]any{"internalGate": gateRef, "internalCount": 4},
+		Schematic:     map[string]any{"shape": "ic_box"},
+		Physical:      map[string]any{"package": "DIP-14", "pinCount": 14},
+		Limits:        map[string]any{"vccMin": 2, "vccMax": 6, "maxPinCurrentMa": 25, "maxPowerMw": 500},
+		Inspectable:   true, Visibility: "public_open", Verified: true,
+	}
+}
+
+func make74HCHexNotCatalog() CatalogOfficialIC {
+	ports := []CatalogPort{
+		{Name: "1A", Direction: "in", Side: "left", Order: 0, PhysicalPin: 1},
+		{Name: "1Y", Direction: "out", Side: "right", Order: 0, PhysicalPin: 2, Inverted: true},
+		{Name: "2A", Direction: "in", Side: "left", Order: 1, PhysicalPin: 3},
+		{Name: "2Y", Direction: "out", Side: "right", Order: 1, PhysicalPin: 4, Inverted: true},
+		{Name: "3A", Direction: "in", Side: "left", Order: 2, PhysicalPin: 5},
+		{Name: "3Y", Direction: "out", Side: "right", Order: 2, PhysicalPin: 6, Inverted: true},
+		{Name: "GND", Direction: "inout", Side: "bottom", Order: 0, PhysicalPin: 7},
+		{Name: "4Y", Direction: "out", Side: "right", Order: 3, PhysicalPin: 8, Inverted: true},
+		{Name: "4A", Direction: "in", Side: "left", Order: 3, PhysicalPin: 9},
+		{Name: "5Y", Direction: "out", Side: "right", Order: 4, PhysicalPin: 10, Inverted: true},
+		{Name: "5A", Direction: "in", Side: "left", Order: 4, PhysicalPin: 11},
+		{Name: "6Y", Direction: "out", Side: "right", Order: 5, PhysicalPin: 12, Inverted: true},
+		{Name: "6A", Direction: "in", Side: "left", Order: 5, PhysicalPin: 13},
+		{Name: "VCC", Direction: "in", Side: "top", Order: 0, PhysicalPin: 14},
+	}
+	return CatalogOfficialIC{
+		ID: "sn74hc04", DisplayName: "SN74HC04 Hex Inverter", Category: "digital", RenderType: "ic_box",
+		Ports:         ports,
+		DefaultParams: map[string]any{"internalGate": "cmos_not", "internalCount": 6},
+		Schematic:     map[string]any{"shape": "ic_box"},
+		Physical:      map[string]any{"package": "DIP-14", "pinCount": 14},
+		Limits:        map[string]any{"vccMin": 2, "vccMax": 6, "maxPinCurrentMa": 25, "maxPowerMw": 500},
+		Inspectable:   true, Visibility: "public_open", Verified: true,
 	}
 }
 

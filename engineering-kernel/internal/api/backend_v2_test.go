@@ -281,7 +281,11 @@ func TestCatalogEndpointAndETag304(t *testing.T) {
 	}
 	for _, ic := range resp.OfficialICs {
 		delete(required, ic.DisplayName)
-		if ic.RenderType != "ic_box" {
+		if shape, ok := ic.Schematic["shape"].(string); ok && shape == "gate" {
+			if ic.RenderType != "symbol" {
+				t.Fatalf("expected renderType=symbol for single gate %s, got %s", ic.DisplayName, ic.RenderType)
+			}
+		} else if ic.RenderType != "ic_box" {
 			t.Fatalf("expected renderType=ic_box for %s, got %s", ic.DisplayName, ic.RenderType)
 		}
 	}
@@ -478,6 +482,56 @@ func TestLM741AliasesAndSevenSegmentCatalog(t *testing.T) {
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/catalog/"+slug+"/internals", nil))
 		if w.Code != http.StatusOK {
 			t.Fatalf("/api/catalog/%s/internals expected 200, got %d: %s", slug, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestCatalogSeparatesSingleGatesFrom74HCDIP14(t *testing.T) {
+	r := gin.New()
+	registerCatalogRoute(r, nil, NewComponentDefinitionStore(nil), nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/catalog", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	var resp CatalogResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+
+	byID := make(map[string]CatalogOfficialIC, len(resp.OfficialICs))
+	for _, ic := range resp.OfficialICs {
+		byID[ic.ID] = ic
+	}
+
+	// 1. All 8 single gate primitives must have schematic.shape="gate", clean ports, NO DIP-14, NO 7408 (1/4).
+	for _, gid := range []string{"and_gate", "or_gate", "nand_gate", "nor_gate", "xor_gate", "xnor_gate", "not_gate", "buffer_gate"} {
+		ic, ok := byID[gid]
+		if !ok {
+			t.Fatalf("missing single gate %q in /api/catalog", gid)
+		}
+		if ic.Schematic["shape"] != "gate" {
+			t.Fatalf("%s: expected schematic.shape=gate, got %+v", gid, ic.Schematic)
+		}
+		if ic.Physical != nil {
+			t.Fatalf("%s: single gate must NOT have physical DIP-14 wrapper, got %+v", gid, ic.Physical)
+		}
+		if strings.Contains(ic.DisplayName, "7408") || strings.Contains(ic.DisplayName, "1/4") {
+			t.Fatalf("%s: unexpected 74xx fraction name %q", gid, ic.DisplayName)
+		}
+	}
+
+	// 2. All 6 full 74HC DIP-14 packages must have physical.package="DIP-14" and 14 pins.
+	for _, pid := range []string{"sn74hc08", "sn74hc00", "sn74hc02", "sn74hc04", "sn74hc32", "sn74hc86"} {
+		ic, ok := byID[pid]
+		if !ok {
+			t.Fatalf("missing 74HC package %q in /api/catalog", pid)
+		}
+		if ic.Physical["package"] != "DIP-14" {
+			t.Fatalf("%s: expected physical.package=DIP-14, got %+v", pid, ic.Physical)
+		}
+		if len(ic.Ports) != 14 {
+			t.Fatalf("%s: expected 14 DIP-14 pins, got %d", pid, len(ic.Ports))
 		}
 	}
 }
