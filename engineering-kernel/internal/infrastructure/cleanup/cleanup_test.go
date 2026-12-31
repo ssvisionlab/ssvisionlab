@@ -58,12 +58,18 @@ func TestCleanupRespectsNestedActivityAndRemovesExpired(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	removed, err := cleanup.RunOnce(root, 72*time.Hour, nil)
+	deletedIDs := make([]string, 0)
+	removed, err := cleanup.RunOnceWithCallback(root, 72*time.Hour, nil, func(projectID string) {
+		deletedIDs = append(deletedIDs, projectID)
+	})
 	if err != nil {
-		t.Fatalf("RunOnce failed: %v", err)
+		t.Fatalf("RunOnceWithCallback failed: %v", err)
 	}
 	if removed != 1 {
 		t.Fatalf("expected exactly 1 expired project removed, got %d", removed)
+	}
+	if len(deletedIDs) != 1 || deletedIDs[0] != "expired-proj" {
+		t.Fatalf("expected metadata delete callback for expired-proj only, got %v", deletedIDs)
 	}
 	if _, err := os.Stat(activeDir); err != nil {
 		t.Fatalf("active project with fresh nested file was deleted: %v", err)

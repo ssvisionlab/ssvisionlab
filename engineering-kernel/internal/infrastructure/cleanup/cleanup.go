@@ -85,6 +85,12 @@ func projectLastActivity(dirPath string) (time.Time, error) {
 // RunOnce evaluates every project directory in workspaceRoot and removes only
 // directories whose tracked activity (or newest nested file mtime) is older than ageThreshold.
 func RunOnce(workspaceRoot string, ageThreshold time.Duration, log *slog.Logger) (int, error) {
+	return RunOnceWithCallback(workspaceRoot, ageThreshold, log, nil)
+}
+
+// RunOnceWithCallback evaluates every project directory and invokes onDeleted(projectID)
+// whenever an expired project directory is removed from disk so metadata stays reconciled.
+func RunOnceWithCallback(workspaceRoot string, ageThreshold time.Duration, log *slog.Logger, onDeleted func(projectID string)) (int, error) {
 	entries, err := os.ReadDir(workspaceRoot)
 	if err != nil {
 		return 0, err
@@ -100,8 +106,14 @@ func RunOnce(workspaceRoot string, ageThreshold time.Duration, log *slog.Logger)
 		dirPath := filepath.Join(workspaceRoot, entry.Name())
 		// Never evaluate non-project system folders as a single project if nested under "projects".
 		if entry.Name() == "projects" {
-			n, _ := RunOnce(dirPath, ageThreshold, log)
+			n, nestedErr := RunOnceWithCallback(dirPath, ageThreshold, log, onDeleted)
 			removedCount += n
+			if nestedErr != nil {
+				if log != nil {
+					log.Error("cleanup worker failed to scan nested projects directory", "path", dirPath, "error", nestedErr)
+				}
+				return removedCount, nestedErr
+			}
 			continue
 		}
 		lastAct, err := projectLastActivity(dirPath)
@@ -121,6 +133,9 @@ func RunOnce(workspaceRoot string, ageThreshold time.Duration, log *slog.Logger)
 				}
 			} else {
 				removedCount++
+				if onDeleted != nil {
+					onDeleted(entry.Name())
+				}
 			}
 		}
 	}
@@ -129,6 +144,11 @@ func RunOnce(workspaceRoot string, ageThreshold time.Duration, log *slog.Logger)
 
 // StartWorker spins up an asynchronous timer that purges project directories older than ageThreshold.
 func StartWorker(workspaceRoot string, interval time.Duration, ageThreshold time.Duration, log *slog.Logger, ctx context.Context) {
+	StartWorkerWithCallback(workspaceRoot, interval, ageThreshold, log, ctx, nil)
+}
+
+// StartWorkerWithCallback is like StartWorker but invokes onDeleted(projectID) when a project is purged.
+func StartWorkerWithCallback(workspaceRoot string, interval time.Duration, ageThreshold time.Duration, log *slog.Logger, ctx context.Context, onDeleted func(projectID string)) {
 	ticker := time.NewTicker(interval)
 	go func() {
 		defer ticker.Stop()
@@ -136,7 +156,7 @@ func StartWorker(workspaceRoot string, interval time.Duration, ageThreshold time
 			select {
 			case <-ticker.C:
 				log.Info("starting periodic workspace directory cleanup")
-				removedCount, err := RunOnce(workspaceRoot, ageThreshold, log)
+				removedCount, err := RunOnceWithCallback(workspaceRoot, ageThreshold, log, onDeleted)
 				if err != nil {
 					log.Error("cleanup worker failed to read workspace root directory", "error", err)
 					continue

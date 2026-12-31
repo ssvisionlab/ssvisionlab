@@ -110,6 +110,9 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	projectMetaStore := services.NewProjectMetadataStore(pgPool, cfg.WorkspaceRoot)
 	pm.AttachMetadataStore(projectMetaStore)
 	if err := pm.Rehydrate(rootCtx); err != nil {
+		if cfg.Env == "production" {
+			return fmt.Errorf("production startup aborted: failed to rehydrate project metadata: %w", err)
+		}
 		log.Warn("project metadata rehydration failed", "error", err)
 	} else {
 		log.Info("rehydrated project metadata and ownership cache")
@@ -154,8 +157,12 @@ func run(cfg *config.Config, log *slog.Logger) error {
 		hub,
 	)
 
-	// 6. Start background services
-	cleanup.StartWorker(sb.GetRootPath(), 1*time.Hour, 72*time.Hour, log, rootCtx)
+	// 6. Start background services (reconciling metadata when expired projects are purged)
+	cleanup.StartWorkerWithCallback(sb.GetRootPath(), 1*time.Hour, 72*time.Hour, log, rootCtx, func(projectID string) {
+		if err := projectMetaStore.Delete(context.Background(), projectID); err != nil {
+			log.Warn("cleanup failed to remove expired project metadata", "project_id", projectID, "error", err)
+		}
+	})
 
 	// 7. Configure Gin engine
 	router := gin.New()

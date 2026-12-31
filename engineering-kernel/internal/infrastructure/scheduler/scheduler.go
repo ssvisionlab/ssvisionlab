@@ -82,6 +82,7 @@ func (s *Scheduler) TrySubmit(task *Task) error {
 }
 
 // Submit enqueues a task for asynchronous execution.
+// Deprecated: use TrySubmit to handle ErrQueueFull explicitly.
 func (s *Scheduler) Submit(task *Task) {
 	_ = s.TrySubmit(task)
 }

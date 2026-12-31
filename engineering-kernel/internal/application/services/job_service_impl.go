@@ -248,7 +248,15 @@ func (s *jobService) SubmitJobWithOptions(projectID, pipelineID string, opts Job
 			return nil
 		},
 	}
-	s.scheduler.Submit(task)
+	if err := s.scheduler.TrySubmit(task); err != nil {
+		cancel()
+		jobMu.Lock()
+		job.Status = domain.StatusFailed
+		job.Error = err.Error()
+		_ = s.jobRepo.Save(job)
+		jobMu.Unlock()
+		return nil, err
+	}
 
 	return &returnedJob, nil
 }

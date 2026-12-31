@@ -2,6 +2,7 @@
 package api
 
 import (
+	stderrors "errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"ssvisionlab/engineering-kernel/internal/engineering/parser"
 	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/websocket"
 	"ssvisionlab/engineering-kernel/internal/middleware"
 )
@@ -487,6 +489,10 @@ func programHandler(s services.JobService, ps services.ProjectService) gin.Handl
 }
 
 func handleError(c *gin.Context, err error) {
+	if stderrors.Is(err, scheduler.ErrQueueFull) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "job queue is full; please retry shortly"})
+		return
+	}
 	if dErr, ok := err.(*errors.DomainError); ok {
 		switch dErr.Code {
 		case errors.CodeNotFound:

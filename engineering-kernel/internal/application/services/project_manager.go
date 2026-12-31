@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,9 +89,11 @@ func (pm *SessionProjectManager) AttachMetadataStore(store *ProjectMetadataStore
 }
 
 // Rehydrate restores persisted projects and ownership mappings into memory on startup.
+// Skips any metadata entry whose project directory no longer exists on disk.
 func (pm *SessionProjectManager) Rehydrate(ctx context.Context) error {
 	pm.mutex.Lock()
 	store := pm.metadataStore
+	sandbox := pm.sandbox
 	pm.mutex.Unlock()
 	if store == nil {
 		return nil
@@ -104,6 +107,13 @@ func (pm *SessionProjectManager) Rehydrate(ctx context.Context) error {
 	for _, rec := range records {
 		if rec.ProjectID == "" {
 			continue
+		}
+		if sandbox != nil {
+			if projDir, rErr := sandbox.ResolvePath(filepath.Join("projects", rec.ProjectID)); rErr == nil {
+				if info, sErr := os.Stat(projDir); sErr != nil || !info.IsDir() {
+					continue // orphaned metadata entry — directory removed from disk
+				}
+			}
 		}
 		if pm.projects[rec.ProjectID] == nil {
 			pm.projects[rec.ProjectID] = &SessionProject{
@@ -128,12 +138,16 @@ func (pm *SessionProjectManager) touchActivityNoLock(projectID string) {
 		proj.Metadata.LastModified = now
 	}
 	if pm.sandbox != nil {
-		if projDir, err := pm.sandbox.ResolvePath(filepath.Join("projects", projectID)); err == nil {
-			_ = cleanup.TouchProjectActivity(projDir, now)
+		if projDir, err := pm.sandbox.ResolvePath(filepath.Join("projects", projectID)); err != nil {
+			slog.Warn("failed to resolve project directory for activity update", "project_id", projectID, "error", err)
+		} else if err := cleanup.TouchProjectActivity(projDir, now); err != nil {
+			slog.Warn("failed to update project activity file", "project_id", projectID, "error", err)
 		}
 	}
 	if pm.metadataStore != nil {
-		_ = pm.metadataStore.Touch(context.Background(), projectID, now)
+		if err := pm.metadataStore.Touch(context.Background(), projectID, now); err != nil {
+			slog.Warn("failed to update project activity in metadata store", "project_id", projectID, "error", err)
+		}
 	}
 }
 
@@ -281,13 +295,15 @@ func (pm *SessionProjectManager) CreateProject(name string, example string) (*do
 	}
 	pm.touchActivityNoLock(project.ID)
 	if pm.metadataStore != nil {
-		_ = pm.metadataStore.Upsert(context.Background(), ProjectMetadataRecord{
+		if err := pm.metadataStore.Upsert(context.Background(), ProjectMetadataRecord{
 			ProjectID:      project.ID,
 			OwnerID:        pm.projectOwners[project.ID],
 			Name:           project.Metadata.Name,
 			CreatedAt:      project.Metadata.CreatedTime,
 			LastAccessedAt: project.Metadata.LastModified,
-		})
+		}); err != nil {
+			return nil, fmt.Errorf("failed to persist project metadata: %w", err)
+		}
 	}
 
 	return &domain.Project{
@@ -369,8 +385,22 @@ func (pm *SessionProjectManager) RenameProject(id, newName string) error {
 		return fmt.Errorf("project not found or inactive in session")
 	}
 
+	now := time.Now()
+	// Persist before mutating in-memory state so a failed write never leaves
+	// memory out of sync with storage.
+	if pm.metadataStore != nil {
+		if err := pm.metadataStore.Upsert(context.Background(), ProjectMetadataRecord{
+			ProjectID:      project.ID,
+			OwnerID:        pm.projectOwners[project.ID],
+			Name:           newName,
+			CreatedAt:      project.Metadata.CreatedTime,
+			LastAccessedAt: now,
+		}); err != nil {
+			return fmt.Errorf("failed to persist project rename: %w", err)
+		}
+	}
 	project.Metadata.Name = newName
-	project.Metadata.LastModified = time.Now()
+	project.Metadata.LastModified = now
 
 	pm.broadcaster.Broadcast("project.renamed", project.ID)
 	return nil
@@ -396,7 +426,9 @@ func (pm *SessionProjectManager) DeleteProject(id string) error {
 		pm.activeProjectID = ""
 	}
 	if pm.metadataStore != nil {
-		_ = pm.metadataStore.Delete(context.Background(), id)
+		if err := pm.metadataStore.Delete(context.Background(), id); err != nil {
+			return fmt.Errorf("failed to delete project metadata: %w", err)
+		}
 	}
 	return nil
 }
@@ -486,17 +518,21 @@ func (pm *SessionProjectManager) SetProjectOwner(projectID, userID string) error
 	if owner, exists := pm.projectOwners[projectID]; exists && owner != userID {
 		return fmt.Errorf("project owner cannot be changed")
 	}
-	pm.projectOwners[projectID] = userID
+	// Persist before mutating in-memory ownership map so a failed write never
+	// leaves memory out of sync with storage.
 	if pm.metadataStore != nil {
 		proj := pm.projects[projectID]
-		_ = pm.metadataStore.Upsert(context.Background(), ProjectMetadataRecord{
+		if err := pm.metadataStore.Upsert(context.Background(), ProjectMetadataRecord{
 			ProjectID:      projectID,
 			OwnerID:        userID,
 			Name:           proj.Metadata.Name,
 			CreatedAt:      proj.Metadata.CreatedTime,
 			LastAccessedAt: proj.Metadata.LastModified,
-		})
+		}); err != nil {
+			return fmt.Errorf("failed to persist project owner: %w", err)
+		}
 	}
+	pm.projectOwners[projectID] = userID
 	return nil
 }
 

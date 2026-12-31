@@ -12,10 +12,13 @@ go run ./cmd/server
 
 ## Database Setup (Supabase PostgreSQL)
 
-1. Run the schema migration in your Supabase SQL Editor:
-   - [`migrations/001_ssvisionlab_core.sql`](./migrations/001_ssvisionlab_core.sql)
+1. Run **all three required SQL migrations in exact order** in your Supabase SQL Editor before starting the server with `APP_ENV=production`:
+   1. [`migrations/001_ssvisionlab_core.sql`](./migrations/001_ssvisionlab_core.sql) — `custom_ics`, `custom_ic_versions`, `user_starred_ics`, `daily_ai_usage`
+   2. [`migrations/002_component_definitions.sql`](./migrations/002_component_definitions.sql) — `component_definitions` (18 Level 0 primitives)
+   3. [`migrations/003_projects_metadata.sql`](./migrations/003_projects_metadata.sql) — `projects_metadata` (durable project metadata & ownership)
 2. Ensure `DATABASE_URL` and `IC_ENCRYPTION_KEY` are set in `.env` (or Render environment variables).
    - If your database password contains special characters like `@`, URL-encode them (e.g. `@` → `%40`).
+   - In `APP_ENV=production`, startup fails fast if `DATABASE_URL` is missing, PostgreSQL is unreachable, or project metadata rehydration fails.
 
 ## Seeding the Official Custom IC Starter Library
 
