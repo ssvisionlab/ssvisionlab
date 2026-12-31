@@ -1,0 +1,240 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"ssvisionlab/engineering-kernel/internal/crypto"
+	"ssvisionlab/engineering-kernel/internal/middleware"
+)
+
+func init() {
+	gin.SetMode(gin.TestMode)
+}
+
+func TestDeviceIDMiddleware(t *testing.T) {
+	r := gin.New()
+	r.Use(middleware.DeviceID(false))
+	r.GET("/ping", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"did": middleware.GetDeviceID(c)})
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	did := w.Header().Get(middleware.DeviceIDHeaderName)
+	if did == "" {
+		t.Fatal("expected X-Device-Id response header")
+	}
+	setCookie := w.Header().Get("Set-Cookie")
+	if !strings.Contains(setCookie, "ssv_did="+did) || !strings.Contains(setCookie, "HttpOnly") {
+		t.Fatalf("expected HttpOnly ssv_did cookie, got %q", setCookie)
+	}
+}
+
+func TestQuotaStoreAndMerge(t *testing.T) {
+	ctx := context.Background()
+	store := NewQuotaStore(nil, MaxDailyFreePrompts)
+
+	anonIDs := BuildQuotaIdentifiers("", "device-12345678", "203.0.113.10")
+	for i := 0; i < MaxDailyFreePrompts; i++ {
+		ok, st, err := store.Consume(ctx, anonIDs)
+		if err != nil || !ok {
+			t.Fatalf("consume %d failed: ok=%v err=%v", i, ok, err)
+		}
+		if st.RemainingQuota != MaxDailyFreePrompts-1-i {
+			t.Fatalf("consume %d: expected rem %d, got %d", i, MaxDailyFreePrompts-1-i, st.RemainingQuota)
+		}
+	}
+
+	// 6th call must be rejected.
+	ok, st, err := store.Consume(ctx, anonIDs)
+	if err != nil || ok || st.RemainingQuota != 0 {
+		t.Fatalf("expected exhaustion on 6th call: ok=%v rem=%d err=%v", ok, st.RemainingQuota, err)
+	}
+
+	// Merging anonymous device into a brand new Google user must preserve used=5.
+	merged, err := store.MergeDeviceIntoUser(ctx, "device-12345678", "google-user-42")
+	if err != nil {
+		t.Fatalf("merge failed: %v", err)
+	}
+	if merged.Used != 5 || merged.RemainingQuota != 0 {
+		t.Fatalf("expected merged used=5 rem=0, got used=%d rem=%d", merged.Used, merged.RemainingQuota)
+	}
+}
+
+func TestExplainEndpointQuota429AndBYOK(t *testing.T) {
+	r := gin.New()
+	r.Use(middleware.DeviceID(false))
+	qStore := NewQuotaStore(nil, 1)
+	cache := newExplainCache(t.TempDir())
+	r.POST("/api/explain", explainCircuitHandler(nil, cache, qStore))
+
+	solverOut := `{"valid":true,"mode":"DC","freq_hz":0,"nodeVoltages":{"0":0,"N001":9},"steps":["1. Ohm law"]}`
+	body := `{"analysis":"mna","solverOutput":` + solverOut + `}`
+
+	// First request consumes 1/1 free quota -> 200 OK
+	req1 := httptest.NewRequest(http.MethodPost, "/api/explain", strings.NewReader(body))
+	req1.Header.Set("Content-Type", "application/json")
+	req1.Header.Set("X-Device-Id", "dev-abc-123456")
+	w1 := httptest.NewRecorder()
+	r.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusOK {
+		t.Fatalf("first explain expected 200, got %d: %s", w1.Code, w1.Body.String())
+	}
+
+	// Second request (different question to avoid cache hit) exceeds quota -> 429 with steps[]
+	body2 := `{"analysis":"mna","question":"why 9V?","solverOutput":` + solverOut + `}`
+	req2 := httptest.NewRequest(http.MethodPost, "/api/explain", strings.NewReader(body2))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("X-Device-Id", "dev-abc-123456")
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusTooManyRequests {
+		t.Fatalf("second explain expected 429, got %d: %s", w2.Code, w2.Body.String())
+	}
+	var resp2 explainCircuitResponse
+	if err := json.Unmarshal(w2.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("decode 429 response: %v", err)
+	}
+	if len(resp2.Steps) == 0 || !resp2.RateLimited {
+		t.Fatalf("expected deterministic steps and rateLimited=true on 429: %+v", resp2)
+	}
+
+	// Third request with X-User-Api-Key bypasses quota (won't return 429)
+	req3 := httptest.NewRequest(http.MethodPost, "/api/explain", strings.NewReader(body2))
+	req3.Header.Set("Content-Type", "application/json")
+	req3.Header.Set("X-Device-Id", "dev-abc-123456")
+	req3.Header.Set("X-User-Api-Key", "invalid-byok-key-for-test")
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, req3)
+	if w3.Code == http.StatusTooManyRequests {
+		t.Fatalf("BYOK request must bypass 429 limit, got %d", w3.Code)
+	}
+}
+
+func TestCustomICLockedIPProtection(t *testing.T) {
+	cipher, err := crypto.NewDevFallbackCipher("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewCustomICStore(nil, cipher)
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		if uid := c.GetHeader("X-Test-UID"); uid != "" {
+			c.Set("firebaseUID", uid)
+		}
+		c.Next()
+	})
+	registerCustomICRoutes(r, store, nil)
+
+	pubBody := `{
+		"displayName": "Secret Divider",
+		"category": "analog",
+		"description": "Locked divider",
+		"visibility": "public_locked",
+		"ports": [{"name":"IN","direction":"in","side":"left","order":0},{"name":"OUT","direction":"out","side":"right","order":0}],
+		"internal": {"components":[{"id":"R1","type":"R","n1":"IN","n2":"OUT","value":1000}],"wires":[]}
+	}`
+	reqPub := httptest.NewRequest(http.MethodPost, "/api/custom-ics/publish", strings.NewReader(pubBody))
+	reqPub.Header.Set("Content-Type", "application/json")
+	reqPub.Header.Set("X-Test-UID", "owner-1")
+	wPub := httptest.NewRecorder()
+	r.ServeHTTP(wPub, reqPub)
+	if wPub.Code != http.StatusCreated {
+		t.Fatalf("publish expected 201, got %d: %s", wPub.Code, wPub.Body.String())
+	}
+	var pubResp struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(wPub.Body.Bytes(), &pubResp)
+
+	// List must NEVER contain "internal".
+	reqList := httptest.NewRequest(http.MethodGet, "/api/custom-ics?scope=public", nil)
+	wList := httptest.NewRecorder()
+	r.ServeHTTP(wList, reqList)
+	if wList.Code != http.StatusOK {
+		t.Fatalf("list expected 200, got %d", wList.Code)
+	}
+	if strings.Contains(wList.Body.String(), `"internal"`) {
+		t.Fatalf("list response leaked internal netlist: %s", wList.Body.String())
+	}
+
+	// Non-owner requesting internals/fork must get 403.
+	reqInt := httptest.NewRequest(http.MethodGet, "/api/custom-ics/"+pubResp.ID+"/internals", nil)
+	reqInt.Header.Set("X-Test-UID", "stranger-2")
+	wInt := httptest.NewRecorder()
+	r.ServeHTTP(wInt, reqInt)
+	if wInt.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-owner internals, got %d", wInt.Code)
+	}
+
+	reqFork := httptest.NewRequest(http.MethodPost, "/api/custom-ics/"+pubResp.ID+"/fork", nil)
+	reqFork.Header.Set("X-Test-UID", "stranger-2")
+	wFork := httptest.NewRecorder()
+	r.ServeHTTP(wFork, reqFork)
+	if wFork.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-owner fork, got %d", wFork.Code)
+	}
+
+	// Owner requesting internals must get 200.
+	reqOwner := httptest.NewRequest(http.MethodGet, "/api/custom-ics/"+pubResp.ID+"/internals", nil)
+	reqOwner.Header.Set("X-Test-UID", "owner-1")
+	wOwner := httptest.NewRecorder()
+	r.ServeHTTP(wOwner, reqOwner)
+	if wOwner.Code != http.StatusOK {
+		t.Fatalf("expected 200 for owner internals, got %d: %s", wOwner.Code, wOwner.Body.String())
+	}
+}
+
+func TestStripLockedICInternals(t *testing.T) {
+	raw := []byte(`{
+		"valid": true,
+		"nodeVoltages": {"0": 0, "N001": 10, "U1__mid": 5},
+		"branchCurrents": {"R_ext": 0.001, "U1__R1": 0.001},
+		"branches": {"R_ext": {"i": 0.001}, "U1__R1": {"i": 0.001}},
+		"powers": {"R_ext": 0.01, "U1__R1": 0.005},
+		"steps": ["1. Node V(N001) = 10V", "2. Internal U1__R1 = 1k"]
+	}`)
+	filtered, err := StripLockedICInternals(raw, []string{"U1__"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(filtered, []byte("U1__")) {
+		t.Fatalf("locked IC internal identifiers leaked: %s", string(filtered))
+	}
+	if !bytes.Contains(filtered, []byte("R_ext")) || !bytes.Contains(filtered, []byte("N001")) {
+		t.Fatalf("external circuit nodes/branches were stripped unexpectedly: %s", string(filtered))
+	}
+}
+
+func TestIPRateLimitMiddleware(t *testing.T) {
+	r := gin.New()
+	r.GET("/list", middleware.IPRateLimit(2, time.Minute), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	for i := 0; i < 2; i++ {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/list", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("req %d expected 200, got %d", i, w.Code)
+		}
+	}
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, httptest.NewRequest(http.MethodGet, "/list", nil))
+	if w3.Code != http.StatusTooManyRequests {
+		t.Fatalf("req 3 expected 429, got %d", w3.Code)
+	}
+}

@@ -15,8 +15,10 @@ import (
 	"ssvisionlab/engineering-kernel/internal/api"
 	"ssvisionlab/engineering-kernel/internal/application/services"
 	"ssvisionlab/engineering-kernel/internal/config"
+	"ssvisionlab/engineering-kernel/internal/crypto"
 	"ssvisionlab/engineering-kernel/internal/engineering/toolchains"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/cleanup"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/db"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/repositories"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/scheduler"
@@ -49,7 +51,38 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	hub := websocket.NewHub(log, cfg.AllowedOrigins...)
 	go hub.Run()
 
-	// 2. Repositories
+	// 2. Database (Supabase PostgreSQL via pgxpool) & AES-256-GCM IC cipher
+	pgPool, err := db.ConnectPool(rootCtx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("failed to connect to PostgreSQL: %w", err)
+	}
+	if pgPool != nil {
+		defer pgPool.Close()
+		log.Info("connected to PostgreSQL database pool")
+	} else {
+		log.Warn("DATABASE_URL not set; running quota and custom IC stores in memory")
+	}
+
+	var icCipher *crypto.Cipher
+	if cfg.ICEncryptionKey != "" {
+		icCipher, err = crypto.NewCipher(cfg.ICEncryptionKey)
+		if err != nil {
+			return fmt.Errorf("invalid IC_ENCRYPTION_KEY: %w", err)
+		}
+	} else if cfg.Env == "production" {
+		return fmt.Errorf("IC_ENCRYPTION_KEY is required in production")
+	} else {
+		icCipher, err = crypto.NewDevFallbackCipher(cfg.WorkspaceRoot)
+		if err != nil {
+			return fmt.Errorf("failed to initialize dev IC cipher: %w", err)
+		}
+		log.Warn("IC_ENCRYPTION_KEY not set; using deterministic dev encryption key")
+	}
+
+	quotaStore := api.NewQuotaStore(pgPool, api.MaxDailyFreePrompts)
+	customICStore := api.NewCustomICStore(pgPool, icCipher)
+
+	// 2b. Repositories
 	buildRepo := repositories.NewFilesystemBuildRepository(sb)
 	artifactRepo := repositories.NewFilesystemArtifactRepository(sb)
 
@@ -100,6 +133,7 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	router.Use(middleware.StructuredLogger(log))
 	router.Use(middleware.Recovery(log))
 	router.Use(middleware.CORS(cfg.AllowedOrigins))
+	router.Use(middleware.DeviceID(cfg.Env == "production"))
 	if cfg.FirebaseProjectID != "" || cfg.FirebaseServiceAccountJSON != "" {
 		firebaseVerifier, err := middleware.NewFirebaseIDTokenVerifier(
 			rootCtx,
@@ -132,6 +166,7 @@ func run(cfg *config.Config, log *slog.Logger) error {
 		log,
 		toolchainRegistry,
 	)
+	api.RegisterBackendV2Routes(router, log, quotaStore, customICStore, cfg.Env == "production")
 
 	// 9. Create HTTP Server
 	srv := &http.Server{

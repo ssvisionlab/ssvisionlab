@@ -67,6 +67,9 @@ type explainCircuitResponse struct {
 	Cached              bool     `json:"cached,omitempty"`
 	RateLimited         bool     `json:"rateLimited,omitempty"`
 	RemainingDailyCalls *int     `json:"remainingDailyCalls,omitempty"`
+	RemainingQuota      *int     `json:"remainingQuota,omitempty"`
+	Limit               int      `json:"limit,omitempty"`
+	ResetAtUTC          string   `json:"resetAtUtc,omitempty"`
 	Notice              string   `json:"notice,omitempty"`
 }
 
@@ -150,50 +153,106 @@ type dailyUsageEntry struct {
 }
 
 type explainRateLimiter struct {
-	mu    sync.Mutex
-	limit int
-	usage map[string]dailyUsageEntry
+	mu       sync.Mutex
+	limit    int
+	usage    map[string]dailyUsageEntry
+	filePath string
 }
 
-func newExplainRateLimiter(limit int) *explainRateLimiter {
+func newExplainRateLimiter(limit int, cacheDir string) *explainRateLimiter {
 	if limit <= 0 {
 		limit = defaultExplainDailyLimit
 	}
-	return &explainRateLimiter{
+	r := &explainRateLimiter{
 		limit: limit,
 		usage: make(map[string]dailyUsageEntry),
 	}
+	if cacheDir != "" {
+		if err := os.MkdirAll(cacheDir, 0o755); err == nil {
+			r.filePath = filepath.Join(cacheDir, ".rate_limits.json")
+			if data, err := os.ReadFile(r.filePath); err == nil {
+				var loaded map[string]dailyUsageEntry
+				if json.Unmarshal(data, &loaded) == nil && loaded != nil {
+					r.usage = loaded
+				}
+			}
+		}
+	}
+	return r
 }
 
-func (r *explainRateLimiter) allow(userKey string) (allowed bool, remaining int) {
+func (r *explainRateLimiter) persistLocked() {
+	if r.filePath == "" {
+		return
+	}
+	data, err := json.Marshal(r.usage)
+	if err == nil {
+		_ = os.WriteFile(r.filePath, data, 0o600)
+	}
+}
+
+// allowKeys enforces the daily limit across ALL provided identity keys (e.g. both IP and UID)
+// so logging out and creating new anonymous accounts or opening multiple tabs cannot bypass it.
+func (r *explainRateLimiter) allowKeys(keys []string) (allowed bool, remaining int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	today := time.Now().UTC().Format("2006-01-02")
-	cur := r.usage[userKey]
-	if cur.day != today {
-		cur = dailyUsageEntry{day: today, count: 0}
+
+	minRem := r.limit
+	for _, k := range keys {
+		if k == "" {
+			continue
+		}
+		cur := r.usage[k]
+		if cur.day != today {
+			cur = dailyUsageEntry{day: today, count: 0}
+		}
+		if cur.count >= r.limit {
+			return false, 0
+		}
 	}
-	if cur.count >= r.limit {
-		return false, 0
+
+	for _, k := range keys {
+		if k == "" {
+			continue
+		}
+		cur := r.usage[k]
+		if cur.day != today {
+			cur = dailyUsageEntry{day: today, count: 0}
+		}
+		cur.count++
+		r.usage[k] = cur
+		rem := r.limit - cur.count
+		if rem < minRem {
+			minRem = rem
+		}
 	}
-	cur.count++
-	r.usage[userKey] = cur
-	return true, r.limit - cur.count
+	r.persistLocked()
+	return true, minRem
 }
 
-func (r *explainRateLimiter) remaining(userKey string) int {
+func (r *explainRateLimiter) remainingKeys(keys []string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	today := time.Now().UTC().Format("2006-01-02")
-	cur := r.usage[userKey]
-	if cur.day != today {
-		return r.limit
+	minRem := r.limit
+	for _, k := range keys {
+		if k == "" {
+			continue
+		}
+		cur := r.usage[k]
+		rem := r.limit
+		if cur.day == today {
+			rem = r.limit - cur.count
+			if rem < 0 {
+				rem = 0
+			}
+		}
+		if rem < minRem {
+			minRem = rem
+		}
 	}
-	rem := r.limit - cur.count
-	if rem < 0 {
-		return 0
-	}
-	return rem
+	return minRem
 }
 
 func getExplainDailyLimit() int {
@@ -283,17 +342,21 @@ type fullSolverOutput struct {
 	Steps  []string       `json:"steps"`
 }
 
-func registerExplainCircuitRoute(router *gin.Engine, log *slog.Logger) {
+func registerExplainCircuitRoute(router *gin.Engine, log *slog.Logger, quotaStore *QuotaStore) {
 	cacheDir := strings.TrimSpace(os.Getenv("EXPLAIN_CACHE_DIR"))
 	if cacheDir == "" {
 		cacheDir = defaultExplainCacheDir
 	}
 	cache := newExplainCache(cacheDir)
-	limiter := newExplainRateLimiter(getExplainDailyLimit())
-	router.POST("/api/explain-circuit", explainCircuitHandler(log, cache, limiter))
+	if quotaStore == nil {
+		quotaStore = NewQuotaStore(nil, getExplainDailyLimit())
+	}
+	h := explainCircuitHandler(log, cache, quotaStore)
+	router.POST("/api/explain", h)
+	router.POST("/api/explain-circuit", h)
 }
 
-func explainCircuitHandler(log *slog.Logger, cache *explainCache, limiter *explainRateLimiter) gin.HandlerFunc {
+func explainCircuitHandler(log *slog.Logger, cache *explainCache, quotaStore *QuotaStore) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxExplainCircuitBodyBytes+1))
 		if err != nil {
@@ -354,10 +417,11 @@ func explainCircuitHandler(log *slog.Logger, cache *explainCache, limiter *expla
 		}
 
 		// 1. Check cache first (keyed only by circuit + solverOutput + question, never API key)
+		qIDs := callerQuotaIDs(c)
 		cacheKey := buildExplainCacheKey(analysis, req.Circuit, req.Project, req.SolverOutput, question)
 		if cached, ok := cache.get(cacheKey); ok {
-			uidOrIP := callerIdentity(c)
-			rem := limiter.remaining(uidOrIP)
+			st, _ := quotaStore.GetStatus(c.Request.Context(), qIDs)
+			rem := st.RemainingQuota
 			c.JSON(http.StatusOK, explainCircuitResponse{
 				Explanation:         cached.Explanation,
 				Provider:            cached.Provider,
@@ -365,13 +429,17 @@ func explainCircuitHandler(log *slog.Logger, cache *explainCache, limiter *expla
 				Steps:               nonEmptySteps(cached.Steps, steps),
 				Cached:              true,
 				RemainingDailyCalls: &rem,
+				RemainingQuota:      &rem,
+				Limit:               st.Limit,
+				ResetAtUTC:          st.ResetAtUTC,
 			})
 			return
 		}
 
 		// 2. Build provider chain:
-		//    - If userApiKey is provided, use it directly & bypass shared daily limit.
-		//    - Otherwise enforce shared daily rate limit and try GEMINI -> OPENROUTER -> GROQ.
+		//    - If X-User-Api-Key / userApiKey is provided, use it directly & bypass shared daily limit.
+		//    - Otherwise enforce shared daily rate limit across user_id, device_id, ip_hash (max(counts) < 5)
+		//      and try GEMINI -> OPENROUTER -> GROQ.
 		type llmCandidate struct {
 			name string
 			fn   func(ctx context.Context) (string, error)
@@ -379,7 +447,11 @@ func explainCircuitHandler(log *slog.Logger, cache *explainCache, limiter *expla
 
 		var candidates []llmCandidate
 		var remPtr *int
-		rateLimited := false
+		st, _ := quotaStore.GetStatus(c.Request.Context(), qIDs)
+		remVal := st.RemainingQuota
+		remPtr = &remVal
+		resetAtUTC := st.ResetAtUTC
+		quotaLimit := st.Limit
 		notice := ""
 
 		circuitJSON := req.Circuit
@@ -396,50 +468,67 @@ func explainCircuitHandler(log *slog.Logger, cache *explainCache, limiter *expla
 				},
 			})
 		} else {
+			allowed, consumedStatus, qErr := quotaStore.Consume(c.Request.Context(), qIDs)
+			if qErr != nil {
+				if log != nil {
+					log.Warn("quota check error, continuing with deterministic fallback", "error", qErr)
+				}
+			} else {
+				remVal = consumedStatus.RemainingQuota
+				remPtr = &remVal
+				resetAtUTC = consumedStatus.ResetAtUTC
+				quotaLimit = consumedStatus.Limit
+				if !allowed {
+					notice = fmt.Sprintf(
+						"Daily shared free-tier AI tutor limit (%d/day) reached. Showing instant deterministic steps below. Add your own free Gemini or OpenRouter API key in Settings for unlimited explanations.",
+						quotaLimit,
+					)
+					c.JSON(http.StatusTooManyRequests, explainCircuitResponse{
+						Explanation:         detExplanation,
+						Provider:            "deterministic-tutor",
+						KeyTakeaways:        detTakeaways,
+						Steps:               steps,
+						RateLimited:         true,
+						RemainingDailyCalls: remPtr,
+						RemainingQuota:      remPtr,
+						Limit:               quotaLimit,
+						ResetAtUTC:          resetAtUTC,
+						Notice:              notice,
+					})
+					return
+				}
+			}
+
 			geminiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
 			openRouterKey := strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
 			groqKey := strings.TrimSpace(os.Getenv("GROQ_API_KEY"))
 
-			hasServerKey := geminiKey != "" || openRouterKey != "" || groqKey != ""
-			if hasServerKey {
-				uidOrIP := callerIdentity(c)
-				allowed, rem := limiter.allow(uidOrIP)
-				remPtr = &rem
-				if !allowed {
-					rateLimited = true
-					notice = fmt.Sprintf(
-						"Daily shared free-tier AI tutor limit (%d/day) reached. Showing instant deterministic steps below. Add your own free Gemini or OpenRouter API key in Settings for unlimited explanations.",
-						limiter.limit,
-					)
-				} else {
-					if geminiKey != "" {
-						model := envOrDefault("LLM_MODEL", geminiDefaultModel)
-						candidates = append(candidates, llmCandidate{
-							name: "gemini",
-							fn: func(ctx context.Context) (string, error) {
-								return callGeminiExplain(ctx, geminiKey, model, explainStrictSystemPrompt, userPrompt)
-							},
-						})
-					}
-					if openRouterKey != "" {
-						model := envOrDefault("OPENROUTER_MODEL", openRouterFreeModel)
-						candidates = append(candidates, llmCandidate{
-							name: "openrouter",
-							fn: func(ctx context.Context) (string, error) {
-								return callOpenAICompatExplain(ctx, openRouterEndpoint, openRouterKey, model, explainStrictSystemPrompt, userPrompt)
-							},
-						})
-					}
-					if groqKey != "" {
-						model := envOrDefault("GROQ_MODEL", groqDefaultModel)
-						candidates = append(candidates, llmCandidate{
-							name: "groq",
-							fn: func(ctx context.Context) (string, error) {
-								return callOpenAICompatExplain(ctx, groqEndpoint, groqKey, model, explainStrictSystemPrompt, userPrompt)
-							},
-						})
-					}
-				}
+			if geminiKey != "" {
+				model := envOrDefault("LLM_MODEL", geminiDefaultModel)
+				candidates = append(candidates, llmCandidate{
+					name: "gemini",
+					fn: func(ctx context.Context) (string, error) {
+						return callGeminiExplain(ctx, geminiKey, model, explainStrictSystemPrompt, userPrompt)
+					},
+				})
+			}
+			if openRouterKey != "" {
+				model := envOrDefault("OPENROUTER_MODEL", openRouterFreeModel)
+				candidates = append(candidates, llmCandidate{
+					name: "openrouter",
+					fn: func(ctx context.Context) (string, error) {
+						return callOpenAICompatExplain(ctx, openRouterEndpoint, openRouterKey, model, explainStrictSystemPrompt, userPrompt)
+					},
+				})
+			}
+			if groqKey != "" {
+				model := envOrDefault("GROQ_MODEL", groqDefaultModel)
+				candidates = append(candidates, llmCandidate{
+					name: "groq",
+					fn: func(ctx context.Context) (string, error) {
+						return callOpenAICompatExplain(ctx, groqEndpoint, groqKey, model, explainStrictSystemPrompt, userPrompt)
+					},
+				})
 			}
 		}
 
@@ -472,6 +561,9 @@ func explainCircuitHandler(log *slog.Logger, cache *explainCache, limiter *expla
 					Steps:               steps,
 					Cached:              false,
 					RemainingDailyCalls: remPtr,
+					RemainingQuota:      remPtr,
+					Limit:               quotaLimit,
+					ResetAtUTC:          resetAtUTC,
 				})
 				return
 			}
@@ -489,8 +581,11 @@ func explainCircuitHandler(log *slog.Logger, cache *explainCache, limiter *expla
 			Provider:            "deterministic-tutor",
 			KeyTakeaways:        detTakeaways,
 			Steps:               steps,
-			RateLimited:         rateLimited,
+			RateLimited:         false,
 			RemainingDailyCalls: remPtr,
+			RemainingQuota:      remPtr,
+			Limit:               quotaLimit,
+			ResetAtUTC:          resetAtUTC,
 			Notice:              notice,
 		})
 	}
@@ -503,11 +598,29 @@ func nonEmptySteps(primary, fallback []string) []string {
 	return fallback
 }
 
-func callerIdentity(c *gin.Context) string {
-	if uid := strings.TrimSpace(middleware.FirebaseUID(c)); uid != "" {
-		return "uid:" + uid
+func callerQuotaIDs(c *gin.Context) []QuotaIdentifier {
+	uid := strings.TrimSpace(middleware.FirebaseUID(c))
+	if uid == "" {
+		if v, err := c.Cookie("ssv_uid"); err == nil {
+			uid = strings.TrimSpace(v)
+		}
 	}
-	return "ip:" + c.ClientIP()
+	deviceID := strings.TrimSpace(middleware.GetDeviceID(c))
+	if deviceID == "" {
+		deviceID = strings.TrimSpace(c.GetHeader(middleware.DeviceIDHeaderName))
+	}
+	return BuildQuotaIdentifiers(uid, deviceID, c.ClientIP())
+}
+
+func callerIdentityKeys(c *gin.Context) []string {
+	keys := []string{"ip:" + c.ClientIP()}
+	if uid := strings.TrimSpace(middleware.FirebaseUID(c)); uid != "" {
+		keys = append(keys, "uid:"+uid)
+	}
+	if deviceID := strings.TrimSpace(middleware.GetDeviceID(c)); deviceID != "" {
+		keys = append(keys, "dev:"+deviceID)
+	}
+	return keys
 }
 
 func envOrDefault(key, def string) string {

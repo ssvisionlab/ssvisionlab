@@ -13,6 +13,11 @@ type Config struct {
 	Env                        string
 	WorkspaceRoot              string
 	AllowedOrigins             []string
+	FrontendOrigin             string
+	DatabaseURL                string
+	ICEncryptionKey            string
+	GoogleOAuthClientID        string
+	GoogleOAuthClientSecret    string
 	FirebaseProjectID          string
 	FirebaseServiceAccountJSON string
 }
@@ -30,15 +35,19 @@ func New() *Config {
 	}
 
 	// Parse allowed origins for CORS.
+	// In production / when FRONTEND_ORIGIN is set, restrict CORS strictly to FRONTEND_ORIGIN.
+	frontendOrigin := strings.TrimSpace(getEnv("FRONTEND_ORIGIN", ""))
 	originsStr := getEnv("ALLOWED_ORIGINS", "")
 	var allowedOrigins []string
-	if originsStr != "" {
+	if frontendOrigin != "" {
+		allowedOrigins = []string{frontendOrigin}
+	} else if originsStr != "" {
 		allowedOrigins = strings.Split(originsStr, ",")
 		for i, origin := range allowedOrigins {
 			allowedOrigins[i] = strings.TrimSpace(origin)
 		}
 	} else {
-		// Default origins for safety
+		// Default origins for local development safety
 		allowedOrigins = []string{
 			"http://localhost:3000",
 			"http://localhost:5173",
@@ -53,6 +62,11 @@ func New() *Config {
 		Env:                        env,
 		WorkspaceRoot:              workspaceRoot,
 		AllowedOrigins:             allowedOrigins,
+		FrontendOrigin:             frontendOrigin,
+		DatabaseURL:                strings.TrimSpace(getEnv("DATABASE_URL", "")),
+		ICEncryptionKey:            strings.TrimSpace(getEnv("IC_ENCRYPTION_KEY", "")),
+		GoogleOAuthClientID:        strings.TrimSpace(getEnv("GOOGLE_OAUTH_CLIENT_ID", "")),
+		GoogleOAuthClientSecret:    strings.TrimSpace(getEnv("GOOGLE_OAUTH_CLIENT_SECRET", "")),
 		FirebaseProjectID:          getEnv("FIREBASE_PROJECT_ID", ""),
 		FirebaseServiceAccountJSON: getEnv("FIREBASE_SERVICE_ACCOUNT_JSON", ""),
 	}

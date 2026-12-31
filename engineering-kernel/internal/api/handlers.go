@@ -136,8 +136,21 @@ func RegisterRoutes(
 	registerEmbeddedRoutes(router, projectService, jobService)
 	// Universal Python circuit solver endpoint
 	registerSolveCircuitRoute(router, log)
-	// AI Tutor plain-English explanation endpoint
-	registerExplainCircuitRoute(router, log)
+}
+
+// RegisterBackendV2Routes wires the Supabase-backed quota/explain, Google OAuth
+// exchange, public Custom IC REST API, and black-box /api/simulate endpoints.
+func RegisterBackendV2Routes(
+	router *gin.Engine,
+	log *slog.Logger,
+	quotaStore *QuotaStore,
+	customICStore *CustomICStore,
+	isProduction bool,
+) {
+	registerExplainCircuitRoute(router, log, quotaStore)
+	registerAuthGoogleExchangeRoute(router, quotaStore, isProduction)
+	registerCustomICRoutes(router, customICStore, log)
+	registerSimulateBlackboxRoute(router, customICStore, log)
 }
 
 func getBuildHistory(s services.BuildService) gin.HandlerFunc {

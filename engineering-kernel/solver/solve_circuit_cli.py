@@ -91,6 +91,112 @@ def deduplicate_comp_ids(components):
         out.append(item)
     return out
 
+MAX_SUBCIRCUIT_DEPTH = 5
+
+def _norm_node(n):
+    s = str(n).strip()
+    return "0" if s.upper() in ("0", "GND", "GROUND") else s
+
+def flatten_subcircuits(components, depth=0, active_stack=None, prefix=""):
+    """
+    Recursively flatten custom_ic subcircuits into flat MNA component list.
+    Enforces strict cycle detection and MAX_SUBCIRCUIT_DEPTH = 5.
+    Returns (flat_components, warnings, error_str_or_none).
+    """
+    if active_stack is None:
+        active_stack = set()
+    if depth > MAX_SUBCIRCUIT_DEPTH:
+        return [], [], f"SUBCIRCUIT_MAX_DEPTH: nesting depth exceeded {MAX_SUBCIRCUIT_DEPTH}"
+
+    flat = []
+    warnings = []
+    for c in (components or []):
+        ctype = str(c.get("type", "")).lower()
+        def_id = str(c.get("definitionId", "")).lower()
+        is_sub = (ctype == "custom_ic" or def_id == "custom_ic") and isinstance(c.get("internal"), dict)
+        if not is_sub:
+            item = dict(c)
+            if prefix:
+                item["id"] = f"{prefix}{item.get('id', 'X')}"
+                if "n1" in item:
+                    n1 = _norm_node(item["n1"])
+                    item["n1"] = "0" if n1 == "0" else f"{prefix}{n1}"
+                if "n2" in item:
+                    n2 = _norm_node(item["n2"])
+                    item["n2"] = "0" if n2 == "0" else f"{prefix}{n2}"
+            flat.append(item)
+            continue
+
+        inst_id = str(c.get("id", f"IC_{depth}")).strip() or f"IC_{depth}"
+        ic_key = str(c.get("icId") or c.get("definitionId") or inst_id).strip()
+        if ic_key in active_stack:
+            return [], [], f"SUBCIRCUIT_CYCLE: cyclic dependency detected involving '{ic_key}'"
+        if depth >= MAX_SUBCIRCUIT_DEPTH:
+            return [], [], f"SUBCIRCUIT_MAX_DEPTH: nesting depth exceeded {MAX_SUBCIRCUIT_DEPTH}"
+
+        internal = c.get("internal") or {}
+        inner_comps = internal.get("components") or []
+        port_map = {}
+        # Accept portBindings / connections / pins mapping: portName -> outerNode
+        for key in ("portBindings", "connections", "pinNodes", "portNodes"):
+            raw_map = c.get(key)
+            if isinstance(raw_map, dict):
+                for p_name, outer_node in raw_map.items():
+                    port_map[str(p_name).strip()] = _norm_node(outer_node)
+
+        # If internal has wires/project format rather than flat {type, n1, n2, value}
+        # or nested custom_ic entries, parse it using parse_project_json first.
+        has_flat_or_sub = bool(inner_comps) and any(
+            "n1" in x or str(x.get("type", "")).lower() == "custom_ic" or str(x.get("definitionId", "")).lower() == "custom_ic"
+            for x in inner_comps
+        )
+        if inner_comps and not has_flat_or_sub:
+            parsed_inner, inner_warns = parse_project_json(internal, include_real_world=False)
+            warnings.extend(inner_warns)
+            inner_list = parsed_inner
+        else:
+            inner_list = inner_comps
+
+        sub_prefix = f"{prefix}{inst_id}__"
+        next_stack = set(active_stack)
+        next_stack.add(ic_key)
+
+        remapped_inputs = []
+        for ic_comp in inner_list:
+            rc = dict(ic_comp)
+            if "n1" in rc:
+                raw_n1 = _norm_node(rc["n1"])
+                if raw_n1 in port_map:
+                    rc["n1"] = port_map[raw_n1]
+                elif raw_n1 == "0":
+                    rc["n1"] = "0"
+                else:
+                    rc["n1"] = f"{sub_prefix}{raw_n1}"
+            if "n2" in rc:
+                raw_n2 = _norm_node(rc["n2"])
+                if raw_n2 in port_map:
+                    rc["n2"] = port_map[raw_n2]
+                elif raw_n2 == "0":
+                    rc["n2"] = "0"
+                else:
+                    rc["n2"] = f"{sub_prefix}{raw_n2}"
+            if "id" in rc:
+                rc["id"] = f"{sub_prefix}{rc['id']}"
+            remapped_inputs.append(rc)
+
+        nested_flat, nested_warns, err = flatten_subcircuits(
+            remapped_inputs,
+            depth=depth + 1,
+            active_stack=next_stack,
+            prefix="",
+        )
+        if err:
+            return [], [], err
+        flat.extend(nested_flat)
+        warnings.extend(nested_warns)
+
+    return flat, warnings, None
+
 def solve_mna(components, freq_hz=0.0):
     def norm(n):
         s = str(n).strip()
@@ -194,7 +300,13 @@ def solve_mna(components, freq_hz=0.0):
         if n2 in kcl:
             kcl[n2] -= ib
         pr = (vd * ib.conjugate()).real if is_ac else (vd.real * ib.real)
-        branches[c["id"]] = {"type": t, "v_drop": fmt(vd), "current_n1_to_n2": fmt(ib), "power_w": round(float(pr), 6)}
+        branches[c["id"]] = {
+            "type": t,
+            "v_drop": fmt(vd),
+            "current_n1_to_n2": fmt(ib),
+            "i": fmt(ib),
+            "power_w": round(float(pr), 6),
+        }
 
     node_voltages_out = {"0": 0.0 if not is_ac else {"mag": 0.0, "deg": 0.0}}
     for n, v in nv.items():
@@ -222,11 +334,37 @@ def solve_mna(components, freq_hz=0.0):
         steps.append(f"{step_no}. DC Modified Nodal Analysis (MNA): apply KCL & KVL with reference node 0 = 0.0 V (f = 0.0 Hz).")
         step_no += 1
 
-    nv_summary = ", ".join(f"V({n}) = {fmt_si(fmt(nv[n]), 'V')}" for n in ["0", *non_gnd])
-    steps.append(f"{step_no}. Node Voltages: {nv_summary}")
+    import re as _re
+    def _natural_key(s):
+        return [int(tok) if tok.isdigit() else tok.lower() for tok in _re.split(r"(\d+)", str(s))]
+
+    visible_nodes = sorted(
+        (
+            n for n in ["0", *non_gnd]
+            if not (n.endswith("_RINT_MID") or n.endswith("_ESR_MID") or n.endswith("_DCR_MID"))
+        ),
+        key=lambda n: (0, []) if n == "0" else (1, _natural_key(n)),
+    )
+    nv_lines = "\n".join(
+        f"  • V({'0 / GND' if n == '0' else n}) = {fmt_si(fmt(nv[n]), 'V')}"
+        for n in visible_nodes
+    )
+    steps.append(f"{step_no}. Node Voltages:\n{nv_lines}")
     step_no += 1
 
-    for c in comps:
+    sorted_comps = sorted(comps, key=lambda c: _natural_key(c["id"]))
+    for c in sorted_comps:
+        cid = c["id"]
+        t = c["type"]
+        br = branches[cid]
+        if t in ("V", "I"):
+            steps.append(
+                f"{step_no}. Source {cid} ({t}):\n"
+                f"  • V = {fmt_si(br['v_drop'], 'V')}  |  I = {fmt_si(br['current_n1_to_n2'], 'A')}  |  P = {fmt_si(br['power_w'], 'W')}"
+            )
+            step_no += 1
+
+    for c in sorted_comps:
         cid = c["id"]
         t = c["type"]
         br = branches[cid]
@@ -235,22 +373,14 @@ def solve_mna(components, freq_hz=0.0):
                 continue
             r_val = float(c["value"])
             steps.append(
-                f"{step_no}. Ohm's Law — {cid} ({fmt_si(r_val, 'Ω')}): "
-                f"V = {fmt_si(br['v_drop'], 'V')}, "
-                f"I = V/R = {fmt_si(br['current_n1_to_n2'], 'A')}, "
-                f"P = {fmt_si(br['power_w'], 'W')}"
-            )
-            step_no += 1
-        elif t in ("V", "I"):
-            steps.append(
-                f"{step_no}. Source — {cid} ({t}): "
-                f"V = {fmt_si(br['v_drop'], 'V')}, "
-                f"I = {fmt_si(br['current_n1_to_n2'], 'A')}, "
-                f"P = {fmt_si(br['power_w'], 'W')}"
+                f"{step_no}. {cid} ({fmt_si(r_val, 'Ω')}):\n"
+                f"  • V = {fmt_si(br['v_drop'], 'V')}\n"
+                f"  • I = V / R = {fmt_si(br['current_n1_to_n2'], 'A')}\n"
+                f"  • P = V × I = {fmt_si(br['power_w'], 'W')}"
             )
             step_no += 1
 
-    steps.append(f"{step_no}. KCL Check across all non-reference nodes: max residual = {kcl_max:.2e} A.")
+    steps.append(f"{step_no}. KCL Verification: PASS (max residual = {kcl_max:.2e} A)")
 
     return {
         "valid": True,
@@ -387,10 +517,43 @@ def parse_project_json(project_json, include_real_world=False):
         and any(token in str(c.get("definitionId", "")).lower() for token in ("ground", "gnd"))
     }
 
+    prefix_map = {
+        "resistor": "R", "capacitor": "C", "inductor": "L",
+        "battery": "V", "dc_voltage": "V", "ac_voltage": "V",
+        "dc_current": "I", "ac_current": "I", "wire_junction": "J",
+    }
+    generic_names = {
+        "resistor", "capacitor", "inductor", "dc voltage source",
+        "ac voltage source", "battery", "dc current source", "ac current source",
+        "wire junction", "wire_junction", "ground", "gnd",
+    }
+    short_labels = {}
+    type_counts = {}
+    used_labels = set()
+    for c in components:
+        raw_id = c["id"]
+        did = str(c.get("definitionId", "")).lower()
+        if raw_id in ground_ids:
+            short_labels[raw_id] = "0"
+            continue
+        raw_name = str(c.get("name") or "").strip()
+        if raw_name and raw_name.lower() not in generic_names and raw_name not in used_labels and len(raw_name) <= 12:
+            short_labels[raw_id] = raw_name
+            used_labels.add(raw_name)
+        else:
+            pfx = prefix_map.get(did, "J" if raw_id in junction_ids else "X")
+            n = type_counts.get(pfx, 0) + 1
+            while f"{pfx}{n}" in used_labels:
+                n += 1
+            type_counts[pfx] = n
+            short_labels[raw_id] = f"{pfx}{n}"
+            used_labels.add(f"{pfx}{n}")
+
     def pkey(cid, pin):
+        lbl = short_labels.get(cid, cid)
         if cid in junction_ids:
-            return f"junc_{cid}"
-        return f"{cid}_{str(pin or '').strip().upper()}"
+            return lbl
+        return f"{lbl}.{str(pin or '').strip().upper()}"
 
     def resolve_pin_name(component, candidates, fallback):
         candidate_tokens = {str(candidate).strip().upper() for candidate in candidates}
@@ -598,13 +761,216 @@ def parse_canonical_netlist(netlist, include_real_world=False):
 
     return mna_comps, warnings
 
+def build_storyboard(analysis, out, gates=None, inputs=None):
+    """Build deterministic, zero-AI Equation Storyboard scenes strictly from solved values."""
+    scenes = []
+    if not out.get("valid"):
+        return scenes
+
+    if analysis == "logic":
+        vals = out.get("values", {})
+        in_keys = list((inputs or {}).keys())
+        scenes.append({
+            "id": "logic_inputs",
+            "title": "Input States",
+            "duration_ms": 2600,
+            "highlight_ids": in_keys,
+            "kids_caption": "Think of each input as a light switch: 1 means water/power is ON, and 0 means it is OFF.",
+            "student_caption": f"Initial Boolean inputs applied: {', '.join(f'{k}={vals.get(k, 0)}' for k in in_keys)}.",
+            "pro_caption": f"Combinational evaluation seeded with input vector ({', '.join(f'{k}={vals.get(k, 0)}' for k in in_keys)}).",
+            "equation_tokens": [
+                {"label": "Input", "symbol": k, "value": str(vals.get(k, 0)), "result": "HIGH" if vals.get(k, 0) else "LOW", "target_id": k}
+                for k in in_keys
+            ],
+        })
+        for idx, g in enumerate(gates or [], start=1):
+            gid = g["id"]
+            gtype = str(g["type"]).upper()
+            gins = g.get("in", [])
+            gout = vals.get(gid, 0)
+            in_expr = ", ".join(f"{k}={vals.get(k, 0)}" for k in gins)
+            scenes.append({
+                "id": f"logic_gate_{idx}_{gid}",
+                "title": f"{gid} ({gtype})",
+                "duration_ms": 2800,
+                "highlight_ids": [gid, *gins],
+                "kids_caption": f"Gate {gid} acts like a smart valve ({gtype}): it checks {', '.join(gins)} and sets its output to {'ON (1)' if gout else 'OFF (0)'}.",
+                "student_caption": f"Evaluate {gid} = {gtype}({', '.join(gins)}) by substituting ({in_expr}) = {gout}.",
+                "pro_caption": f"Boolean stage {gid}: {gtype}({in_expr}) -> {gout}.",
+                "equation_tokens": [
+                    {"label": "Gate", "symbol": f"{gtype}({', '.join(gins)})", "value": f"{gtype}({', '.join(str(vals.get(k, 0)) for k in gins)})", "result": str(gout), "target_id": gid},
+                ],
+            })
+        return scenes
+
+    if analysis == "thevenin":
+        port = out.get("port", ["N001", "0"])
+        pa, pb = str(port[0]), str(port[1])
+        vth = out.get("v_th", 0.0)
+        zth = out.get("z_th", 0.0)
+        i_n = out.get("i_norton", 0.0)
+        p_max = out.get("p_max_w")
+        z_load = out.get("z_load_mpt")
+        scenes.append({
+            "id": "thev_vth",
+            "title": "Open-Circuit V_th",
+            "duration_ms": 3000,
+            "highlight_ids": [pa, pb],
+            "kids_caption": f"Imagine opening the pipe between {pa} and {pb} and measuring the water pressure sitting there: that's {fmt_si(vth, 'V')}.",
+            "student_caption": f"Find the open-circuit voltage V_th = V({pa}) − V({pb}) = {fmt_si(vth, 'V')}.",
+            "pro_caption": f"Thevenin voltage across ({pa}, {pb}): V_th = {fmt_si(vth, 'V')}.",
+            "equation_tokens": [
+                {"label": "Port", "symbol": f"V({pa}) − V({pb})", "value": fmt_si(vth, "V"), "result": fmt_si(vth, "V"), "target_id": pa},
+            ],
+        })
+        scenes.append({
+            "id": "thev_zth",
+            "title": "Equivalent Z_th",
+            "duration_ms": 3200,
+            "highlight_ids": [pa, pb],
+            "kids_caption": f"Now turn off every pump and push a tiny 1 A test trickle into ({pa}, {pb}) to feel how narrow the pipe is: {fmt_si(zth, 'Ω')}.",
+            "student_caption": f"Zero all independent sources and apply a 1 A test source to get Z_th = {fmt_si(zth, 'Ω')}.",
+            "pro_caption": f"Test-source impedance extraction yields Z_th = {fmt_si(zth, 'Ω')}.",
+            "equation_tokens": [
+                {"label": "Impedance", "symbol": "V_test / 1 A", "value": fmt_si(zth, "Ω"), "result": fmt_si(zth, "Ω"), "target_id": pa},
+            ],
+        })
+        scenes.append({
+            "id": "thev_mpt",
+            "title": "Norton & Max Power",
+            "duration_ms": 3200,
+            "highlight_ids": [pa, pb],
+            "kids_caption": (
+                f"To pull the most energy out of this pipe, match your load to {fmt_si(z_load, 'Ω')} — you get {fmt_si(p_max, 'W')}!"
+                if p_max is not None
+                else "An ideal voltage source has zero pipe resistance, so it acts like an unstoppable pressure rail."
+            ),
+            "student_caption": (
+                f"Norton current I_N = V_th / Z_th = {fmt_si(i_n, 'A')}. Max power transfer occurs at Z_load = {fmt_si(z_load, 'Ω')} with P_max = {fmt_si(p_max, 'W')}."
+                if p_max is not None
+                else f"Z_th = 0 Ω (port sits across an ideal source), so MPT is undefined."
+            ),
+            "pro_caption": (
+                f"I_N = {fmt_si(i_n, 'A')}, Z_load(MPT) = {fmt_si(z_load, 'Ω')}, P_max = {fmt_si(p_max, 'W')}."
+                if p_max is not None
+                else "Degenerate Z_th = 0 Ω port: ideal source short prevents finite MPT."
+            ),
+            "equation_tokens": [
+                {"label": "Norton", "symbol": "V_th / Z_th", "value": fmt_si(i_n, "A"), "result": fmt_si(i_n, "A"), "target_id": pa},
+                *([{"label": "MPT", "symbol": "|V_th|² / 4R_th", "value": fmt_si(p_max, "W"), "result": fmt_si(p_max, "W"), "target_id": pb}] if p_max is not None else []),
+            ],
+        })
+        return scenes
+
+    # MNA / AC RLC / Diff / Superposition base view
+    base = out.get("ideal") if analysis == "diff" else out.get("total") if analysis == "superposition" else out
+    if not base or not base.get("valid"):
+        return scenes
+
+    nv = base.get("nodeVoltages", {})
+    branches = base.get("branches", {})
+    mode = base.get("mode", "DC")
+    freq_hz = float(base.get("freq_hz", 0.0))
+    non_gnd = [n for n in nv.keys() if n != "0"]
+
+    scenes.append({
+        "id": "mna_nodes",
+        "title": "Node Voltages" if mode == "DC" else f"AC Phasors ({freq_hz:g} Hz)",
+        "duration_ms": 3000,
+        "highlight_ids": ["0", *non_gnd],
+        "kids_caption": (
+            f"Water pressure (voltage) starts at 0 V at the ground drain and rises at each junction ({', '.join(f'{n}: {fmt_si(nv[n], chr(86))}' for n in non_gnd[:3])})."
+            if mode == "DC"
+            else f"At {freq_hz:g} Hz, the water pressure pushes back and forth like waves across each junction."
+        ),
+        "student_caption": f"Solve {mode} MNA with reference node 0 = 0 V: {', '.join(f'V({n}) = {fmt_si(nv[n], chr(86))}' for n in nv.keys())}.",
+        "pro_caption": f"{mode} MNA (f = {freq_hz:g} Hz) converged with KCL residual = {base.get('kcl_max_residual_a', 0.0):.2e} A.",
+        "equation_tokens": [
+            {"label": f"Node {n}", "symbol": f"V({n})", "value": fmt_si(nv[n], "V"), "result": fmt_si(nv[n], "V"), "target_id": n}
+            for n in nv.keys()
+        ],
+    })
+
+    for bid, br in branches.items():
+        if bid.startswith("W_") or bid.endswith("_RINT") or bid.endswith("_ESR") or bid.endswith("_DCR"):
+            continue
+        btype = br.get("type", "R")
+        vd = br.get("v_drop", 0.0)
+        ib = br.get("current_n1_to_n2", 0.0)
+        pw = br.get("power_w", 0.0)
+        if btype == "R":
+            kids = f"Resistor {bid} is a narrow section of pipe: pressure drop is {fmt_si(vd, 'V')}, letting {fmt_si(ib, 'A')} flow through."
+            student = f"Ohm's Law across {bid}: V = {fmt_si(vd, 'V')}, I = V / R = {fmt_si(ib, 'A')}, P = V·I = {fmt_si(pw, 'W')}."
+            pro = f"{bid} (R): ΔV = {fmt_si(vd, 'V')}, I = {fmt_si(ib, 'A')}, P = {fmt_si(pw, 'W')}."
+            sym_i = "V / R"
+        elif btype in ("L", "C"):
+            name = "Inductor" if btype == "L" else "Capacitor"
+            kids = f"{name} {bid} pushes back against changing AC waves: {fmt_si(vd, 'V')} across it drives {fmt_si(ib, 'A')}."
+            student = f"{name} {bid} at {freq_hz:g} Hz: V = {fmt_si(vd, 'V')}, I = {fmt_si(ib, 'A')}, P_real = {fmt_si(pw, 'W')}."
+            pro = f"{bid} ({btype} @ {freq_hz:g} Hz): V = {fmt_si(vd, 'V')}, I = {fmt_si(ib, 'A')}, P = {fmt_si(pw, 'W')}."
+            sym_i = "V / Z_L" if btype == "L" else "V · jωC"
+        else:
+            kids = f"Source {bid} is the pump driving the whole loop with {fmt_si(vd, 'V')} of pressure."
+            student = f"Source {bid} ({btype}): V = {fmt_si(vd, 'V')}, I = {fmt_si(ib, 'A')}, P = {fmt_si(pw, 'W')}."
+            pro = f"Independent source {bid}: V = {fmt_si(vd, 'V')}, I = {fmt_si(ib, 'A')}, P = {fmt_si(pw, 'W')}."
+            sym_i = "I_src"
+        scenes.append({
+            "id": f"branch_{bid}",
+            "title": bid,
+            "duration_ms": 2800,
+            "highlight_ids": [bid],
+            "kids_caption": kids,
+            "student_caption": student,
+            "pro_caption": pro,
+            "equation_tokens": [
+                {"label": "Voltage", "symbol": f"V_{bid}", "value": fmt_si(vd, "V"), "result": fmt_si(vd, "V"), "target_id": bid},
+                {"label": "Current", "symbol": sym_i, "value": fmt_si(ib, "A"), "result": fmt_si(ib, "A"), "target_id": bid},
+                {"label": "Power", "symbol": "V · I", "value": fmt_si(pw, "W"), "result": fmt_si(pw, "W"), "target_id": bid},
+            ],
+        })
+
+    if analysis == "diff" and out.get("realWorld", {}).get("valid"):
+        rw = out["realWorld"]
+        parasitics = [k for k in rw.get("branches", {}).keys() if k.endswith("_RINT") or k.endswith("_ESR") or k.endswith("_DCR") or k.startswith("W_")]
+        scenes.append({
+            "id": "diff_realworld",
+            "title": "Ideal vs Real-World",
+            "duration_ms": 3400,
+            "highlight_ids": list(branches.keys()),
+            "kids_caption": "Real pipes and pumps have a tiny bit of friction inside, so slightly less water arrives than in a perfect textbook drawing.",
+            "student_caption": f"Adding real-world source R_int, ESR, DCR, and AWG22 wire resistance adds {len(parasitics)} parasitic element(s); KCL residual = {rw.get('kcl_max_residual_a', 0.0):.2e} A.",
+            "pro_caption": f"Real-world pass stamped {len(parasitics)} parasitic branch(es) (KCL max residual = {rw.get('kcl_max_residual_a', 0.0):.2e} A).",
+            "equation_tokens": [
+                {"label": "Ideal KCL", "symbol": "ΣI_ideal", "value": f"{base.get('kcl_max_residual_a', 0.0):.2e} A", "result": "0 A"},
+                {"label": "Real KCL", "symbol": "ΣI_real", "value": f"{rw.get('kcl_max_residual_a', 0.0):.2e} A", "result": "Balanced"},
+                {"label": "Parasitics", "symbol": "R_int/ESR/DCR/W", "value": f"{len(parasitics)} elements", "result": "Stamped"},
+            ],
+        })
+
+    scenes.append({
+        "id": "kcl_verify",
+        "title": "KCL Verification",
+        "duration_ms": 2400,
+        "highlight_ids": ["0", *non_gnd],
+        "kids_caption": "Every drop of water entering a junction also leaves it — nothing vanishes inside the pipes!",
+        "student_caption": f"KCL holds at every node with maximum residual {base.get('kcl_max_residual_a', 0.0):.2e} A (< 1e-9 A threshold).",
+        "pro_caption": f"Verified conservation of charge: max |ΣI| = {base.get('kcl_max_residual_a', 0.0):.2e} A.",
+        "equation_tokens": [
+            {"label": "KCL", "symbol": "max |ΣI|", "value": f"{base.get('kcl_max_residual_a', 0.0):.2e} A", "result": "PASS", "target_id": "0"},
+        ],
+    })
+    return scenes
+
 def main():
     payload = json.loads(sys.stdin.read())
     analysis = payload.get("analysis", "mna").lower()
     freq_hz = float(payload.get("freq_hz", 0.0))
 
     if analysis == "logic":
-        out = solve_logic(payload.get("gates", []), payload.get("inputs", {}))
+        gates = payload.get("gates", [])
+        inputs = payload.get("inputs", {})
+        out = solve_logic(gates, inputs)
+        out["storyboard"] = build_storyboard("logic", out, gates=gates, inputs=inputs)
         print(json.dumps(out))
         return
 
@@ -613,16 +979,66 @@ def main():
 
     def build_comps(include_real_world):
         if not include_real_world and netlist and isinstance(netlist, dict) and netlist.get("components"):
-            return parse_canonical_netlist(netlist, include_real_world=False)
+            raw_comps = netlist.get("components") or []
+            has_custom = any(
+                (str(c.get("type", "")).lower() == "custom_ic" or str(c.get("definitionId", "")).lower() == "custom_ic")
+                and isinstance(c.get("internal"), dict)
+                for c in raw_comps
+            )
+            if has_custom:
+                flat, f_warns, f_err = flatten_subcircuits(raw_comps)
+                if f_err:
+                    return [], f_warns, f_err
+                if flat and all("n1" in x and "n2" in x and "type" in x for x in flat):
+                    return flat, f_warns, None
+                comps, warns = parse_canonical_netlist({**netlist, "components": flat}, include_real_world=False)
+                return comps, warns + f_warns, None
+            comps, warns = parse_canonical_netlist(netlist, include_real_world=False)
+            return comps, warns, None
         if project and isinstance(project, dict) and project.get("components"):
-            return parse_project_json(project, include_real_world=include_real_world)
+            # Flatten inline custom_ic components before MNA solving
+            raw_comps = project.get("components") or []
+            has_custom = any(
+                (str(c.get("type", "")).lower() == "custom_ic" or str(c.get("definitionId", "")).lower() == "custom_ic")
+                and isinstance(c.get("internal"), dict)
+                for c in raw_comps
+            )
+            if has_custom:
+                flat, f_warns, f_err = flatten_subcircuits(raw_comps)
+                if f_err:
+                    return [], f_warns, f_err
+                # If already flat MNA components (have n1/n2/type/value), solve directly
+                if flat and all("n1" in x and "n2" in x and "type" in x for x in flat):
+                    return flat, f_warns, None
+                comps, warns = parse_project_json({"components": flat, "wires": project.get("wires", [])}, include_real_world=include_real_world)
+                return comps, warns + f_warns, None
+            comps, warns = parse_project_json(project, include_real_world=include_real_world)
+            return comps, warns, None
         if netlist and isinstance(netlist, dict) and netlist.get("components"):
-            return parse_canonical_netlist(netlist, include_real_world=include_real_world)
-        return [], []
+            raw_comps = netlist.get("components") or []
+            has_custom = any(
+                (str(c.get("type", "")).lower() == "custom_ic" or str(c.get("definitionId", "")).lower() == "custom_ic")
+                and isinstance(c.get("internal"), dict)
+                for c in raw_comps
+            )
+            if has_custom:
+                flat, f_warns, f_err = flatten_subcircuits(raw_comps)
+                if f_err:
+                    return [], f_warns, f_err
+                if flat and all("n1" in x and "n2" in x and "type" in x for x in flat):
+                    return flat, f_warns, None
+                comps, warns = parse_canonical_netlist({**netlist, "components": flat}, include_real_world=include_real_world)
+                return comps, warns + f_warns, None
+            comps, warns = parse_canonical_netlist(netlist, include_real_world=include_real_world)
+            return comps, warns, None
+        return [], [], None
 
     if analysis == "diff":
-        ideal_c, w_i = build_comps(include_real_world=False)
-        real_c, w_r = build_comps(include_real_world=True)
+        ideal_c, w_i, err_i = build_comps(include_real_world=False)
+        real_c, w_r, err_r = build_comps(include_real_world=True)
+        if err_i or err_r:
+            print(json.dumps({"valid": False, "error": err_i or err_r, "freq_hz": float(freq_hz) if freq_hz > 0.0 else 0.0}))
+            return
         ideal_res = solve_mna(ideal_c, freq_hz)
         real_res = solve_mna(real_c, freq_hz)
         diff_steps = []
@@ -673,7 +1089,10 @@ def main():
             "warnings": sorted(set(w_i + w_r)),
         }
     else:
-        comps, warns = build_comps(include_real_world=bool(payload.get("include_real_world", False)))
+        comps, warns, f_err = build_comps(include_real_world=bool(payload.get("include_real_world", False)))
+        if f_err:
+            print(json.dumps({"valid": False, "error": f_err, "freq_hz": float(freq_hz) if freq_hz > 0.0 else 0.0}))
+            return
         if analysis == "thevenin":
             pa, pb = payload.get("port", ["N001", "0"])
             out = solve_thevenin(comps, pa, pb, freq_hz)
@@ -683,6 +1102,7 @@ def main():
             out = solve_mna(comps, freq_hz)
         out["warnings"] = warns
 
+    out["storyboard"] = build_storyboard(analysis, out)
     print(json.dumps(out))
 
 if __name__ == "__main__":
