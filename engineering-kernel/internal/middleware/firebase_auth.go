@@ -74,7 +74,10 @@ func FirebaseAuthentication(verifier FirebaseIDTokenVerifier) gin.HandlerFunc {
 		}
 
 		publicEndpoint := c.Request.Method == http.MethodGet &&
-			(c.Request.URL.Path == "/api/v1/health" || c.Request.URL.Path == "/api/v1/tools")
+			(c.Request.URL.Path == "/api/v1/health" ||
+				c.Request.URL.Path == "/api/v1/tools" ||
+				c.Request.URL.Path == "/api/catalog" ||
+				strings.HasPrefix(c.Request.URL.Path, "/api/catalog/"))
 		if token == "" && publicEndpoint {
 			c.Next()
 			return
