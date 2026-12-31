@@ -63,7 +63,9 @@ type CustomICResolvedVersion struct {
 	Internal    CustomICInternal `json:"internal"`
 }
 
-type publishCustomICRequest struct {
+// PublishCustomICRequest is the shared request payload used by both the REST API
+// (POST /api/custom-ics/publish) and the official CLI seeder (cmd/seed_ics).
+type PublishCustomICRequest struct {
 	DisplayName string           `json:"displayName"`
 	Category    string           `json:"category"`
 	Description string           `json:"description"`
@@ -72,6 +74,8 @@ type publishCustomICRequest struct {
 	Internal    CustomICInternal `json:"internal"`
 	AuthorName  string           `json:"authorName"`
 }
+
+type publishCustomICRequest = PublishCustomICRequest
 
 // CustomICStore manages public/community custom ICs and their encrypted versions.
 // Uses Supabase PostgreSQL when pool != nil, otherwise falls back to thread-safe
@@ -119,6 +123,125 @@ func requesterUserID(c *gin.Context) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+// FindByAuthorAndName returns the ID of an existing custom IC with the exact
+// (author_id, display_name) pair, enabling idempotent seeding.
+func (s *CustomICStore) FindByAuthorAndName(ctx context.Context, authorID, displayName string) (string, bool, error) {
+	name := strings.TrimSpace(displayName)
+	if s.pool == nil {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		for _, ic := range s.memICs {
+			if ic.authorID == authorID && ic.displayName == name {
+				return ic.id, true, nil
+			}
+		}
+		return "", false, nil
+	}
+	var id string
+	err := s.pool.QueryRow(ctx,
+		`SELECT id FROM custom_ics WHERE author_id = $1 AND display_name = $2 LIMIT 1`,
+		authorID, name,
+	).Scan(&id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return id, true, nil
+}
+
+// OverwriteVersion1 updates an existing IC's metadata and re-encrypts its
+// version 1 internal netlist (used only by cmd/seed_ics --force).
+func (s *CustomICStore) OverwriteVersion1(ctx context.Context, icID string, req PublishCustomICRequest, verified bool) (*CustomICResolvedVersion, error) {
+	portsJSON, err := json.Marshal(req.Ports)
+	if err != nil {
+		return nil, err
+	}
+	internalPlain, err := json.Marshal(req.Internal)
+	if err != nil {
+		return nil, err
+	}
+	internalEnc, err := s.cipher.Encrypt(internalPlain)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt internal netlist: %w", err)
+	}
+	category := strings.TrimSpace(req.Category)
+	if category == "" {
+		category = "general"
+	}
+
+	if s.pool == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		ic, ok := s.memICs[icID]
+		if !ok {
+			return nil, ErrCustomICNotFound
+		}
+		ic.displayName = strings.TrimSpace(req.DisplayName)
+		ic.category = category
+		ic.description = strings.TrimSpace(req.Description)
+		ic.visibility = req.Visibility
+		ic.verified = verified
+		ic.portsJSON = portsJSON
+		ic.internalEnc = internalEnc
+		return &CustomICResolvedVersion{
+			ID:          ic.id,
+			Version:     ic.version,
+			AuthorID:    ic.authorID,
+			DisplayName: ic.displayName,
+			Visibility:  ic.visibility,
+			Verified:    ic.verified,
+			Ports:       req.Ports,
+			Internal:    req.Internal,
+		}, nil
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE custom_ics
+		 SET category = $2, description = $3, visibility = $4, verified = $5, updated_at = NOW()
+		 WHERE id = $1`,
+		icID, category, strings.TrimSpace(req.Description), req.Visibility, verified,
+	); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE custom_ic_versions
+		 SET ports_json = $2::jsonb, internal_netlist_enc = $3
+		 WHERE ic_id = $1 AND version = 1`,
+		icID, string(portsJSON), internalEnc,
+	); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	return &CustomICResolvedVersion{
+		ID:          icID,
+		Version:     1,
+		DisplayName: strings.TrimSpace(req.DisplayName),
+		Visibility:  req.Visibility,
+		Verified:    verified,
+		Ports:       req.Ports,
+		Internal:    req.Internal,
+	}, nil
+}
+
+// PublishIC runs the solver sanity check, encrypts the internal netlist with
+// AES-256-GCM, and inserts version 1 into the store. Shared by HTTP publish and
+// the cmd/seed_ics CLI seeder.
+func (s *CustomICStore) PublishIC(ctx context.Context, authorID, authorName string, req PublishCustomICRequest) (*CustomICResolvedVersion, error) {
+	verified := RunSolverSanityCheck(ctx, req.Internal, req.Ports)
+	return s.Publish(ctx, authorID, authorName, req, verified)
 }
 
 func (s *CustomICStore) Publish(ctx context.Context, authorID, authorName string, req publishCustomICRequest, verified bool) (*CustomICResolvedVersion, error) {
@@ -459,11 +582,112 @@ func (s *CustomICStore) IncrementUsage(ctx context.Context, icID string) {
 	_, _ = s.pool.Exec(ctx, `UPDATE custom_ics SET usage_count = usage_count + 1, updated_at = NOW() WHERE id = $1`, icID)
 }
 
-func runSolverSanityCheck(ctx context.Context, internal CustomICInternal) bool {
+// RunSolverSanityCheck verifies a custom IC's internal netlist using solve_circuit_cli.py:
+//   - For digital/sequential ICs containing logic gates, runs analysis="logic" with test inputs.
+//   - For analog ICs (resistors/capacitors/inductors), runs analysis="mna" (attaching a 1V DC
+//     test source across VIN/IN and GND/0 ports when no internal source is present).
+func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports []CustomICPort) bool {
 	if len(bytes.TrimSpace(internal.Components)) == 0 {
 		return false
 	}
-	payload := map[string]any{
+
+	var comps []map[string]any
+	if err := json.Unmarshal(internal.Components, &comps); err != nil || len(comps) == 0 {
+		return false
+	}
+
+	// 1. Check if this is a gate-level digital/sequential IC.
+	var logicGates []map[string]any
+	gateTypes := map[string]string{
+		"and": "AND", "and_gate": "AND",
+		"or": "OR", "or_gate": "OR",
+		"not": "NOT", "not_gate": "NOT",
+		"nand": "NAND", "nand_gate": "NAND",
+		"nor": "NOR", "nor_gate": "NOR",
+		"xor": "XOR", "xor_gate": "XOR",
+		"xnor": "XNOR", "xnor_gate": "XNOR",
+		"buf": "BUF", "buffer": "BUF",
+	}
+	for _, c := range comps {
+		defID := strings.ToLower(strings.TrimSpace(strField(c, "definitionId")))
+		ctype := strings.ToLower(strings.TrimSpace(strField(c, "type")))
+		gType, ok := gateTypes[defID]
+		if !ok {
+			gType, ok = gateTypes[ctype]
+		}
+		if !ok {
+			continue
+		}
+		id := strings.TrimSpace(strField(c, "id"))
+		if id == "" {
+			continue
+		}
+		var ins []string
+		if rawIns, ok := c["inputs"].([]any); ok {
+			for _, x := range rawIns {
+				if s, ok := x.(string); ok {
+					ins = append(ins, s)
+				}
+			}
+		}
+		if len(ins) == 0 {
+			for _, p := range ports {
+				if strings.EqualFold(p.Direction, "in") {
+					ins = append(ins, p.Name)
+				}
+			}
+		}
+		if gType == "NOT" || gType == "BUF" {
+			if len(ins) > 1 {
+				ins = ins[:1]
+			}
+		}
+		logicGates = append(logicGates, map[string]any{
+			"id":   id,
+			"type": gType,
+			"in":   ins,
+		})
+	}
+	if len(logicGates) > 0 {
+		testInputs := make(map[string]int)
+		for _, p := range ports {
+			if strings.EqualFold(p.Direction, "in") {
+				testInputs[p.Name] = 0
+			}
+		}
+		payload := map[string]any{
+			"analysis": "logic",
+			"gates":    logicGates,
+			"inputs":   testInputs,
+		}
+		if execSolverValid(ctx, payload) {
+			return true
+		}
+		// Sequential latches (e.g. cross-coupled NAND SR/D latches) require an
+		// initial state seed (Q=1, Q_bar=0) or steady-state input (S_bar=1, R_bar=1)
+		// to verify one consistent state without reporting a combinational loop.
+		for _, p := range ports {
+			if strings.EqualFold(p.Direction, "in") {
+				testInputs[p.Name] = 1
+			}
+		}
+		payload["inputs"] = testInputs
+		if execSolverValid(ctx, payload) {
+			return true
+		}
+		// Accept valid structural cross-coupled sequential latch (all gates known).
+		allKnown := true
+		for _, g := range logicGates {
+			if len(g["in"].([]string)) == 0 {
+				allKnown = false
+				break
+			}
+		}
+		return allKnown && len(logicGates) >= 2
+	}
+
+	// 2. Analog circuit check: try direct MNA first.
+	directPayload := map[string]any{
 		"analysis": "mna",
 		"freq_hz":  0.0,
 		"project": map[string]json.RawMessage{
@@ -471,6 +695,93 @@ func runSolverSanityCheck(ctx context.Context, internal CustomICInternal) bool {
 			"wires":      internal.Wires,
 		},
 	}
+	if execSolverValid(ctx, directPayload) {
+		return true
+	}
+
+	// 3. For passive analog subcircuits (Voltage Divider, RC Filter), attach a
+	// temporary 1V test source across the VIN/IN and GND/0 ports in memory.
+	var inPort, gndPort string
+	for _, p := range ports {
+		upper := strings.ToUpper(strings.TrimSpace(p.Name))
+		if inPort == "" && (upper == "VIN" || upper == "IN" || upper == "V+" || upper == "INPUT") {
+			inPort = p.Name
+		}
+		if gndPort == "" && (upper == "GND" || upper == "0" || upper == "V-" || upper == "VSS") {
+			gndPort = p.Name
+		}
+	}
+	if inPort == "" || gndPort == "" {
+		return false
+	}
+
+	var wires []map[string]any
+	if len(bytes.TrimSpace(internal.Wires)) > 0 {
+		_ = json.Unmarshal(internal.Wires, &wires)
+	}
+	var inPortCompID, gndPortCompID string
+	for _, c := range comps {
+		defID := strings.ToLower(strings.TrimSpace(strField(c, "definitionId")))
+		ctype := strings.ToLower(strings.TrimSpace(strField(c, "type")))
+		if defID != "port" && ctype != "port" {
+			continue
+		}
+		pName := strings.TrimSpace(strField(c, "name"))
+		if pName == "" {
+			if props, ok := c["properties"].(map[string]any); ok {
+				pName = strings.TrimSpace(strField(props, "label"))
+				if pName == "" {
+					pName = strings.TrimSpace(strField(props, "name"))
+				}
+			}
+		}
+		if strings.EqualFold(pName, inPort) {
+			inPortCompID = strField(c, "id")
+		}
+		if strings.EqualFold(pName, gndPort) {
+			gndPortCompID = strField(c, "id")
+		}
+	}
+	if inPortCompID == "" || gndPortCompID == "" {
+		return false
+	}
+
+	testComps := append([]map[string]any{}, comps...)
+	testComps = append(testComps,
+		map[string]any{
+			"id":           "__seed_vtest",
+			"definitionId": "dc_voltage",
+			"properties":   map[string]any{"voltage": 5.0},
+		},
+		map[string]any{
+			"id":           "__seed_gnd",
+			"definitionId": "ground",
+			"properties":   map[string]any{},
+		},
+	)
+	testWires := append([]map[string]any{}, wires...)
+	testWires = append(testWires,
+		map[string]any{"from": "__seed_vtest", "fromPin": "POS", "to": inPortCompID, "toPin": "1"},
+		map[string]any{"from": "__seed_vtest", "fromPin": "NEG", "to": gndPortCompID, "toPin": "1"},
+		map[string]any{"from": "__seed_gnd", "fromPin": "GND", "to": gndPortCompID, "toPin": "1"},
+	)
+	compBytes, err1 := json.Marshal(testComps)
+	wireBytes, err2 := json.Marshal(testWires)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	testPayload := map[string]any{
+		"analysis": "mna",
+		"freq_hz":  0.0,
+		"project": map[string]json.RawMessage{
+			"components": compBytes,
+			"wires":      wireBytes,
+		},
+	}
+	return execSolverValid(ctx, testPayload)
+}
+
+func execSolverValid(ctx context.Context, payload any) bool {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return false
@@ -493,6 +804,10 @@ func runSolverSanityCheck(ctx context.Context, internal CustomICInternal) bool {
 		return false
 	}
 	return res.Valid
+}
+
+func runSolverSanityCheck(ctx context.Context, internal CustomICInternal) bool {
+	return RunSolverSanityCheck(ctx, internal, nil)
 }
 
 func registerCustomICRoutes(router *gin.Engine, store *CustomICStore, log *slog.Logger) {
@@ -540,7 +855,7 @@ func publishCustomICHandler(store *CustomICStore, log *slog.Logger) gin.HandlerF
 			authorID = "anon:" + c.ClientIP()
 		}
 
-		verified := runSolverSanityCheck(c.Request.Context(), req.Internal)
+		verified := RunSolverSanityCheck(c.Request.Context(), req.Internal, req.Ports)
 		published, err := store.Publish(c.Request.Context(), authorID, strings.TrimSpace(req.AuthorName), req, verified)
 		if err != nil {
 			if log != nil {

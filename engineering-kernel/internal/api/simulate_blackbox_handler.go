@@ -87,6 +87,16 @@ func simulateBlackboxHandler(store *CustomICStore, log *slog.Logger) gin.Handler
 				}
 				version := intField(comp, "version")
 				resolved, rErr := store.ResolveVersion(c.Request.Context(), icID, version)
+				if errors.Is(rErr, ErrCustomICNotFound) {
+					// Support resolving official catalog slugs (e.g. "voltage_divider_1_2")
+					// against Supabase official rows strictly on the server.
+					if displayName := officialICDisplayNameBySlug(icID); displayName != "" {
+						if dbID, found, fErr := store.FindByAuthorAndName(c.Request.Context(), OfficialCatalogAuthorID, displayName); fErr == nil && found {
+							resolved, rErr = store.ResolveVersion(c.Request.Context(), dbID, version)
+							icID = dbID
+						}
+					}
+				}
 				if rErr != nil {
 					return rErr
 				}

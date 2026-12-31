@@ -147,6 +147,7 @@ func RegisterBackendV2Routes(
 	customICStore *CustomICStore,
 	isProduction bool,
 ) {
+	registerCatalogRoute(router, customICStore, log)
 	registerExplainCircuitRoute(router, log, quotaStore)
 	registerAuthGoogleExchangeRoute(router, quotaStore, isProduction)
 	registerCustomICRoutes(router, customICStore, log)

@@ -238,3 +238,57 @@ func TestIPRateLimitMiddleware(t *testing.T) {
 		t.Fatalf("req 3 expected 429, got %d", w3.Code)
 	}
 }
+
+func TestCatalogEndpointAndETag304(t *testing.T) {
+	r := gin.New()
+	registerCatalogRoute(r, nil, nil)
+
+	req1 := httptest.NewRequest(http.MethodGet, "/api/catalog", nil)
+	w1 := httptest.NewRecorder()
+	r.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w1.Code, w1.Body.String())
+	}
+	etag := w1.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected ETag header on /api/catalog")
+	}
+	if strings.Contains(w1.Body.String(), `"internal"`) {
+		t.Fatalf("/api/catalog leaked internal subcircuit data")
+	}
+
+	var resp CatalogResponse
+	if err := json.Unmarshal(w1.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode catalog: %v", err)
+	}
+	if len(resp.CatalogVersion) != 64 {
+		t.Fatalf("expected sha256 catalogVersion, got %q", resp.CatalogVersion)
+	}
+	if len(resp.Primitives) == 0 {
+		t.Fatal("expected non-empty primitives")
+	}
+	required := map[string]bool{
+		"D Latch": true, "JK Latch": true, "MS D Flip-Flop": true,
+		"MS JK Flip-Flop": true, "4-Bit Register": true, "8-Bit Register": true,
+		"Shift Register": true, "Universal Shift Register": true,
+		"Binary Counter": true, "BCD Counter": true, "555 Timer": true,
+	}
+	for _, ic := range resp.OfficialICs {
+		delete(required, ic.DisplayName)
+		if ic.RenderType != "ic_box" {
+			t.Fatalf("expected renderType=ic_box for %s, got %s", ic.DisplayName, ic.RenderType)
+		}
+	}
+	if len(required) > 0 {
+		t.Fatalf("missing required official ICs: %v", required)
+	}
+
+	// Repeat load with matching If-None-Match must return 304 Not Modified.
+	req2 := httptest.NewRequest(http.MethodGet, "/api/catalog", nil)
+	req2.Header.Set("If-None-Match", etag)
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 Not Modified, got %d", w2.Code)
+	}
+}

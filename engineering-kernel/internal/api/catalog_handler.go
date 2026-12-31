@@ -1,0 +1,498 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"ssvisionlab/engineering-kernel/internal/middleware"
+)
+
+const OfficialCatalogAuthorID = "ssvisionlab-official"
+
+type CatalogPort struct {
+	Name      string `json:"name"`
+	Direction string `json:"direction"`
+	Side      string `json:"side"`
+	Order     int    `json:"order"`
+	Clock     bool   `json:"clock,omitempty"`
+	Inverted  bool   `json:"inverted,omitempty"`
+}
+
+type CatalogPrimitive struct {
+	ID            string         `json:"id"`
+	DisplayName   string         `json:"displayName"`
+	Category      string         `json:"category"`
+	RenderType    string         `json:"renderType"`
+	Ports         []CatalogPort  `json:"ports"`
+	DefaultParams map[string]any `json:"defaultParams"`
+}
+
+type CatalogOfficialIC struct {
+	ID            string         `json:"id"`
+	DBID          string         `json:"dbId,omitempty"`
+	DisplayName   string         `json:"displayName"`
+	Category      string         `json:"category"`
+	RenderType    string         `json:"renderType"`
+	Ports         []CatalogPort  `json:"ports"`
+	DefaultParams map[string]any `json:"defaultParams"`
+	Inspectable   bool           `json:"inspectable"`
+	Visibility    string         `json:"visibility"`
+	Verified      bool           `json:"verified"`
+}
+
+type CatalogResponse struct {
+	CatalogVersion string              `json:"catalogVersion"`
+	Primitives     []CatalogPrimitive  `json:"primitives"`
+	OfficialICs    []CatalogOfficialIC `json:"officialICs"`
+}
+
+func defaultCatalogPrimitives() []CatalogPrimitive {
+	return []CatalogPrimitive{
+		{
+			ID: "resistor", DisplayName: "Resistor", Category: "passive", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "left", Order: 0}, {Name: "2", Direction: "inout", Side: "right", Order: 0}},
+			DefaultParams: map[string]any{"resistance": 1000},
+		},
+		{
+			ID: "capacitor", DisplayName: "Capacitor", Category: "passive", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "left", Order: 0}, {Name: "2", Direction: "inout", Side: "right", Order: 0}},
+			DefaultParams: map[string]any{"capacitance": 100e-9, "esr": 0.05},
+		},
+		{
+			ID: "inductor", DisplayName: "Inductor", Category: "passive", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "left", Order: 0}, {Name: "2", Direction: "inout", Side: "right", Order: 0}},
+			DefaultParams: map[string]any{"inductance": 1e-3, "dcResistance": 0.2},
+		},
+		{
+			ID: "dc_voltage", DisplayName: "DC Voltage Source", Category: "source", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "POS", Direction: "out", Side: "top", Order: 0}, {Name: "NEG", Direction: "out", Side: "bottom", Order: 0}},
+			DefaultParams: map[string]any{"voltage": 5.0, "internalResistance": 0.1},
+		},
+		{
+			ID: "ac_voltage", DisplayName: "AC Voltage Source", Category: "source", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "POS", Direction: "out", Side: "top", Order: 0}, {Name: "NEG", Direction: "out", Side: "bottom", Order: 0}},
+			DefaultParams: map[string]any{"amplitude": 5.0, "frequency": 1000.0},
+		},
+		{
+			ID: "dc_current", DisplayName: "DC Current Source", Category: "source", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "POS", Direction: "out", Side: "top", Order: 0}, {Name: "NEG", Direction: "out", Side: "bottom", Order: 0}},
+			DefaultParams: map[string]any{"current": 0.01},
+		},
+		{
+			ID: "ac_current", DisplayName: "AC Current Source", Category: "source", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "POS", Direction: "out", Side: "top", Order: 0}, {Name: "NEG", Direction: "out", Side: "bottom", Order: 0}},
+			DefaultParams: map[string]any{"amplitude": 0.01, "frequency": 1000.0},
+		},
+		{
+			ID: "ground", DisplayName: "Ground", Category: "power", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "GND", Direction: "inout", Side: "top", Order: 0}},
+			DefaultParams: map[string]any{},
+		},
+		{
+			ID: "wire_junction", DisplayName: "Junction", Category: "connectivity", RenderType: "dot",
+			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "center", Order: 0}},
+			DefaultParams: map[string]any{},
+		},
+		{
+			ID: "port", DisplayName: "IC Port", Category: "connectivity", RenderType: "port",
+			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "left", Order: 0}},
+			DefaultParams: map[string]any{"name": "P1", "direction": "in", "side": "left", "order": 0},
+		},
+		{
+			ID: "and", DisplayName: "AND Gate", Category: "logic", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "A", Direction: "in", Side: "left", Order: 0}, {Name: "B", Direction: "in", Side: "left", Order: 1}, {Name: "Y", Direction: "out", Side: "right", Order: 0}},
+			DefaultParams: map[string]any{},
+		},
+		{
+			ID: "or", DisplayName: "OR Gate", Category: "logic", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "A", Direction: "in", Side: "left", Order: 0}, {Name: "B", Direction: "in", Side: "left", Order: 1}, {Name: "Y", Direction: "out", Side: "right", Order: 0}},
+			DefaultParams: map[string]any{},
+		},
+		{
+			ID: "not", DisplayName: "NOT Gate", Category: "logic", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "A", Direction: "in", Side: "left", Order: 0}, {Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true}},
+			DefaultParams: map[string]any{},
+		},
+		{
+			ID: "nand", DisplayName: "NAND Gate", Category: "logic", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "A", Direction: "in", Side: "left", Order: 0}, {Name: "B", Direction: "in", Side: "left", Order: 1}, {Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true}},
+			DefaultParams: map[string]any{},
+		},
+		{
+			ID: "nor", DisplayName: "NOR Gate", Category: "logic", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "A", Direction: "in", Side: "left", Order: 0}, {Name: "B", Direction: "in", Side: "left", Order: 1}, {Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true}},
+			DefaultParams: map[string]any{},
+		},
+		{
+			ID: "xor", DisplayName: "XOR Gate", Category: "logic", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "A", Direction: "in", Side: "left", Order: 0}, {Name: "B", Direction: "in", Side: "left", Order: 1}, {Name: "Y", Direction: "out", Side: "right", Order: 0}},
+			DefaultParams: map[string]any{},
+		},
+		{
+			ID: "xnor", DisplayName: "XNOR Gate", Category: "logic", RenderType: "symbol",
+			Ports:         []CatalogPort{{Name: "A", Direction: "in", Side: "left", Order: 0}, {Name: "B", Direction: "in", Side: "left", Order: 1}, {Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true}},
+			DefaultParams: map[string]any{},
+		},
+	}
+}
+
+// builtinOfficialICs defines the canonical external shell metadata for all
+// official multi-pin digital & analog ICs. NEVER put internal subcircuits here.
+func builtinOfficialICs() []CatalogOfficialIC {
+	return []CatalogOfficialIC{
+		{
+			ID: "d_latch", DisplayName: "D Latch", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "D", Direction: "in", Side: "left", Order: 0},
+				{Name: "EN", Direction: "in", Side: "left", Order: 1, Clock: true},
+				{Name: "Q", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q_bar", Direction: "out", Side: "right", Order: 1, Inverted: true},
+			},
+			DefaultParams: map[string]any{},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "jk_latch", DisplayName: "JK Latch", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "J", Direction: "in", Side: "left", Order: 0},
+				{Name: "EN", Direction: "in", Side: "left", Order: 1, Clock: true},
+				{Name: "K", Direction: "in", Side: "left", Order: 2},
+				{Name: "Q", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q_bar", Direction: "out", Side: "right", Order: 1, Inverted: true},
+			},
+			DefaultParams: map[string]any{},
+			Inspectable:   false, Visibility: "public_locked", Verified: true,
+		},
+		{
+			ID: "ms_d_flipflop", DisplayName: "MS D Flip-Flop", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "D", Direction: "in", Side: "left", Order: 0},
+				{Name: "CLK", Direction: "in", Side: "left", Order: 1, Clock: true},
+				{Name: "RST_n", Direction: "in", Side: "bottom", Order: 0, Inverted: true},
+				{Name: "Q", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q_bar", Direction: "out", Side: "right", Order: 1, Inverted: true},
+			},
+			DefaultParams: map[string]any{"trigger": "rising"},
+			Inspectable:   false, Visibility: "public_locked", Verified: true,
+		},
+		{
+			ID: "ms_jk_flipflop", DisplayName: "MS JK Flip-Flop", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "J", Direction: "in", Side: "left", Order: 0},
+				{Name: "CLK", Direction: "in", Side: "left", Order: 1, Clock: true},
+				{Name: "K", Direction: "in", Side: "left", Order: 2},
+				{Name: "RST_n", Direction: "in", Side: "bottom", Order: 0, Inverted: true},
+				{Name: "Q", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q_bar", Direction: "out", Side: "right", Order: 1, Inverted: true},
+			},
+			DefaultParams: map[string]any{"trigger": "rising"},
+			Inspectable:   false, Visibility: "public_locked", Verified: true,
+		},
+		{
+			ID: "register_4bit", DisplayName: "4-Bit Register", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "D0", Direction: "in", Side: "left", Order: 0},
+				{Name: "D1", Direction: "in", Side: "left", Order: 1},
+				{Name: "D2", Direction: "in", Side: "left", Order: 2},
+				{Name: "D3", Direction: "in", Side: "left", Order: 3},
+				{Name: "CLK", Direction: "in", Side: "left", Order: 4, Clock: true},
+				{Name: "LOAD", Direction: "in", Side: "bottom", Order: 0},
+				{Name: "CLR_n", Direction: "in", Side: "bottom", Order: 1, Inverted: true},
+				{Name: "Q0", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q1", Direction: "out", Side: "right", Order: 1},
+				{Name: "Q2", Direction: "out", Side: "right", Order: 2},
+				{Name: "Q3", Direction: "out", Side: "right", Order: 3},
+			},
+			DefaultParams: map[string]any{"width": 4},
+			Inspectable:   false, Visibility: "public_locked", Verified: true,
+		},
+		{
+			ID: "register_8bit", DisplayName: "8-Bit Register", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "D0", Direction: "in", Side: "left", Order: 0},
+				{Name: "D1", Direction: "in", Side: "left", Order: 1},
+				{Name: "D2", Direction: "in", Side: "left", Order: 2},
+				{Name: "D3", Direction: "in", Side: "left", Order: 3},
+				{Name: "D4", Direction: "in", Side: "left", Order: 4},
+				{Name: "D5", Direction: "in", Side: "left", Order: 5},
+				{Name: "D6", Direction: "in", Side: "left", Order: 6},
+				{Name: "D7", Direction: "in", Side: "left", Order: 7},
+				{Name: "CLK", Direction: "in", Side: "left", Order: 8, Clock: true},
+				{Name: "LOAD", Direction: "in", Side: "bottom", Order: 0},
+				{Name: "CLR_n", Direction: "in", Side: "bottom", Order: 1, Inverted: true},
+				{Name: "Q0", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q1", Direction: "out", Side: "right", Order: 1},
+				{Name: "Q2", Direction: "out", Side: "right", Order: 2},
+				{Name: "Q3", Direction: "out", Side: "right", Order: 3},
+				{Name: "Q4", Direction: "out", Side: "right", Order: 4},
+				{Name: "Q5", Direction: "out", Side: "right", Order: 5},
+				{Name: "Q6", Direction: "out", Side: "right", Order: 6},
+				{Name: "Q7", Direction: "out", Side: "right", Order: 7},
+			},
+			DefaultParams: map[string]any{"width": 8},
+			Inspectable:   false, Visibility: "public_locked", Verified: true,
+		},
+		{
+			ID: "shift_register", DisplayName: "Shift Register", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "SI", Direction: "in", Side: "left", Order: 0},
+				{Name: "CLK", Direction: "in", Side: "left", Order: 1, Clock: true},
+				{Name: "CLR_n", Direction: "in", Side: "bottom", Order: 0, Inverted: true},
+				{Name: "Q0", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q1", Direction: "out", Side: "right", Order: 1},
+				{Name: "Q2", Direction: "out", Side: "right", Order: 2},
+				{Name: "Q3", Direction: "out", Side: "right", Order: 3},
+				{Name: "SO", Direction: "out", Side: "right", Order: 4},
+			},
+			DefaultParams: map[string]any{"width": 4},
+			Inspectable:   false, Visibility: "public_locked", Verified: true,
+		},
+		{
+			ID: "universal_shift_register", DisplayName: "Universal Shift Register", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "S0", Direction: "in", Side: "left", Order: 0},
+				{Name: "S1", Direction: "in", Side: "left", Order: 1},
+				{Name: "SR", Direction: "in", Side: "left", Order: 2},
+				{Name: "SL", Direction: "in", Side: "left", Order: 3},
+				{Name: "D0", Direction: "in", Side: "left", Order: 4},
+				{Name: "D1", Direction: "in", Side: "left", Order: 5},
+				{Name: "D2", Direction: "in", Side: "left", Order: 6},
+				{Name: "D3", Direction: "in", Side: "left", Order: 7},
+				{Name: "CLK", Direction: "in", Side: "left", Order: 8, Clock: true},
+				{Name: "CLR_n", Direction: "in", Side: "bottom", Order: 0, Inverted: true},
+				{Name: "Q0", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q1", Direction: "out", Side: "right", Order: 1},
+				{Name: "Q2", Direction: "out", Side: "right", Order: 2},
+				{Name: "Q3", Direction: "out", Side: "right", Order: 3},
+			},
+			DefaultParams: map[string]any{"width": 4},
+			Inspectable:   false, Visibility: "public_locked", Verified: true,
+		},
+		{
+			ID: "binary_counter", DisplayName: "Binary Counter", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "CLK", Direction: "in", Side: "left", Order: 0, Clock: true},
+				{Name: "EN", Direction: "in", Side: "left", Order: 1},
+				{Name: "CLR_n", Direction: "in", Side: "bottom", Order: 0, Inverted: true},
+				{Name: "Q0", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q1", Direction: "out", Side: "right", Order: 1},
+				{Name: "Q2", Direction: "out", Side: "right", Order: 2},
+				{Name: "Q3", Direction: "out", Side: "right", Order: 3},
+				{Name: "RCO", Direction: "out", Side: "right", Order: 4},
+			},
+			DefaultParams: map[string]any{"bits": 4, "modulus": 16},
+			Inspectable:   false, Visibility: "public_locked", Verified: true,
+		},
+		{
+			ID: "bcd_counter", DisplayName: "BCD Counter", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "CLK", Direction: "in", Side: "left", Order: 0, Clock: true},
+				{Name: "EN", Direction: "in", Side: "left", Order: 1},
+				{Name: "CLR_n", Direction: "in", Side: "bottom", Order: 0, Inverted: true},
+				{Name: "Q0", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q1", Direction: "out", Side: "right", Order: 1},
+				{Name: "Q2", Direction: "out", Side: "right", Order: 2},
+				{Name: "Q3", Direction: "out", Side: "right", Order: 3},
+				{Name: "RCO", Direction: "out", Side: "right", Order: 4},
+			},
+			DefaultParams: map[string]any{"bits": 4, "modulus": 10},
+			Inspectable:   false, Visibility: "public_locked", Verified: true,
+		},
+		{
+			ID: "timer_555", DisplayName: "555 Timer", Category: "analog", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "TRIG", Direction: "in", Side: "left", Order: 0, Inverted: true},
+				{Name: "THRS", Direction: "in", Side: "left", Order: 1},
+				{Name: "CV", Direction: "inout", Side: "left", Order: 2},
+				{Name: "RST_n", Direction: "in", Side: "top", Order: 0, Inverted: true},
+				{Name: "VCC", Direction: "in", Side: "top", Order: 1},
+				{Name: "GND", Direction: "inout", Side: "bottom", Order: 0},
+				{Name: "OUT", Direction: "out", Side: "right", Order: 0},
+				{Name: "DISCH", Direction: "inout", Side: "right", Order: 1},
+			},
+			DefaultParams: map[string]any{"mode": "astable", "vcc": 5.0},
+			Inspectable:   false, Visibility: "public_locked", Verified: true,
+		},
+		{
+			ID: "half_adder", DisplayName: "Half Adder", Category: "digital", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Sum", Direction: "out", Side: "right", Order: 0},
+				{Name: "Cout", Direction: "out", Side: "right", Order: 1},
+			},
+			DefaultParams: map[string]any{},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "full_adder", DisplayName: "Full Adder", Category: "digital", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Cin", Direction: "in", Side: "left", Order: 2},
+				{Name: "Sum", Direction: "out", Side: "right", Order: 0},
+				{Name: "Cout", Direction: "out", Side: "right", Order: 1},
+			},
+			DefaultParams: map[string]any{},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "mux_2to1", DisplayName: "2:1 Multiplexer", Category: "digital", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "D0", Direction: "in", Side: "left", Order: 0},
+				{Name: "D1", Direction: "in", Side: "left", Order: 1},
+				{Name: "SEL", Direction: "in", Side: "left", Order: 2},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			DefaultParams: map[string]any{},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "sr_latch_nand", DisplayName: "SR Latch (NAND)", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "S_bar", Direction: "in", Side: "left", Order: 0, Inverted: true},
+				{Name: "R_bar", Direction: "in", Side: "left", Order: 1, Inverted: true},
+				{Name: "Q", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q_bar", Direction: "out", Side: "right", Order: 1, Inverted: true},
+			},
+			DefaultParams: map[string]any{},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "decoder_2to4", DisplayName: "2-to-4 Decoder", Category: "digital", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "A0", Direction: "in", Side: "left", Order: 0},
+				{Name: "A1", Direction: "in", Side: "left", Order: 1},
+				{Name: "Y0", Direction: "out", Side: "right", Order: 0},
+				{Name: "Y1", Direction: "out", Side: "right", Order: 1},
+				{Name: "Y2", Direction: "out", Side: "right", Order: 2},
+				{Name: "Y3", Direction: "out", Side: "right", Order: 3},
+			},
+			DefaultParams: map[string]any{},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "voltage_divider_1_2", DisplayName: "Voltage Divider (1:2)", Category: "analog", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "VIN", Direction: "in", Side: "left", Order: 0},
+				{Name: "GND", Direction: "inout", Side: "left", Order: 1},
+				{Name: "VOUT", Direction: "out", Side: "right", Order: 0},
+			},
+			DefaultParams: map[string]any{"r1": 10000, "r2": 10000},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "rc_low_pass_filter", DisplayName: "RC Low-Pass Filter", Category: "analog", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "VIN", Direction: "in", Side: "left", Order: 0},
+				{Name: "GND", Direction: "inout", Side: "left", Order: 1},
+				{Name: "VOUT", Direction: "out", Side: "right", Order: 0},
+			},
+			DefaultParams: map[string]any{"resistance": 1000, "capacitance": 100e-9},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+	}
+}
+
+func officialICDisplayNameBySlug(slug string) string {
+	target := strings.ToLower(strings.TrimSpace(slug))
+	for _, ic := range builtinOfficialICs() {
+		if strings.ToLower(ic.ID) == target {
+			return ic.DisplayName
+		}
+	}
+	return ""
+}
+
+func registerCatalogRoute(router *gin.Engine, store *CustomICStore, log *slog.Logger) {
+	router.GET("/api/catalog", middleware.IPRateLimit(120, time.Minute), catalogHandler(store, log))
+}
+
+func catalogHandler(store *CustomICStore, log *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		primitives := defaultCatalogPrimitives()
+		officialICs := builtinOfficialICs()
+
+		// Merge any seeded/published official ICs from Supabase (metadata ONLY — never internals).
+		if store != nil {
+			dbItems, err := store.List(c.Request.Context(), "mine", "", OfficialCatalogAuthorID)
+			if err != nil {
+				if log != nil {
+					log.Warn("catalog: failed to merge DB official ICs", "error", err)
+				}
+			} else if len(dbItems) > 0 {
+				byName := make(map[string]int, len(officialICs))
+				for i, ic := range officialICs {
+					byName[strings.ToLower(ic.DisplayName)] = i
+				}
+				for _, item := range dbItems {
+					key := strings.ToLower(strings.TrimSpace(item.DisplayName))
+					if idx, exists := byName[key]; exists {
+						officialICs[idx].DBID = item.ID
+						officialICs[idx].Visibility = item.Visibility
+						officialICs[idx].Inspectable = item.Visibility == "public_open"
+						officialICs[idx].Verified = item.Verified
+						continue
+					}
+					ports := make([]CatalogPort, 0, len(item.Ports))
+					for _, p := range item.Ports {
+						ports = append(ports, CatalogPort{
+							Name:      p.Name,
+							Direction: p.Direction,
+							Side:      p.Side,
+							Order:     p.Order,
+						})
+					}
+					officialICs = append(officialICs, CatalogOfficialIC{
+						ID:            item.ID,
+						DBID:          item.ID,
+						DisplayName:   item.DisplayName,
+						Category:      item.Category,
+						RenderType:    "ic_box",
+						Ports:         ports,
+						DefaultParams: map[string]any{},
+						Inspectable:   item.Visibility == "public_open",
+						Visibility:    item.Visibility,
+						Verified:      item.Verified,
+					})
+				}
+			}
+		}
+
+		// Compute deterministic SHA-256 catalogVersion for HTTP ETag / 304 caching.
+		corePayload := struct {
+			Primitives  []CatalogPrimitive  `json:"primitives"`
+			OfficialICs []CatalogOfficialIC `json:"officialICs"`
+		}{
+			Primitives:  primitives,
+			OfficialICs: officialICs,
+		}
+		coreBytes, err := json.Marshal(corePayload)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to encode catalog"})
+			return
+		}
+		sum := sha256.Sum256(coreBytes)
+		version := hex.EncodeToString(sum[:])
+		etag := `"` + version + `"`
+
+		c.Header("ETag", etag)
+		c.Header("Cache-Control", "public, max-age=60, must-revalidate")
+		if inm := strings.TrimSpace(c.GetHeader("If-None-Match")); inm == etag || inm == version {
+			c.Status(http.StatusNotModified)
+			return
+		}
+
+		c.JSON(http.StatusOK, CatalogResponse{
+			CatalogVersion: version,
+			Primitives:     primitives,
+			OfficialICs:    officialICs,
+		})
+	}
+}
