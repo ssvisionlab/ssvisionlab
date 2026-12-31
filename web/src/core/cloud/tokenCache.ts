@@ -296,3 +296,21 @@ export function clearGoogleSessionState(
   }
 }
 
+export function shouldFallbackToPkce(err: unknown): boolean {
+  const code = String((err as { code?: string })?.code ?? '');
+  const message = String((err as { message?: string })?.message ?? '');
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    /window closed before completing|popup-closed-by-user|cancelled-popup-request/i.test(message)
+  ) {
+    return false;
+  }
+  return (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    /auth\/popup-blocked|blocked the google sign-in pop-up|operation-not-supported-in-this-environment/i.test(
+      message
+    )
+  );
+}

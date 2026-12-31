@@ -11,6 +11,8 @@ import { ShortcutManager } from './ShortcutManager';
 import { Pin } from '../../electronics/component/Pin';
 import { WireManager } from '../../electronics/electrical/WireManager';
 import { SelectionManager } from './SelectionManager';
+import type { WorkspaceViewMode } from '../../electronics/electrical/realWorldModel';
+import { buildComponentLabelMap } from './schematicAnnotations';
 
 /**
  * Root coordinate manager representing the core workspace session of the electronic simulator.
@@ -30,11 +32,17 @@ export class Workspace {
   public readonly wireManager = new WireManager();
   public selectedWireId: string | null = null;
   public showComponentLabels: boolean = true;
+  public viewMode: WorkspaceViewMode = 'schematic';
   
   /**
    * Currently hovered component ID for visual outline rendering.
    */
   public hoveredComponentId: string | null = null;
+
+  /**
+   * Component IDs currently being dragged (rendered at 85% opacity, instant 0ms grid snap).
+   */
+  public draggingComponentIds: string[] = [];
 
   /**
    * Currently selected pins (supports up to 2 concurrent selected pins).
@@ -132,6 +140,25 @@ export class Workspace {
       options: {
         selectedComponentIds: this.selection.selectedComponentIds,
         hoveredComponentId: this.hoveredComponentId,
+        draggingComponentIds: this.draggingComponentIds,
+        highlightedComponentIds: (() => {
+          const raw: unknown[] = Array.isArray((this as any).highlightedComponentIds)
+            ? (this as any).highlightedComponentIds
+            : [];
+          if (raw.length === 0) return [];
+          const tokenSet = new Set(raw.map((t) => String(t || '').trim().toUpperCase()).filter(Boolean));
+          const labelMap = buildComponentLabelMap(components);
+          const resolved = new Set<string>(raw.map((t) => String(t || '').trim()).filter(Boolean));
+          for (const comp of components) {
+            const refUpper = String(labelMap.get(comp.id)?.reference || '').trim().toUpperCase();
+            const nameUpper = String(comp.name || '').trim().toUpperCase();
+            if (tokenSet.has(comp.id.toUpperCase()) || (refUpper && tokenSet.has(refUpper)) || (nameUpper && tokenSet.has(nameUpper))) {
+              resolved.add(comp.id);
+            }
+          }
+          return Array.from(resolved);
+        })(),
+        viewMode: this.viewMode,
         workspace: this
       }
     };
@@ -161,11 +188,6 @@ export class Workspace {
    * Limits selection to up to 2 concurrently selected pins.
    */
   public selectPin(pin: Pin): void {
-    console.debug('[DEBUG 4] workspace.selectPin():', {
-      componentId: pin.parentComponentId,
-      pinId: pin.id
-    });
-
     const selectionManager = SelectionManager.getInstance();
 
     if (this.selectedPins.includes(pin)) {

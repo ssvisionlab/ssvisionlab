@@ -4317,22 +4317,24 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
                 aria-label="Resize inspector sidebar"
                 className="hidden md:block absolute left-0 top-0 h-full w-1 cursor-col-resize hover:bg-sky-400/60 z-20"
               />
-              <div className="h-10 px-3 border-b border-[#182235] flex items-center justify-between gap-2 shrink-0 bg-[#0b111e]">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Cpu size={14} className="text-sky-400 shrink-0" />
-                  <span className="text-[11px] font-mono font-bold text-slate-100 truncate">
-                    {activeBoard ? activeBoard.label : 'Inspector'}
-                  </span>
+              {activeBoard && (
+                <div className="h-10 px-3 border-b border-[#182235] flex items-center justify-between gap-2 shrink-0 bg-[#0b111e]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Cpu size={14} className="text-sky-400 shrink-0" />
+                    <span className="text-[11px] font-mono font-bold text-slate-100 truncate">
+                      {activeBoard.label}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsRightSlideOpen(false)}
+                    aria-label="Close right slide"
+                    className="w-9 h-9 md:w-7 md:h-7 rounded-lg hover:bg-[#19233a] text-slate-400 hover:text-white flex items-center justify-center bg-transparent border-none cursor-pointer shrink-0"
+                  >
+                    <X size={14} />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsRightSlideOpen(false)}
-                  aria-label="Close right slide"
-                  className="w-9 h-9 md:w-7 md:h-7 rounded-lg hover:bg-[#19233a] text-slate-400 hover:text-white flex items-center justify-center bg-transparent border-none cursor-pointer shrink-0"
-                >
-                  <X size={14} />
-                </button>
-              </div>
+              )}
 
               <div className="px-2.5 pt-2 pb-1.5 border-b border-[#182235] shrink-0">
                 <div

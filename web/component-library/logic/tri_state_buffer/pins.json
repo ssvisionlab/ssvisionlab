@@ -6,7 +6,7 @@
     "electrical type": "input",
     "direction": [-1, 0],
     "side": "left",
-    "position": { "x": -20, "y": 0 }
+    "position": { "x": -40, "y": 0 }
   },
   {
     "id": "OE",
@@ -15,7 +15,7 @@
     "electrical type": "input",
     "direction": [0, -1],
     "side": "bottom",
-    "position": { "x": 0, "y": 12 }
+    "position": { "x": 0, "y": 20 }
   },
   {
     "id": "Y",
@@ -24,6 +24,6 @@
     "electrical type": "output",
     "direction": [1, 0],
     "side": "right",
-    "position": { "x": 20, "y": 0 }
+    "position": { "x": 40, "y": 0 }
   }
 ]

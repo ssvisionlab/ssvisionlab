@@ -1,3 +1,15 @@
+import { isMultiPinIcDefinition, resolveComponentRenderScale } from '../../editor/workspace/schematicTheme';
+import {
+  buildPhysicalDipLayout,
+  isSevenSegmentDefinitionId,
+  resolvePhysicalDipPinLocalPosition,
+  resolveSevenSegmentPhysicalPinLocalPosition,
+  SEVEN_SEGMENT_PHYSICAL_BOUNDS,
+  usesPhysicalDipLayout,
+  type WorkspaceViewMode,
+} from '../electrical/realWorldModel';
+import { getComponentCatalogMeta, isSevenSegmentPackageOrShape } from '../catalog/catalogMetadata';
+
 /**
  * Positional coordinates representing the component placement on the canvas.
  */
@@ -60,7 +72,36 @@ const rawArtworkBoundsCache = new Map<string, BoundingBox>();
 /**
  * Retrieves and caches the viewport dimensions (viewBox or width/height) from a component's SVG content.
  */
-export function getComponentSvgDimensions(comp: any): SvgDimensions {
+export function getComponentSvgDimensions(
+  comp: any,
+  viewMode: WorkspaceViewMode = 'schematic'
+): SvgDimensions {
+  if (
+    viewMode === 'physical' &&
+    (isSevenSegmentDefinitionId(comp?.definitionId || comp?.definition?.id) || isSevenSegmentPackageOrShape(comp))
+  ) {
+    return {
+      minX: SEVEN_SEGMENT_PHYSICAL_BOUNDS.minX,
+      minY: SEVEN_SEGMENT_PHYSICAL_BOUNDS.minY,
+      width: SEVEN_SEGMENT_PHYSICAL_BOUNDS.width,
+      height: SEVEN_SEGMENT_PHYSICAL_BOUNDS.height,
+      centerX: 0,
+      centerY: 0,
+    };
+  }
+
+  if (viewMode === 'physical' && usesPhysicalDipLayout(comp)) {
+    const dip = buildPhysicalDipLayout(comp);
+    return {
+      minX: dip.viewBoxMinX,
+      minY: dip.viewBoxMinY,
+      width: dip.viewBoxWidth,
+      height: dip.viewBoxHeight,
+      centerX: dip.centerX,
+      centerY: dip.centerY,
+    };
+  }
+
   if (svgDimensionsCache.has(comp)) {
     return svgDimensionsCache.get(comp)!;
   }
@@ -131,7 +172,32 @@ export function getComponentSvgDimensions(comp: any): SvgDimensions {
  * Computes and caches the precise local bounding box of the visible artwork elements
  * (excluding interaction overlays like selection/hover rects or pins).
  */
-export function getVisibleArtworkBounds(comp: any): BoundingBox {
+export function getVisibleArtworkBounds(
+  comp: any,
+  viewMode: WorkspaceViewMode = 'schematic'
+): BoundingBox {
+  if (
+    viewMode === 'physical' &&
+    (isSevenSegmentDefinitionId(comp?.definitionId || comp?.definition?.id) || isSevenSegmentPackageOrShape(comp))
+  ) {
+    return {
+      x: SEVEN_SEGMENT_PHYSICAL_BOUNDS.bodyX,
+      y: SEVEN_SEGMENT_PHYSICAL_BOUNDS.bodyY,
+      width: SEVEN_SEGMENT_PHYSICAL_BOUNDS.bodyWidth,
+      height: SEVEN_SEGMENT_PHYSICAL_BOUNDS.bodyHeight,
+    };
+  }
+
+  if (viewMode === 'physical' && usesPhysicalDipLayout(comp)) {
+    const dip = buildPhysicalDipLayout(comp);
+    return {
+      x: dip.leftEdge,
+      y: dip.topEdge,
+      width: dip.width,
+      height: dip.height,
+    };
+  }
+
   if (artworkBoundsCache.has(comp)) {
     return artworkBoundsCache.get(comp)!;
   }
@@ -154,29 +220,31 @@ export function getVisibleArtworkBounds(comp: any): BoundingBox {
   const lowerId = compId.toLowerCase();
   let knownBounds: BoundingBox | null = null;
   if (lowerId.includes('resistor')) {
-    knownBounds = { x: -23, y: -5, width: 46, height: 10 };
+    knownBounds = { x: -40, y: -12, width: 80, height: 24 };
   } else if (lowerId.includes('capacitor')) {
-    knownBounds = { x: -23, y: -10, width: 46, height: 20 };
+    knownBounds = { x: -40, y: -12, width: 80, height: 24 };
   } else if (lowerId.includes('led')) {
-    knownBounds = { x: -23, y: -14, width: 46, height: 22 };
+    knownBounds = { x: -40, y: -15, width: 80, height: 27 };
   } else if (lowerId.includes('battery')) {
-    knownBounds = { x: -23, y: -10, width: 46, height: 20 };
+    knownBounds = { x: -40, y: -12, width: 80, height: 24 };
+  } else if (lowerId.includes('dc_voltage') || lowerId.includes('ac_voltage') || lowerId.includes('dc_current') || lowerId.includes('ac_current')) {
+    knownBounds = { x: -16, y: -40, width: 32, height: 80 };
   } else if (lowerId.includes('ground')) {
-    knownBounds = { x: -10, y: -13, width: 20, height: 21 };
+    knownBounds = { x: -14, y: -16, width: 28, height: 26 };
   } else if (lowerId.includes('fuse')) {
-    knownBounds = { x: -23, y: -5, width: 46, height: 10 };
+    knownBounds = { x: -40, y: -12, width: 80, height: 24 };
   } else if (lowerId.includes('diode') && !lowerId.includes('zener')) {
-    knownBounds = { x: -23, y: -8, width: 46, height: 16 };
+    knownBounds = { x: -40, y: -12, width: 80, height: 24 };
   } else if (lowerId.includes('zener')) {
-    knownBounds = { x: -23, y: -8, width: 46, height: 16 };
+    knownBounds = { x: -40, y: -12, width: 80, height: 24 };
   } else if (lowerId.includes('inductor')) {
-    knownBounds = { x: -23, y: -5, width: 46, height: 10 };
+    knownBounds = { x: -40, y: -12, width: 80, height: 24 };
   } else if (lowerId.includes('potentiometer')) {
     knownBounds = { x: -23, y: -5, width: 46, height: 28 };
   } else if (lowerId.includes('push_button') || lowerId.includes('push-button')) {
-    knownBounds = { x: -23, y: -11, width: 46, height: 14 };
+    knownBounds = { x: -40, y: -14, width: 80, height: 20 };
   } else if (lowerId.includes('switch')) {
-    knownBounds = { x: -23, y: -8, width: 46, height: 11 };
+    knownBounds = { x: -40, y: -12, width: 80, height: 24 };
   } else if (lowerId.includes('junction')) {
     knownBounds = { x: -8, y: -8, width: 16, height: 16 };
   }
@@ -409,13 +477,33 @@ export function transformWorkspaceToLocal(
  * Can either use the viewBox (false) or the precise visible artwork bounds (true).
  */
 export function getComponentWorkspaceBounds(
-  comp: { assetReference?: { schematicSvgContent?: string }; definition?: any; transform: ComponentTransform },
-  useVisibleArtwork: boolean
+  comp: {
+    definitionId?: string;
+    assetReference?: { schematicSvgContent?: string };
+    definition?: any;
+    pins?: readonly any[];
+    transform: ComponentTransform;
+  },
+  useVisibleArtwork: boolean,
+  viewMode: WorkspaceViewMode = 'schematic'
 ): BoundingBox {
-  const svgDims = getComponentSvgDimensions(comp);
+  const svgDims = getComponentSvgDimensions(comp, viewMode);
   const localBounds = useVisibleArtwork 
-    ? getVisibleArtworkBounds(comp) 
+    ? getVisibleArtworkBounds(comp, viewMode) 
     : { x: svgDims.minX, y: svgDims.minY, width: svgDims.width, height: svgDims.height };
+
+  const renderType = String((comp as any).metadata?.renderType || (comp.definition as any)?.metadata?.renderType || '');
+  const clampedScale = resolveComponentRenderScale(
+    comp.definitionId || comp.definition?.id || '',
+    String(comp.definition?.categoryId || ''),
+    comp.pins?.length || comp.definition?.pins?.length || 0,
+    comp.transform.scale,
+    renderType
+  );
+  const effectiveTransform: ComponentTransform = {
+    ...comp.transform,
+    scale: clampedScale,
+  };
 
   const corners = [
     { x: localBounds.x, y: localBounds.y },
@@ -424,7 +512,7 @@ export function getComponentWorkspaceBounds(
     { x: localBounds.x, y: localBounds.y + localBounds.height }
   ];
 
-  const transformedCorners = corners.map(pt => transformLocalToWorkspace(pt, comp.transform, svgDims));
+  const transformedCorners = corners.map(pt => transformLocalToWorkspace(pt, effectiveTransform, svgDims));
 
   const xs = transformedCorners.map(c => c.x);
   const ys = transformedCorners.map(c => c.y);
@@ -447,17 +535,93 @@ export function getComponentWorkspaceBounds(
  */
 export function resolvePinWorldPosition(
   comp: any,
-  pin: { name: string; id?: string }
+  pin: { name: string; id?: string },
+  viewMode: WorkspaceViewMode = 'schematic'
 ): { x: number; y: number } {
-  const relativePins = comp.assetReference?.pins || comp.definition?.pins || [];
-  const relativeMatch = relativePins.find(
-    (p: any) => p.name === pin.name || p.id === pin.name || (pin.id && (p.id === pin.id || p.name === pin.id))
+  const defId = comp.definitionId || comp.definition?.id || '';
+  const catId = String(comp.definition?.categoryId || '');
+  const defPins = comp.definition?.pins || [];
+  const assetPins = comp.assetReference?.pins || [];
+  const pinCount = comp.pins?.length || defPins.length || assetPins.length || 0;
+  const renderType = String(comp.metadata?.renderType || comp.definition?.metadata?.renderType || '');
+  const isIc = isMultiPinIcDefinition(defId, catId, pinCount, renderType);
+
+  let relX = 0;
+  let relY = 0;
+
+  const dipLocal =
+    viewMode === 'physical'
+      ? isSevenSegmentDefinitionId(defId) || isSevenSegmentPackageOrShape(comp)
+        ? resolveSevenSegmentPhysicalPinLocalPosition(pin.name || pin.id || '', getComponentCatalogMeta(comp).physical)
+        : resolvePhysicalDipPinLocalPosition(comp, pin.name || pin.id || '')
+      : null;
+
+  if (dipLocal) {
+    relX = dipLocal.x;
+    relY = dipLocal.y;
+  } else {
+    const relativePins = (isIc && defPins.length > 0)
+      ? defPins
+      : (assetPins.length > 0 ? assetPins : defPins);
+    const relativeMatch = relativePins.find(
+      (p: any) => p.name === pin.name || p.id === pin.name || (pin.id && (p.id === pin.id || p.name === pin.id))
+    );
+
+    relX = relativeMatch ? relativeMatch.position?.x ?? relativeMatch.x ?? 0 : 0;
+    relY = relativeMatch ? relativeMatch.position?.y ?? relativeMatch.y ?? 0 : 0;
+  }
+
+  const clampedScale = resolveComponentRenderScale(
+    defId,
+    catId,
+    pinCount,
+    comp.transform?.scale,
+    renderType
   );
+  const effectiveTransform: ComponentTransform = {
+    ...comp.transform,
+    scale: clampedScale,
+  };
 
-  const relX = relativeMatch ? relativeMatch.position?.x ?? relativeMatch.x ?? 0 : 0;
-  const relY = relativeMatch ? relativeMatch.position?.y ?? relativeMatch.y ?? 0 : 0;
-
-  const svgDims = getComponentSvgDimensions(comp);
-  return transformLocalToWorkspace({ x: relX, y: relY }, comp.transform, svgDims);
+  const svgDims = getComponentSvgDimensions(comp, viewMode);
+  return transformLocalToWorkspace({ x: relX, y: relY }, effectiveTransform, svgDims);
 }
+
+/**
+ * Mode-aware convenience wrapper returning the absolute world coordinate of a pin.
+ */
+export function getPinPosition(
+  component: any,
+  pinId: string,
+  viewMode: WorkspaceViewMode = 'schematic'
+): { x: number; y: number } {
+  return resolvePinWorldPosition(component, { name: pinId, id: pinId }, viewMode);
+}
+
+/**
+ * Syncs component pin world positions to match the target viewMode and clears stale wire
+ * bendPoints so the orthogonal router snaps all wires cleanly without altering logical connections.
+ */
+export function syncWorkspacePinsForViewMode(
+  components: readonly any[],
+  wires: readonly any[],
+  viewMode: WorkspaceViewMode
+): void {
+  for (const comp of components) {
+    if (!comp?.pins) continue;
+    for (const pin of comp.pins) {
+      const worldPinPos = resolvePinWorldPosition(comp, { name: pin.name, id: pin.id }, viewMode);
+      if (pin.definition) {
+        pin.definition.position = { x: worldPinPos.x, y: worldPinPos.y };
+      }
+    }
+  }
+  for (const w of wires) {
+    if (w && Array.isArray(w.bendPoints) && w.bendPoints.length > 0) {
+      w.bendPoints = [];
+    }
+  }
+}
+
+
 

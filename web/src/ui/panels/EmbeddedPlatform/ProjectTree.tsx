@@ -52,6 +52,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   });
   const [showAddModal, setShowAddModal] = useState<string | null>(null);
   const [newFileName, setNewFileName] = useState('');
+  const [addFileError, setAddFileError] = useState<string | null>(null);
   const [pendingDeletePath, setPendingDeletePath] = useState<string | null>(null);
 
   const toggleFolder = (folder: string) => {
@@ -84,6 +85,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       : `${newFileName.trim()}${extension}`;
 
     const path = `${folder}/${cleanName}`;
+    const targetLower = path.toLowerCase();
+    if (Object.keys(project.files).some((existing) => existing.toLowerCase() === targetLower)) {
+      setAddFileError(`"${cleanName}" already exists in ${folder}/.`);
+      return;
+    }
+    setAddFileError(null);
 
     let defaultContent = '';
     if (folder === 'src' || folder === 'drivers' || folder === 'libraries') {
@@ -162,15 +169,26 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                   <input
                     type="text"
                     value={newFileName}
-                    onChange={(e) => setNewFileName(e.target.value)}
+                    onChange={(e) => {
+                      setNewFileName(e.target.value);
+                      if (addFileError) setAddFileError(null);
+                    }}
                     placeholder="filename"
-                    className="w-full px-2 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100 outline-none focus:border-amber-500"
+                    className={`w-full px-2 py-1.5 text-xs bg-slate-900 border rounded text-slate-100 outline-none ${
+                      addFileError ? 'border-rose-500/70 focus:border-rose-400' : 'border-slate-700 focus:border-amber-500'
+                    }`}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleCreateFile(folder);
-                      if (e.key === 'Escape') setShowAddModal(null);
+                      if (e.key === 'Escape') {
+                        setAddFileError(null);
+                        setShowAddModal(null);
+                      }
                     }}
                     autoFocus
                   />
+                  {addFileError && (
+                    <span className="text-[10px] text-rose-300 leading-snug">{addFileError}</span>
+                  )}
                   <div className="flex justify-end gap-1">
                     <button
                       onClick={() => setShowAddModal(null)}

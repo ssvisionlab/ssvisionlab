@@ -152,7 +152,7 @@ export class MoveComponentCommand implements Command {
         transform.position = { x: item.endX, y: item.endY };
         comp.pins.forEach((pin: any) => {
           const pinDef = pin.definition as any;
-          const worldPinPos = resolvePinWorldPosition(comp, { name: pin.name });
+          const worldPinPos = resolvePinWorldPosition(comp, { name: pin.name }, this.workspace.viewMode || 'schematic');
           pinDef.position = {
             x: worldPinPos.x,
             y: worldPinPos.y
@@ -171,7 +171,7 @@ export class MoveComponentCommand implements Command {
         transform.position = { x: item.startX, y: item.startY };
         comp.pins.forEach((pin: any) => {
           const pinDef = pin.definition as any;
-          const worldPinPos = resolvePinWorldPosition(comp, { name: pin.name });
+          const worldPinPos = resolvePinWorldPosition(comp, { name: pin.name }, this.workspace.viewMode || 'schematic');
           pinDef.position = {
             x: worldPinPos.x,
             y: worldPinPos.y
@@ -419,6 +419,7 @@ export class DeleteWireCommand implements Command {
 export interface WireEditSnapshot {
   bendPoints: Array<{ x: number; y: number }>;
   color?: string;
+  colorMode?: Wire['colorMode'];
   thickness?: number;
   awg?: number;
   material?: Wire['material'];
@@ -442,6 +443,7 @@ export class UpdateWireCommand implements Command {
     this.prevState = {
       bendPoints: (previousState.bendPoints || []).map(p => ({ ...p })),
       color: previousState.color,
+      colorMode: previousState.colorMode,
       thickness: previousState.thickness,
       awg: previousState.awg,
       material: previousState.material,
@@ -452,6 +454,7 @@ export class UpdateWireCommand implements Command {
     this.nextState = {
       bendPoints: (nextState.bendPoints || []).map(p => ({ ...p })),
       color: nextState.color,
+      colorMode: nextState.colorMode,
       thickness: nextState.thickness,
       awg: nextState.awg,
       material: nextState.material,
@@ -470,6 +473,7 @@ export class UpdateWireCommand implements Command {
     if (!wire) return;
     wire.bendPoints = snapshot.bendPoints.map(p => ({ ...p }));
     if (snapshot.color !== undefined) wire.color = snapshot.color;
+    wire.colorMode = snapshot.colorMode;
     if (snapshot.thickness !== undefined) wire.thickness = snapshot.thickness;
     if (snapshot.awg !== undefined) wire.awg = snapshot.awg;
     if (snapshot.material !== undefined) wire.material = snapshot.material;
@@ -630,6 +634,151 @@ export class InsertJunctionOnWireCommand implements Command {
       bendPoints: (this.originalWireSnapshot.bendPoints || []).map(p => ({ ...p })),
     });
     this.onSelectComponent?.(null);
+    this.workspace.emit('stateRestore', { reason: 'simulation' });
+    this.onUpdate?.();
+  }
+
+  public async redo(): Promise<void> {
+    await this.execute();
+  }
+}
+
+export interface PinJunctionSplitPlan {
+  junctionId: string;
+  position: { x: number; y: number };
+  componentId: string;
+  pinName: string;
+  existingWireIds: string[];
+  stubWire: Wire;
+}
+
+/**
+ * Connects a new wire while enforcing the strict EDA rule:
+ * each non-junction component pin connects to AT MOST 1 wire.
+ * Whenever a target pin already has >=1 wire attached, this command automatically
+ * creates a `wire_junction` node, re-targets existing wire endpoints to the junction,
+ * adds a single short stub wire from the pin to the junction, and attaches the new wire
+ * to the junction. Fully undoable and redoable.
+ */
+export class AutoJunctionWireCommand implements Command {
+  public readonly timestamp = Date.now();
+  private readonly originalWireSnapshots = new Map<string, Wire>();
+  private readonly updatedWires = new Map<string, Wire>();
+
+  constructor(
+    private readonly workspace: Workspace,
+    private readonly splits: PinJunctionSplitPlan[],
+    private readonly newWire: Wire,
+    private readonly onUpdate?: () => void
+  ) {
+    // Snapshot every wire that will be re-targeted to an auto-created junction
+    const retargetMap = new Map<string, string>(); // "compId::pinName" -> junctionId
+    for (const split of splits) {
+      retargetMap.set(`${split.componentId}::${split.pinName}`, split.junctionId);
+    }
+
+    const touchedWireIds = new Set<string>();
+    for (const split of splits) {
+      for (const wid of split.existingWireIds) {
+        touchedWireIds.add(wid);
+      }
+    }
+
+    for (const wid of touchedWireIds) {
+      const existing = workspace.wireManager.getWire(wid);
+      if (!existing) continue;
+      this.originalWireSnapshots.set(wid, {
+        ...existing,
+        bendPoints: (existing.bendPoints || []).map(p => ({ ...p })),
+      });
+
+      const next: Wire = {
+        ...existing,
+        bendPoints: (existing.bendPoints || []).map(p => ({ ...p })),
+      };
+      const fromJ = retargetMap.get(`${next.from}::${next.fromPin}`);
+      if (fromJ) {
+        next.from = fromJ;
+        next.fromPin = '1';
+        next.startComponentId = fromJ;
+        next.startPin = '1';
+      }
+      const toJ = retargetMap.get(`${next.to}::${next.toPin}`);
+      if (toJ) {
+        next.to = toJ;
+        next.toPin = '1';
+        next.endComponentId = toJ;
+        next.endPin = '1';
+      }
+      this.updatedWires.set(wid, next);
+    }
+  }
+
+  public description(): string {
+    return `Connect wire with ${this.splits.length} auto-junction(s)`;
+  }
+
+  public async execute(): Promise<void> {
+    for (const split of this.splits) {
+      if (!this.workspace.componentManager.getComponent(split.junctionId)) {
+        await this.workspace.componentManager.createComponent(
+          split.junctionId,
+          'wire_junction',
+          {
+            position: { x: split.position.x, y: split.position.y },
+            rotation: 0,
+            scale: { x: 1, y: 1 },
+          },
+          {},
+          {}
+        );
+      }
+    }
+
+    for (const [wid, nextWire] of this.updatedWires.entries()) {
+      this.workspace.wireManager.unregisterWire(wid);
+      this.workspace.wireManager.registerWire({
+        ...nextWire,
+        bendPoints: (nextWire.bendPoints || []).map(p => ({ ...p })),
+      });
+    }
+
+    for (const split of this.splits) {
+      this.workspace.wireManager.registerWire({
+        ...split.stubWire,
+        bendPoints: (split.stubWire.bendPoints || []).map(p => ({ ...p })),
+      });
+    }
+
+    this.workspace.wireManager.registerWire({
+      ...this.newWire,
+      bendPoints: (this.newWire.bendPoints || []).map(p => ({ ...p })),
+    });
+
+    this.workspace.emit('stateRestore', { reason: 'simulation' });
+    this.onUpdate?.();
+  }
+
+  public undo(): void {
+    this.workspace.wireManager.unregisterWire(this.newWire.id);
+    for (const split of this.splits) {
+      this.workspace.wireManager.unregisterWire(split.stubWire.id);
+    }
+    for (const [wid, origWire] of this.originalWireSnapshots.entries()) {
+      this.workspace.wireManager.unregisterWire(wid);
+      this.workspace.wireManager.registerWire({
+        ...origWire,
+        bendPoints: (origWire.bendPoints || []).map(p => ({ ...p })),
+      });
+    }
+    for (const split of this.splits) {
+      try {
+        this.workspace.componentManager.deleteComponent(split.junctionId);
+      } catch {
+        /* ignore */
+      }
+      this.workspace.selection.deselect(split.junctionId);
+    }
     this.workspace.emit('stateRestore', { reason: 'simulation' });
     this.onUpdate?.();
   }
@@ -951,7 +1100,7 @@ export class AutoLayoutCommand implements Command {
       };
       comp.pins.forEach((pin: any) => {
         const pinDef = pin.definition as any;
-        const worldPinPos = resolvePinWorldPosition(comp, { name: pin.name });
+        const worldPinPos = resolvePinWorldPosition(comp, { name: pin.name }, this.workspace.viewMode || 'schematic');
         pinDef.position = { x: worldPinPos.x, y: worldPinPos.y };
       });
     }
@@ -984,3 +1133,147 @@ export class AutoLayoutCommand implements Command {
   }
 }
 
+export interface ClipboardComponentSnapshot {
+  sourceId: string;
+  definitionId: string;
+  transform: ComponentTransform;
+  properties: ComponentProperties;
+  metadata: Record<string, any>;
+}
+
+export interface ClipboardWireSnapshot {
+  fromSourceId: string;
+  fromPin: string;
+  toSourceId: string;
+  toPin: string;
+  color: string;
+  bendPoints?: Array<{ x: number; y: number }>;
+}
+
+export interface ClipboardSnapshot {
+  components: ClipboardComponentSnapshot[];
+  wires: ClipboardWireSnapshot[];
+}
+
+/**
+ * Pastes a copied group of components and their interconnecting wires at a grid-snapped offset.
+ * Remaps all IDs deterministically so Undo/Redo restores the exact pasted subgraph cleanly.
+ */
+export class PasteClipboardCommand implements Command {
+  public readonly timestamp = Date.now();
+  private readonly items: DuplicateItem[] = [];
+  private readonly wires: Wire[] = [];
+  private readonly previousSelectionIds: string[] = [];
+
+  constructor(
+    private readonly workspace: Workspace,
+    snapshot: ClipboardSnapshot,
+    offsetX: number,
+    offsetY: number,
+    private readonly onSelectComponent?: (comp: Component | null) => void,
+    private readonly onUpdate?: () => void
+  ) {
+    this.previousSelectionIds = [...workspace.selection.selectedComponentIds];
+    const idMap = new Map<string, string>();
+    const stamp = Date.now();
+
+    snapshot.components.forEach((src, idx) => {
+      const rand = Math.random().toString(36).substring(2, 6);
+      const newId = `${src.definitionId}_${stamp}_${idx}_${rand}`;
+      idMap.set(src.sourceId, newId);
+      const rawX = src.transform.position.x + offsetX;
+      const rawY = src.transform.position.y + offsetY;
+      const snapped = workspace.grid.snapPosition(rawX, rawY);
+      this.items.push({
+        id: newId,
+        definitionId: src.definitionId,
+        transform: {
+          position: { x: snapped.x, y: snapped.y },
+          rotation: src.transform.rotation || 0,
+          scale: JSON.parse(JSON.stringify(src.transform.scale || { x: 1, y: 1 })),
+        },
+        properties: JSON.parse(JSON.stringify(src.properties || {})),
+        metadata: JSON.parse(JSON.stringify(src.metadata || {})),
+      });
+    });
+
+    snapshot.wires.forEach((w, idx) => {
+      const fromId = idMap.get(w.fromSourceId);
+      const toId = idMap.get(w.toSourceId);
+      if (!fromId || !toId) return;
+      const rand = Math.random().toString(36).substring(2, 6);
+      this.wires.push({
+        id: `wire_${stamp}_${idx}_${rand}`,
+        from: fromId,
+        fromPin: w.fromPin,
+        to: toId,
+        toPin: w.toPin,
+        color: w.color || '#34D399',
+        bendPoints: w.bendPoints
+          ? w.bendPoints.map((pt) => workspace.grid.snapPosition(pt.x + offsetX, pt.y + offsetY))
+          : [],
+      } as Wire);
+    });
+  }
+
+  public description(): string {
+    return `Paste ${this.items.length} component(s)`;
+  }
+
+  public async execute(): Promise<void> {
+    this.workspace.selection.clear();
+    this.workspace.selectedWireId = null;
+
+    const created: Component[] = [];
+    for (const item of this.items) {
+      const comp = await this.workspace.componentManager.createComponent(
+        item.id,
+        item.definitionId,
+        item.transform,
+        item.properties,
+        item.metadata
+      );
+      this.workspace.selection.select(item.id);
+      created.push(comp);
+    }
+
+    if (this.workspace.wireManager) {
+      for (const wire of this.wires) {
+        this.workspace.wireManager.registerWire(wire);
+        this.workspace.emit('WireCompleted', { wire });
+      }
+    }
+
+    if (created.length > 0) {
+      this.onSelectComponent?.(created[created.length - 1]);
+    }
+    this.onUpdate?.();
+  }
+
+  public undo(): void {
+    if (this.workspace.wireManager) {
+      for (const wire of this.wires) {
+        this.workspace.wireManager.unregisterWire(wire.id);
+        this.workspace.emit('WireDeleted', { wire });
+      }
+    }
+    for (const item of this.items) {
+      try {
+        this.workspace.componentManager.deleteComponent(item.id);
+      } catch {
+        // ignore if already removed
+      }
+    }
+    this.workspace.selection.clear();
+    for (const id of this.previousSelectionIds) {
+      this.workspace.selection.select(id);
+    }
+    const lastId = this.previousSelectionIds[this.previousSelectionIds.length - 1];
+    this.onSelectComponent?.(lastId ? this.workspace.componentManager.getComponent(lastId) || null : null);
+    this.onUpdate?.();
+  }
+
+  public async redo(): Promise<void> {
+    await this.execute();
+  }
+}

@@ -61,6 +61,7 @@ test('isProtectedApiEndpoint marks health and tools public and all other API cal
   assert.equal(isProtectedApiEndpoint('/api/v1/health'), false);
   assert.equal(isProtectedApiEndpoint('/api/v1/tools'), false);
   assert.equal(isProtectedApiEndpoint('/api/v1/tools?check=1'), false);
+  assert.equal(isProtectedApiEndpoint('/api/catalog'), true);
   assert.equal(isProtectedApiEndpoint('/api/v1/project/save'), true);
   assert.equal(isProtectedApiEndpoint('/api/v1/project/create'), true);
   assert.equal(isProtectedApiEndpoint('/api/v1/project/list'), true);

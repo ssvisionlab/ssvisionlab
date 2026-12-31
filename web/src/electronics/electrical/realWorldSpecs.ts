@@ -37,6 +37,9 @@ export interface WireFlowTelemetry {
   netId?: string;
   voltageV: number;
   currentMa: number;
+  signedCurrentA?: number;
+  freqHz?: number;
+  digitalState?: 'HIGH' | 'LOW' | 'Z' | 'CONTENTION';
   state: 'idle' | 'open' | 'active' | 'fault' | 'short';
   // Real-world wire electrical/thermal telemetry
   awg?: number;
@@ -278,6 +281,7 @@ export interface CircuitFaultRecord {
 export interface CircuitSimulationSummary {
   loopState: CircuitLoopState;
   sourceVoltageV: number;
+  freqHz?: number;
   totalCurrentMa: number;
   totalPowerMw: number;
   activeLedsCount: number;

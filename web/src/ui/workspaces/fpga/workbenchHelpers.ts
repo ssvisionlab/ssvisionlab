@@ -1,4 +1,5 @@
 import type { FPGAProject, HDLFile } from '../../panels/FPGAPlatform/types';
+import { makeUniqueProjectName } from '../../../core/utils/projectFileTransfer';
 
 export type FlowStepStatus = 'ready' | 'pending' | 'standby' | 'running' | 'completed' | 'failed';
 
@@ -585,7 +586,10 @@ export function duplicateProjectRecord(
   const now = new Date().toISOString();
   const clonedProject: FPGAProject = JSON.parse(JSON.stringify(source.project));
   clonedProject.id = newId;
-  clonedProject.name = `${source.project.name} (Copy)`;
+  clonedProject.name = makeUniqueProjectName(
+    `${source.project.name} (Copy)`,
+    list.map((item) => item.project.name)
+  );
   const created: SavedFPGAProjectEntry = {
     id: newId,
     project: clonedProject,

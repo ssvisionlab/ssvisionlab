@@ -27,6 +27,8 @@ import {
   AlertTriangle,
   Lock,
   Sparkles,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type { CircuitVerificationStatus } from '../../../electronics/electrical/circuitVerification';
 import { usePerspectiveStore, PerspectiveType } from '../../../core/state/usePerspectiveStore';
@@ -36,6 +38,7 @@ import { getWorkspaceFamily, type WorkspaceFamily } from '../../../core/services
 import { ActiveRunActionDescriptor } from './workbenchRunAction';
 import type { Workspace } from '../../../editor/workspace/Workspace';
 import { SolveAndLearnPanel } from '../../panels/SolveAndLearnPanel';
+import { getUserApiKey, setUserApiKey, subscribeSyncEvents } from '../../../storage/deviceSync';
 
 type DrawerMode = 'settings' | null;
 
@@ -57,11 +60,11 @@ interface FloatingPanelInteraction {
 const getInitialFloatingPanelRect = (): FloatingPanelRect => {
   const viewportWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
   const viewportHeight = typeof window === 'undefined' ? 800 : window.innerHeight;
-  const width = Math.min(640, Math.max(1, viewportWidth - 24));
-  const height = Math.min(680, Math.max(1, viewportHeight - 144));
+  const width = Math.min(540, Math.max(320, viewportWidth - 92));
+  const height = Math.min(640, Math.max(360, viewportHeight - 104));
   return {
-    left: Math.max(8, viewportWidth - width - 72),
-    top: Math.min(72, Math.max(8, viewportHeight - height - 8)),
+    left: Math.max(12, viewportWidth - width - 72),
+    top: Math.max(16, viewportHeight - height - 20),
     width,
     height,
   };
@@ -162,18 +165,22 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
   const { activeWorkspace } = useWorkspaceManager();
   const [drawerMode, setDrawerMode] = useState<DrawerMode>(null);
   const [isSolverOpen, setIsSolverOpen] = useState(false);
+  const [isSolverExpanded, setIsSolverExpanded] = useState(false);
   const [solverRect, setSolverRect] = useState<FloatingPanelRect>(getInitialFloatingPanelRect);
+  const prevSolverRectRef = useRef<FloatingPanelRect | null>(null);
   const solverInteractionRef = useRef<FloatingPanelInteraction | null>(null);
   const [tooltip, setTooltip] = useState<HoverTooltipState | null>(null);
   const [, setDesignTick] = useState(0);
-  const [userLlmKey, setUserLlmKey] = useState(() => {
-    try {
-      return typeof window !== 'undefined' ? window.localStorage.getItem('ssvisionlab_user_llm_key') || '' : '';
-    } catch {
-      return '';
-    }
-  });
+  const [userLlmKey, setUserLlmKey] = useState(() => getUserApiKey());
   const [showLlmKey, setShowLlmKey] = useState(false);
+
+  useEffect(() => {
+    return subscribeSyncEvents((msg) => {
+      if (msg.type === 'API_KEY_UPDATED') {
+        setUserLlmKey(getUserApiKey());
+      }
+    });
+  }, []);
 
   const family: WorkspaceFamily = getWorkspaceFamily(activeWorkspace);
   const tabs =
@@ -551,12 +558,7 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                       onChange={(e) => {
                         const val = e.target.value;
                         setUserLlmKey(val);
-                        try {
-                          if (val.trim()) window.localStorage.setItem('ssvisionlab_user_llm_key', val.trim());
-                          else window.localStorage.removeItem('ssvisionlab_user_llm_key');
-                        } catch {
-                          // ignore storage errors
-                        }
+                        setUserApiKey(val);
                       }}
                       placeholder="AIza... or sk-or-..."
                       autoComplete="off"
@@ -833,14 +835,45 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                   Drag to move · Resize from corner
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsSolverOpen(false)}
-                aria-label="Close Solve and Learn"
-                className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-slate-400 hover:bg-[#19233a] hover:text-white cursor-pointer"
-              >
-                <X size={15} />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isSolverExpanded) {
+                      prevSolverRectRef.current = solverRect;
+                      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+                      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+                      const w = Math.min(820, Math.max(460, vw - 48));
+                      const h = Math.min(vh - 72, Math.max(460, Math.round(vh * 0.84)));
+                      setSolverRect({
+                        left: Math.max(16, Math.round((vw - w) / 2)),
+                        top: Math.max(24, Math.round((vh - h) / 2)),
+                        width: w,
+                        height: h,
+                      });
+                      setIsSolverExpanded(true);
+                    } else {
+                      if (prevSolverRectRef.current) {
+                        setSolverRect(constrainFloatingPanelRect(prevSolverRectRef.current));
+                      }
+                      setIsSolverExpanded(false);
+                    }
+                  }}
+                  aria-label={isSolverExpanded ? 'Restore Solve and Learn size' : 'Expand Solve and Learn'}
+                  title={isSolverExpanded ? 'Restore size' : 'Expand for reading'}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-slate-400 hover:bg-[#19233a] hover:text-cyan-300 cursor-pointer"
+                >
+                  {isSolverExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSolverOpen(false)}
+                  aria-label="Close Solve and Learn"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-slate-400 hover:bg-[#19233a] hover:text-white cursor-pointer"
+                >
+                  <X size={15} />
+                </button>
+              </div>
             </header>
             <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3">
               <SolveAndLearnPanel workspace={circuitWorkspace} />
@@ -855,9 +888,9 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
               onPointerUp={endSolverInteraction}
               onPointerCancel={endSolverInteraction}
               onKeyDown={resizeSolverWithKeyboard}
-              className="absolute bottom-0 right-0 flex h-6 w-6 touch-none items-end justify-end border-0 bg-transparent p-1 text-slate-500 hover:text-indigo-300 cursor-nwse-resize"
+              className="absolute bottom-0 right-0 flex h-7 w-7 touch-none items-end justify-end border-0 bg-transparent p-1.5 text-slate-400 hover:text-cyan-300 cursor-nwse-resize"
             >
-              <span aria-hidden="true" className="h-3 w-3 border-b-2 border-r-2 border-current" />
+              <span aria-hidden="true" className="h-3.5 w-3.5 border-b-2 border-r-2 border-current rounded-br-[2px]" />
             </button>
           </section>,
           document.body

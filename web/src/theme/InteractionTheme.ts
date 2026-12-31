@@ -9,7 +9,10 @@
  * and debug overlays.
  */
 
+import { SCHEMATIC_THEME } from '../editor/workspace/schematicTheme';
+
 export interface HoverTheme {
+  fill: string;
   stroke: string;
   strokeWidth: string;
   strokeDasharray: string;
@@ -20,7 +23,9 @@ export interface HoverTheme {
 
 export interface SelectionTheme {
   stroke: string;
+  bracketStroke: string;
   strokeWidth: string;
+  cornerHandleSize: number;
   fill: string;
   rx: string;
   padding: number;
@@ -55,6 +60,7 @@ export interface WireGlowTheme {
 
 export interface CoreWireTheme {
   defaultColor: string;
+  hoverColor: string;
   selectedColor: string;
   netHighlightedColor: string;
   defaultWidth: number;
@@ -92,63 +98,67 @@ export interface InteractionThemeType {
 export const InteractionTheme: InteractionThemeType = {
   ArtworkMargin: 4,
   hover: {
-    stroke: '#8A909A',
-    strokeWidth: '1',
-    strokeDasharray: '4,3',
-    strokeOpacity: '0.75',
-    rx: '4',
-    padding: 4,
+    fill: SCHEMATIC_THEME.colors.hoverFill,
+    stroke: SCHEMATIC_THEME.colors.hoverStroke,
+    strokeWidth: String(SCHEMATIC_THEME.box.hoverStrokeWidthPx),
+    strokeDasharray: SCHEMATIC_THEME.box.hoverDashArray,
+    strokeOpacity: '1',
+    rx: String(SCHEMATIC_THEME.box.hoverRadiusPx),
+    padding: SCHEMATIC_THEME.box.paddingPx,
   },
   selection: {
-    stroke: '#38BDF8',
-    strokeWidth: '1.5',
-    fill: 'rgba(56, 189, 248, 0.08)',
-    rx: '4',
-    padding: 5,
+    stroke: SCHEMATIC_THEME.colors.selectedStroke,
+    bracketStroke: SCHEMATIC_THEME.colors.selectedBracketStroke,
+    strokeWidth: String(SCHEMATIC_THEME.box.selectedStrokeWidthPx),
+    cornerHandleSize: SCHEMATIC_THEME.box.cornerHandleSizePx,
+    fill: SCHEMATIC_THEME.colors.selectedFill,
+    rx: String(SCHEMATIC_THEME.box.selectedRadiusPx),
+    padding: SCHEMATIC_THEME.box.paddingPx,
   },
   snap: {
-    outerRadius: 14,
-    innerRadius: 6,
-    stroke: '#10b981',
-    strokeWidth: 2,
-    opacity: 1,
-    animationDuration: '1.5s',
+    outerRadius: 9,
+    innerRadius: 4.5,
+    stroke: SCHEMATIC_THEME.colors.accent,
+    strokeWidth: 1.5,
+    opacity: 0.9,
+    animationDuration: '0s',
   },
   wirePreview: {
-    stroke: '#10b981',
-    strokeWidth: 2,
+    stroke: SCHEMATIC_THEME.colors.idleWire,
+    strokeWidth: SCHEMATIC_THEME.stroke.wireWidthPx,
     strokeDasharray: '4,4',
   },
   wireGlow: {
-    selectedStroke: '#f59e0b',
-    selectedStrokeWidthDelta: 5,
-    selectedOpacity: 0.45,
-    netStroke: '#38bdf8',
-    netStrokeWidthDelta: 5,
-    netOpacity: 0.5,
-    hoverStroke: '#10b981',
-    hoverStrokeWidthDelta: 5,
-    hoverOpacity: 0.35,
+    selectedStroke: SCHEMATIC_THEME.colors.selectedWire,
+    selectedStrokeWidthDelta: 0,
+    selectedOpacity: 0,
+    netStroke: SCHEMATIC_THEME.colors.accent,
+    netStrokeWidthDelta: 0,
+    netOpacity: 0,
+    hoverStroke: SCHEMATIC_THEME.colors.hoverWire,
+    hoverStrokeWidthDelta: 0,
+    hoverOpacity: 0,
   },
   coreWire: {
-    defaultColor: '#10b981',
-    selectedColor: '#fbbf24',
-    netHighlightedColor: '#38bdf8',
-    defaultWidth: 2,
-    selectedWidthDelta: 1,
+    defaultColor: SCHEMATIC_THEME.colors.idleWire,
+    hoverColor: SCHEMATIC_THEME.colors.hoverWire,
+    selectedColor: SCHEMATIC_THEME.colors.selectedWire,
+    netHighlightedColor: SCHEMATIC_THEME.colors.accent,
+    defaultWidth: SCHEMATIC_THEME.stroke.wireWidthPx,
+    selectedWidthDelta: SCHEMATIC_THEME.stroke.wireActiveWidthPx - SCHEMATIC_THEME.stroke.wireWidthPx,
   },
   selectionBox: {
-    fill: 'rgba(56, 189, 248, 0.08)',
-    stroke: '#38bdf8',
-    strokeWidth: '1.5',
-    strokeDasharray: '4,4',
-    rx: '2',
+    fill: SCHEMATIC_THEME.colors.selectedFill,
+    stroke: SCHEMATIC_THEME.colors.selectedStroke,
+    strokeWidth: '1',
+    strokeDasharray: '4,3',
+    rx: '4',
   },
   selectedPin: {
-    radius: 8,
-    stroke: '#10b981',
-    strokeWidth: 2,
-    strokeDasharray: '3,3',
-    animationDuration: '3s',
+    radius: 4.5,
+    stroke: SCHEMATIC_THEME.colors.accent,
+    strokeWidth: 1.5,
+    strokeDasharray: '',
+    animationDuration: '0s',
   }
 };

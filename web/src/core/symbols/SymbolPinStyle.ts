@@ -1,4 +1,5 @@
 import { SymbolMetrics } from './SymbolMetrics';
+import { SCHEMATIC_THEME } from '../../editor/workspace/schematicTheme';
 
 export interface PinStyle {
   readonly radius: number;
@@ -25,10 +26,10 @@ export class SymbolPinStyle {
 
     let glowOpacity = '0';
     let glowRadius = SymbolMetrics.PIN_RADIUS;
-    let glowFill = SymbolMetrics.PIN_HIGHLIGHTED_FILL_COLOR;
+    let glowFill: string = SymbolMetrics.PIN_HIGHLIGHTED_FILL_COLOR;
 
-    let headFill = isConnected ? SymbolMetrics.PIN_CONNECTED_STROKE_COLOR : '#0F172A';
-    let headStroke = isConnected ? SymbolMetrics.PIN_CONNECTED_STROKE_COLOR : SymbolMetrics.PIN_STROKE_COLOR;
+    let headFill: string = isConnected ? SymbolMetrics.PIN_CONNECTED_STROKE_COLOR : SCHEMATIC_THEME.colors.canvasBg;
+    let headStroke: string = isConnected ? SymbolMetrics.PIN_CONNECTED_STROKE_COLOR : SymbolMetrics.PIN_STROKE_COLOR;
     let headStrokeWidth = SymbolMetrics.PIN_STROKE_WIDTH;
     let headRadius = isConnected ? 2.5 : SymbolMetrics.PIN_RADIUS;
 

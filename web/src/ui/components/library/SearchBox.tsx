@@ -8,14 +8,14 @@ interface SearchBoxProps {
 
 export const SearchBox: React.FC<SearchBoxProps> = ({ value, onChange }) => {
   return (
-    <div className="h-8 px-2.5 rounded-lg bg-[#0d1424] border border-[#1d2942] focus-within:border-cyan-500/45 flex items-center gap-2 transition-colors">
-      <Search className="w-3 h-3 text-slate-500 shrink-0 pointer-events-none" />
+    <div className="min-h-[34px] h-[34px] px-2.5 rounded-lg bg-[#0d1424] border border-[#1d2942] focus-within:border-[#38BDF8]/60 flex items-center gap-2 shrink-0 transition-colors">
+      <Search className="w-3.5 h-3.5 text-slate-500 shrink-0 pointer-events-none" />
       <input
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder="Search resistor, LED, MCU..."
-        className="w-full bg-transparent border-none outline-none text-[11px] text-slate-100 placeholder:text-slate-500"
+        className="flex-1 min-w-0 h-full bg-transparent border-none outline-none p-0 m-0 text-[11.5px] leading-normal text-slate-100 placeholder:text-slate-500"
       />
       {value && (
         <button

@@ -190,6 +190,7 @@ export class SelectionTool implements Tool {
       }
 
       const movedIds = new Set(this.draggedComponents.map(item => item.comp.id));
+      workspace.draggingComponentIds = Array.from(movedIds);
       if (workspace.wireManager) {
         for (const w of workspace.wireManager.getWires()) {
           if ((movedIds.has(w.from) || movedIds.has(w.to)) && w.bendPoints && w.bendPoints.length > 0) {
@@ -210,7 +211,7 @@ export class SelectionTool implements Tool {
         // Update pin world positions accurately (accounting for SVG center & rotation)
         item.comp.pins.forEach(pin => {
           const pinDef = pin.definition as any;
-          const worldPinPos = resolvePinWorldPosition(item.comp, { name: pin.name });
+          const worldPinPos = resolvePinWorldPosition(item.comp, { name: pin.name }, workspace.viewMode || 'schematic');
           pinDef.position = {
             x: worldPinPos.x,
             y: worldPinPos.y,
@@ -260,6 +261,7 @@ export class SelectionTool implements Tool {
         workspace.commandManager.execute(cmd);
       }
       this.draggedComponents = [];
+      workspace.draggingComponentIds = [];
     }
 
     if (this.isSelectingBox && this.selectionBox) {
@@ -379,7 +381,7 @@ export class SelectionTool implements Tool {
       // Restore pin positions
       item.comp.pins.forEach(pin => {
         const pinDef = pin.definition as any;
-        const worldPinPos = resolvePinWorldPosition(item.comp, { name: pin.name });
+        const worldPinPos = resolvePinWorldPosition(item.comp, { name: pin.name }, ctx.workspace.viewMode || 'schematic');
         pinDef.position = {
           x: worldPinPos.x,
           y: worldPinPos.y,
@@ -388,6 +390,7 @@ export class SelectionTool implements Tool {
     });
     this.draggedComponents = [];
     this.hasDragged = false;
+    ctx.workspace.draggingComponentIds = [];
     ctx.onUpdate();
   }
 
@@ -400,7 +403,7 @@ export class SelectionTool implements Tool {
     const { workspace } = ctx;
 
     const getComponentBounds = (comp: Component) => {
-      return getComponentWorkspaceBounds(comp, true);
+      return getComponentWorkspaceBounds(comp, true, workspace.viewMode || 'schematic');
     };
 
     const box = {

@@ -42,6 +42,47 @@ export function sanitizeProjectFilename(
   return `${slug || 'project'}.${cleanExt}`;
 }
 
+export function normalizeProjectName(name: string): string {
+  return (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function isDuplicateProjectName(
+  candidateName: string,
+  existingNames: Iterable<string>,
+  excludeName?: string
+): boolean {
+  const target = normalizeProjectName(candidateName);
+  if (!target) return false;
+  const excluded = excludeName !== undefined ? normalizeProjectName(excludeName) : null;
+  for (const existing of existingNames) {
+    const normalized = normalizeProjectName(existing);
+    if (!normalized) continue;
+    if (excluded !== null && normalized === excluded) continue;
+    if (normalized === target) return true;
+  }
+  return false;
+}
+
+export function makeUniqueProjectName(
+  baseName: string,
+  existingNames: Iterable<string>
+): string {
+  const cleanBase = (baseName || '').trim() || 'Untitled Project';
+  const taken = new Set<string>();
+  for (const name of existingNames) {
+    const normalized = normalizeProjectName(name);
+    if (normalized) taken.add(normalized);
+  }
+  if (!taken.has(normalizeProjectName(cleanBase))) {
+    return cleanBase;
+  }
+  let counter = 2;
+  while (taken.has(normalizeProjectName(`${cleanBase} (${counter})`))) {
+    counter += 1;
+  }
+  return `${cleanBase} (${counter})`;
+}
+
 /**
  * Triggers a browser file download reliably across desktop, mobile Safari, and sandboxed iframes.
  * Defers revoking the object URL so the browser finishes reading the blob before cleanup.

@@ -122,37 +122,29 @@ describe('navigationFlow', () => {
     assert.equal(getTargetDisplayLabel('unknown_board'), 'Workspace');
   });
 
-  it('blocks workspace routes without login and preserves pending project ID', async () => {
+  it('allows anonymous users into workspace and overview routes without a forced login wall', async () => {
     const { requiresAuthForRoute, resolveAuthorizedRoute } = await import('./navigationFlow');
 
-    assert.equal(requiresAuthForRoute({ view: 'playground', projectId: 'basys3_fpga' }), true);
-    assert.equal(requiresAuthForRoute({ view: 'project_overview', projectId: 'basys3_fpga' }), true);
+    assert.equal(requiresAuthForRoute({ view: 'playground', projectId: 'basys3_fpga' }), false);
+    assert.equal(requiresAuthForRoute({ view: 'project_overview', projectId: 'basys3_fpga' }), false);
     assert.equal(requiresAuthForRoute({ view: 'entry' }), false);
     assert.equal(requiresAuthForRoute({ view: 'home' }), false);
 
-    const blocked = resolveAuthorizedRoute(
+    const anonPlayground = resolveAuthorizedRoute(
       { view: 'playground', projectId: 'basys3_fpga' },
       false
     );
-    assert.equal(blocked.allowed, false);
-    assert.deepEqual(blocked.resolvedRoute, { view: 'entry', guideId: null });
-    assert.equal(blocked.pendingProjectId, 'basys3_fpga');
+    assert.equal(anonPlayground.allowed, true);
+    assert.deepEqual(anonPlayground.resolvedRoute, { view: 'playground', projectId: 'basys3_fpga' });
+    assert.equal(anonPlayground.pendingProjectId, null);
 
-    const blockedOverview = resolveAuthorizedRoute(
+    const anonOverview = resolveAuthorizedRoute(
       { view: 'project_overview', projectId: 'basys3_fpga' },
       false
     );
-    assert.equal(blockedOverview.allowed, false);
-    assert.deepEqual(blockedOverview.resolvedRoute, { view: 'entry', guideId: null });
-    assert.equal(blockedOverview.pendingProjectId, 'basys3_fpga');
-
-    const allowed = resolveAuthorizedRoute(
-      { view: 'playground', projectId: 'basys3_fpga' },
-      true
-    );
-    assert.equal(allowed.allowed, true);
-    assert.deepEqual(allowed.resolvedRoute, { view: 'playground', projectId: 'basys3_fpga' });
-    assert.equal(allowed.pendingProjectId, null);
+    assert.equal(anonOverview.allowed, true);
+    assert.deepEqual(anonOverview.resolvedRoute, { view: 'project_overview', projectId: 'basys3_fpga' });
+    assert.equal(anonOverview.pendingProjectId, null);
 
     const publicRoute = resolveAuthorizedRoute({ view: 'privacy' }, false);
     assert.equal(publicRoute.allowed, true);

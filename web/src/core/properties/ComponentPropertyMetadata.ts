@@ -493,54 +493,39 @@ const currentSourceSchema: ComponentPropertySchema[] = [
   { key: 'maxVoltage', displayName: 'Max Voltage', type: 'voltage', defaultValue: '35V', unit: 'V', category: 'Electrical', editable: true, description: 'Compliance voltage limit', target: 'PROPERTY' },
 ];
 
-const opampSchema: ComponentPropertySchema[] = [
-  { key: 'v_max', displayName: 'Supply Max V', type: 'voltage', defaultValue: '15V', unit: 'V', category: 'Electrical', editable: true, description: 'Maximum supply rail voltage', target: 'PROPERTY' },
-  { key: 'gain', displayName: 'Open-Loop Gain', type: 'number', defaultValue: 100000, category: 'Electrical', editable: true, description: 'Differential voltage gain', target: 'PROPERTY' },
-];
-
-const meterSchema: ComponentPropertySchema[] = [
-  { key: 'range', displayName: 'Range', type: 'text', defaultValue: 'Auto', category: 'Electrical', editable: true, description: 'Measurement range', target: 'PROPERTY' },
+const controlledSourceSchema: ComponentPropertySchema[] = [
+  { key: 'gain', displayName: 'Gain', type: 'number', defaultValue: 1, category: 'Electrical', editable: true, description: 'Dependent source gain factor', target: 'PROPERTY' },
 ];
 
 const transformerSchema: ComponentPropertySchema[] = [
-  { key: 'turnsRatio', displayName: 'Turns Ratio', type: 'text', defaultValue: '10:1', category: 'Electrical', editable: true, description: 'Primary to secondary winding turns ratio (Np:Ns)', target: 'PROPERTY' },
-  { key: 'maxCurrent', displayName: 'Max Current', type: 'current', defaultValue: '2A', unit: 'A', category: 'Electrical', editable: true, description: 'Maximum secondary winding current rating', target: 'PROPERTY' },
-  { key: 'opacity', displayName: 'Opacity', type: 'number', defaultValue: 1, minimum: 0, maximum: 1, step: 0.05, category: 'Appearance', editable: true, description: 'Visual opacity slider', target: 'PROPERTY' },
+  { key: 'turnsRatio', displayName: 'Turns Ratio', type: 'text', defaultValue: '10:1', category: 'Electrical', editable: true, description: 'Primary to secondary winding turns ratio', target: 'PROPERTY' },
+  { key: 'coupling', displayName: 'Coupling (k)', type: 'number', defaultValue: 0.99, minimum: 0.1, maximum: 1, step: 0.01, category: 'Electrical', editable: true, description: 'Magnetic coupling coefficient', target: 'PROPERTY' },
 ];
 
 const crystalSchema: ComponentPropertySchema[] = [
   { key: 'frequency', displayName: 'Frequency', type: 'frequency', defaultValue: '16MHz', unit: 'Hz', category: 'Electrical', editable: true, description: 'Resonant oscillation frequency', target: 'PROPERTY' },
-  { key: 'loadCapacitance', displayName: 'Load Cap', type: 'capacitance', defaultValue: '18pF', unit: 'F', category: 'Electrical', editable: true, description: 'Specified load capacitance', target: 'PROPERTY' },
-  { key: 'opacity', displayName: 'Opacity', type: 'number', defaultValue: 1, minimum: 0, maximum: 1, step: 0.05, category: 'Appearance', editable: true, description: 'Visual opacity slider', target: 'PROPERTY' },
-];
-
-const controlledSourceSchema: ComponentPropertySchema[] = [
-  { key: 'gain', displayName: 'Transfer Gain', type: 'number', defaultValue: 2, minimum: -1000, maximum: 1000, step: 0.5, category: 'Electrical', editable: true, description: 'Linear dependent source gain factor', target: 'PROPERTY' },
-  { key: 'maxOutput', displayName: 'Compliance Limit', type: 'text', defaultValue: '15V', category: 'Electrical', editable: true, description: 'Maximum output swing before saturation', target: 'PROPERTY' },
 ];
 
 const thyristorSchema: ComponentPropertySchema[] = [
-  { key: 'triggerCurrent', displayName: 'Gate Trigger (Igt)', type: 'current', defaultValue: '15mA', unit: 'A', category: 'Electrical', editable: true, description: 'Minimum gate current required to latch on', target: 'PROPERTY' },
-  { key: 'holdingCurrent', displayName: 'Holding Current', type: 'current', defaultValue: '10mA', unit: 'A', category: 'Electrical', editable: true, description: 'Minimum anode current to maintain conduction', target: 'PROPERTY' },
-  { key: 'vBreakover', displayName: 'Blocking Voltage', type: 'voltage', defaultValue: '400V', unit: 'V', category: 'Electrical', editable: true, description: 'Peak repetitive off-state blocking voltage', target: 'PROPERTY' },
+  { key: 'forwardVoltage', displayName: 'Forward V', type: 'voltage', defaultValue: '1.2V', unit: 'V', category: 'Electrical', editable: true, description: 'On-state forward voltage drop', target: 'PROPERTY' },
+  { key: 'holdingCurrent', displayName: 'Holding I', type: 'current', defaultValue: '10mA', unit: 'A', category: 'Electrical', editable: true, description: 'Minimum holding current', target: 'PROPERTY' },
+  { key: 'maxCurrent', displayName: 'Max Current', type: 'current', defaultValue: '5A', unit: 'A', category: 'Electrical', editable: true, description: 'Maximum continuous current', target: 'PROPERTY' },
 ];
 
 const optoSchema: ComponentPropertySchema[] = [
-  { key: 'ctr', displayName: 'Transfer Ratio (%)', type: 'number', defaultValue: 100, minimum: 10, maximum: 600, step: 10, category: 'Electrical', editable: true, description: 'Optical current transfer ratio / sensitivity', target: 'PROPERTY' },
-  { key: 'forwardVoltage', displayName: 'Emitter Vf', type: 'voltage', defaultValue: '1.2V', unit: 'V', category: 'Electrical', editable: true, description: 'IR emitter forward voltage drop', target: 'PROPERTY' },
-  { key: 'maxCurrent', displayName: 'Max Current', type: 'current', defaultValue: '50mA', unit: 'A', category: 'Electrical', editable: true, description: 'Maximum continuous collector/emitter current', target: 'PROPERTY' },
+  { key: 'forwardVoltage', displayName: 'LED Forward V', type: 'voltage', defaultValue: '1.2V', unit: 'V', category: 'Electrical', editable: true, description: 'Emitter forward voltage drop', target: 'PROPERTY' },
+  { key: 'ctr', displayName: 'CTR (%)', type: 'number', defaultValue: 100, minimum: 10, maximum: 500, step: 10, category: 'Electrical', editable: true, description: 'Current transfer ratio percentage', target: 'PROPERTY' },
+  { key: 'maxCurrent', displayName: 'Max Current', type: 'current', defaultValue: '50mA', unit: 'A', category: 'Electrical', editable: true, description: 'Maximum emitter/collector current', target: 'PROPERTY' },
+];
+
+const meterSchema: ComponentPropertySchema[] = [
+  { key: 'internalResistance', displayName: 'Internal R', type: 'resistance', defaultValue: '10M', unit: 'Ω', category: 'Electrical', editable: true, description: 'Meter input/shunt resistance', target: 'PROPERTY' },
 ];
 
 const logicGateSchema: ComponentPropertySchema[] = [
-  { key: 'logicFamily', displayName: 'Logic Family', type: 'enum', defaultValue: 'CMOS 5V', category: 'Electrical', editable: true, options: ['TTL 5V', 'CMOS 5V', 'LVCMOS 3.3V'], description: 'Switching voltage threshold standard', target: 'PROPERTY' },
-  { key: 'propagationDelay', displayName: 'Prop Delay', type: 'text', defaultValue: '10ns', unit: 's', category: 'Simulation', editable: true, description: 'Gate output propagation delay', target: 'PROPERTY' },
-  { key: 'opacity', displayName: 'Opacity', type: 'number', defaultValue: 1, minimum: 0, maximum: 1, step: 0.05, category: 'Appearance', editable: true, description: 'Visual opacity slider', target: 'PROPERTY' },
-];
-
-const sequentialSchema: ComponentPropertySchema[] = [
-  { key: 'clockEdge', displayName: 'Clock Edge', type: 'enum', defaultValue: 'rising', category: 'Simulation', editable: true, options: ['rising', 'falling'], description: 'Active clock trigger transition edge', target: 'PROPERTY' },
-  { key: 'initialState', displayName: 'Reset State', type: 'enum', defaultValue: '0', category: 'Simulation', editable: true, options: ['0', '1'], description: 'Initial output state at power-up', target: 'PROPERTY' },
-  { key: 'logicFamily', displayName: 'Logic Family', type: 'enum', defaultValue: 'CMOS 5V', category: 'Electrical', editable: true, options: ['TTL 5V', 'CMOS 5V', 'LVCMOS 3.3V'], description: 'Logic supply voltage standard', target: 'PROPERTY' },
+  { key: 'icPartNumber', displayName: 'IC Part Number', type: 'text', defaultValue: '', category: 'Metadata', editable: true, description: 'Standard 74xx/CMOS IC part number (e.g. 7400, 7401, 7408)', target: 'PROPERTY' },
+  { key: 'propagationDelay', displayName: 'Prop Delay', type: 'text', defaultValue: '10ns', category: 'Simulation', editable: true, description: 'Gate switching propagation delay', target: 'PROPERTY' },
+  { key: 'vcc', displayName: 'Logic VCC', type: 'voltage', defaultValue: '5V', unit: 'V', category: 'Electrical', editable: true, description: 'Logic high supply rail voltage', target: 'PROPERTY' },
 ];
 
 const fpgaTargetSchema: ComponentPropertySchema[] = [
@@ -577,6 +562,7 @@ const schemaRegistry: Record<string, ComponentPropertySchema[]> = {
   spst_switch: switchSchema,
   push_button: switchSchema,
   capacitor: capacitorSchema,
+  capacitor_electrolytic: capacitorSchema,
   capacitor_analog: capacitorSchema,
   inductor: inductorSchema,
   inductor_analog: inductorSchema,
@@ -617,10 +603,6 @@ const schemaRegistry: Record<string, ComponentPropertySchema[]> = {
   spst_relay: relaySchema,
   spdt_relay: relaySchema,
   dpdt_relay: relaySchema,
-  opamp: opampSchema,
-  op_amp: opampSchema,
-  comparator: opampSchema,
-  instrumentation_amp: opampSchema,
   voltmeter_analog: meterSchema,
   ammeter_analog: meterSchema,
   buffer: logicGateSchema,
@@ -632,24 +614,195 @@ const schemaRegistry: Record<string, ComponentPropertySchema[]> = {
   xor: logicGateSchema,
   xnor: logicGateSchema,
   tri_state_buffer: logicGateSchema,
-  sr_latch: sequentialSchema,
-  d_latch: sequentialSchema,
-  jk_latch: sequentialSchema,
-  d_flip_flop: sequentialSchema,
-  jk_flip_flop: sequentialSchema,
-  t_flip_flop: sequentialSchema,
-  ms_d_flip_flop: sequentialSchema,
-  ms_jk_flip_flop: sequentialSchema,
-  register_4bit: sequentialSchema,
-  register_8bit: sequentialSchema,
-  shift_register: sequentialSchema,
-  universal_shift_register: sequentialSchema,
-  binary_counter: sequentialSchema,
-  bcd_counter: sequentialSchema,
   basys3: fpgaTargetSchema,
+  digital_clock: [
+    { key: 'frequency', displayName: 'Frequency', type: 'number', category: 'Simulation', editable: true, target: 'PROPERTY', defaultValue: 1 },
+    {
+      key: 'frequencyUnit',
+      displayName: 'Unit',
+      type: 'enum',
+      category: 'Simulation',
+      editable: true,
+      target: 'PROPERTY',
+      defaultValue: 'kHz',
+      options: [
+        { label: 'Hz', value: 'Hz' },
+        { label: 'kHz', value: 'kHz' },
+        { label: 'MHz', value: 'MHz' },
+      ],
+    },
+    { key: 'dutyCyclePct', displayName: 'Duty Cycle (%)', type: 'number', category: 'Simulation', editable: true, target: 'PROPERTY', defaultValue: 50 },
+    { key: 'logicHighV', displayName: 'Logic High (V)', type: 'number', category: 'Electrical', editable: true, target: 'PROPERTY', defaultValue: 5 },
+  ],
+  vcc: [
+    { key: 'voltage', displayName: 'Rail Voltage (V)', type: 'number', category: 'Electrical', editable: true, target: 'PROPERTY', defaultValue: 5 },
+  ],
+  logic_toggle: [
+    {
+      key: 'logicState',
+      displayName: 'Logic State',
+      type: 'enum',
+      category: 'Simulation',
+      editable: true,
+      target: 'PROPERTY',
+      defaultValue: 0,
+      options: [
+        { label: '0 (LOW)', value: 0 },
+        { label: '1 (HIGH)', value: 1 },
+      ],
+    },
+    { key: 'logicHighV', displayName: 'High Level (V)', type: 'number', category: 'Electrical', editable: true, target: 'PROPERTY', defaultValue: 5 },
+  ],
+  spdt_switch: [
+    {
+      key: 'activeThrow',
+      displayName: 'Active Throw',
+      type: 'enum',
+      category: 'Simulation',
+      editable: true,
+      target: 'PROPERTY',
+      defaultValue: 'A',
+      options: [
+        { label: 'Throw A (Top)', value: 'A' },
+        { label: 'Throw B (Bottom)', value: 'B' },
+      ],
+    },
+  ],
+  cro_probe: [
+    {
+      key: 'channel',
+      displayName: 'CRO Channel',
+      type: 'enum',
+      category: 'General',
+      editable: true,
+      target: 'PROPERTY',
+      defaultValue: 'CH1',
+      options: [
+        { label: 'CH1 (Amber)', value: 'CH1' },
+        { label: 'CH2 (Cyan)', value: 'CH2' },
+        { label: 'CH3 (Emerald)', value: 'CH3' },
+        { label: 'CH4 (Rose)', value: 'CH4' },
+      ],
+    },
+  ],
+  logic_analyzer_probe: [
+    { key: 'channel', displayName: 'Channel Name', type: 'text', category: 'General', editable: true, target: 'PROPERTY', defaultValue: 'D0' },
+  ],
+  op_amp: [
+    { key: 'openLoopGain', displayName: 'Open-Loop Gain (Aol)', type: 'number', category: 'Electrical', editable: true, target: 'PROPERTY', defaultValue: 200000 },
+    { key: 'inputImpedance', displayName: 'Input Impedance (Rin)', type: 'text', category: 'Electrical', editable: true, target: 'PROPERTY', defaultValue: '2 MΩ' },
+    { key: 'outputImpedance', displayName: 'Output Impedance (Rout)', type: 'text', category: 'Electrical', editable: true, target: 'PROPERTY', defaultValue: '75 Ω' },
+    { key: 'supplyVoltage', displayName: 'Supply (±V)', type: 'number', category: 'Electrical', editable: true, target: 'PROPERTY', defaultValue: 15 },
+    { key: 'showSupplyRails', displayName: 'Show V+ / V− Rails', type: 'boolean', category: 'Appearance', editable: true, target: 'PROPERTY', defaultValue: false },
+  ],
+  buzzer: [
+    { key: 'toneHz', displayName: 'Tone Freq (Hz)', type: 'number', category: 'Simulation', editable: true, target: 'PROPERTY', defaultValue: 2400 },
+    { key: 'thresholdV', displayName: 'Trigger (V)', type: 'number', category: 'Electrical', editable: true, target: 'PROPERTY', defaultValue: 2.5 },
+  ],
+  logic_lamp: [
+    { key: 'thresholdV', displayName: 'Threshold (V)', type: 'number', category: 'Electrical', editable: true, target: 'PROPERTY', defaultValue: 2.0 },
+  ],
+  seven_segment: [
+    {
+      key: 'commonMode',
+      displayName: 'Configuration',
+      type: 'enum',
+      category: 'Electrical',
+      editable: true,
+      target: 'PROPERTY',
+      defaultValue: 'cathode',
+      options: [
+        { label: 'Common Cathode', value: 'cathode' },
+        { label: 'Common Anode', value: 'anode' },
+      ],
+    },
+  ],
+  port: [
+    {
+      key: 'name',
+      displayName: 'Port Name',
+      type: 'text',
+      category: 'General',
+      editable: true,
+      target: 'PROPERTY',
+      defaultValue: 'P1',
+      description: 'Unique pin label shown on the packaged IC symbol.',
+    },
+    {
+      key: 'direction',
+      displayName: 'Direction',
+      type: 'enum',
+      category: 'Electrical',
+      editable: true,
+      target: 'PROPERTY',
+      defaultValue: 'BIDIR',
+      options: [
+        { label: 'IN', value: 'IN' },
+        { label: 'OUT', value: 'OUT' },
+        { label: 'BIDIR', value: 'BIDIR' },
+      ],
+      description: 'Signal direction for validation and pin ordering.',
+    },
+    {
+      key: 'side',
+      displayName: 'IC Side',
+      type: 'enum',
+      category: 'Appearance',
+      editable: true,
+      target: 'PROPERTY',
+      defaultValue: 'left',
+      options: [
+        { label: 'Left', value: 'left' },
+        { label: 'Right', value: 'right' },
+        { label: 'Top', value: 'top' },
+        { label: 'Bottom', value: 'bottom' },
+      ],
+      description: 'Which edge of the packaged IC body displays this pin.',
+    },
+  ],
 };
 
 export function getComponentPropertySchemas(definitionId: string): ComponentPropertySchema[] {
   const normalized = definitionId.toLowerCase().trim();
   return schemaRegistry[normalized] || [];
 }
+
+/**
+ * Property keys managed by dedicated Inspector or Physical Twin controls
+ * (e.g. `Standard IC Part Number` pills) that should stay hidden from the generic `Params` editor.
+ */
+export const DEDICATED_UI_MANAGED_PARAM_KEYS: ReadonlySet<string> = new Set([
+  'icPartNumber',
+  'icGateUnit',
+  'coreType',
+  'turns',
+  'coilLengthMm',
+  'coilRadiusMm',
+  'capType',
+  'maxVoltage',
+  'voltageRating',
+  'ledColor',
+  'waveform',
+  'frequencyUnit',
+  'amplitudeVpp',
+  'dcOffsetV',
+  'phaseDeg',
+  'dutyCyclePct',
+]);
+
+export function isHiddenInspectorParamKey(
+  key: string,
+  viewMode: 'schematic' | 'physical' = 'schematic'
+): boolean {
+  if (DEDICATED_UI_MANAGED_PARAM_KEYS.has(key)) return true;
+  if (viewMode === 'physical' && key === 'powerRating') return true;
+  return false;
+}
+
+export function filterVisibleInspectorSchemas(
+  schemas: readonly ComponentPropertySchema[],
+  viewMode: 'schematic' | 'physical' = 'schematic'
+): ComponentPropertySchema[] {
+  return schemas.filter((schema) => !isHiddenInspectorParamKey(schema.key, viewMode));
+}
+

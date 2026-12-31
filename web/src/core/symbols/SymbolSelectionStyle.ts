@@ -45,14 +45,33 @@ export class SymbolSelectionStyle {
       y: bounds.y - pad,
       width: bounds.width + pad * 2,
       height: bounds.height + pad * 2,
-      fill: 'none',
+      fill: theme.fill,
       stroke: theme.stroke,
       strokeWidth: theme.strokeWidth,
-      strokeDasharray: theme.strokeDasharray,
+      strokeDasharray: theme.strokeDasharray || undefined,
       strokeOpacity: theme.strokeOpacity,
       rx: theme.rx,
       pointerEvents: 'none'
     };
+  }
+
+  /**
+   * Returns 4px square corner handle coordinates centered on the corners of the selection rect.
+   */
+  public static getCornerHandles(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    size: number = InteractionTheme.selection.cornerHandleSize
+  ): Array<{ x: number; y: number; width: number; height: number }> {
+    const half = size / 2;
+    return [
+      { x: x - half, y: y - half, width: size, height: size },
+      { x: x + width - half, y: y - half, width: size, height: size },
+      { x: x + width - half, y: y + height - half, width: size, height: size },
+      { x: x - half, y: y + height - half, width: size, height: size },
+    ];
   }
 }
 

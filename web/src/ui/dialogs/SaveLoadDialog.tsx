@@ -38,6 +38,7 @@ import {
 import {
   deleteLocalSavedProject,
   downloadProjectBlob,
+  isDuplicateProjectName,
   listLocalSavedProjects,
   parseWorkspaceLocalBundle,
   sanitizeProjectFilename,
@@ -141,7 +142,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
       refreshLocalProjects();
       const token = getDriveAccessToken();
       setHasDriveToken(Boolean(token));
-      if (token && mode === 'load') {
+      if (token && (mode === 'load' || mode === 'save')) {
         void loadDriveList(token);
       }
     }
@@ -241,8 +242,23 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
   const handleSaveToDrive = async () => {
     setErrorMsg(null);
     setSuccessMsg(null);
-    setIsDriveBusy(true);
     const cleanName = projectName.trim() || 'Untitled Project';
+    const otherDriveNames = driveProjects
+      .filter((entry) => entry.driveFolderId !== effectiveDriveFolderId)
+      .map((entry) => entry.name);
+    if (isDuplicateProjectName(cleanName, otherDriveNames)) {
+      const msg = `A Drive project named "${cleanName}" already exists. Choose a different name.`;
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'drive_save',
+        label: 'Duplicate project name',
+        detail: msg,
+        progress: 100,
+      });
+      return;
+    }
+    setIsDriveBusy(true);
     setOperation({
       status: 'running',
       action: 'drive_save',
@@ -573,6 +589,19 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
     setErrorMsg(null);
     setSuccessMsg(null);
     const cleanName = projectName.trim() || 'Untitled Project';
+    const otherLocalNames = localProjects.map((entry) => entry.name);
+    if (isDuplicateProjectName(cleanName, otherLocalNames, initialProjectName)) {
+      const msg = `A saved local project named "${cleanName}" already exists. Choose a different name.`;
+      setErrorMsg(msg);
+      setOperation({
+        status: 'error',
+        action: 'save',
+        label: 'Duplicate project name',
+        detail: msg,
+        progress: 100,
+      });
+      return;
+    }
     setOperation({
       status: 'running',
       action: 'save',
@@ -1022,10 +1051,38 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                         id="drive-project-name"
                         type="text"
                         value={projectName}
-                        onChange={(e) => setProjectName(e.target.value)}
+                        onChange={(e) => {
+                          setProjectName(e.target.value);
+                          if (errorMsg) setErrorMsg(null);
+                        }}
                         placeholder="Enter project name..."
-                        className="bg-[#141922] border border-[#1e293b] text-slate-100 text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-sky-400"
+                        aria-invalid={isDuplicateProjectName(
+                          projectName.trim() || 'Untitled Project',
+                          driveProjects
+                            .filter((entry) => entry.driveFolderId !== effectiveDriveFolderId)
+                            .map((entry) => entry.name)
+                        )}
+                        className={`bg-[#141922] border text-slate-100 text-xs rounded-lg px-3 py-2 focus:outline-none ${
+                          isDuplicateProjectName(
+                            projectName.trim() || 'Untitled Project',
+                            driveProjects
+                              .filter((entry) => entry.driveFolderId !== effectiveDriveFolderId)
+                              .map((entry) => entry.name)
+                          )
+                            ? 'border-rose-500/70 focus:border-rose-400'
+                            : 'border-[#1e293b] focus:border-sky-400'
+                        }`}
                       />
+                      {isDuplicateProjectName(
+                        projectName.trim() || 'Untitled Project',
+                        driveProjects
+                          .filter((entry) => entry.driveFolderId !== effectiveDriveFolderId)
+                          .map((entry) => entry.name)
+                      ) && (
+                        <span className="text-[10.5px] text-rose-300">
+                          A Drive project named &ldquo;{projectName.trim() || 'Untitled Project'}&rdquo; already exists. Choose a different name.
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-col gap-1">
                       <label htmlFor="drive-project-desc" className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
@@ -1178,9 +1235,34 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                         id="local-project-name"
                         type="text"
                         value={projectName}
-                        onChange={(e) => setProjectName(e.target.value)}
-                        className="bg-[#141922] border border-[#1e293b] text-slate-100 text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-cyan-500"
+                        onChange={(e) => {
+                          setProjectName(e.target.value);
+                          if (errorMsg) setErrorMsg(null);
+                        }}
+                        aria-invalid={isDuplicateProjectName(
+                          projectName.trim() || 'Untitled Project',
+                          localProjects.map((entry) => entry.name),
+                          initialProjectName
+                        )}
+                        className={`bg-[#141922] border text-slate-100 text-xs rounded-lg px-3 py-2 focus:outline-none ${
+                          isDuplicateProjectName(
+                            projectName.trim() || 'Untitled Project',
+                            localProjects.map((entry) => entry.name),
+                            initialProjectName
+                          )
+                            ? 'border-rose-500/70 focus:border-rose-400'
+                            : 'border-[#1e293b] focus:border-cyan-500'
+                        }`}
                       />
+                      {isDuplicateProjectName(
+                        projectName.trim() || 'Untitled Project',
+                        localProjects.map((entry) => entry.name),
+                        initialProjectName
+                      ) && (
+                        <span className="text-[10.5px] text-rose-300">
+                          A local project named &ldquo;{projectName.trim() || 'Untitled Project'}&rdquo; already exists. Choose a different name.
+                        </span>
+                      )}
                     </div>
                     <div className="rounded-lg bg-[#0b101b] border border-[#1e293b] p-3 flex items-center justify-between gap-2 text-[11px] text-slate-400">
                       <span>Export Filename</span>

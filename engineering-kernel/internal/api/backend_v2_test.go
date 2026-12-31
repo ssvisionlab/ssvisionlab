@@ -504,8 +504,8 @@ func TestCatalogSeparatesSingleGatesFrom74HCDIP14(t *testing.T) {
 		byID[ic.ID] = ic
 	}
 
-	// 1. All 8 single gate primitives must have schematic.shape="gate", clean ports, NO DIP-14, NO 7408 (1/4).
-	for _, gid := range []string{"and_gate", "or_gate", "nand_gate", "nor_gate", "xor_gate", "xnor_gate", "not_gate", "buffer_gate"} {
+	// 1. All single gate primitives must have schematic.shape="gate", clean ports, NO DIP-14, NO 7408 (1/4).
+	for _, gid := range []string{"cmos_not", "cmos_nand", "cmos_nor", "and_gate", "or_gate", "nand_gate", "nor_gate", "xor_gate", "xnor_gate", "not_gate", "buffer_gate"} {
 		ic, ok := byID[gid]
 		if !ok {
 			t.Fatalf("missing single gate %q in /api/catalog", gid)
@@ -516,8 +516,27 @@ func TestCatalogSeparatesSingleGatesFrom74HCDIP14(t *testing.T) {
 		if ic.Physical != nil {
 			t.Fatalf("%s: single gate must NOT have physical DIP-14 wrapper, got %+v", gid, ic.Physical)
 		}
-		if strings.Contains(ic.DisplayName, "7408") || strings.Contains(ic.DisplayName, "1/4") {
-			t.Fatalf("%s: unexpected 74xx fraction name %q", gid, ic.DisplayName)
+		if strings.Contains(ic.DisplayName, "7408") || strings.Contains(ic.DisplayName, "7400") || strings.Contains(ic.DisplayName, "1/4") {
+			t.Fatalf("%s: unexpected 74xx tag in %q", gid, ic.DisplayName)
+		}
+		if strings.HasPrefix(gid, "cmos_") && !ic.HiddenInPalette {
+			t.Fatalf("%s: expected hiddenInPalette=true for internal CMOS building block", gid)
+		}
+	}
+
+	// Verify common single-gate slug aliases resolve correctly.
+	aliasChecks := map[string]string{
+		"nand": "CMOS NAND",
+		"nor":  "CMOS NOR",
+		"not":  "CMOS NOT",
+		"and":  "AND Gate",
+		"or":   "OR Gate",
+		"xor":  "XOR Gate",
+		"xnor": "XNOR Gate",
+	}
+	for slug, wantName := range aliasChecks {
+		if got := officialICDisplayNameBySlug(slug); got != wantName {
+			t.Fatalf("alias %q resolved to %q, want %q", slug, got, wantName)
 		}
 	}
 

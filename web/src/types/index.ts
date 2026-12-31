@@ -75,6 +75,7 @@ export interface Wire {
   to: string; // componentId
   toPin: string;
   color: string;
+  colorMode?: 'auto' | 'manual';
   thickness?: number;
   
   // Sprint M4.1 Wire Data Model requirements

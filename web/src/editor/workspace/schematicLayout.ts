@@ -199,7 +199,7 @@ export function computeSchematicAutoLayout(
   }
 
   const rowCenterY = new Map<number, number>();
-  const verticalGap = 90;
+  const verticalGap = 80;
   let railCursorTop = snapValue(origin.y, snapSize);
   const maxRows = Math.max(0, ...Array.from(rowMaxHeights.keys()).map((k) => k + 1));
   for (let r = 0; r < maxRows; r++) {
@@ -210,7 +210,7 @@ export function computeSchematicAutoLayout(
 
   // Compute grid-aligned non-overlapping world positions centered on their row rails
   const result: Record<string, Point2D> = {};
-  const horizontalGap = 120;
+  const horizontalGap = 100;
   let colCursorX = snapValue(origin.x, snapSize);
 
   for (const col of orderedCols) {

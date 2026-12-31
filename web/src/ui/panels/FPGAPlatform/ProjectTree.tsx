@@ -59,11 +59,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const [showAddModal, setShowAddModal] = useState<string | null>(null);
   const [showFolderModal, setShowFolderModal] = useState(false);
   const [newFileName, setNewFileName] = useState('');
+  const [addFileError, setAddFileError] = useState<string | null>(null);
   const [newFolderName, setNewFolderName] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('blank');
 
   const [renameFilePath, setRenameFilePath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
   const [pendingDeletePath, setPendingDeletePath] = useState<string | null>(null);
 
   const toggleFolder = (folder: string) => {
@@ -119,6 +121,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       : `${newFileName.trim()}${extension}`;
 
     const path = `${folder}/${cleanName}`;
+    const targetLower = path.toLowerCase();
+    if (Object.keys(project.files).some((existing) => existing.toLowerCase() === targetLower)) {
+      setAddFileError(`"${cleanName}" already exists in ${folder}/.`);
+      return;
+    }
+    setAddFileError(null);
 
     let defaultContent = '';
     if (folder === 'hdl') {
@@ -160,19 +168,36 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     const extIdx = file.path.lastIndexOf('.');
     const pathNoExt = extIdx !== -1 ? file.path.substring(0, extIdx) : file.path;
     const ext = extIdx !== -1 ? file.path.substring(extIdx) : '';
-    const newPath = `${pathNoExt}_copy${ext}`;
+    const existingLower = new Set(Object.keys(project.files).map((p) => p.toLowerCase()));
+    let newPath = `${pathNoExt}_copy${ext}`;
+    let counter = 2;
+    while (existingLower.has(newPath.toLowerCase())) {
+      newPath = `${pathNoExt}_copy_${counter}${ext}`;
+      counter += 1;
+    }
     onCreateFile(newPath, file.content, file.isTestbench);
   };
 
   const handleRenameSubmit = (file: HDLFile) => {
-    if (!renameValue.trim()) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
     const parts = file.path.split('/');
-    parts[parts.length - 1] = renameValue.trim();
+    parts[parts.length - 1] = trimmed;
     const newPath = parts.join('/');
     if (newPath !== file.path) {
+      const targetLower = newPath.toLowerCase();
+      if (
+        Object.keys(project.files).some(
+          (existing) => existing !== file.path && existing.toLowerCase() === targetLower
+        )
+      ) {
+        setRenameError(`"${trimmed}" already exists.`);
+        return;
+      }
       onCreateFile(newPath, file.content, file.isTestbench);
       onDeleteFile(file.path);
     }
+    setRenameError(null);
     setRenameFilePath(null);
     setRenameValue('');
   };
@@ -297,15 +322,26 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                   <input
                     type="text"
                     value={newFileName}
-                    onChange={(e) => setNewFileName(e.target.value)}
+                    onChange={(e) => {
+                      setNewFileName(e.target.value);
+                      if (addFileError) setAddFileError(null);
+                    }}
                     placeholder="filename"
-                    className="w-full px-2 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100 outline-none focus:border-sky-500"
+                    className={`w-full px-2 py-1.5 text-xs bg-slate-900 border rounded text-slate-100 outline-none ${
+                      addFileError ? 'border-rose-500/70 focus:border-rose-400' : 'border-slate-700 focus:border-sky-500'
+                    }`}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleCreateFile(folder);
-                      if (e.key === 'Escape') setShowAddModal(null);
+                      if (e.key === 'Escape') {
+                        setAddFileError(null);
+                        setShowAddModal(null);
+                      }
                     }}
                     autoFocus
                   />
+                  {addFileError && (
+                    <span className="text-[10px] text-rose-300 leading-snug">{addFileError}</span>
+                  )}
 
                   {folder === 'hdl' && (
                     <select
@@ -367,18 +403,30 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           }}
                         >
                           {isRenameMode ? (
-                            <input
-                              type="text"
-                              value={renameValue}
-                              onChange={(e) => setRenameValue(e.target.value)}
-                              className="w-full px-1.5 py-0.5 text-[11px] bg-slate-900 border border-slate-700 rounded text-slate-100 outline-none focus:border-sky-500"
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleRenameSubmit(file);
-                                if (e.key === 'Escape') setRenameFilePath(null);
-                              }}
-                              onClick={(e) => e.stopPropagation()}
-                              autoFocus
-                            />
+                            <div className="w-full flex flex-col gap-0.5" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="text"
+                                value={renameValue}
+                                onChange={(e) => {
+                                  setRenameValue(e.target.value);
+                                  if (renameError) setRenameError(null);
+                                }}
+                                className={`w-full px-1.5 py-0.5 text-[11px] bg-slate-900 border rounded text-slate-100 outline-none ${
+                                  renameError ? 'border-rose-500/70 focus:border-rose-400' : 'border-slate-700 focus:border-sky-500'
+                                }`}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleRenameSubmit(file);
+                                  if (e.key === 'Escape') {
+                                    setRenameError(null);
+                                    setRenameFilePath(null);
+                                  }
+                                }}
+                                autoFocus
+                              />
+                              {renameError && (
+                                <span className="text-[9.5px] text-rose-300 leading-snug">{renameError}</span>
+                              )}
+                            </div>
                           ) : (
                             <div className="flex items-center gap-1.5 text-xs truncate flex-1 min-w-0">
                               {file.isTestbench ? (

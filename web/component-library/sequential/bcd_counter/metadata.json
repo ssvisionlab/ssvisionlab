@@ -1,5 +1,0 @@
-{
-  "Display Name": "BCD Counter",
-  "Category": "Sequential",
-  "Description": "Decade (BCD) counter counting from 0 to 9 with carry output."
-}

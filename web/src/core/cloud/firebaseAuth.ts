@@ -20,10 +20,13 @@ import {
   markGoogleTabClosed,
   readDriveTokenFromStorage,
   saveDriveTokenToStorage,
+  shouldFallbackToPkce,
   type CachedDriveToken,
 } from './tokenCache';
+export { shouldFallbackToPkce };
 
-export const SCOPES = [DRIVE_SCOPE] as const;
+export const DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+export const SCOPES = [DRIVE_SCOPE, DRIVE_APPDATA_SCOPE] as const;
 
 export interface GoogleAuthUser {
   uid: string;
@@ -205,6 +208,52 @@ function resolveValidToken(expectedUid?: string | null): string | null {
   return null;
 }
 
+export type DriveAuthEvent =
+  | { type: 'token_refreshed'; user: GoogleAuthUser; accessToken: string }
+  | { type: 'token_invalidated'; user: GoogleAuthUser | null; needsConsent: boolean }
+  | { type: 'signed_out' };
+
+type DriveAuthEventListener = (event: DriveAuthEvent) => void;
+const driveAuthEventListeners = new Set<DriveAuthEventListener>();
+let lastKnownNeedsConsent = false;
+
+export function subscribeDriveAuthEvents(listener: DriveAuthEventListener): () => void {
+  driveAuthEventListeners.add(listener);
+  return () => {
+    driveAuthEventListeners.delete(listener);
+  };
+}
+
+function emitDriveAuthEvent(event: DriveAuthEvent): void {
+  for (const listener of Array.from(driveAuthEventListeners)) {
+    try {
+      listener(event);
+    } catch {
+      // Isolate subscriber errors
+    }
+  }
+}
+
+export function getDriveNeedsConsent(): boolean {
+  return lastKnownNeedsConsent;
+}
+
+export function notifyDriveAuthInvalidated(needsConsent: boolean = false): void {
+  lastKnownNeedsConsent = needsConsent;
+  cachedTokenEntry = null;
+  clearDriveTokenFromStorage();
+  const user = auth.currentUser && !auth.currentUser.isAnonymous ? mapFirebaseUser(auth.currentUser) : null;
+  emitDriveAuthEvent({ type: 'token_invalidated', user, needsConsent });
+}
+
+export function notifyDriveTokenRefreshed(user: GoogleAuthUser, accessToken: string): void {
+  lastKnownNeedsConsent = false;
+  activeGoogleUid = user.uid;
+  markGoogleTabActive(user.uid);
+  cachedTokenEntry = saveDriveTokenToStorage(accessToken, user.uid);
+  emitDriveAuthEvent({ type: 'token_refreshed', user, accessToken: cachedTokenEntry.accessToken });
+}
+
 export function initGoogleAuth(
   onSignedIn: (user: GoogleAuthUser, accessToken: string) => void,
   onSignedOut: (userStillSignedIn: GoogleAuthUser | null) => void,
@@ -216,6 +265,16 @@ export function initGoogleAuth(
     googleSessionCloseHandlers.add(onSessionClose);
   }
 
+  const unsubEvents = subscribeDriveAuthEvents((event) => {
+    if (event.type === 'token_refreshed') {
+      onSignedIn(event.user, event.accessToken);
+    } else if (event.type === 'token_invalidated') {
+      onSignedOut(event.user);
+    } else if (event.type === 'signed_out') {
+      onSignedOut(null);
+    }
+  });
+
   const unsubAuth = onAuthStateChanged(auth, (user: User | null) => {
     if (user && !user.isAnonymous) {
       clearAnonymousTracking();
@@ -224,6 +283,7 @@ export function initGoogleAuth(
       const mapped = mapFirebaseUser(user);
       const token = resolveValidToken(user.uid);
       if (token) {
+        lastKnownNeedsConsent = false;
         onSignedIn(mapped, token);
       } else if (!isSigningIn) {
         // User remains auto-logged-in via Firebase; Drive token expired and needs a 1-click refresh.
@@ -250,6 +310,7 @@ export function initGoogleAuth(
     } else {
       activeGoogleUid = null;
       cachedTokenEntry = null;
+      lastKnownNeedsConsent = false;
       clearDriveTokenFromStorage();
       clearGoogleSessionState();
       clearAnonymousTracking();
@@ -261,6 +322,7 @@ export function initGoogleAuth(
     if (onSessionClose) {
       googleSessionCloseHandlers.delete(onSessionClose);
     }
+    unsubEvents();
     unsubAuth();
   };
 }
@@ -322,9 +384,15 @@ export async function signInWithGoogleDrive(
     }
     clearAnonymousTracking();
     const mapped = mapFirebaseUser(result.user);
+    lastKnownNeedsConsent = false;
     activeGoogleUid = mapped.uid;
     markGoogleTabActive(mapped.uid);
     cachedTokenEntry = saveDriveTokenToStorage(credential.accessToken, mapped.uid);
+    emitDriveAuthEvent({
+      type: 'token_refreshed',
+      user: mapped,
+      accessToken: cachedTokenEntry.accessToken,
+    });
     return {
       user: mapped,
       accessToken: cachedTokenEntry.accessToken,
@@ -340,7 +408,9 @@ export async function signInWithGoogleDrive(
         authDomain: auth.config.authDomain,
       });
     }
-    throw new Error(formatGoogleAuthError(err));
+    const wrapped = new Error(formatGoogleAuthError(err)) as Error & { code?: string };
+    if (code) wrapped.code = code;
+    throw wrapped;
   } finally {
     isSigningIn = false;
   }
@@ -382,12 +452,15 @@ export function clearDriveAccessToken(): void {
 export async function signOutGoogleDrive(): Promise<void> {
   activeGoogleUid = null;
   cachedTokenEntry = null;
+  lastKnownNeedsConsent = false;
   clearDriveTokenFromStorage();
   clearGoogleSessionState();
   if (auth.currentUser?.isAnonymous) {
     await deleteCurrentAnonymousAccount();
+    emitDriveAuthEvent({ type: 'signed_out' });
     return;
   }
   clearAnonymousTracking();
   await auth.signOut();
+  emitDriveAuthEvent({ type: 'signed_out' });
 }

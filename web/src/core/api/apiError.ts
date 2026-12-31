@@ -61,6 +61,7 @@ export function formatCleanApiError(
   }
 
   if (isHtmlOrCloudflareChallenge(trimmed, contentType)) {
+    const isClientStatus = status === 400 || status === 403 || status === 404;
     const isCf =
       lower.includes('just a moment') ||
       lower.includes('cf_chl_opt') ||
@@ -69,10 +70,13 @@ export function formatCleanApiError(
     return {
       message: isCf
         ? `Remote server blocked by Cloudflare protection (HTTP ${status || 403})`
-        : `Remote server returned an HTML error page (HTTP ${status || 502})`,
+        : isClientStatus
+          ? `API Error: ${status} ${statusText || 'Request failed'}`.trim()
+          : `Remote server returned an HTML error page (HTTP ${status || 502})`,
       isRateLimited: false,
       isChallenge: isCf,
-      isOffline: true,
+      // Never mark 400/403/404 as offline — only genuine upstream/rate-limit outages trip cooldown
+      isOffline: !isClientStatus,
     };
   }
 

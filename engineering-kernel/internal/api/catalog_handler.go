@@ -46,9 +46,10 @@ type CatalogOfficialIC struct {
 	Schematic     map[string]any `json:"schematic,omitempty"`
 	Physical      map[string]any `json:"physical,omitempty"`
 	Limits        map[string]any `json:"limits,omitempty"`
-	Inspectable   bool           `json:"inspectable"`
-	Visibility    string         `json:"visibility"`
-	Verified      bool           `json:"verified"`
+	Inspectable     bool           `json:"inspectable"`
+	HiddenInPalette bool           `json:"hiddenInPalette,omitempty"`
+	Visibility      string         `json:"visibility"`
+	Verified        bool           `json:"verified"`
 }
 
 type CatalogResponse struct {
@@ -153,18 +154,22 @@ func builtinOfficialICs() []CatalogOfficialIC {
 	return []CatalogOfficialIC{
 		// Level 1: CMOS Gates (from mosfet_p + mosfet_n) & Transistor Op-Amp (LM741)
 		{
-			ID: "cmos_not", DisplayName: "CMOS NOT", Category: "digital", RenderType: "ic_box",
+			ID: "cmos_not", DisplayName: "CMOS NOT", Category: "digital", RenderType: "symbol",
 			Ports: []CatalogPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
 				{Name: "VDD", Direction: "in", Side: "top", Order: 0},
 				{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
 				{Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true},
 			},
-			DefaultParams: map[string]any{"level": 1},
-			Inspectable:   true, Visibility: "public_open", Verified: true,
+			Schematic:       map[string]any{"shape": "gate"},
+			DefaultParams:   map[string]any{"level": 1},
+			Inspectable:     true,
+			HiddenInPalette: true,
+			Visibility:      "public_open",
+			Verified:        true,
 		},
 		{
-			ID: "cmos_nand", DisplayName: "CMOS NAND", Category: "digital", RenderType: "ic_box",
+			ID: "cmos_nand", DisplayName: "CMOS NAND", Category: "digital", RenderType: "symbol",
 			Ports: []CatalogPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
 				{Name: "B", Direction: "in", Side: "left", Order: 1},
@@ -172,11 +177,15 @@ func builtinOfficialICs() []CatalogOfficialIC {
 				{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
 				{Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true},
 			},
-			DefaultParams: map[string]any{"level": 1},
-			Inspectable:   true, Visibility: "public_open", Verified: true,
+			Schematic:       map[string]any{"shape": "gate"},
+			DefaultParams:   map[string]any{"level": 1},
+			Inspectable:     true,
+			HiddenInPalette: true,
+			Visibility:      "public_open",
+			Verified:        true,
 		},
 		{
-			ID: "cmos_nor", DisplayName: "CMOS NOR", Category: "digital", RenderType: "ic_box",
+			ID: "cmos_nor", DisplayName: "CMOS NOR", Category: "digital", RenderType: "symbol",
 			Ports: []CatalogPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
 				{Name: "B", Direction: "in", Side: "left", Order: 1},
@@ -184,8 +193,12 @@ func builtinOfficialICs() []CatalogOfficialIC {
 				{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
 				{Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true},
 			},
-			DefaultParams: map[string]any{"level": 1},
-			Inspectable:   true, Visibility: "public_open", Verified: true,
+			Schematic:       map[string]any{"shape": "gate"},
+			DefaultParams:   map[string]any{"level": 1},
+			Inspectable:     true,
+			HiddenInPalette: true,
+			Visibility:      "public_open",
+			Verified:        true,
 		},
 		{
 			ID: "lm741_opamp", DisplayName: "LM741 Op-Amp", Category: "analog", RenderType: "ic_box",
@@ -687,9 +700,24 @@ func normalizeICKey(s string) string {
 func officialICDisplayNameBySlug(slug string) string {
 	raw := strings.ToLower(strings.TrimSpace(slug))
 	norm := normalizeICKey(slug)
-	// Explicit aliases for LM741 op-amp lookups.
-	if norm == "lm741" || norm == "opamp" || norm == "lm741_opamp" {
+	// Explicit aliases for LM741 op-amp and single logic gate slugs.
+	switch norm {
+	case "lm741", "opamp", "lm741_opamp":
 		return "LM741 Op-Amp"
+	case "not", "not_gate", "inverter", "inv", "cmos_not":
+		return "CMOS NOT"
+	case "nand", "nand_gate", "cmos_nand":
+		return "CMOS NAND"
+	case "nor", "nor_gate", "cmos_nor":
+		return "CMOS NOR"
+	case "and", "and_gate":
+		return "AND Gate"
+	case "or", "or_gate":
+		return "OR Gate"
+	case "xor", "xor_gate":
+		return "XOR Gate"
+	case "xnor", "xnor_gate":
+		return "XNOR Gate"
 	}
 	for _, ic := range builtinOfficialICs() {
 		if strings.ToLower(ic.ID) == raw || normalizeICKey(ic.ID) == norm ||

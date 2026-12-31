@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "ssvisionlab",
     "public": "dist",
     "ignore": [
       "firebase.json",

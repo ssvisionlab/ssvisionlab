@@ -635,27 +635,8 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
     );
   };
 
-  const renderRightSlide = (onClose?: () => void) => (
+  const renderRightSlide = () => (
     <div className="w-[264px] h-full bg-[#0b101b] border-l border-[#1e293b] flex flex-col text-slate-200 select-none shrink-0">
-      <div className="h-10 px-3 border-b border-[#1e293b] bg-[#080c15] flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <Cpu className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200 truncate">
-            Target Inspector
-          </span>
-        </div>
-        {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Right Slide"
-            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 border-none bg-transparent cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
-      </div>
-
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
         <div className="rounded-xl bg-[#11192b] border border-[#22304a] p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -985,7 +966,7 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
         {/* Desktop Right Slide Inspector */}
         {isDesktopRightOpen && (
           <div className="hidden md:flex h-full shrink-0" data-testid="desktop-mcu-right-slide">
-            {renderRightSlide(() => setIsDesktopRightOpen(false))}
+            {renderRightSlide()}
           </div>
         )}
 
@@ -1000,7 +981,7 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
               data-testid="mobile-mcu-right-drawer"
               className="md:hidden absolute inset-y-0 right-0 z-40 flex h-full max-w-[85vw] shadow-2xl"
             >
-              {renderRightSlide(() => setIsMobileRightOpen(false))}
+              {renderRightSlide()}
             </div>
           </>
         )}

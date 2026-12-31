@@ -16,6 +16,11 @@ import { SaveLoadDialog } from '../dialogs/SaveLoadDialog';
 import { EmbeddedPlatformIDE } from './EmbeddedPlatform/EmbeddedPlatformIDE';
 
 import { GenericComponentDefinitionLoader } from '../../core/registry/GenericComponentDefinitionLoader';
+import { registerPortPrimitive } from '../../electronics/customIc/customIcSchema';
+import { registerLabPrimitives } from '../../electronics/primitives/labPrimitives';
+import { preloadLocalCustomIcs } from '../../electronics/customIc/customIcService';
+import { loadCatalogWithCache } from '../../storage/catalogClient';
+import { saveProjectRecord } from '../../storage/localVault';
 import { SimulationEngine } from '../../electronics/simulation/SimulationEngine';
 import { SimulationKernel } from '../../electronics/simulation/SimulationKernel';
 import { useWorkspaceManager } from '../../core/services/WorkspaceContext';
@@ -67,6 +72,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
     reg.registerCategory({ id: 'power', displayName: 'Power' });
     reg.registerCategory({ id: 'arithmetic', displayName: 'Arithmetic' });
     reg.registerCategory({ id: 'sequential', displayName: 'Sequential' });
+    reg.registerCategory({ id: 'memory', displayName: 'Memory' });
     reg.registerCategory({ id: 'sources', displayName: 'Sources' });
     reg.registerCategory({ id: 'semiconductors', displayName: 'Semiconductors' });
     reg.registerCategory({ id: 'transistors', displayName: 'Transistors' });
@@ -92,6 +98,11 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
       } as any);
     }
 
+    reg.registerCategory({ id: 'custom_ics', displayName: 'Custom ICs' });
+    registerPortPrimitive(reg);
+    registerLabPrimitives(reg);
+    preloadLocalCustomIcs(reg);
+
     return {
       registry: reg,
       assetLoader: loader,
@@ -104,10 +115,25 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
     };
   }, []);
 
-  // Load parallel generic components from the new component-library
+  // App Shell / Project States (Part 1)
+  const [updateTrigger, setUpdateTrigger] = useState(0);
+  const triggerUpdate = React.useCallback(() => setUpdateTrigger(prev => prev + 1), []);
+
+  // Load parallel generic components from component-library & dynamic IC catalog from /api/catalog
   useEffect(() => {
-    GenericComponentDefinitionLoader.getInstance().loadAndRegisterAll(registry);
-  }, [registry]);
+    let cancelled = false;
+    Promise.allSettled([
+      GenericComponentDefinitionLoader.getInstance().loadAndRegisterAll(registry),
+      loadCatalogWithCache(registry),
+    ]).then(() => {
+      if (!cancelled) {
+        triggerUpdate();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [registry, triggerUpdate]);
 
   const { activeWorkspace, setWorkspace } = useWorkspaceManager();
   const activeProjectId = useProjectStore((state) => state.activeProjectId);
@@ -124,7 +150,6 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
   }, [activeProjectId, setWorkspace, workspace]);
 
   // App Shell / Project States (Part 1)
-  const [updateTrigger, setUpdateTrigger] = useState(0);
   const [projectName, setProjectName] = useState('Untitled Project');
   const [saveLoadOpen, setSaveLoadOpen] = useState(false);
   const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | 'new' | 'delete'>('save');
@@ -217,14 +242,14 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
   // Simulation states
   const [isSimulating, setIsSimulatingState] = useState(false);
 
-  const setIsSimulating = (simulating: boolean) => {
+  const setIsSimulating = React.useCallback((simulating: boolean) => {
     const simEngine = SimulationEngine.getInstance();
     if (simulating) {
       simEngine.run();
     } else {
       simEngine.stop();
     }
-  };
+  }, []);
 
   // Toast notifications state
   const [toasts, setToasts] = useState<Array<{
@@ -254,8 +279,6 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
 
     return unsub;
   }, [workspace]);
-
-  const triggerUpdate = React.useCallback(() => setUpdateTrigger(prev => prev + 1), []);
 
   // Listen to board selection and switch workspace / open embedded IDE (Part 2, 3, 6)
   useEffect(() => {
@@ -299,23 +322,34 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
   // Kernel states synchronization
   useEffect(() => {
     const kernel = SimulationKernel.getInstance();
-    
-    const handleEvent = (_event: any) => {
+
+    const syncStateFromKernel = (shouldRender = true) => {
       const state = kernel.getState();
-      setIsSimulatingState(state === 'RUNNING' || state === 'PAUSED' || state === 'STEPPING');
-      triggerUpdate();
+      const nextSimulating = state === 'RUNNING' || state === 'PAUSED' || state === 'STEPPING';
+      setIsSimulatingState((prev) => (prev === nextSimulating ? prev : nextSimulating));
+      if (shouldRender) {
+        triggerUpdate();
+      }
     };
 
-    // Initialize state on mount/re-render
-    const initialState = kernel.getState();
-    setIsSimulatingState(initialState === 'RUNNING' || initialState === 'PAUSED' || initialState === 'STEPPING');
+    const handleLifecycleEvent = () => {
+      syncStateFromKernel(true);
+    };
 
-    const unsubStart = kernel.addListener('SimulationStarted', handleEvent);
-    const unsubStop = kernel.addListener('SimulationStopped', handleEvent);
-    const unsubPause = kernel.addListener('SimulationPaused', handleEvent);
-    const unsubResume = kernel.addListener('SimulationResumed', handleEvent);
-    const unsubTick = kernel.addListener('TickCompleted', handleEvent);
-    const unsubReset = kernel.addListener('SimulationReset', handleEvent);
+    const handleTickEvent = () => {
+      if (kernel.getState() === 'RUNNING') {
+        syncStateFromKernel(true);
+      }
+    };
+
+    syncStateFromKernel(false);
+
+    const unsubStart = kernel.addListener('SimulationStarted', handleLifecycleEvent);
+    const unsubStop = kernel.addListener('SimulationStopped', handleLifecycleEvent);
+    const unsubPause = kernel.addListener('SimulationPaused', handleLifecycleEvent);
+    const unsubResume = kernel.addListener('SimulationResumed', handleLifecycleEvent);
+    const unsubTick = kernel.addListener('TickCompleted', handleTickEvent);
+    const unsubReset = kernel.addListener('SimulationReset', handleLifecycleEvent);
 
     return () => {
       unsubStart();
@@ -326,6 +360,9 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
       unsubReset();
     };
   }, [triggerUpdate]);
+
+  const componentCount = workspace.componentManager.getAllComponents().length;
+  const wireCount = workspace.wireManager ? workspace.wireManager.getWires().length : 0;
 
   // Run simulation solver on updates or simulation toggle
   useEffect(() => {
@@ -363,27 +400,27 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
 
     workspace.emit('stateRestore', { reason: 'simulation' });
   }, [
-    isSimulating, 
-    workspace, 
-    netlist, 
-    scheduler, 
-    workspace.componentManager.getAllComponents().length, 
-    workspace.wireManager ? workspace.wireManager.getWires().length : 0
+    isSimulating,
+    workspace,
+    netlist,
+    scheduler,
+    componentCount,
+    wireCount,
   ]);
 
   const handleSaveBeforeLeave = React.useCallback((): boolean => {
     try {
       const draftKey = `ssvisionlab_draft_${activeProjectId || 'default'}`;
       const serialized = ProjectSerializer.serialize(workspace, projectName, 'Saved draft before leaving.');
-      window.localStorage.setItem(
-        draftKey,
-        JSON.stringify({
-          projectName,
-          savedAt: new Date().toISOString(),
-          workspaceData: serialized,
-          embeddedProject: activeWorkspace === 'microcontroller' ? embeddedProject : null,
-        })
-      );
+      const payload = {
+        id: activeProjectId || 'default',
+        projectName,
+        savedAt: new Date().toISOString(),
+        workspaceData: serialized,
+        embeddedProject: activeWorkspace === 'microcontroller' ? embeddedProject : null,
+      };
+      window.localStorage.setItem(draftKey, JSON.stringify(payload));
+      void saveProjectRecord(payload.id, payload, { name: projectName });
       setLastSavedCircuitSnapshot(computeCircuitSnapshot());
       return true;
     } catch {

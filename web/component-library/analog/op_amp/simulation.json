@@ -1,7 +1,0 @@
-{
-  "Simulation Model": "OPAMP",
-  "parameters": {
-    "Aol": "open_loop_gain",
-    "Gbw": "gain_bandwidth"
-  }
-}

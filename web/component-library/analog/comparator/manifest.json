@@ -1,6 +1,0 @@
-{
-  "id": "comparator",
-  "version": "1.0.0",
-  "category": "Analog",
-  "tags": ["comparator", "voltage", "schmitt", "trigger", "analog", "threshold"]
-}

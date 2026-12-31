@@ -2,6 +2,13 @@ import { SimulationClassRef } from './ComponentDefinition';
 import { UnifiedComponentDefinition } from './ComponentDefinitionLoader';
 import { SVGGeometryAnalyzer } from '../svg/SVGGeometryAnalyzer';
 import { AsyncValueCache, fetchWithRetry, runWithConcurrency } from './loaderFetchUtils';
+import {
+  IcBlockLayout,
+  buildStandardIcBlockLayout,
+  humanizeComponentId,
+  isMultiPinIcDefinition,
+  renderStandardIcBlockSvg,
+} from '../../editor/workspace/schematicTheme';
 
 /**
  * Interface representing a validation error for a loaded component file.
@@ -52,6 +59,7 @@ export class GenericComponentDefinitionLoader {
   private readonly validationReports = new Map<string, ValidationReport>();
   private readonly fileCache = new AsyncValueCache<any>();
   private readonly definitionCache = new AsyncValueCache<UnifiedComponentDefinition>();
+  private readonly pendingById = new Map<string, Promise<UnifiedComponentDefinition | null>>();
   private loadAllPromise: Promise<UnifiedComponentDefinition[]> | null = null;
 
   private constructor() {}
@@ -320,10 +328,10 @@ export class GenericComponentDefinitionLoader {
         }
       });
 
-      if (pinCount > 0) {
-        pinAlignmentScore = Math.round((alignedPins / pinCount) * 100);
-      } else if (circleCount === 0) {
+      if (circleCount === 0) {
         pinAlignmentScore = 100;
+      } else if (pinCount > 0) {
+        pinAlignmentScore = Math.round((alignedPins / pinCount) * 100);
       } else {
         pinAlignmentScore = 0;
       }
@@ -404,7 +412,7 @@ export class GenericComponentDefinitionLoader {
     }
 
     // 2. Map new specification format to UnifiedComponentDefinition
-    const mappedDisplayName = metadata?.['Display Name'] || manifest?.id || 'Generic Component';
+    const mappedDisplayName = metadata?.['Display Name'] || humanizeComponentId(manifest?.id || 'generic_component');
     const description = metadata?.['Description'] || 'A generic dynamically loaded component.';
     const tags = manifest?.tags || metadata?.Keywords || [];
 
@@ -430,7 +438,24 @@ export class GenericComponentDefinitionLoader {
       }
     }
 
-    const unifiedPins = Array.isArray(pins) ? pins.map((p: any) => {
+    let effectiveComponentSvg = componentSvg;
+    let effectivePins: any[] = Array.isArray(pins) ? pins : [];
+    const useStandardIcLayout =
+      effectivePins.length >= 3 &&
+      isMultiPinIcDefinition(manifest.id, rawCategory, effectivePins.length, (manifest as any).renderType);
+    let standardIcLayout: IcBlockLayout | null = null;
+
+    if (useStandardIcLayout) {
+      standardIcLayout = buildStandardIcBlockLayout(effectivePins);
+      effectiveComponentSvg = renderStandardIcBlockSvg(standardIcLayout);
+      effectivePins = standardIcLayout.pins.map((lp) => ({
+        ...lp.pin,
+        side: lp.side,
+        position: { x: lp.leadStart.x, y: lp.leadStart.y },
+      }));
+    }
+
+    const unifiedPins = Array.isArray(effectivePins) ? effectivePins.map((p: any) => {
       const type = p['electrical type'] || p.type || 'passive';
       const side = p.side || 'left';
       const angle = side === 'left' ? 180 : (side === 'top' ? 270 : (side === 'bottom' ? 90 : 0));
@@ -487,14 +512,29 @@ export class GenericComponentDefinitionLoader {
       packages: unifiedPackages,
       documentation: `# ${mappedDisplayName}\n\n${description}`,
       iconSvg: iconSvg,
-      componentSvg: componentSvg
+      componentSvg: effectiveComponentSvg
     };
 
     // Analyze and normalize geometry dynamically on load (ASGNE)
     try {
-      const geometry = SVGGeometryAnalyzer.analyze(componentSvg);
-      (unifiedDefinition as any).visibleBounds = geometry.visibleBounds;
-      (unifiedDefinition as any).normalizedBounds = geometry.normalizedBounds;
+      const geometry = SVGGeometryAnalyzer.analyze(effectiveComponentSvg);
+      if (standardIcLayout) {
+        (unifiedDefinition as any).visibleBounds = {
+          x: standardIcLayout.leftEdge,
+          y: standardIcLayout.topEdge,
+          width: standardIcLayout.width,
+          height: standardIcLayout.height,
+        };
+        (unifiedDefinition as any).normalizedBounds = {
+          x: standardIcLayout.viewBoxMinX,
+          y: standardIcLayout.viewBoxMinY,
+          width: standardIcLayout.viewBoxWidth,
+          height: standardIcLayout.viewBoxHeight,
+        };
+      } else {
+        (unifiedDefinition as any).visibleBounds = geometry.visibleBounds;
+        (unifiedDefinition as any).normalizedBounds = geometry.normalizedBounds;
+      }
     } catch (e) {
       console.warn(`ASGNE failed to analyze geometry for component ${manifest.id}:`, e);
     }
@@ -541,6 +581,142 @@ export class GenericComponentDefinitionLoader {
   }
 
   /**
+   * Loads and parses component relative folder paths from /component-library/index.json.
+   */
+  private async loadIndexPaths(): Promise<string[]> {
+    const paths: string[] = [];
+    try {
+      const data = await this.fetchFile('/component-library', 'index.json', true);
+      if (Array.isArray(data)) {
+        for (const item of data) {
+          if (typeof item === 'string') {
+            paths.push(item);
+          } else if (item && typeof item === 'object' && typeof item.path === 'string') {
+            paths.push(item.path);
+          }
+        }
+      } else if (data && typeof data === 'object') {
+        const components = data.components || data.library;
+        if (Array.isArray(components)) {
+          for (const item of components) {
+            if (typeof item === 'string') {
+              paths.push(item);
+            } else if (item && typeof item === 'object' && typeof item.path === 'string') {
+              paths.push(item.path);
+            }
+          }
+        } else if (typeof data.path === 'string') {
+          paths.push(data.path);
+        }
+      }
+    } catch (err) {
+      console.warn('Could not load library index.json. Empty library fallback.', err);
+    }
+    return paths;
+  }
+
+  /**
+   * Registers a single component definition into the registry from a relative library path.
+   */
+  private async loadAndRegisterPath(
+    registry: any,
+    relativePath: string,
+    customSimClass?: SimulationClassRef
+  ): Promise<UnifiedComponentDefinition> {
+    const folderUrl = `/component-library/${relativePath}`;
+    const def = await this.loadFromFolder(folderUrl, customSimClass);
+
+    // Map categoryId to registered ComponentCategory ID, or auto-register if missing
+    const rawCategory = def.manifest.categoryId || 'Passive';
+    const finalCategoryId = this.getOrRegisterCategory(registry, rawCategory);
+
+    // Assign the final category ID
+    (def as any).categoryId = finalCategoryId;
+    (def.manifest as any).categoryId = finalCategoryId;
+
+    // Register in registry (avoiding duplicate registration error)
+    if (!registry.getComponent(def.id)) {
+      registry.registerComponent(def);
+    }
+    return registry.getComponent(def.id) || def;
+  }
+
+  /**
+   * Ensures a single component definition is loaded and registered on demand.
+   * Prevents race conditions when loading saved projects before background library preload completes.
+   */
+  public async ensureComponentRegistered(
+    registry: any,
+    definitionId: string,
+    customSimClass?: SimulationClassRef
+  ): Promise<UnifiedComponentDefinition | null> {
+    const cleanId = (definitionId || '').trim();
+    if (!cleanId) return null;
+
+    const existing = registry.getComponent(cleanId);
+    if (existing) return existing;
+
+    const pending = this.pendingById.get(cleanId.toLowerCase());
+    if (pending) return pending;
+
+    const task = (async (): Promise<UnifiedComponentDefinition | null> => {
+      const normalizedId = cleanId.toLowerCase();
+      const paths = await this.loadIndexPaths();
+
+      // 1. Prefer exact folder basename match from index.json
+      const indexMatch = paths.find((p) => {
+        const cleaned = p.replace(/\/+$/, '');
+        const base = cleaned.split('/').pop() || '';
+        return base.toLowerCase() === normalizedId;
+      });
+
+      const candidatePaths: string[] = [];
+      if (indexMatch) {
+        candidatePaths.push(indexMatch);
+      } else {
+        // 2. Fallback to standard library category directories
+        const fallbackDirs = [
+          'sources',
+          'passive',
+          'logic',
+          'transistors',
+          'semiconductors',
+          'mcu',
+          'fpga',
+          'sensors',
+          'displays',
+          'power',
+          'instruments',
+        ];
+        for (const dir of fallbackDirs) {
+          candidatePaths.push(`${dir}/${cleanId}`);
+        }
+      }
+
+      for (const relativePath of candidatePaths) {
+        try {
+          const def = await this.loadAndRegisterPath(registry, relativePath, customSimClass);
+          if (def && registry.getComponent(cleanId)) {
+            return registry.getComponent(cleanId);
+          }
+          if (def) {
+            return def;
+          }
+        } catch {
+          // Try next candidate folder
+        }
+      }
+
+      return registry.getComponent(cleanId) || null;
+    })().finally(() => {
+      this.pendingById.delete(cleanId.toLowerCase());
+    });
+
+    this.pendingById.set(cleanId.toLowerCase(), task);
+    return task;
+  }
+
+  /**
    * Discovers and registers components listed in a library index.
    * Deduplicates concurrent invocations (e.g. React StrictMode double mounts).
    */
@@ -554,54 +730,14 @@ export class GenericComponentDefinitionLoader {
 
     this.loadAllPromise = (async () => {
       const loadedDefs: UnifiedComponentDefinition[] = [];
-      let paths: string[] = [];
-
-      // Discover components dynamically via library index.json
-      try {
-        const data = await this.fetchFile('/component-library', 'index.json', true);
-        if (Array.isArray(data)) {
-          for (const item of data) {
-            if (typeof item === 'string') {
-              paths.push(item);
-            } else if (item && typeof item === 'object' && typeof item.path === 'string') {
-              paths.push(item.path);
-            }
-          }
-        } else if (data && typeof data === 'object') {
-          const components = data.components || data.library;
-          if (Array.isArray(components)) {
-            for (const item of components) {
-              if (typeof item === 'string') {
-                paths.push(item);
-              } else if (item && typeof item === 'object' && typeof item.path === 'string') {
-                paths.push(item.path);
-              }
-            }
-          } else if (typeof data.path === 'string') {
-            paths.push(data.path);
-          }
-        }
-      } catch (err) {
-        console.warn('Could not load library index.json. Empty library fallback.', err);
-        paths = [];
-      }
+      const paths = await this.loadIndexPaths();
 
       await runWithConcurrency(paths, 2, async (relativePath) => {
         try {
-          const folderUrl = `/component-library/${relativePath}`;
-          const def = await this.loadFromFolder(folderUrl, customSimClass);
-
-          // Map categoryId to registered ComponentCategory ID, or auto-register if missing
-          const rawCategory = def.manifest.categoryId || 'Passive';
-          const finalCategoryId = this.getOrRegisterCategory(registry, rawCategory);
-
-          // Assign the final category ID
-          (def as any).categoryId = finalCategoryId;
-          (def.manifest as any).categoryId = finalCategoryId;
-
-          // Register in registry (avoiding duplicate registration error)
-          if (!registry.getComponent(def.id)) {
-            registry.registerComponent(def);
+          const alreadyRegisteredBefore = (relativePath.replace(/\/+$/, '').split('/').pop() || '');
+          const existed = alreadyRegisteredBefore ? Boolean(registry.getComponent(alreadyRegisteredBefore)) : false;
+          const def = await this.loadAndRegisterPath(registry, relativePath, customSimClass);
+          if (!existed && def) {
             loadedDefs.push(def);
           }
         } catch (err) {

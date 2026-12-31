@@ -39,6 +39,7 @@ import { resolveActiveRunAction } from './workbenchRunAction';
 import { CircuitStartModal } from '../circuit/CircuitStartModal';
 import { LeaveWorkspaceDialog } from '../../dialogs/LeaveWorkspaceDialog';
 import { SignInDialog } from '../../dialogs/SignInDialog';
+import { SignOutVaultDialog } from '../../dialogs/SignOutVaultDialog';
 import {
   getLeavePromptReason,
   type LeavePromptReason,
@@ -50,6 +51,11 @@ import {
 } from '../../../electronics/electrical/circuitVerification';
 import { type ProjectOperationState } from '../../components/OperationProgressBar';
 import { resolveTopBarActivity, type TopBarActivity } from './topBarProgress';
+import {
+  listLocalSavedProjects,
+  parseWorkspaceLocalBundle,
+} from '../../../core/utils/projectFileTransfer';
+import { ProjectSerializer } from '../../../editor/workspace/ProjectSerializer';
 
 const WorkbenchToasts: React.FC = () => {
   const { toasts, dismissToast } = useFPGAContext();
@@ -201,6 +207,8 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
     onApproved?: () => void;
   } | null>(null);
   const [isSavingForExit, setIsSavingForExit] = useState<boolean>(false);
+  const [showSignOutVaultDialog, setShowSignOutVaultDialog] = useState<boolean>(false);
+  const [isSigningOut, setIsSigningOut] = useState<boolean>(false);
 
   const hasCircuitHost = Boolean(
     workspaceContext?.workspace &&
@@ -220,16 +228,21 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
     family === 'fpga' ? fpgaHasUnsavedChanges : hasExternalUnsavedChanges;
   const isSimRunning = Boolean(workspaceContext?.isSimulating);
 
+  const setIsSimulatingRef = useRef(workspaceContext?.setIsSimulating);
+  setIsSimulatingRef.current = workspaceContext?.setIsSimulating;
+  const onConfirmLeaveRef = useRef(onConfirmLeaveWorkspace);
+  onConfirmLeaveRef.current = onConfirmLeaveWorkspace;
+
   const performLeaveWorkspace = useCallback(
     (onApproved?: () => void) => {
-      workspaceContext?.setIsSimulating?.(false);
+      setIsSimulatingRef.current?.(false);
       if (onApproved) {
         onApproved();
       } else {
-        onConfirmLeaveWorkspace?.();
+        onConfirmLeaveRef.current?.();
       }
     },
-    [workspaceContext, onConfirmLeaveWorkspace]
+    []
   );
 
   const requestLeaveWorkspace = useCallback(
@@ -262,7 +275,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
       isJobRunning,
     });
     if (!reason) {
-      void signOutGoogle();
+      setShowSignOutVaultDialog(true);
       return;
     }
     setLeaveModalState({
@@ -270,7 +283,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
       action: 'sign_out',
       destinationLabel: 'Local workspace',
     });
-  }, [fpgaHasUnsavedChanges, isJobRunning, signOutGoogle]);
+  }, [fpgaHasUnsavedChanges, isJobRunning]);
 
   useEffect(() => {
     if (!exitGuardRef) return;
@@ -304,7 +317,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
       if (leaveModalState.action === 'sign_out') {
         await handleSave();
         setLeaveModalState(null);
-        await signOutGoogle();
+        setShowSignOutVaultDialog(true);
         return;
       }
       if (family === 'fpga') {
@@ -322,24 +335,94 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
     } finally {
       setIsSavingForExit(false);
     }
-  }, [leaveModalState, family, handleSave, onSaveBeforeLeave, performLeaveWorkspace, signOutGoogle]);
+  }, [leaveModalState, family, handleSave, onSaveBeforeLeave, performLeaveWorkspace]);
 
   const handleLeaveDiscard = useCallback(() => {
     if (!leaveModalState) return;
     const { action, onApproved } = leaveModalState;
     setLeaveModalState(null);
     if (action === 'sign_out') {
-      void signOutGoogle();
+      setShowSignOutVaultDialog(true);
     } else {
       performLeaveWorkspace(onApproved);
     }
-  }, [leaveModalState, performLeaveWorkspace, signOutGoogle]);
+  }, [leaveModalState, performLeaveWorkspace]);
+
+  const handleConfirmSignOutVault = useCallback(
+    async (clearLocalData: boolean) => {
+      setIsSigningOut(true);
+      try {
+        await signOutGoogle(clearLocalData);
+        setShowSignOutVaultDialog(false);
+      } finally {
+        setIsSigningOut(false);
+      }
+    },
+    [signOutGoogle]
+  );
 
   const fullCircuitContext = hasCircuitHost ? (workspaceContext as WorkspaceContextData) : null;
   const circuitComponents = fullCircuitContext?.workspace.componentManager.getAllComponents() ?? [];
   const circuitWires = fullCircuitContext?.workspace.wireManager?.getWires() ?? [];
   const componentCount = circuitComponents.length;
   const wireCount = circuitWires.length;
+
+  const localWorkspaceFamily: 'circuit' | 'microcontroller' =
+    family === 'microcontroller' ? 'microcontroller' : 'circuit';
+  const savedWorkspaceProjects =
+    family !== 'fpga' ? listLocalSavedProjects(localWorkspaceFamily) : [];
+  const existingWorkspaceProjectNames = savedWorkspaceProjects.map((entry) => entry.name);
+
+  const handleQuickOpenSavedProject = useCallback(
+    async (recordId: string) => {
+      if (!fullCircuitContext) return;
+      const target = listLocalSavedProjects(localWorkspaceFamily).find((r) => r.id === recordId);
+      if (!target) return;
+      const parsed = parseWorkspaceLocalBundle(target.bundleJson);
+      if (!parsed.ok) {
+        showToast(parsed.error, 'error');
+        return;
+      }
+      try {
+        await ProjectSerializer.deserialize(fullCircuitContext.workspace, parsed.circuitJson);
+        if (parsed.embeddedProject && onUpdateEmbeddedProject) {
+          onUpdateEmbeddedProject(() => parsed.embeddedProject as unknown as EmbeddedProject);
+        }
+        fullCircuitContext.setProjectName(parsed.name);
+        fullCircuitContext.triggerUpdate();
+        showToast(`Loaded "${parsed.name}".`, 'success');
+      } catch (err: any) {
+        showToast(err?.message || 'Failed to load saved project.', 'error');
+      }
+    },
+    [fullCircuitContext, localWorkspaceFamily, onUpdateEmbeddedProject, showToast]
+  );
+
+  const circuitLoadedFiles =
+    fullCircuitContext &&
+    ((workspaceContext?.projectName && workspaceContext.projectName !== 'Untitled Project') ||
+      componentCount > 0 ||
+      wireCount > 0)
+      ? [
+          {
+            id: 'active-schematic',
+            name: `${workspaceContext?.projectName || 'Untitled Project'} (Schematic)`,
+            subtitle: `${componentCount} parts · ${wireCount} wires`,
+            targetTab: 'schematic',
+            isActive: true,
+          },
+        ]
+      : [];
+
+  const mcuLoadedFiles =
+    family === 'microcontroller' && embeddedProject
+      ? Object.values(embeddedProject.files || {}).map((file) => ({
+          id: file.path,
+          name: file.name,
+          subtitle: file.path,
+          targetTab: 'firmware',
+        }))
+      : [];
 
   const circuitTopologySignature = hasCircuitHost
     ? computeCircuitDesignSignature(circuitComponents, circuitWires)
@@ -359,18 +442,22 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
     if (prevFamilyRef.current !== family) {
       prevFamilyRef.current = family;
       if (family === 'circuit') {
-        workspaceContext?.setIsSimulating?.(false);
+        if (isSimRunning) {
+          setIsSimulatingRef.current?.(false);
+        }
         if (effectiveWorkspace === 'logic_simulation' && verificationStatus === 'verified') {
-          setCircuitInnerTab('logic');
+          setCircuitInnerTab((prev) => (prev === 'logic' ? prev : 'logic'));
         } else {
-          setCircuitInnerTab('overview');
+          setCircuitInnerTab((prev) => (prev === 'overview' ? prev : 'overview'));
           if (effectiveWorkspace === 'logic_simulation') {
             setWorkspace('schematic');
           }
         }
       } else if (family === 'microcontroller') {
-        workspaceContext?.setIsSimulating?.(false);
-        setMcuInnerTab('overview');
+        if (isSimRunning) {
+          setIsSimulatingRef.current?.(false);
+        }
+        setMcuInnerTab((prev) => (prev === 'overview' ? prev : 'overview'));
       }
       return;
     }
@@ -378,14 +465,16 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
     if (family !== 'circuit') return;
     if (effectiveWorkspace === 'logic_simulation') {
       if (verificationStatus === 'verified') {
-        setCircuitInnerTab('logic');
+        setCircuitInnerTab((prev) => (prev === 'logic' ? prev : 'logic'));
       } else {
-        workspaceContext?.setIsSimulating?.(false);
-        setCircuitInnerTab('schematic');
+        if (isSimRunning) {
+          setIsSimulatingRef.current?.(false);
+        }
+        setCircuitInnerTab((prev) => (prev === 'schematic' ? prev : 'schematic'));
         setWorkspace('schematic');
       }
     }
-  }, [effectiveWorkspace, family, verificationStatus, setWorkspace, workspaceContext]);
+  }, [effectiveWorkspace, family, isSimRunning, verificationStatus, setWorkspace]);
 
   const isOverview = family === 'fpga' && activeCanvasView === 'overview';
   const isFpgaStudio = family === 'fpga' && activeCanvasView !== 'overview';
@@ -477,6 +566,19 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
     return false;
   }, [fullCircuitContext, showToast]);
 
+  const enterCircuitSimulation = useCallback(
+    (startSimulation = false) => {
+      const passed = verificationStatus === 'verified' || handleVerifyCircuit();
+      if (!passed) return false;
+
+      setCircuitInnerTab('logic');
+      setWorkspace('logic_simulation');
+      if (startSimulation) workspaceContext?.setIsSimulating?.(true);
+      return true;
+    },
+    [verificationStatus, handleVerifyCircuit, setWorkspace, workspaceContext]
+  );
+
   const handleSelectInnerTab = useCallback(
     (tab: RailStudioItem) => {
       if (family === 'fpga') {
@@ -505,13 +607,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
       }
       const next = tab.view as 'overview' | 'schematic' | 'logic' | 'analysis';
       if (next === 'logic') {
-        if (verificationStatus !== 'verified') {
-          showToast('Verify design first', 'warning');
-          fullCircuitContext?.workspace.emit('selectBottomTab' as any, { tab: 'problems' });
-          return;
-        }
-        setCircuitInnerTab('logic');
-        setWorkspace('logic_simulation');
+        enterCircuitSimulation();
         return;
       }
 
@@ -528,6 +624,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
       componentCount,
       verificationStatus,
       handleVerifyCircuit,
+      enterCircuitSimulation,
       showToast,
       fullCircuitContext,
       setActivePerspective,
@@ -712,11 +809,17 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
               isOpen={true}
               workspaceLabel={familyLabel}
               targetLabel={targetLabel}
+              existingProjectNames={existingWorkspaceProjectNames}
               onCreateProject={(newName) => {
                 workspaceContext?.setProjectName?.(newName);
                 setShowCreateProjectModal(false);
                 if (onUpdateEmbeddedProject) {
                   onUpdateEmbeddedProject((prev) => ({ ...prev, name: newName }));
+                }
+                if (family === 'microcontroller') {
+                  setMcuInnerTab('board');
+                } else {
+                  setCircuitInnerTab('schematic');
                 }
               }}
               onOpenProject={() => {
@@ -736,6 +839,13 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
               projectName={workspaceContext?.projectName || 'Untitled Project'}
               componentCount={componentCount}
               wireCount={wireCount}
+              loadedFiles={circuitLoadedFiles}
+              savedProjects={savedWorkspaceProjects.map((entry) => ({
+                id: entry.id,
+                name: entry.name,
+                subtitle: `${entry.componentCount} Parts · ${entry.wireCount} Wires`,
+              }))}
+              onOpenSavedProject={(id) => void handleQuickOpenSavedProject(id)}
               verificationStatus={verificationStatus}
               isSimulating={Boolean(workspaceContext?.isSimulating)}
               onCreateProject={() => setShowCreateProjectModal(true)}
@@ -743,28 +853,12 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
               onVerifyDesign={handleVerifyCircuit}
               onSelectTab={(tabView) => {
                 if (tabView === 'logic') {
-                  if (verificationStatus !== 'verified') {
-                    showToast('Verify design first', 'warning');
-                    setCircuitInnerTab('schematic');
-                    return;
-                  }
-                  setCircuitInnerTab('logic');
-                  setWorkspace('logic_simulation');
+                  enterCircuitSimulation();
                   return;
                 }
                 setCircuitInnerTab(tabView as 'schematic' | 'analysis');
               }}
-              onPrimaryAction={() => {
-                if (verificationStatus === 'verified') {
-                  setCircuitInnerTab('logic');
-                  setWorkspace('logic_simulation');
-                  workspaceContext?.setIsSimulating?.(true);
-                } else {
-                  const passed = handleVerifyCircuit();
-                  setCircuitInnerTab(passed ? 'logic' : 'schematic');
-                  if (passed) setWorkspace('logic_simulation');
-                }
-              }}
+              onPrimaryAction={() => enterCircuitSimulation(true)}
             />
           )}
 
@@ -805,6 +899,13 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
               componentCount={componentCount}
               wireCount={wireCount}
               firmwareFileCount={embeddedProject ? Object.keys(embeddedProject.files).length : 0}
+              loadedFiles={mcuLoadedFiles}
+              savedProjects={savedWorkspaceProjects.map((entry) => ({
+                id: entry.id,
+                name: entry.name,
+                subtitle: `${entry.componentCount} Parts · ${entry.firmwareFileCount} Files`,
+              }))}
+              onOpenSavedProject={(id) => void handleQuickOpenSavedProject(id)}
               verificationStatus={verificationStatus}
               isSimulating={Boolean(workspaceContext?.isSimulating)}
               onCreateProject={() => setShowCreateProjectModal(true)}
@@ -993,6 +1094,14 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
         onSaveAndLeave={() => void handleLeaveSaveAndContinue()}
         onLeaveWithoutSaving={handleLeaveDiscard}
       />
+      <SignOutVaultDialog
+        isOpen={showSignOutVaultDialog}
+        isBusy={isSigningOut}
+        userLabel={authUser?.email || authUser?.displayName || null}
+        onCancel={() => setShowSignOutVaultDialog(false)}
+        onSignOutKeepLocal={() => void handleConfirmSignOutVault(false)}
+        onSignOutClearLocal={() => void handleConfirmSignOutVault(true)}
+      />
       <WorkbenchToasts />
     </div>
   );
@@ -1036,10 +1145,27 @@ export const FPGAWorkbench: React.FC<FPGAWorkbenchProps> = ({
   exitGuardRef,
   ...workspaceContext
 }) => {
+  const memoizedWorkspaceContext = React.useMemo(
+    () => workspaceContext,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      workspaceContext.workspace,
+      workspaceContext.registry,
+      workspaceContext.assetLoader,
+      workspaceContext.projectName,
+      workspaceContext.updateTrigger,
+      workspaceContext.triggerUpdate,
+      workspaceContext.isSimulating,
+      workspaceContext.setIsSimulating,
+      workspaceContext.selectedComponent,
+      workspaceContext.setSelectedComponent,
+    ]
+  );
+
   return (
     <FPGAWorkbenchProvider>
       <FPGAWorkbenchShell
-        workspaceContext={workspaceContext}
+        workspaceContext={memoizedWorkspaceContext}
         targetLabel={targetLabel}
         embeddedProject={embeddedProject}
         onUpdateEmbeddedProject={onUpdateEmbeddedProject}

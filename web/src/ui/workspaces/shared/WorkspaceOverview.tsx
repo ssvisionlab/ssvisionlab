@@ -11,8 +11,9 @@ import {
   Activity,
   FileCode2,
   Play,
-  ShieldCheck,
   Check,
+  ArrowRight,
+  FileText,
 } from 'lucide-react';
 import type { WorkspaceFamily } from '../../../core/services/workspaceRouting';
 import type { CircuitVerificationStatus } from '../../../electronics/electrical/circuitVerification';
@@ -27,6 +28,20 @@ export interface WorkspaceOverviewStep {
   targetTab: string;
 }
 
+export interface WorkspaceOverviewFileItem {
+  id: string;
+  name: string;
+  subtitle?: string;
+  targetTab: string;
+  isActive?: boolean;
+}
+
+export interface WorkspaceOverviewSavedProject {
+  id: string;
+  name: string;
+  subtitle: string;
+}
+
 export interface WorkspaceOverviewProps {
   workspaceFamily: Exclude<WorkspaceFamily, 'fpga'>;
   workspaceLabel: string;
@@ -35,6 +50,9 @@ export interface WorkspaceOverviewProps {
   componentCount: number;
   wireCount: number;
   firmwareFileCount?: number;
+  loadedFiles?: WorkspaceOverviewFileItem[];
+  savedProjects?: WorkspaceOverviewSavedProject[];
+  onOpenSavedProject?: (id: string) => void;
   verificationStatus: CircuitVerificationStatus;
   isSimulating: boolean;
   onSelectTab: (tabView: string) => void;
@@ -65,6 +83,9 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
   componentCount,
   wireCount,
   firmwareFileCount = 0,
+  loadedFiles = [],
+  savedProjects = [],
+  onOpenSavedProject,
   verificationStatus,
   isSimulating,
   onSelectTab,
@@ -75,6 +96,8 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
 }) => {
   const isMcu = workspaceFamily === 'microcontroller';
   const isDefaultName = !projectName || projectName === 'Untitled Project';
+  const hasLoadedProject =
+    !isDefaultName || componentCount > 0 || wireCount > 0 || loadedFiles.length > 0;
   const verificationLabel =
     verificationStatus === 'verified'
       ? 'Verified'
@@ -166,10 +189,26 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
           id: 'logic',
           stepNumber: 3,
           title: 'Live Simulation',
-          subtitle: isSimulating ? 'Simulation running' : 'Interactive probes & loads',
-          status: verificationStatus === 'verified' ? 'ready' : 'pending',
-          statusLabel: isSimulating ? 'Running' : verificationStatus === 'verified' ? 'Ready' : 'Locked',
-          targetTab: verificationStatus === 'verified' ? 'logic' : 'schematic',
+          subtitle: componentCount === 0
+            ? 'Add parts in the schematic to begin'
+            : verificationStatus === 'verified'
+              ? isSimulating ? 'Simulation running' : 'Interactive probes & loads'
+              : 'Circuit rules are checked on entry',
+          status: componentCount === 0
+            ? 'pending'
+            : verificationStatus === 'verified'
+              ? 'ready'
+              : verificationStatus === 'failed'
+                ? 'failed'
+                : 'pending',
+          statusLabel: componentCount === 0
+            ? 'Add Parts'
+            : isSimulating
+              ? 'Running'
+              : verificationStatus === 'verified'
+                ? 'Ready'
+                : 'Verify & Run',
+          targetTab: componentCount === 0 ? 'schematic' : 'logic',
         },
         {
           id: 'analysis',
@@ -192,6 +231,8 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
     <GitBranch size={22} className="text-cyan-400 shrink-0" />
   );
 
+  const forwardTab = isMcu ? 'board' : 'schematic';
+
   return (
     <div className="w-full h-full overflow-y-auto bg-[radial-gradient(ellipse_at_center,_#0d1526_0%,_#060a13_74%)] scrollbar-thin @container">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8 flex flex-col gap-5 sm:gap-6">
@@ -205,6 +246,11 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
               <span className="text-[11.5px] font-mono text-slate-400">
                 Target: {targetLabel}
               </span>
+              {hasLoadedProject && (
+                <span className="px-2 py-0.5 rounded border border-emerald-400/40 bg-emerald-500/15 text-[10px] font-bold tracking-[0.08em] uppercase text-emerald-300">
+                  Loaded
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-3 min-w-0">
@@ -215,92 +261,199 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
             </div>
 
             <p className="text-[13px] text-slate-400 leading-relaxed max-w-[650px]">
-              {isMcu
-                ? 'Manage target MCU peripherals, C firmware modules, Digital Twin external pins, and live simulation.'
-                : 'Design real-world electrical schematics, verify wire gauges & fault rules, and launch live physics simulation.'}
+              {hasLoadedProject
+                ? isMcu
+                  ? 'Project loaded. Review your firmware files below or continue directly into the Digital Twin bench.'
+                  : 'Project loaded. Review your schematic summary below or continue directly into the design canvas.'
+                : isMcu
+                  ? 'Manage target MCU peripherals, C firmware modules, Digital Twin external pins, and live simulation.'
+                  : 'Design real-world electrical schematics, verify wire gauges & fault rules, and launch live physics simulation.'}
             </p>
           </div>
 
           <div className="flex items-center gap-3 shrink-0 flex-wrap sm:flex-nowrap">
-            <button
-              type="button"
-              onClick={isDefaultName ? onCreateProject : onOpenProject}
-              className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-[#0e1525] hover:bg-[#162038] border-[#23304c] hover:border-[#34466c] text-slate-100"
-            >
-              {isDefaultName ? (
-                <>
+            {hasLoadedProject ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onOpenProject}
+                  className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-[#0e1525] hover:bg-[#162038] border-[#23304c] hover:border-[#34466c] text-slate-200"
+                >
+                  <FolderOpen size={14} className="text-slate-300" />
+                  <span>Switch Project</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onPrimaryAction}
+                  className={`h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    isMcu
+                      ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-100'
+                      : 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-100'
+                  }`}
+                >
+                  {isMcu ? (
+                    <>
+                      <span>Continue to Bench</span>
+                      <ArrowRight size={14} className="text-amber-300" />
+                    </>
+                  ) : (
+                    <>
+                      <Play size={14} className="text-emerald-300" />
+                      <span>{verificationStatus === 'verified' ? 'Start Simulation' : 'Verify & Start Simulation'}</span>
+                    </>
+                  )}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onCreateProject}
+                  className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-[#0e1525] hover:bg-[#162038] border-[#23304c] hover:border-[#34466c] text-slate-100"
+                >
                   <Plus size={14} className={isMcu ? 'text-amber-300' : 'text-cyan-300'} />
                   <span>Create / Open Project</span>
-                </>
-              ) : (
-                <>
-                  <FolderOpen size={14} className="text-slate-300" />
-                  <span>Open Project</span>
-                </>
-              )}
-            </button>
+                </button>
 
-            <button
-              type="button"
-              onClick={onPrimaryAction}
-              className={`h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                isMcu
-                  ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-100'
-                  : 'bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-400/50 text-cyan-100'
-              }`}
-            >
-              {isMcu ? (
-                <>
-                  <Play size={14} className="text-amber-300" />
-                  <span>Open Digital Twin</span>
-                </>
-              ) : verificationStatus === 'verified' ? (
-                <>
-                  <Play size={14} className="text-emerald-300" />
-                  <span>Start Simulation</span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck size={14} className="text-cyan-300" />
-                  <span>Verify & Open Canvas</span>
-                </>
-              )}
-            </button>
+                {isMcu && (
+                  <button
+                    type="button"
+                    onClick={onPrimaryAction}
+                    className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-100"
+                  >
+                    <Play size={14} className="text-amber-300" />
+                    <span>Open Digital Twin</span>
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </section>
 
-        {/* Project Quick Actions Bar Card */}
-        <section className="rounded-2xl bg-[#0b111f] border border-[#1d2942] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <FolderOpen size={16} className="text-sky-400 shrink-0" />
-            <div className="flex flex-col min-w-0">
-              <h2 className="text-[12px] font-bold uppercase tracking-[0.09em] text-white">
-                Workspace Files & Project Controls
-              </h2>
-              <span className="text-[12px] text-slate-400 truncate">
-                Create a named schematic, open an existing saved circuit, or jump directly into any studio tab.
-              </span>
+        {/* Loaded Files & Saved Projects Card */}
+        <section className="rounded-2xl bg-[#0b111f] border border-[#1d2942] p-5 flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <FolderOpen size={16} className="text-sky-400 shrink-0" />
+              <div className="flex flex-col min-w-0">
+                <h2 className="text-[12px] font-bold uppercase tracking-[0.09em] text-white">
+                  {hasLoadedProject ? 'Loaded Project Files' : 'Workspace Files & Project Controls'}
+                </h2>
+                <span className="text-[12px] text-slate-400 truncate">
+                  {hasLoadedProject
+                    ? 'Click any loaded file below to open it directly, or switch to another saved project.'
+                    : isMcu
+                      ? 'Open or create a project to access its firmware and simulation tools.'
+                      : 'Create a named schematic or open a saved circuit before verifying and simulating.'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={onCreateProject}
+                className="px-3.5 py-2 rounded-lg bg-[#141d33] hover:bg-[#1d2947] border border-[#2a3b61] text-[11.5px] font-semibold text-slate-100 cursor-pointer flex items-center gap-1.5"
+              >
+                <Plus size={13} />
+                <span>New Project</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenProject}
+                className="px-3.5 py-2 rounded-lg bg-[#0e1526] hover:bg-[#17233d] border border-[#23314f] text-[11.5px] font-semibold text-slate-200 cursor-pointer flex items-center gap-1.5"
+              >
+                <FolderOpen size={13} className="text-sky-400" />
+                <span>Load Saved</span>
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            <button
-              type="button"
-              onClick={onCreateProject}
-              className="px-3.5 py-2 rounded-lg bg-[#141d33] hover:bg-[#1d2947] border border-[#2a3b61] text-[11.5px] font-semibold text-slate-100 cursor-pointer flex items-center gap-1.5"
-            >
-              <Plus size={13} />
-              <span>New Project</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenProject}
-              className="px-3.5 py-2 rounded-lg bg-[#0e1526] hover:bg-[#17233d] border border-[#23314f] text-[11.5px] font-semibold text-slate-200 cursor-pointer flex items-center gap-1.5"
-            >
-              <FolderOpen size={13} className="text-sky-400" />
-              <span>Load Saved</span>
-            </button>
-          </div>
+          {loadedFiles.length > 0 && (
+            <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[1020px]:grid-cols-3 gap-2.5">
+              {loadedFiles.map((file) => (
+                <button
+                  key={file.id}
+                  type="button"
+                  onClick={() => onSelectTab(file.targetTab)}
+                  className="text-left rounded-xl border border-[#243558] hover:border-cyan-400/55 bg-[#0e172a] hover:bg-[#14203b] px-3.5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer min-w-0"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {isMcu ? (
+                      <FileCode2 size={15} className="text-amber-300 shrink-0" />
+                    ) : (
+                      <FileText size={15} className="text-cyan-300 shrink-0" />
+                    )}
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-[12px] font-semibold text-white truncate">
+                        {file.name}
+                      </span>
+                      {file.subtitle && (
+                        <span className="text-[10.5px] font-mono text-slate-400 truncate">
+                          {file.subtitle}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.06em] text-cyan-300 shrink-0">
+                    Open
+                    <ArrowRight size={11} />
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {savedProjects.length > 0 && (
+            <div className="flex flex-col gap-2 pt-3 border-t border-[#182235]">
+              <span className="text-[10px] font-bold uppercase tracking-[0.09em] text-slate-400">
+                Saved in This Browser
+              </span>
+              <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[1020px]:grid-cols-3 gap-2.5">
+                {savedProjects.slice(0, 6).map((item) => {
+                  const isCurrent =
+                    Boolean(projectName) &&
+                    item.name.trim().toLowerCase() === projectName.trim().toLowerCase();
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (isCurrent) {
+                          onSelectTab(forwardTab);
+                        } else {
+                          onOpenSavedProject?.(item.id);
+                        }
+                      }}
+                      className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-pointer min-w-0 ${
+                        isCurrent
+                          ? 'bg-[#122036] border-emerald-400/50 text-white'
+                          : 'bg-[#0e1526] hover:bg-[#131d34] border-[#1f2c48] hover:border-sky-400/40 text-slate-200'
+                      }`}
+                    >
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-[12px] font-semibold truncate">{item.name}</span>
+                        <span className="text-[10.5px] font-mono text-slate-400 truncate">
+                          {item.subtitle}
+                        </span>
+                      </div>
+                      {isCurrent ? (
+                        <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.07em] text-emerald-300 shrink-0">
+                          Continue
+                          <ArrowRight size={10} />
+                        </span>
+                      ) : (
+                        <span className="text-[9.5px] font-bold uppercase tracking-[0.07em] text-sky-300 shrink-0">
+                          Load
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
 
         {/* 4 KPI Cards Row */}

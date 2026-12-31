@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   FolderOpen,
   Plus,
+  ArrowRight,
 } from 'lucide-react';
 import { useFPGAContext } from './FPGAWorkbenchContext';
 import { usePerspectiveStore } from '../../../core/state/usePerspectiveStore';
@@ -73,6 +74,7 @@ function renderStepStatus(status: FlowStepStatus, label: string) {
 export const WorkbenchOverview: React.FC = () => {
   const {
     project,
+    setProject,
     projectMeta,
     flowStates,
     isAutoFlowRunning,
@@ -89,6 +91,22 @@ export const WorkbenchOverview: React.FC = () => {
     switchProject,
   } = useFPGAContext();
   const { setActivePerspective, setActiveCanvasView } = usePerspectiveStore();
+
+  const openEditorForFile = (filePath?: string) => {
+    if (filePath && project?.files?.[filePath]) {
+      setProject((prev) => {
+        if (!prev) return prev;
+        const openFilePaths = prev.openFilePaths.includes(filePath)
+          ? prev.openFilePaths
+          : [...prev.openFilePaths, filePath];
+        return { ...prev, activeFilePath: filePath, openFilePaths };
+      });
+    }
+    setActivePerspective('hdl');
+    setActiveCanvasView('monaco');
+  };
+
+  const loadedProjectFiles = project ? Object.values(project.files || {}) : [];
 
   const metrics = computeDashboardMetrics(project, flowStates);
   const flowSteps = deriveFlowSteps(project, flowStates, projectMeta);
@@ -163,22 +181,36 @@ export const WorkbenchOverview: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3 shrink-0 flex-wrap sm:flex-nowrap">
-            <button
-              type="button"
-              onClick={openProjectsHub}
-              className={`h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                isProjectReady
-                  ? 'bg-[#0e1525] hover:bg-[#162038] border-[#23304c] hover:border-[#34466c] text-slate-100'
-                  : 'bg-indigo-600/25 hover:bg-indigo-600/35 border-indigo-400/55 text-white'
-              }`}
-            >
-              {isProjectReady ? (
-                <Home size={14} className="text-slate-300" />
-              ) : (
+            {isProjectReady ? (
+              <>
+                <button
+                  type="button"
+                  onClick={openProjectsHub}
+                  className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-[#0e1525] hover:bg-[#162038] border-[#23304c] hover:border-[#34466c] text-slate-100"
+                >
+                  <Home size={14} className="text-slate-300" />
+                  <span>Projects Hub</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openEditorForFile(project?.activeFilePath || undefined)}
+                  className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-400/50 text-cyan-100"
+                >
+                  <span>Continue to Editor</span>
+                  <ArrowRight size={14} className="text-cyan-300" />
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={openProjectsHub}
+                className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-indigo-600/25 hover:bg-indigo-600/35 border-indigo-400/55 text-white"
+              >
                 <Plus size={14} className="text-indigo-200" />
-              )}
-              <span>{isProjectReady ? 'Projects Hub' : 'Create / Open Project'}</span>
-            </button>
+                <span>Create / Open Project</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -214,6 +246,58 @@ export const WorkbenchOverview: React.FC = () => {
             </button>
           </div>
         </section>
+
+        {/* Loaded Project Files Card */}
+        {isProjectReady && loadedProjectFiles.length > 0 && (
+          <section className="rounded-2xl bg-[#0b111f] border border-[#1d2942] p-5 flex flex-col gap-3.5">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <FileCode2 size={15} className="text-cyan-400" />
+                <h2 className="text-[12px] font-bold uppercase tracking-[0.09em] text-white">
+                  Loaded Project Files
+                </h2>
+                <span className="px-2 py-0.5 rounded border border-emerald-400/40 bg-emerald-500/15 text-[9.5px] font-bold uppercase tracking-[0.07em] text-emerald-300">
+                  {loadedProjectFiles.length} Loaded
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => openEditorForFile(project?.activeFilePath || undefined)}
+                className="text-[11px] font-semibold text-cyan-300 hover:text-white bg-transparent border-none cursor-pointer flex items-center gap-1 transition-colors"
+              >
+                <span>Open RTL Editor</span>
+                <ArrowRight size={12} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[1020px]:grid-cols-3 gap-2.5">
+              {loadedProjectFiles.map((file) => (
+                <button
+                  key={file.path}
+                  type="button"
+                  onClick={() => openEditorForFile(file.path)}
+                  className="text-left rounded-xl border border-[#243558] hover:border-cyan-400/55 bg-[#0e172a] hover:bg-[#14203b] px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition-colors cursor-pointer min-w-0"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <FileCode2 size={14} className="text-indigo-300 shrink-0" />
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-[12px] font-semibold text-white truncate">
+                        {file.name}
+                      </span>
+                      <span className="text-[10.5px] font-mono text-slate-400 truncate">
+                        {file.path}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.06em] text-cyan-300 shrink-0">
+                    Open
+                    <ArrowRight size={10} />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Saved Projects for Signed-In Accounts (or existing non-placeholder projects) */}
         {showSavedProjectsCard && (
@@ -263,16 +347,24 @@ export const WorkbenchOverview: React.FC = () => {
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => void switchProject(item.id)}
+                      onClick={() => {
+                        if (isCurrent) {
+                          openEditorForFile(project?.activeFilePath || undefined);
+                        } else {
+                          void switchProject(item.id);
+                        }
+                      }}
                       disabled={isWorkspaceOperationActive && !isCurrent}
                       title={
                         isWorkspaceOperationActive && !isCurrent
                           ? 'Wait for the current FPGA operation to finish before switching projects'
-                          : undefined
+                          : isCurrent
+                            ? 'Continue into RTL Editor'
+                            : undefined
                       }
                       className={`text-left rounded-xl border px-4 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer min-w-0 ${
                         isCurrent
-                          ? 'bg-[#171f42] border-indigo-400/55 text-white'
+                          ? 'bg-[#171f42] border-emerald-400/55 text-white'
                           : 'bg-[#0e1526] hover:bg-[#131d34] border-[#1f2c48] hover:border-sky-400/40 text-slate-200'
                       }`}
                     >
@@ -283,8 +375,9 @@ export const WorkbenchOverview: React.FC = () => {
                         </span>
                       </div>
                       {isCurrent && (
-                        <span className="text-[9.5px] font-bold uppercase tracking-[0.07em] text-emerald-400 shrink-0">
-                          Open
+                        <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.07em] text-emerald-400 shrink-0">
+                          Continue
+                          <ArrowRight size={10} />
                         </span>
                       )}
                     </button>

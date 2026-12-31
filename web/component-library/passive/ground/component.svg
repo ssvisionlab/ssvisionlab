@@ -1,11 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-15 -15 30 30" width="30" height="30">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-15 -15 30 30" width="30" height="30" fill="none">
   <!-- Connection Lead -->
-  <line x1="0" y1="-7" x2="0" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="0" y1="-10" x2="0" y2="0" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
   <!-- Ground Bars -->
-  <line x1="-10" y1="0" x2="10" y2="0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
-  <line x1="-6" y1="4" x2="6" y2="4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
-  <line x1="-2" y1="8" x2="2" y2="8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
-  <!-- Connection Terminal -->
-  <circle cx="0" cy="-10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
-  <circle cx="0" cy="-10" r="2.0" fill="none" stroke="currentColor" stroke-width="0.8" />
+  <line x1="-11" y1="0" x2="11" y2="0" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+  <line x1="-7" y1="4.5" x2="7" y2="4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+  <line x1="-3" y1="9" x2="3" y2="9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

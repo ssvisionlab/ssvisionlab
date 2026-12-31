@@ -1,4 +1,4 @@
 [
-  { "id": "pos", "name": "I+", "number": 1, "electrical type": "power", "direction": [0, -1], "side": "top", "position": { "x": 0, "y": -20 } },
-  { "id": "neg", "name": "I-", "number": 2, "electrical type": "power", "direction": [0, 1], "side": "bottom", "position": { "x": 0, "y": 20 } }
+  { "id": "pos", "name": "I+", "number": 1, "electrical type": "power", "direction": [0, -1], "side": "top", "position": { "x": 0, "y": -40 } },
+  { "id": "neg", "name": "I-", "number": 2, "electrical type": "power", "direction": [0, 1], "side": "bottom", "position": { "x": 0, "y": 40 } }
 ]

@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { FolderPlus, FolderOpen, ArrowLeft, Cpu } from 'lucide-react';
+import { isDuplicateProjectName } from '../../../core/utils/projectFileTransfer';
 
 interface CircuitStartModalProps {
   isOpen: boolean;
   workspaceLabel: string;
   targetLabel: string;
+  existingProjectNames?: string[];
   onCreateProject: (name: string) => void;
   onOpenProject: () => void;
   onGoHome: () => void;
@@ -14,6 +16,7 @@ export const CircuitStartModal: React.FC<CircuitStartModalProps> = ({
   isOpen,
   workspaceLabel,
   targetLabel,
+  existingProjectNames = [],
   onCreateProject,
   onOpenProject,
   onGoHome,
@@ -23,7 +26,8 @@ export const CircuitStartModal: React.FC<CircuitStartModalProps> = ({
   if (!isOpen) return null;
 
   const trimmed = name.trim();
-  const canCreate = trimmed.length > 0;
+  const isDuplicate = trimmed.length > 0 && isDuplicateProjectName(trimmed, existingProjectNames);
+  const canCreate = trimmed.length > 0 && !isDuplicate;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,9 +73,19 @@ export const CircuitStartModal: React.FC<CircuitStartModalProps> = ({
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
+              aria-invalid={isDuplicate}
               placeholder="e.g. RC Filter Demo"
-              className="w-full h-10 px-3 rounded-lg bg-[#060a13] border border-[#22304e] focus:border-cyan-400/70 text-[13px] text-white outline-none transition-colors"
+              className={`w-full h-10 px-3 rounded-lg bg-[#060a13] border text-[13px] text-white outline-none transition-colors ${
+                isDuplicate
+                  ? 'border-rose-500/70 focus:border-rose-400'
+                  : 'border-[#22304e] focus:border-cyan-400/70'
+              }`}
             />
+            {isDuplicate && (
+              <p className="text-[11px] text-rose-300">
+                A project named &ldquo;{trimmed}&rdquo; already exists. Choose a different name.
+              </p>
+            )}
           </div>
 
           <button

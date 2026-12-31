@@ -12,7 +12,7 @@ test('fetchWithRetry retries 429 and 503 responses and succeeds once recovered',
   const slept: number[] = [];
 
   const res = await fetchWithRetry(
-    '/component-library/sequential/register_4bit/manifest.json',
+    '/component-library/passive/resistor/manifest.json',
     async () => responses[calls++],
     {
       maxRetries: 3,

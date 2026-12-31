@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Package } from 'lucide-react';
 import { Workspace } from './Workspace';
 import {
   PlaceComponentCommand,
@@ -9,8 +9,10 @@ import {
   UpdateWireCommand,
   UpdateWiresBatchCommand,
   AutoLayoutCommand,
+  AutoJunctionWireCommand,
   InsertJunctionOnWireCommand,
   type MoveItem,
+  type PinJunctionSplitPlan,
   type WireRouteDelta,
 } from '../commands/Command';
 import { Component } from '../../electronics/component/Component';
@@ -20,33 +22,88 @@ import { CanvasToolDock } from '../../ui/workspaces/shared/CanvasToolDock';
 import { computeFitCamera, zoomByPinch } from './cadCameraMath';
 import { computeSchematicAutoLayout } from './schematicLayout';
 import { QuickSpecModal } from './QuickSpecModal';
+import { ProjectSerializer, type SerializedComponentData, type SerializedWireData } from './ProjectSerializer';
+import { PackageAsIcModal } from '../../ui/dialogs/PackageAsIcModal';
+import { CustomIcXRayModal, type XRayStackFrame } from '../../ui/dialogs/CustomIcXRayModal';
+import { InternalStructureModal } from '../../ui/dialogs/InternalStructureModal';
+import { LabSvgOverlays, LabProbeHud, tryCaptureDmmProbeClick } from './LabOverlayLayer';
+import { getLabInstrumentsState } from '../../ui/panels/labInstrumentsStore';
+import {
+  extractPortsFromComponents,
+  isCustomIcComponent,
+  isPortComponent,
+  normalizeCustomIcVisibility,
+} from '../../electronics/customIc/customIcSchema';
+import { isCatalogIcComponent } from '../../storage/catalogClient';
 import {
   isSwitchDefinitionId,
   toggleSwitchComponent,
   type WireFlowTelemetry,
 } from '../../electronics/electrical/realWorldSpecs';
+import {
+  classifyPhysicalKind,
+  normalizeSingleLogicGateKey,
+  resolveIcPartSpec,
+  usesPhysicalDipLayout,
+  type WorkspaceViewMode,
+} from '../../electronics/electrical/realWorldModel';
+import {
+  getComponentCatalogMeta,
+  resolveComponentPinRole,
+} from '../../electronics/catalog/catalogMetadata';
 import { CameraController } from './CameraController';
 import { ToolManager } from '../tools/ToolManager';
 import { SelectionTool } from '../tools/SelectionTool';
 import { ToolContext } from '../tools/Tool';
 import { Pin } from '../../electronics/component/Pin';
 import { NetManager } from '../../electronics/electrical/NetManager';
-import { getComponentSvgDimensions, getVisibleArtworkBounds, resolvePinWorldPosition } from '../../electronics/component/ComponentTransform';
-import { SymbolSelectionStyle, SymbolPinStyle, SymbolMetrics } from '../../core/symbols';
+import {
+  getComponentSvgDimensions,
+  getVisibleArtworkBounds,
+  resolvePinWorldPosition,
+  syncWorkspacePinsForViewMode,
+} from '../../electronics/component/ComponentTransform';
+import { SymbolSelectionStyle } from '../../core/symbols';
 import { InteractionTheme } from '../../theme/InteractionTheme';
 import {
+  SCHEMATIC_LABEL_HALO_STYLE,
+  SCHEMATIC_THEME,
+  classifyNetWireRole,
+  getDigitalWireStyle,
+  getIcTopHeaderY,
+  getShortIcTitle,
+  getSmartLabelPlacement,
+  getVoltageHeatmapColor,
+  getWireFlowAnimationStyle,
+  getWireRoleColor,
+  isIcOrGateTopLabelComponent,
+  resolveComponentRenderScale,
+  shouldRenderPinCircle,
+  type WireEndpointInfo,
+  type WireFlowMode,
+  type WireViewMode,
+} from './schematicTheme';
+import {
+  assignConnectedWireNetKeys,
   buildComponentLabelMap,
   buildRoutedWirePath,
   buildSvgPathWithJumps,
-  getRoutedWirePoints,
+  computeAutoJunctionPosition,
+  computeNonOverlappingWirePolylines,
+  computeWireJunctionDots,
+  findMultiWireComponentPins,
   projectPointToPolyline,
   routeWiresWithChannelSpacing,
+  simplifyOverlappingBusSegments,
   computeMovedSegmentBendPoints,
   computeMovedCornerBendPoints,
   splitWireBendPointsAtPoint,
+  layoutIcTopHeaders,
+  type PinKeepoutInfo,
   type Point2D,
   type Rect2D,
 } from './schematicAnnotations';
+import { resolveHighlightedComponentIdSet } from '../../ui/panels/derivationStore';
 import { Wire } from '../../types';
 
 function isValidConnection(pinA: Pin, pinB: Pin, existingWires: any[]): { valid: boolean; reason?: string } {
@@ -72,9 +129,12 @@ function isValidConnection(pinA: Pin, pinB: Pin, existingWires: any[]): { valid:
   return { valid: true };
 }
 
-const getComponentWorldBox = (comp: Component): Rect2D => {
-  const artwork = getVisibleArtworkBounds(comp);
-  const dims = getComponentSvgDimensions(comp);
+const getComponentWorldBox = (
+  comp: Component,
+  mode: WorkspaceViewMode = 'schematic'
+): Rect2D => {
+  const artwork = getVisibleArtworkBounds(comp, mode);
+  const dims = getComponentSvgDimensions(comp, mode);
   const lcx = dims.centerX - dims.minX;
   const lcy = dims.centerY - dims.minY;
   const tx = comp.transform.position.x + dims.minX;
@@ -82,8 +142,15 @@ const getComponentWorldBox = (comp: Component): Rect2D => {
   const rad = ((comp.transform.rotation || 0) * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const sx = comp.transform.scale?.x ?? 1;
-  const sy = comp.transform.scale?.y ?? 1;
+  const clampedScale = resolveComponentRenderScale(
+    comp.definitionId,
+    String((comp.definition as any)?.categoryId || ''),
+    comp.pins?.length || 0,
+    comp.transform.scale,
+    (comp.metadata as any)?.renderType || (comp.definition as any)?.metadata?.renderType
+  );
+  const sx = clampedScale.x;
+  const sy = clampedScale.y;
 
   const corners = [
     { x: artwork.x - dims.minX, y: artwork.y - dims.minY },
@@ -118,6 +185,84 @@ const generateOrthogonalPath = (
   bendPoints: Array<{ x: number; y: number }> = [],
   obstacles: readonly Rect2D[] = []
 ): string => buildRoutedWirePath(start, end, bendPoints, obstacles, 14);
+
+const collectPinGeometryForRouting = (
+  components: readonly Component[],
+  deltaMap?: Map<string, { dx: number; dy: number }>,
+  mode: WorkspaceViewMode = 'schematic'
+): { avoidPins: Point2D[]; pinKeepouts: PinKeepoutInfo[]; headerKeepouts: Rect2D[] } => {
+  const avoidPins: Point2D[] = [];
+  const pinKeepouts: PinKeepoutInfo[] = [];
+  const headerKeepouts: Rect2D[] = [];
+
+  for (const c of components) {
+    const d = deltaMap?.get(c.id);
+    const dx = d?.dx || 0;
+    const dy = d?.dy || 0;
+    const rawBox = getComponentWorldBox(c, mode);
+    const box: Rect2D = { x: rawBox.x + dx, y: rawBox.y + dy, width: rawBox.width, height: rawBox.height };
+    let hasTopPin = false;
+
+    for (const pin of c.pins || []) {
+      const wp = resolvePinWorldPosition(c, pin, mode);
+      const tip: Point2D = { x: wp.x + dx, y: wp.y + dy };
+      avoidPins.push(tip);
+
+      // Compute outward exit vector and body anchor for pins extending past the component body
+      const distLeft = box.x - tip.x;
+      const distRight = tip.x - (box.x + box.width);
+      const distTop = box.y - tip.y;
+      const distBottom = tip.y - (box.y + box.height);
+      const maxOut = Math.max(distLeft, distRight, distTop, distBottom);
+
+      if (maxOut >= 4) {
+        if (distLeft === maxOut) {
+          pinKeepouts.push({
+            tip,
+            anchor: { x: box.x, y: Math.max(box.y, Math.min(box.y + box.height, tip.y)) },
+            outward: { x: -1, y: 0 },
+          });
+        } else if (distRight === maxOut) {
+          pinKeepouts.push({
+            tip,
+            anchor: { x: box.x + box.width, y: Math.max(box.y, Math.min(box.y + box.height, tip.y)) },
+            outward: { x: 1, y: 0 },
+          });
+        } else if (distTop === maxOut) {
+          hasTopPin = true;
+          pinKeepouts.push({
+            tip,
+            anchor: { x: Math.max(box.x, Math.min(box.x + box.width, tip.x)), y: box.y },
+            outward: { x: 0, y: -1 },
+          });
+        } else {
+          pinKeepouts.push({
+            tip,
+            anchor: { x: Math.max(box.x, Math.min(box.x + box.width, tip.x)), y: box.y + box.height },
+            outward: { x: 0, y: 1 },
+          });
+        }
+      } else {
+        pinKeepouts.push({ tip });
+      }
+    }
+
+    const catId = String((c.definition as any)?.categoryId || '');
+    const cRenderType = (c.metadata as any)?.renderType || (c.definition as any)?.metadata?.renderType;
+    if (!hasTopPin && isIcOrGateTopLabelComponent(c.definitionId, catId, c.pins?.length || 0, cRenderType)) {
+      const headerY = getIcTopHeaderY(box.y, box.y);
+      const keepTop = headerY - 12;
+      headerKeepouts.push({
+        x: box.x - 4,
+        y: keepTop,
+        width: box.width + 8,
+        height: Math.max(16, box.y - keepTop),
+      });
+    }
+  }
+
+  return { avoidPins, pinKeepouts, headerKeepouts };
+};
 
 interface WorkspaceViewProps {
   readonly workspace: Workspace;
@@ -195,10 +340,80 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [ghostSvgContent, setGhostSvgContent] = useState<string | null>(null);
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number } | null>(null);
   const [wireStartPin, setWireStartPin] = useState<Pin | null>(null);
+  const [hoveredProbePinKey, setHoveredProbePinKey] = useState<string | null>(null);
+  const wireStartPinRef = useRef<Pin | null>(null);
+  wireStartPinRef.current = wireStartPin;
+  const lastNetRebuildSigRef = useRef<string>('');
   const [pendingBranchPoint, setPendingBranchPoint] = useState<Point2D | null>(null);
   const [wireError, setWireError] = useState<string | null>(null);
   const [hoveredWireId, setHoveredWireId] = useState<string | null>(null);
   const [quickSpecTarget, setQuickSpecTarget] = useState<{ type: 'component' | 'wire'; id: string } | null>(null);
+  const [packageModalOpen, setPackageModalOpen] = useState(false);
+  const [packageInitialVisibility, setPackageInitialVisibility] = useState<'private' | 'public_locked' | 'public_open'>('private');
+  const [xRayRootFrame, setXRayRootFrame] = useState<XRayStackFrame | null>(null);
+  const [internalTarget, setInternalTarget] = useState<{ componentId: string; dock: 'popup' | 'right' } | null>(null);
+  const [junctionHoverPreview, setJunctionHoverPreview] = useState<{ wireId: string; point: Point2D } | null>(null);
+  const [packageNotice, setPackageNotice] = useState<string | null>(null);
+  const [flowMode, setFlowMode] = useState<WireFlowMode>('electrons');
+  const [wireViewMode, setWireViewMode] = useState<WireViewMode>('role');
+  const [viewMode, setViewMode] = useState<WorkspaceViewMode>(workspace.viewMode || 'schematic');
+
+  useEffect(() => {
+    const nextMode = workspace.viewMode || 'schematic';
+    setViewMode((prev) => (prev === nextMode ? prev : nextMode));
+  }, [workspace, updateTrigger]);
+
+  const handleSetViewMode = (mode: WorkspaceViewMode) => {
+    if (workspace.viewMode === mode && viewMode === mode) return;
+    workspace.viewMode = mode;
+    const components = workspace.componentManager.getAllComponents();
+    const wires = workspace.wireManager ? workspace.wireManager.getWires() : [];
+    syncWorkspacePinsForViewMode(components, wires, mode);
+    NetManager.getInstance().rebuild(components, wires);
+    lastNetRebuildSigRef.current = '';
+    setViewMode(mode);
+    onUpdate();
+  };
+
+  useEffect(() => {
+    const unsubPkg = workspace.addEventListener('openPackageAsIc' as any, (e: any) => {
+      if (!isSimulationWorkspace) {
+        const vis = e?.details?.visibility;
+        setPackageInitialVisibility(
+          vis === 'public_open' || vis === 'public_locked' || vis === 'private' ? vis : 'private'
+        );
+        setPackageModalOpen(true);
+      }
+    });
+    const unsubInternal = workspace.addEventListener('openInternalStructure' as any, (e: any) => {
+      const compId = e?.details?.componentId;
+      if (compId) {
+        setInternalTarget({
+          componentId: compId,
+          dock: e?.details?.dock === 'right' ? 'right' : 'popup',
+        });
+      }
+    });
+    const unsubClipboard = workspace.addEventListener('clipboardAction' as any, (e: any) => {
+      const action = e?.details?.action;
+      const count = Number(e?.details?.count || 0);
+      if (!action || count <= 0) return;
+      const word = count === 1 ? 'part' : 'parts';
+      const label = action === 'copy' ? 'Copied' : action === 'cut' ? 'Cut' : 'Pasted';
+      setPackageNotice(`${label} ${count} ${word}`);
+    });
+    return () => {
+      if (typeof unsubPkg === 'function') unsubPkg();
+      if (typeof unsubInternal === 'function') unsubInternal();
+      if (typeof unsubClipboard === 'function') unsubClipboard();
+    };
+  }, [workspace, isSimulationWorkspace]);
+
+  useEffect(() => {
+    if (!packageNotice) return;
+    const t = setTimeout(() => setPackageNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [packageNotice]);
 
   // Drag-wiring, wire editing, long-press/double-tap & mobile touch/pinch tracking refs
   const wireStartOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -315,9 +530,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         setActiveTool(null);
         workspace.emit('toolChange' as any, { tool: null });
       }
-      if (wireStartPin) {
+      if (wireStartPinRef.current) {
+        const pin = wireStartPinRef.current;
         setWireStartPin(null);
-        workspace.emit('WireCancelled', { fromPin: wireStartPin });
+        workspace.emit('WireCancelled', { fromPin: pin });
       }
       pendingBranchHitRef.current = null;
       setPendingBranchPoint(null);
@@ -325,15 +541,16 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       wireEditDragRef.current = null;
       workspace.selectedWireId = null;
     }
-  }, [isSimulationWorkspace, wireStartPin, workspace]);
+  }, [isSimulationWorkspace, workspace]);
 
   // Cancel active wire preview only when switching into a placement or junction tool
   useEffect(() => {
     if (activeTool && activeTool !== 'wire' && activeTool !== 'select') {
-      if (wireStartPin) {
+      if (wireStartPinRef.current) {
+        const pin = wireStartPinRef.current;
         setWireStartPin(null);
         wireStartOriginRef.current = null;
-        workspace.emit('WireCancelled', { fromPin: wireStartPin });
+        workspace.emit('WireCancelled', { fromPin: pin });
       }
       if (pendingBranchHitRef.current) {
         pendingBranchHitRef.current = null;
@@ -341,7 +558,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         wireStartOriginRef.current = null;
       }
     }
-  }, [activeTool, wireStartPin, workspace]);
+  }, [activeTool, workspace]);
 
   // Activate the SelectionTool as default once context helpers are ready
   useEffect(() => {
@@ -490,7 +707,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       }
       return null;
     });
-  }, [workspace, updateTrigger]);
+  }, [workspace, updateTrigger, viewMode]);
 
   // Convert screen coordinates to coordinates relative to the SVG container
   const getRelativeCoords = (clientX: number, clientY: number) => {
@@ -530,7 +747,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const getPinAbsolutePosition = (ws: Workspace, compId: string, pinName: string): { x: number, y: number } => {
     const comp = ws.componentManager.getComponent(compId);
     if (!comp) return { x: 0, y: 0 };
-    return resolvePinWorldPosition(comp, { name: pinName });
+    return resolvePinWorldPosition(comp, { name: pinName }, ws.viewMode || viewMode || 'schematic');
   };
 
   // Magnetic nearest-pin finder in screen pixels
@@ -571,7 +788,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     for (let i = allComps.length - 1; i >= 0; i--) {
       const comp = allComps[i];
       if (comp.visibility === false) continue;
-      const box = getComponentWorldBox(comp);
+      const box = getComponentWorldBox(comp, workspace.viewMode || viewMode || 'schematic');
       const localPad = comp.definitionId === 'wire_junction' ? Math.max(8, pad) : pad;
       if (
         worldPt.x >= box.x - localPad &&
@@ -601,14 +818,34 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   ): { wire: Wire; poly: Point2D[]; projPoint: Point2D; segIndex: number; distance: number } | null => {
     const wires = (workspace.wireManager && workspace.wireManager.getWires()) || [];
     if (wires.length === 0) return null;
-    const componentBoxes = workspace.componentManager.getAllComponents().map(c => getComponentWorldBox(c));
+    const allComponents = workspace.componentManager.getAllComponents();
+    const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+    const componentBoxes = allComponents.map(c => getComponentWorldBox(c, activeMode));
+    const { avoidPins, pinKeepouts, headerKeepouts } = collectPinGeometryForRouting(allComponents, undefined, activeMode);
+    const netManager = NetManager.getInstance();
+    const routedPolys = computeNonOverlappingWirePolylines(
+      wires.map(w => ({
+        id: w.id,
+        netKey: netManager.getWireNet(w.id)?.id,
+        fromKey: `${w.from}::${w.fromPin}`,
+        toKey: `${w.to}::${w.toPin}`,
+        start: getPinAbsolutePosition(workspace, w.from, w.fromPin),
+        end: getPinAbsolutePosition(workspace, w.to, w.toPin),
+        bendPoints: w.bendPoints || [],
+      })),
+      componentBoxes,
+      14,
+      SCHEMATIC_THEME.grid.minParallelWireSpacingPx,
+      avoidPins,
+      pinKeepouts,
+      headerKeepouts
+    );
 
     let best: { wire: Wire; poly: Point2D[]; projPoint: Point2D; segIndex: number; distance: number } | null = null;
     for (const w of wires) {
       if (predicate && !predicate(w)) continue;
-      const start = getPinAbsolutePosition(workspace, w.from, w.fromPin);
-      const end = getPinAbsolutePosition(workspace, w.to, w.toPin);
-      const poly = getRoutedWirePoints(start, end, w.bendPoints || [], componentBoxes, 14);
+      const poly = routedPolys[w.id] || [];
+      if (poly.length < 2) continue;
       const proj = projectPointToPolyline(worldPt, poly);
       if (proj.distance <= maxWorldDist && (!best || proj.distance < best.distance)) {
         best = {
@@ -623,8 +860,177 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     return best;
   };
 
+  const isJunctionCompId = (compId: string): boolean => {
+    const c = workspace.componentManager.getComponent(compId);
+    return (c?.definitionId || '').toLowerCase() === 'wire_junction';
+  };
+
+  const buildPinJunctionSplitPlan = (
+    pin: Pin,
+    otherPinWorld: Point2D,
+    existingWires: Wire[],
+    occupiedPositions: Point2D[],
+    suffix: string
+  ): PinJunctionSplitPlan | null => {
+    const comp = workspace.componentManager.getComponent(pin.parentComponentId);
+    if (!comp || (comp.definitionId || '').toLowerCase() === 'wire_junction') return null;
+
+    const attached = existingWires.filter(
+      (w) =>
+        (w.from === pin.parentComponentId && w.fromPin === pin.name) ||
+        (w.to === pin.parentComponentId && w.toPin === pin.name)
+    );
+    if (attached.length === 0) return null;
+
+    const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+    const pinWorld = resolvePinWorldPosition(comp, pin, activeMode);
+    const box = getComponentWorldBox(comp, activeMode);
+    const compCenter = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const pos = computeAutoJunctionPosition(
+      pinWorld,
+      compCenter,
+      otherPinWorld,
+      workspace.grid.snapSize || 20,
+      occupiedPositions
+    );
+    occupiedPositions.push(pos);
+
+    const stamp = `${Date.now()}_${suffix}_${Math.random().toString(36).slice(2, 5)}`;
+    const junctionId = `wire_junction_${stamp}`;
+    const stubWire: Wire = {
+      id: `wire_stub_${stamp}`,
+      from: pin.parentComponentId,
+      fromPin: pin.name,
+      to: junctionId,
+      toPin: '1',
+      startComponentId: pin.parentComponentId,
+      startPin: pin.name,
+      endComponentId: junctionId,
+      endPin: '1',
+      color: attached[0].color || SCHEMATIC_THEME.colors.idleWire,
+      thickness: attached[0].thickness,
+      style: 'solid',
+      segments: [],
+      bendPoints: [],
+    };
+
+    return {
+      junctionId,
+      position: pos,
+      componentId: pin.parentComponentId,
+      pinName: pin.name,
+      existingWireIds: attached.map((w) => w.id),
+      stubWire,
+    };
+  };
+
+  const normalizeMultiWirePins = async () => {
+    const wires = workspace.wireManager.getWires();
+    const groups = findMultiWireComponentPins(wires, isJunctionCompId);
+    if (groups.length === 0) return;
+
+    const occupied: Point2D[] = workspace.componentManager
+      .getAllComponents()
+      .map((c) => ({ x: c.transform.position.x, y: c.transform.position.y }));
+
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      const comp = workspace.componentManager.getComponent(g.componentId);
+      const pin = comp?.pins.find((p) => p.name === g.pinName);
+      if (!comp || !pin) continue;
+
+      const currentWires = workspace.wireManager.getWires();
+      const firstWire = currentWires.find((w) => g.wireIds.includes(w.id));
+      if (!firstWire) continue;
+      const otherCompId = firstWire.from === g.componentId && firstWire.fromPin === g.pinName ? firstWire.to : firstWire.from;
+      const otherPinName = firstWire.from === g.componentId && firstWire.fromPin === g.pinName ? firstWire.toPin : firstWire.fromPin;
+      const otherPos = getPinAbsolutePosition(workspace, otherCompId, otherPinName);
+
+      const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+      const pinWorld = resolvePinWorldPosition(comp, pin, activeMode);
+      const box = getComponentWorldBox(comp, activeMode);
+      const compCenter = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const pos = computeAutoJunctionPosition(
+        pinWorld,
+        compCenter,
+        otherPos,
+        workspace.grid.snapSize || 20,
+        occupied
+      );
+      occupied.push(pos);
+
+      const stamp = `${Date.now()}_norm_${i}_${Math.random().toString(36).slice(2, 5)}`;
+      const junctionId = `wire_junction_${stamp}`;
+      await workspace.componentManager.createComponent(
+        junctionId,
+        'wire_junction',
+        { position: pos, rotation: 0, scale: { x: 1, y: 1 } },
+        {},
+        {}
+      );
+
+      for (const wid of g.wireIds) {
+        const w = workspace.wireManager.getWire(wid);
+        if (!w) continue;
+        const next: Wire = {
+          ...w,
+          bendPoints: (w.bendPoints || []).map((p) => ({ ...p })),
+        };
+        if (next.from === g.componentId && next.fromPin === g.pinName) {
+          next.from = junctionId;
+          next.fromPin = '1';
+          next.startComponentId = junctionId;
+          next.startPin = '1';
+        }
+        if (next.to === g.componentId && next.toPin === g.pinName) {
+          next.to = junctionId;
+          next.toPin = '1';
+          next.endComponentId = junctionId;
+          next.endPin = '1';
+        }
+        workspace.wireManager.unregisterWire(wid);
+        workspace.wireManager.registerWire(next);
+      }
+
+      workspace.wireManager.registerWire({
+        id: `wire_stub_${stamp}`,
+        from: g.componentId,
+        fromPin: g.pinName,
+        to: junctionId,
+        toPin: '1',
+        startComponentId: g.componentId,
+        startPin: g.pinName,
+        endComponentId: junctionId,
+        endPin: '1',
+        color: firstWire.color || SCHEMATIC_THEME.colors.idleWire,
+        thickness: firstWire.thickness,
+        style: 'solid',
+        segments: [],
+        bendPoints: [],
+      });
+    }
+
+    workspace.emit('stateRestore', { reason: 'simulation' });
+    onUpdate();
+  };
+
+  const normalizingLoadRef = useRef(false);
+  useEffect(() => {
+    const unsubscribe = workspace.addEventListener('stateRestore' as any, (e: any) => {
+      if (e?.details?.reason !== 'load' || normalizingLoadRef.current) return;
+      normalizingLoadRef.current = true;
+      void normalizeMultiWirePins().finally(() => {
+        normalizingLoadRef.current = false;
+      });
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [workspace]);
+
   const completePinWire = (fromPin: Pin, toPin: Pin): boolean => {
-    const validation = isValidConnection(fromPin, toPin, workspace.wireManager.getWires());
+    const existingWires = workspace.wireManager.getWires();
+    const validation = isValidConnection(fromPin, toPin, existingWires);
     if (!validation.valid) {
       console.warn(`Connection rejected: ${validation.reason}`);
       setWireError(validation.reason || null);
@@ -635,25 +1041,53 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       return false;
     }
 
-    const newWire = {
+    const fromWorld = getPinAbsolutePosition(workspace, fromPin.parentComponentId, fromPin.name);
+    const toWorld = getPinAbsolutePosition(workspace, toPin.parentComponentId, toPin.name);
+    const occupied: Point2D[] = workspace.componentManager
+      .getAllComponents()
+      .map((c) => ({ x: c.transform.position.x, y: c.transform.position.y }));
+
+    const splits: PinJunctionSplitPlan[] = [];
+    const fromSplit = buildPinJunctionSplitPlan(fromPin, toWorld, existingWires, occupied, 'a');
+    if (fromSplit) splits.push(fromSplit);
+    const toSplit = buildPinJunctionSplitPlan(toPin, fromWorld, existingWires, occupied, 'b');
+    if (toSplit) splits.push(toSplit);
+
+    const resolvedFromId = fromSplit ? fromSplit.junctionId : fromPin.parentComponentId;
+    const resolvedFromPin = fromSplit ? '1' : fromPin.name;
+    const resolvedToId = toSplit ? toSplit.junctionId : toPin.parentComponentId;
+    const resolvedToPin = toSplit ? '1' : toPin.name;
+
+    const newWire: Wire = {
       id: `wire_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-      from: fromPin.parentComponentId,
-      fromPin: fromPin.name,
-      to: toPin.parentComponentId,
-      toPin: toPin.name,
-      color: '#10b981',
-      startComponentId: fromPin.parentComponentId,
-      startPin: fromPin.name,
-      endComponentId: toPin.parentComponentId,
-      endPin: toPin.name,
+      from: resolvedFromId,
+      fromPin: resolvedFromPin,
+      to: resolvedToId,
+      toPin: resolvedToPin,
+      color: SCHEMATIC_THEME.colors.idleWire,
+      colorMode: 'auto',
+      startComponentId: resolvedFromId,
+      startPin: resolvedFromPin,
+      endComponentId: resolvedToId,
+      endPin: resolvedToPin,
       segments: [],
       style: 'solid',
       bendPoints: []
     };
-    const cmd = new PlaceWireCommand(workspace, newWire, () => {
-      workspace.emit('stateRestore', { reason: 'simulation' });
-    });
-    workspace.commandManager.execute(cmd);
+
+    if (splits.length > 0) {
+      const cmd = new AutoJunctionWireCommand(workspace, splits, newWire, () => {
+        workspace.emit('stateRestore', { reason: 'simulation' });
+        onUpdate();
+      });
+      void workspace.commandManager.execute(cmd);
+    } else {
+      const cmd = new PlaceWireCommand(workspace, newWire, () => {
+        workspace.emit('stateRestore', { reason: 'simulation' });
+      });
+      workspace.commandManager.execute(cmd);
+    }
+
     setWireStartPin(null);
     wireStartOriginRef.current = null;
     wireAutoStartedFromSelectRef.current = false;
@@ -676,9 +1110,22 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     const splitBends = splitWireBendPointsAtPoint(wireHit.poly, junctionPos, wireHit.segIndex);
     const junctionId = `wire_junction_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
 
-    const branchFrom = branchPin
-      ? { componentId: branchPin.parentComponentId, pinName: branchPin.name, color: '#10b981' }
-      : undefined;
+    // Keep strict 1-wire-per-component-pin invariant: if branchPin already has a wire,
+    // split the wire into a junction first and then connect via completePinWire (which auto-junctions branchPin).
+    const branchAlreadyWired = Boolean(
+      branchPin &&
+        !isJunctionCompId(branchPin.parentComponentId) &&
+        workspace.wireManager.getWires().some(
+          (w) =>
+            (w.from === branchPin.parentComponentId && w.fromPin === branchPin.name) ||
+            (w.to === branchPin.parentComponentId && w.toPin === branchPin.name)
+        )
+    );
+
+    const branchFrom =
+      branchPin && !branchAlreadyWired
+        ? { componentId: branchPin.parentComponentId, pinName: branchPin.name, color: SCHEMATIC_THEME.colors.idleWire }
+        : undefined;
 
     const cmd = new InsertJunctionOnWireCommand(
       workspace,
@@ -688,12 +1135,17 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       splitBends.before,
       splitBends.after,
       branchFrom,
-      selectCreated ? onSelectComponent : undefined,
+      selectCreated && !branchAlreadyWired ? onSelectComponent : undefined,
       onUpdate
     );
 
     await workspace.commandManager.execute(cmd);
-    return workspace.componentManager.getComponent(junctionId) || null;
+    const createdJunction = workspace.componentManager.getComponent(junctionId) || null;
+
+    if (branchPin && branchAlreadyWired && createdJunction?.pins[0]) {
+      completePinWire(branchPin, createdJunction.pins[0]);
+    }
+    return createdJunction;
   };
 
   const autoConnectComponentPinsToWires = async (comp: Component) => {
@@ -710,7 +1162,8 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       );
       if (alreadyWired) continue;
 
-      const pinWorld = resolvePinWorldPosition(comp, pin);
+      const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+      const pinWorld = resolvePinWorldPosition(comp, pin, activeMode);
 
       const nearbyJunction = workspace.componentManager
         .getAllComponents()
@@ -738,7 +1191,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       for (const other of workspace.componentManager.getAllComponents()) {
         if (other.id === comp.id || other.definitionId === 'wire_junction') continue;
         for (const otherPin of other.pins) {
-          const otherPos = resolvePinWorldPosition(other, otherPin);
+          const otherPos = resolvePinWorldPosition(other, otherPin, activeMode);
           const dist = Math.hypot(otherPos.x - pinWorld.x, otherPos.y - pinWorld.y);
           if (dist <= matchedDist) {
             const dup = existingWires.some(
@@ -772,15 +1225,6 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   };
 
   const getPinFromElement = (element: Element): { componentId: string; pinName: string } | null => {
-    const describeElement = (el: any) => {
-      if (!el) return null;
-      return {
-        tagName: el.tagName,
-        id: el.id,
-        className: typeof el.className === 'string' ? el.className : el.className?.baseVal
-      };
-    };
-
     let targetPinId: string | null = null;
     let curr: Element | null = element;
     while (curr && curr.tagName.toLowerCase() !== 'svg') {
@@ -788,9 +1232,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         const pinName = curr.id.substring('pin-'.length);
         const comp = getComponentFromElement(curr);
         if (comp) {
-          const res = { componentId: comp.id, pinName };
-          console.debug('[DEBUG 2] getPinFromElement:', { element: describeElement(element), returnedValue: res });
-          return res;
+          return { componentId: comp.id, pinName };
         }
       }
       const dataPinId = curr.getAttribute('data-pin-id');
@@ -805,13 +1247,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       for (const comp of workspace.componentManager.getAllComponents()) {
         const pin = comp.pins.find(p => p.id === targetPinId);
         if (pin) {
-          const res = { componentId: comp.id, pinName: pin.name };
-          console.debug('[DEBUG 2] getPinFromElement:', { element: describeElement(element), returnedValue: res });
-          return res;
+          return { componentId: comp.id, pinName: pin.name };
         }
       }
     }
-    console.debug('[DEBUG 2] getPinFromElement:', { element: describeElement(element), returnedValue: null });
     return null;
   };
 
@@ -850,7 +1289,11 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
     if (targetComp) {
       e.stopPropagation();
-      openQuickSpec('component', targetComp.id);
+      if (targetComp.definitionId === 'wire_junction') {
+        openQuickSpec('component', targetComp.id);
+        return;
+      }
+      setInternalTarget({ componentId: targetComp.id, dock: 'popup' });
       return;
     }
 
@@ -913,6 +1356,23 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       }
     }
 
+    if (
+      e.button === 0 &&
+      isSimulationWorkspace &&
+      getLabInstrumentsState().dmm.pickTarget
+    ) {
+      const nearestPin = findNearestPin(
+        e.clientX,
+        e.clientY,
+        e.pointerType === 'touch' ? 34 : 22
+      )?.pin;
+      if (nearestPin && tryCaptureDmmProbeClick(workspace, nearestPin.parentComponentId, nearestPin.name)) {
+        e.stopPropagation();
+        onUpdate();
+        return;
+      }
+    }
+
     const isPanTrigger = cameraCtrl.isPanTrigger(e.button) || (panModeActive && (e.button === 0 || e.pointerType === 'touch'));
     if (isPanTrigger) {
       cameraCtrl.startPan(e.clientX, e.clientY);
@@ -935,6 +1395,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         findComponentAtWorldPoint(worldPos, (isTouch ? 14 : 8) / Math.max(0.4, workspace.camera.zoom));
 
       if (hitComp) {
+        if (hitComp.definitionId === 'wire_junction') {
+          workspace.selection.clear();
+          workspace.selectedWireId = null;
+          onSelectComponent(null);
+          onUpdate();
+          e.stopPropagation();
+          return;
+        }
+
         startLongPress(e.clientX, e.clientY, 'component', hitComp.id);
         if (isSwitchDefinitionId(hitComp.definitionId)) {
           toggleSwitchComponent(hitComp);
@@ -1095,33 +1564,39 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     }
 
     // 3. SELECT / MOVE MODE (Default):
-    //    Touching or clicking directly on a pin takes over as Wire right away so users can wire in 1 gesture.
+    //    Touching or clicking directly on a non-junction pin takes over as Wire right away.
+    //    Wire junctions ALWAYS remain directly selectable & draggable in Select mode!
     if (isSelectMode) {
-      const nearPinMatch = findNearestPin(e.clientX, e.clientY, isTouch ? 20 : 12, wireStartPin);
-      const candidatePin = directPin || nearPinMatch?.pin || null;
+      const targetIsJunction = targetComponent?.definitionId === 'wire_junction';
+      const nearPinMatch = targetIsJunction
+        ? null
+        : findNearestPin(e.clientX, e.clientY, isTouch ? 20 : 12, wireStartPin);
+      const candidatePin = targetIsJunction ? null : (directPin || nearPinMatch?.pin || null);
       if (candidatePin && candidatePin.parentComponentId) {
         const pinComp = workspace.componentManager.getComponent(candidatePin.parentComponentId);
-        const pinWorld = getPinAbsolutePosition(workspace, candidatePin.parentComponentId, candidatePin.name);
-        const bodyBox = pinComp ? getComponentWorldBox(pinComp) : null;
-        const bodyCenter = bodyBox
-          ? { x: bodyBox.x + bodyBox.width / 2, y: bodyBox.y + bodyBox.height / 2 }
-          : pinWorld;
-        const distToPin = Math.hypot(worldPos.x - pinWorld.x, worldPos.y - pinWorld.y);
-        const distToCenter = Math.hypot(worldPos.x - bodyCenter.x, worldPos.y - bodyCenter.y);
-        const shouldStartWire =
-          Boolean(directPin) ||
-          (pinComp?.definitionId !== 'wire_junction' && distToPin <= Math.max(10, distToCenter * 0.85));
+        if (pinComp?.definitionId !== 'wire_junction') {
+          const pinWorld = getPinAbsolutePosition(workspace, candidatePin.parentComponentId, candidatePin.name);
+          const bodyBox = pinComp ? getComponentWorldBox(pinComp, workspace.viewMode || viewMode || 'schematic') : null;
+          const bodyCenter = bodyBox
+            ? { x: bodyBox.x + bodyBox.width / 2, y: bodyBox.y + bodyBox.height / 2 }
+            : pinWorld;
+          const distToPin = Math.hypot(worldPos.x - pinWorld.x, worldPos.y - pinWorld.y);
+          const distToCenter = Math.hypot(worldPos.x - bodyCenter.x, worldPos.y - bodyCenter.y);
+          const shouldStartWire =
+            Boolean(directPin) ||
+            distToPin <= Math.max(10, distToCenter * 0.85);
 
-        if (shouldStartWire) {
-          workspace.selectPin(candidatePin);
-          setWireStartPin(candidatePin);
-          wireStartOriginRef.current = { x: e.clientX, y: e.clientY };
-          wireAutoStartedFromSelectRef.current = true;
-          workspace.emit('WireStarted', { fromPin: candidatePin });
-          try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-          e.stopPropagation();
-          onUpdate();
-          return;
+          if (shouldStartWire) {
+            workspace.selectPin(candidatePin);
+            setWireStartPin(candidatePin);
+            wireStartOriginRef.current = { x: e.clientX, y: e.clientY };
+            wireAutoStartedFromSelectRef.current = true;
+            workspace.emit('WireStarted', { fromPin: candidatePin });
+            try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+            e.stopPropagation();
+            onUpdate();
+            return;
+          }
         }
       }
 
@@ -1271,7 +1746,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     const snapped = workspace.grid.snapPosition(worldPos.x, worldPos.y);
     onCursorMove(snapped.x, snapped.y);
 
-    setPointerPos({ x: worldPos.x, y: worldPos.y });
+    const needsPointerPreview =
+      Boolean(ghostSvgContent && activeTool) ||
+      wireStartPinRef.current !== null ||
+      pendingBranchHitRef.current !== null;
+    if (needsPointerPreview) {
+      setPointerPos({ x: worldPos.x, y: worldPos.y });
+    } else if (pointerPos !== null) {
+      setPointerPos(null);
+    }
 
     // Handle active wire bend-point / segment drag
     if (wireEditDragRef.current) {
@@ -1291,6 +1774,34 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         onUpdate();
       }
       return;
+    }
+
+    // Live T-junction hover preview whenever wiring or placing a junction over an existing wire
+    const showJunctionSnapCheck =
+      activeTool === 'wire' ||
+      activeTool === 'junction' ||
+      wireStartPin !== null ||
+      pendingBranchHitRef.current !== null;
+    if (showJunctionSnapCheck) {
+      const candidatePin = findNearestPin(e.clientX, e.clientY, e.pointerType === 'touch' ? 34 : 22, wireStartPin)?.pin || null;
+      if (!candidatePin) {
+        const wHit = findWireAtWorldPoint(worldPos, (e.pointerType === 'touch' ? 22 : 14) / Math.max(0.4, workspace.camera.zoom));
+        if (wHit) {
+          setJunctionHoverPreview((prev) =>
+            prev &&
+            prev.wireId === wHit.wire.id &&
+            Math.hypot(prev.point.x - wHit.projPoint.x, prev.point.y - wHit.projPoint.y) < 1
+              ? prev
+              : { wireId: wHit.wire.id, point: wHit.projPoint }
+          );
+        } else if (junctionHoverPreview) {
+          setJunctionHoverPreview(null);
+        }
+      } else if (junctionHoverPreview) {
+        setJunctionHoverPreview(null);
+      }
+    } else if (junctionHoverPreview) {
+      setJunctionHoverPreview(null);
     }
 
     if (wireStartPin || pendingBranchHitRef.current) {
@@ -1655,8 +2166,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       let minY = Number.POSITIVE_INFINITY;
       let maxX = Number.NEGATIVE_INFINITY;
       let maxY = Number.NEGATIVE_INFINITY;
+      const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
       for (const comp of comps) {
-        const box = getComponentWorldBox(comp);
+        const box = getComponentWorldBox(comp, activeMode);
         minX = Math.min(minX, box.x);
         minY = Math.min(minY, box.y);
         maxX = Math.max(maxX, box.x + box.width);
@@ -1677,13 +2189,28 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     const wires = workspace.wireManager.getWires();
     if (wires.length === 0) return;
     const components = workspace.componentManager.getAllComponents();
-    const obstacles = components.map((c) => getComponentWorldBox(c));
+    const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+    const obstacles = components.map((c) => getComponentWorldBox(c, activeMode));
+    const { avoidPins, pinKeepouts, headerKeepouts } = collectPinGeometryForRouting(components, undefined, activeMode);
+    const netManager = NetManager.getInstance();
+    netManager.rebuild(components, wires);
     const inputs = wires.map((w) => ({
       id: w.id,
+      netKey: netManager.getWireNet(w.id)?.id,
+      fromKey: `${w.from}::${w.fromPin}`,
+      toKey: `${w.to}::${w.toPin}`,
       start: getPinAbsolutePosition(workspace, w.from, w.fromPin),
       end: getPinAbsolutePosition(workspace, w.to, w.toPin),
     }));
-    const routed = routeWiresWithChannelSpacing(inputs, obstacles, 16, 10);
+    const routed = routeWiresWithChannelSpacing(
+      inputs,
+      obstacles,
+      16,
+      SCHEMATIC_THEME.grid.minParallelWireSpacingPx,
+      avoidPins,
+      pinKeepouts,
+      headerKeepouts
+    );
     const deltas: WireRouteDelta[] = wires.map((w) => ({
       wireId: w.id,
       previousBendPoints: (w.bendPoints || []).map((p) => ({ ...p })),
@@ -1700,10 +2227,11 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     const wires = workspace.wireManager ? workspace.wireManager.getWires() : [];
     const snapSize = workspace.grid.snapEnabled ? workspace.grid.snapSize : 20;
 
+    const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
     const layoutInputs = components.map((c) => ({
       id: c.id,
       definitionId: c.definitionId,
-      box: getComponentWorldBox(c),
+      box: getComponentWorldBox(c, activeMode),
       position: { x: c.transform.position.x, y: c.transform.position.y },
     }));
     const targetPositions = computeSchematicAutoLayout(
@@ -1724,11 +2252,14 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     }
 
     const shiftedObstacles = components.map((c) => {
-      const box = getComponentWorldBox(c);
+      const box = getComponentWorldBox(c, activeMode);
       const d = deltaMap.get(c.id) || { dx: 0, dy: 0 };
       return { x: box.x + d.dx, y: box.y + d.dy, width: box.width, height: box.height };
     });
 
+    const shiftedGeom = collectPinGeometryForRouting(components, deltaMap, activeMode);
+    const netManager = NetManager.getInstance();
+    netManager.rebuild(components, wires);
     const wireInputs = wires.map((w) => {
       const s = getPinAbsolutePosition(workspace, w.from, w.fromPin);
       const e = getPinAbsolutePosition(workspace, w.to, w.toPin);
@@ -1736,11 +2267,22 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
       const dEnd = deltaMap.get(w.to) || { dx: 0, dy: 0 };
       return {
         id: w.id,
+        netKey: netManager.getWireNet(w.id)?.id,
+        fromKey: `${w.from}::${w.fromPin}`,
+        toKey: `${w.to}::${w.toPin}`,
         start: { x: s.x + dStart.dx, y: s.y + dStart.dy },
         end: { x: e.x + dEnd.dx, y: e.y + dEnd.dy },
       };
     });
-    const routed = routeWiresWithChannelSpacing(wireInputs, shiftedObstacles, 16, 10);
+    const routed = routeWiresWithChannelSpacing(
+      wireInputs,
+      shiftedObstacles,
+      16,
+      SCHEMATIC_THEME.grid.minParallelWireSpacingPx,
+      shiftedGeom.avoidPins,
+      shiftedGeom.pinKeepouts,
+      shiftedGeom.headerKeepouts
+    );
     const wireDeltas: WireRouteDelta[] = wires.map((w) => ({
       wireId: w.id,
       previousBendPoints: (w.bendPoints || []).map((p) => ({ ...p })),
@@ -1798,14 +2340,14 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   };
 
   return (
-    <div className="w-full h-full relative overflow-hidden bg-[radial-gradient(ellipse_at_center,_#0d1526_0%,_#060a13_74%)]">
+    <div className="flex-1 min-h-0 w-full relative overflow-hidden bg-[radial-gradient(ellipse_at_center,_#0d1526_0%,_#060a13_74%)]">
       {/* Drawing Canvas */}
       <svg
         ref={containerRef}
-        className="w-full h-full select-none outline-none overflow-visible"
+        className="w-full h-full block select-none outline-none overflow-visible"
         style={{
           touchAction: 'none',
-          cursor: panModeActive
+          cursor: (panModeActive || isSimulationWorkspace)
             ? (cameraCtrl.isPanning ? 'grabbing' : 'grab')
             : (hoveredWireId && !activeTool && !wireStartPin && !cameraCtrl.isPanning && !cameraCtrl.isSpacePressed)
               ? 'pointer'
@@ -1836,6 +2378,25 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               fillOpacity="0.18"
             />
           </pattern>
+          <filter id="derivation-focus-blur" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="4" />
+          </filter>
+          <filter id="selection-glow" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="6" result="blur" />
+            <feColorMatrix
+              type="matrix"
+              values="
+                0.22 0 0 0 0
+                0 0.74 0 0 0
+                0 0 0.97 0 0
+                0 0 0 0.28 0"
+              result="coloredBlur"
+            />
+            <feMerge>
+              <feMergeNode in="coloredBlur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
 
         <g id="camera-transform-viewport" transform={`translate(${workspace.camera.offset.x}, ${workspace.camera.offset.y}) scale(${workspace.camera.zoom})`}>
@@ -1856,9 +2417,13 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           {(() => {
             const wires = (workspace.wireManager && workspace.wireManager.getWires()) || [];
             const components = workspace.componentManager.getAllComponents();
-            const componentBoxes = components.map((c) => getComponentWorldBox(c));
-            NetManager.getInstance().rebuild(components, wires);
-            console.debug('[DEBUG 6] Renderer: number of wires rendered =', wires.length);
+            const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+            const componentBoxes = components.map((c) => getComponentWorldBox(c, activeMode));
+            const netSig = `${components.map(c => c.id).join(',')}|${wires.map(w => `${w.id}:${w.from}.${w.fromPin}-${w.to}.${w.toPin}`).join(',')}`;
+            if (lastNetRebuildSigRef.current !== netSig) {
+              lastNetRebuildSigRef.current = netSig;
+              NetManager.getInstance().rebuild(components, wires);
+            }
 
             const netManager = NetManager.getInstance();
             const highlightedNet = (() => {
@@ -1875,26 +2440,122 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
             const simSummary = (workspace as any).simulationSummary;
             const wireFlows: Record<string, WireFlowTelemetry> = simSummary?.wireFlows || {};
+            const simVisualsActive = isSimulating || isSimulationWorkspace || Boolean((workspace as any).showRealWorldOverlay);
+            const showHeatmap = simVisualsActive && wireViewMode === 'heatmap' && Object.keys(wireFlows).length > 0;
+            const globalAcFreqHz = Number(simSummary?.freqHz ?? simSummary?.freq_hz ?? 0);
+            const maxSourceVoltage = (() => {
+              let maxV = Math.abs(Number(simSummary?.sourceVoltageV) || 0);
+              for (const wf of Object.values(wireFlows)) {
+                if (typeof wf?.voltageV === 'number') {
+                  maxV = Math.max(maxV, Math.abs(wf.voltageV));
+                }
+              }
+              return maxV > 0.01 ? maxV : 5;
+            })();
+
+            const compById = new Map(components.map(c => [c.id, c]));
+            const resolveAutoWireColor = (w: Wire): string => {
+              const wireNet = netManager.getWireNet(w.id);
+              const endpoints: WireEndpointInfo[] = [];
+              if (wireNet && wireNet.connectedPins.size > 0) {
+                for (const pinKey of wireNet.connectedPins) {
+                  const node = netManager.getNode(pinKey);
+                  if (!node) continue;
+                  const c = compById.get(node.componentId);
+                  if (!c) continue;
+                  endpoints.push({
+                    definitionId: c.definitionId,
+                    categoryId: String((c.definition as any)?.categoryId || ''),
+                    pinName: node.pinName,
+                  });
+                }
+              } else {
+                const cA = compById.get(w.from || w.startComponentId);
+                const cB = compById.get(w.to || w.endComponentId);
+                if (cA) {
+                  endpoints.push({
+                    definitionId: cA.definitionId,
+                    categoryId: String((cA.definition as any)?.categoryId || ''),
+                    pinName: w.fromPin || w.startPin,
+                  });
+                }
+                if (cB) {
+                  endpoints.push({
+                    definitionId: cB.definitionId,
+                    categoryId: String((cB.definition as any)?.categoryId || ''),
+                    pinName: w.toPin || w.endPin,
+                  });
+                }
+              }
+              return getWireRoleColor(classifyNetWireRole(endpoints));
+            };
+
+            const { avoidPins, pinKeepouts, headerKeepouts } = collectPinGeometryForRouting(components, undefined, activeMode);
+            const rawWireInputs = wires.map(w => {
+              const posA = getPinAbsolutePosition(workspace, w.from, w.fromPin);
+              const posB = getPinAbsolutePosition(workspace, w.to, w.toPin);
+              return {
+                id: w.id,
+                netKey: netManager.getWireNet(w.id)?.id,
+                fromKey: `${w.from}::${w.fromPin}`,
+                toKey: `${w.to}::${w.toPin}`,
+                start: { x: posA.x, y: posA.y },
+                end: { x: posB.x, y: posB.y },
+                bendPoints: w.bendPoints || [],
+              };
+            });
+            const resolvedNetByWireId = assignConnectedWireNetKeys(rawWireInputs);
+            const routedPolys = computeNonOverlappingWirePolylines(
+              rawWireInputs.map(rw => ({ ...rw, netKey: resolvedNetByWireId[rw.id] })),
+              componentBoxes,
+              14,
+              SCHEMATIC_THEME.grid.minParallelWireSpacingPx,
+              avoidPins,
+              pinKeepouts,
+              headerKeepouts
+            );
 
             const routedEntries = wires.map(w => {
               const posA = getPinAbsolutePosition(workspace, w.from, w.fromPin);
               const posB = getPinAbsolutePosition(workspace, w.to, w.toPin);
-              const poly = getRoutedWirePoints(
+              const rawPoly = routedPolys[w.id] || [
                 { x: posA.x, y: posA.y },
                 { x: posB.x, y: posB.y },
-                w.bendPoints || [],
-                componentBoxes,
-                14
-              );
-              return { w, x1: posA.x, y1: posA.y, x2: posB.x, y2: posB.y, poly };
+              ];
+              const poly = simplifyOverlappingBusSegments(rawPoly);
+              return {
+                w,
+                netKey: resolvedNetByWireId[w.id],
+                x1: posA.x,
+                y1: posA.y,
+                x2: posB.x,
+                y2: posB.y,
+                poly,
+              };
             });
 
+            // Compute true electrical junction dots (strictly 3+ same-net wire directions at an endpoint/junction)
+            const wireJunctionAnchors: Point2D[] = components
+              .filter(c => (c.definitionId || '').toLowerCase() === 'wire_junction')
+              .map(c => ({ x: c.transform.position.x, y: c.transform.position.y }));
+            const junctionPoints: Point2D[] = computeWireJunctionDots(
+              routedEntries.map(entry => entry.poly),
+              wireJunctionAnchors,
+              2.5,
+              routedEntries.map(entry => entry.netKey)
+            );
+
             return routedEntries.map((entry, idx) => {
-              const { w, x1, y1, x2, y2, poly } = entry;
+              const { w, netKey, x1, y1, x2, y2, poly } = entry;
               const otherPolys = routedEntries
-                .filter((other, oIdx) => oIdx !== idx && other.w.id !== w.id)
+                .filter((other, oIdx) => oIdx !== idx && other.w.id !== w.id && other.netKey !== netKey)
                 .map(other => other.poly);
-              const pathD = buildSvgPathWithJumps(poly, otherPolys, 5.5);
+              const pathD = buildSvgPathWithJumps(
+                poly,
+                otherPolys,
+                SCHEMATIC_THEME.markers.jumpArcRadiusPx,
+                junctionPoints
+              );
 
               const isSelected = workspace.selectedWireId === w.id;
               const isNetHighlighted = !!(highlightedNet && Array.from(highlightedNet.connectedWires).some(nw => nw.id === w.id));
@@ -1908,7 +2569,16 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               const isSpark = !!(w.spark || wf?.spark);
               const isOverheated = !!(w.overheated || wf?.overheated);
               const isShort = wf?.state === 'short';
-              const isActiveFlow = isSimulating && !isBroken && !!wf && wf.currentMa >= 0.05;
+
+              const signedCurrentA =
+                typeof wf?.signedCurrentA === 'number'
+                  ? wf.signedCurrentA
+                  : typeof wf?.currentMa === 'number'
+                    ? wf.currentMa / 1000
+                    : 0;
+              const wireFreqHz = Number(wf?.freqHz ?? globalAcFreqHz ?? 0);
+              const flowStyle = getWireFlowAnimationStyle(signedCurrentA, flowMode, wireFreqHz);
+              const isActiveFlow = simVisualsActive && !isBroken && !!wf && flowStyle.moving;
               const dropV = wf?.voltageDropV ?? 0;
               const showDropBadge = isActiveFlow && dropV >= 0.15 && poly.length >= 2;
 
@@ -1917,87 +2587,96 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 ? { x: (poly[midIdx].x + poly[midIdx + 1].x) / 2, y: (poly[midIdx].y + poly[midIdx + 1].y) / 2 }
                 : { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
 
+              const autoRoleColor = resolveAutoWireColor(w);
+              const designColor = w.colorMode === 'manual' ? (w.color || autoRoleColor) : autoRoleColor;
+              const digitalStyle =
+                simVisualsActive && wf?.digitalState
+                  ? getDigitalWireStyle(wf.digitalState)
+                  : null;
+
+              const heatmapColor =
+                showHeatmap && wf && typeof wf.voltageV === 'number'
+                  ? getVoltageHeatmapColor(wf.voltageV, maxSourceVoltage)
+                  : null;
+
+              const isContentionPulse = Boolean(digitalStyle?.pulse || isShort);
+              const wireDashArray = isBroken
+                ? '5 6'
+                : (!showHeatmap && digitalStyle?.dashArray)
+                  ? digitalStyle.dashArray
+                  : undefined;
+
+              const rawHighlightedForWire: string[] = Array.isArray((workspace as any).highlightedComponentIds)
+                ? (workspace as any).highlightedComponentIds
+                : [];
+              const highlightedIdSetForWire = resolveHighlightedComponentIdSet(workspace, rawHighlightedForWire);
+              const hasDerivationFocus = rawHighlightedForWire.length > 0;
+              const isWireActiveInDerivation =
+                hasDerivationFocus &&
+                (highlightedIdSetForWire.has(w.from) ||
+                  highlightedIdSetForWire.has(w.to) ||
+                  rawHighlightedForWire.includes(w.from) ||
+                  rawHighlightedForWire.includes(w.to));
+
               const coreColor = isSelected
-                ? InteractionTheme.coreWire.selectedColor
+                ? SCHEMATIC_THEME.colors.selectedWire
                 : isBroken
                   ? '#475569'
-                  : isShort
-                    ? '#ef4444'
+                  : isShort || digitalStyle?.pulse
+                    ? SCHEMATIC_THEME.colors.faultRed
                     : isOverheated
-                      ? '#f97316'
+                      ? SCHEMATIC_THEME.colors.thermalHot
                       : isNetHighlighted
-                        ? InteractionTheme.coreWire.netHighlightedColor
-                        : (w.color || InteractionTheme.coreWire.defaultColor);
+                        ? SCHEMATIC_THEME.colors.accent
+                        : isHovered
+                          ? SCHEMATIC_THEME.colors.hoverWire
+                          : heatmapColor || (simVisualsActive && digitalStyle ? digitalStyle.color : designColor);
 
-              const baseWidth = w.thickness || InteractionTheme.coreWire.defaultWidth;
-              const flowDur = wf ? `${Math.max(0.22, Math.min(1.6, 1.2 / Math.max(0.5, Math.sqrt(wf.currentMa / 15)))).toFixed(2)}s` : '1.1s';
+              const baseWidth = w.thickness || SCHEMATIC_THEME.stroke.wireWidthPx;
+              const coreWidth = isSelected || isHovered || isNetHighlighted
+                ? SCHEMATIC_THEME.stroke.wireActiveWidthPx
+                : baseWidth;
+              const coreOpacity = hasDerivationFocus && !isWireActiveInDerivation
+                ? SCHEMATIC_THEME.colors.dimmedOpacity
+                : (isSelected || isHovered || isNetHighlighted || heatmapColor || isShort || isOverheated || digitalStyle)
+                  ? 1
+                  : SCHEMATIC_THEME.colors.idleWireOpacity;
 
               return (
                 <g
                   key={w.id}
                   className="wire-group cursor-pointer"
-                  style={{ pointerEvents }}
+                  style={{ pointerEvents, transition: `opacity ${SCHEMATIC_THEME.box.transitionMs}ms ease-out` }}
+                  opacity={hasDerivationFocus && !isWireActiveInDerivation ? SCHEMATIC_THEME.colors.dimmedOpacity : 1}
                 >
-                  {/* Visual Glow Layer (Short / Overheat / Selected / Hovered / Net Highlighted) */}
-                  {isShort || isSpark ? (
+                  {/* Restrained fault/thermal indicator only (NO neon glow on idle/hover/selected) */}
+                  {(isShort || isSpark || digitalStyle?.pulse) && (
                     <path
                       d={pathD}
                       fill="none"
-                      stroke={isSpark ? '#facc15' : '#ef4444'}
-                      strokeWidth={baseWidth + 6}
-                      strokeOpacity={0.55}
+                      stroke={isSpark ? SCHEMATIC_THEME.colors.thermalHot : SCHEMATIC_THEME.colors.faultRed}
+                      strokeWidth={baseWidth + 3}
+                      strokeOpacity={0.28}
                       pointerEvents="none"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                      strokeLinecap={SCHEMATIC_THEME.stroke.lineCap}
+                      strokeLinejoin={SCHEMATIC_THEME.stroke.lineJoin}
                     >
-                      <animate attributeName="stroke-opacity" values="0.25;0.75;0.25" dur="0.45s" repeatCount="indefinite" />
+                      {isContentionPulse && (
+                        <animate attributeName="stroke-opacity" values="0.14;0.42;0.14" dur="0.9s" repeatCount="indefinite" />
+                      )}
                     </path>
-                  ) : isOverheated ? (
+                  )}
+                  {!isShort && !isSpark && !digitalStyle?.pulse && isOverheated && (
                     <path
                       d={pathD}
                       fill="none"
-                      stroke="#f97316"
-                      strokeWidth={baseWidth + 5}
-                      strokeOpacity={0.45}
+                      stroke={SCHEMATIC_THEME.colors.thermalHot}
+                      strokeWidth={baseWidth + 3}
+                      strokeOpacity={0.25}
                       pointerEvents="none"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                      strokeLinecap={SCHEMATIC_THEME.stroke.lineCap}
+                      strokeLinejoin={SCHEMATIC_THEME.stroke.lineJoin}
                     />
-                  ) : isSelected ? (
-                    <path
-                      d={pathD}
-                      fill="none"
-                      stroke={InteractionTheme.wireGlow.selectedStroke}
-                      strokeWidth={baseWidth + InteractionTheme.wireGlow.selectedStrokeWidthDelta}
-                      strokeOpacity={InteractionTheme.wireGlow.selectedOpacity}
-                      pointerEvents="none"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  ) : isNetHighlighted ? (
-                    <path
-                      d={pathD}
-                      fill="none"
-                      stroke={InteractionTheme.wireGlow.netStroke}
-                      strokeWidth={baseWidth + InteractionTheme.wireGlow.netStrokeWidthDelta}
-                      strokeOpacity={InteractionTheme.wireGlow.netOpacity}
-                      pointerEvents="none"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  ) : (
-                    isHovered && (
-                      <path
-                        d={pathD}
-                        fill="none"
-                        stroke={w.color || InteractionTheme.wireGlow.hoverStroke}
-                        strokeWidth={baseWidth + InteractionTheme.wireGlow.hoverStrokeWidthDelta}
-                        strokeOpacity={InteractionTheme.wireGlow.hoverOpacity}
-                        pointerEvents="none"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    )
                   )}
 
                   {/* Core Visible Wire */}
@@ -2005,35 +2684,82 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     d={pathD}
                     fill="none"
                     stroke={coreColor}
-                    strokeWidth={isSelected || isNetHighlighted ? baseWidth + InteractionTheme.coreWire.selectedWidthDelta : baseWidth}
-                    strokeDasharray={isBroken ? '5 6' : undefined}
+                    strokeWidth={coreWidth}
+                    strokeOpacity={coreOpacity}
+                    strokeDasharray={wireDashArray}
                     pointerEvents="none"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
+                    strokeLinecap={SCHEMATIC_THEME.stroke.lineCap}
+                    strokeLinejoin={SCHEMATIC_THEME.stroke.lineJoin}
+                    style={{ transition: `stroke ${SCHEMATIC_THEME.box.transitionMs}ms ease-out, stroke-width ${SCHEMATIC_THEME.box.transitionMs}ms ease-out` }}
+                  >
+                    {isContentionPulse && (
+                      <animate attributeName="stroke-opacity" values="0.55;1;0.55" dur="0.9s" repeatCount="indefinite" />
+                    )}
+                  </path>
 
-                  {/* Physics-Driven Animated Current Flow Overlay (only when real current >= 0.05mA!) */}
-                  {isActiveFlow && (
-                    <path
-                      d={pathD}
-                      fill="none"
-                      stroke={isShort ? '#fef08a' : isOverheated ? '#fed7aa' : '#6ee7b7'}
-                      strokeWidth={Math.max(1.5, baseWidth - 0.5)}
-                      strokeDasharray="6 10"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeOpacity="0.88"
-                      pointerEvents="none"
-                    >
-                      <animate
-                        attributeName="stroke-dashoffset"
-                        from="32"
-                        to="0"
-                        dur={flowDur}
-                        repeatCount="indefinite"
-                      />
-                    </path>
-                  )}
+                  {/* Actual Electron (e⁻) dots or Conventional (I) directional chevrons (log10 speed, AC oscillation) */}
+                  {isActiveFlow && Array.from({ length: flowStyle.dotCount }).map((_, dotIdx) => {
+                    const phaseOffset = dotIdx / flowStyle.dotCount;
+                    const acKeyPoints = flowStyle.isAc
+                      ? `${Math.max(0.08, Math.min(0.86, 0.14 + phaseOffset * 0.52)).toFixed(2)};${Math.max(0.14, Math.min(0.92, 0.34 + phaseOffset * 0.52)).toFixed(2)};${Math.max(0.08, Math.min(0.86, 0.14 + phaseOffset * 0.52)).toFixed(2)}`
+                      : undefined;
+                    const keyPoints = flowStyle.isAc
+                      ? acKeyPoints
+                      : flowStyle.reverse
+                        ? '1;0'
+                        : '0;1';
+                    const beginAttr = flowStyle.isAc
+                      ? '0s'
+                      : `${(phaseOffset * flowStyle.durationSec).toFixed(2)}s`;
+                    const motionRotate = flowStyle.mode === 'conventional'
+                      ? (flowStyle.reverse ? 'auto-reverse' : 'auto')
+                      : undefined;
+
+                    return flowStyle.mode === 'electrons' ? (
+                      <circle
+                        key={`dot-${w.id}-${dotIdx}-${flowMode}-${flowStyle.reverse ? 'r' : 'f'}-${flowStyle.isAc ? 'ac' : 'dc'}`}
+                        r={flowStyle.radiusPx}
+                        fill={flowStyle.color}
+                        opacity={0.92}
+                        pointerEvents="none"
+                      >
+                        <animateMotion
+                          path={pathD}
+                          dur={`${flowStyle.durationSec}s`}
+                          begin={beginAttr}
+                          keyPoints={keyPoints}
+                          keyTimes={flowStyle.isAc ? '0;0.5;1' : '0;1'}
+                          calcMode={flowStyle.isAc ? 'spline' : 'linear'}
+                          keySplines={flowStyle.isAc ? '0.42 0 0.58 1;0.42 0 0.58 1' : undefined}
+                          repeatCount="indefinite"
+                        />
+                      </circle>
+                    ) : (
+                      <path
+                        key={`chev-${w.id}-${dotIdx}-${flowMode}-${flowStyle.reverse ? 'r' : 'f'}-${flowStyle.isAc ? 'ac' : 'dc'}`}
+                        d="M -3.5 -2.6 L 2.5 0 L -3.5 2.6"
+                        fill="none"
+                        stroke={flowStyle.color}
+                        strokeWidth={1.6}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity={0.9}
+                        pointerEvents="none"
+                      >
+                        <animateMotion
+                          path={pathD}
+                          dur={`${flowStyle.durationSec}s`}
+                          begin={beginAttr}
+                          keyPoints={keyPoints}
+                          keyTimes={flowStyle.isAc ? '0;0.5;1' : '0;1'}
+                          calcMode={flowStyle.isAc ? 'spline' : 'linear'}
+                          keySplines={flowStyle.isAc ? '0.42 0 0.58 1;0.42 0 0.58 1' : undefined}
+                          rotate={motionRotate}
+                          repeatCount="indefinite"
+                        />
+                      </path>
+                    );
+                  })}
 
                   {/* Wire Voltage Drop / Fault / Spark Badge */}
                   {(isBroken || isSpark || isOverheated || showDropBadge) && (
@@ -2064,7 +2790,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                         textAnchor="middle"
                         fontSize="8.5"
                         fontWeight="700"
-                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                        fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
                         fill={isBroken || isShort ? '#fecaca' : '#fde68a'}
                       >
                         {isBroken
@@ -2084,8 +2810,8 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     stroke="transparent"
                     strokeWidth={16}
                     pointerEvents={isRouting ? 'none' : 'stroke'}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+                    strokeLinecap={SCHEMATIC_THEME.stroke.lineCap}
+                    strokeLinejoin={SCHEMATIC_THEME.stroke.lineJoin}
                     onMouseEnter={() => {
                       if (!isRouting && !cameraCtrl.isPanning && !cameraCtrl.isSpacePressed) {
                         setHoveredWireId(w.id);
@@ -2101,34 +2827,127 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           })()}
         </g>
 
-        {/* Automatic Solder Dots where >= 2 wires meet at the same component pin */}
+        {/* Automatic Solder Dots ONLY where 3+ wire segments/directions meet (never on 2-segment 90° bends) */}
         <g id="junction-dots-layer" pointerEvents="none">
           {(() => {
             const wires = (workspace.wireManager && workspace.wireManager.getWires()) || [];
-            const pinCounts = new Map<string, { compId: string; pinName: string; count: number }>();
-            for (const w of wires) {
-              const kA = `${w.from}::${w.fromPin}`;
-              const kB = `${w.to}::${w.toPin}`;
-              pinCounts.set(kA, { compId: w.from, pinName: w.fromPin, count: (pinCounts.get(kA)?.count || 0) + 1 });
-              pinCounts.set(kB, { compId: w.to, pinName: w.toPin, count: (pinCounts.get(kB)?.count || 0) + 1 });
-            }
-            const dots: Array<{ key: string; x: number; y: number }> = [];
-            for (const [k, entry] of pinCounts.entries()) {
-              const comp = workspace.componentManager.getComponent(entry.compId);
-              if (!comp) continue;
-              if (comp.definitionId === 'wire_junction' || entry.count >= 2) {
-                const pos = getPinAbsolutePosition(workspace, entry.compId, entry.pinName);
-                dots.push({ key: k, x: pos.x, y: pos.y });
+            const components = workspace.componentManager.getAllComponents();
+            const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+            const componentBoxes = components.map(c => getComponentWorldBox(c, activeMode));
+            const netManager = NetManager.getInstance();
+            const compById = new Map(components.map(c => [c.id, c]));
+            const simSummary = (workspace as any).simulationSummary;
+            const wireFlows: Record<string, WireFlowTelemetry> = simSummary?.wireFlows || {};
+            const simVisualsActive = isSimulating || isSimulationWorkspace || Boolean((workspace as any).showRealWorldOverlay);
+            const showHeatmap = simVisualsActive && wireViewMode === 'heatmap' && Object.keys(wireFlows).length > 0;
+            const maxSourceVoltage = (() => {
+              let maxV = Math.abs(Number(simSummary?.sourceVoltageV) || 0);
+              for (const wf of Object.values(wireFlows)) {
+                if (typeof wf?.voltageV === 'number') maxV = Math.max(maxV, Math.abs(wf.voltageV));
               }
-            }
-            return dots.map(d => (
+              return maxV > 0.01 ? maxV : 5;
+            })();
+
+            const { avoidPins, pinKeepouts, headerKeepouts } = collectPinGeometryForRouting(components, undefined, activeMode);
+            const dotWireInputs = wires.map(w => {
+              const posA = getPinAbsolutePosition(workspace, w.from, w.fromPin);
+              const posB = getPinAbsolutePosition(workspace, w.to, w.toPin);
+              return {
+                id: w.id,
+                netKey: netManager.getWireNet(w.id)?.id,
+                fromKey: `${w.from}::${w.fromPin}`,
+                toKey: `${w.to}::${w.toPin}`,
+                start: { x: posA.x, y: posA.y },
+                end: { x: posB.x, y: posB.y },
+                bendPoints: w.bendPoints || [],
+              };
+            });
+            const resolvedDotNetByWireId = assignConnectedWireNetKeys(dotWireInputs);
+            const routedPolys = computeNonOverlappingWirePolylines(
+              dotWireInputs.map(dw => ({ ...dw, netKey: resolvedDotNetByWireId[dw.id] })),
+              componentBoxes,
+              14,
+              SCHEMATIC_THEME.grid.minParallelWireSpacingPx,
+              avoidPins,
+              pinKeepouts,
+              headerKeepouts
+            );
+
+            const wireEntries = wires.map(w => {
+              const posA = getPinAbsolutePosition(workspace, w.from, w.fromPin);
+              const posB = getPinAbsolutePosition(workspace, w.to, w.toPin);
+              const poly = simplifyOverlappingBusSegments(
+                routedPolys[w.id] || [
+                  { x: posA.x, y: posA.y },
+                  { x: posB.x, y: posB.y },
+                ]
+              );
+              const wireNet = netManager.getWireNet(w.id);
+              const endpoints: WireEndpointInfo[] = [];
+              if (wireNet && wireNet.connectedPins.size > 0) {
+                for (const pinKey of wireNet.connectedPins) {
+                  const node = netManager.getNode(pinKey);
+                  if (!node) continue;
+                  const c = compById.get(node.componentId);
+                  if (!c) continue;
+                  endpoints.push({
+                    definitionId: c.definitionId,
+                    categoryId: String((c.definition as any)?.categoryId || ''),
+                    pinName: node.pinName,
+                  });
+                }
+              }
+              const roleColor = getWireRoleColor(classifyNetWireRole(endpoints));
+              const wf = wireFlows[w.id];
+              const digitalStyle = simVisualsActive && wf?.digitalState ? getDigitalWireStyle(wf.digitalState) : null;
+              const dotColor = showHeatmap && wf && typeof wf.voltageV === 'number'
+                ? getVoltageHeatmapColor(wf.voltageV, maxSourceVoltage)
+                : (simVisualsActive && digitalStyle)
+                  ? digitalStyle.color
+                  : (w.colorMode === 'manual' ? (w.color || roleColor) : roleColor);
+              return { poly, dotColor, netKey: resolvedDotNetByWireId[w.id] };
+            });
+
+            const wireJunctionAnchors: Point2D[] = components
+              .filter(c => (c.definitionId || '').toLowerCase() === 'wire_junction')
+              .map(c => ({ x: c.transform.position.x, y: c.transform.position.y }));
+            const dots = computeWireJunctionDots(
+              wireEntries.map(e => e.poly),
+              wireJunctionAnchors,
+              2.5,
+              wireEntries.map(e => e.netKey)
+            );
+
+            const pickDotColor = (pt: Point2D): string => {
+              for (const entry of wireEntries) {
+                for (let i = 0; i < entry.poly.length - 1; i++) {
+                  const a = entry.poly[i];
+                  const b = entry.poly[i + 1];
+                  const minX = Math.min(a.x, b.x) - 2;
+                  const maxX = Math.max(a.x, b.x) + 2;
+                  const minY = Math.min(a.y, b.y) - 2;
+                  const maxY = Math.max(a.y, b.y) + 2;
+                  if (pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY) {
+                    const dx = b.x - a.x;
+                    const dy = b.y - a.y;
+                    const len = Math.hypot(dx, dy);
+                    if (len < 0.01) continue;
+                    const dist = Math.abs(dy * pt.x - dx * pt.y + b.x * a.y - b.y * a.x) / len;
+                    if (dist <= 2.5) return entry.dotColor;
+                  }
+                }
+              }
+              return SCHEMATIC_THEME.colors.idleWire;
+            };
+
+            return dots.map((d, idx) => (
               <circle
-                key={d.key}
+                key={`${d.x},${d.y},${idx}`}
                 cx={d.x}
                 cy={d.y}
-                r={4.2}
-                fill="#10b981"
-                stroke="#06281e"
+                r={SCHEMATIC_THEME.markers.junctionDotRadiusPx}
+                fill={pickDotColor(d)}
+                stroke={SCHEMATIC_THEME.colors.canvasBg}
                 strokeWidth={1}
               />
             ));
@@ -2140,10 +2959,29 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           const selectedWire = workspace.wireManager.getWire(workspace.selectedWireId);
           if (!selectedWire) return null;
           const components = workspace.componentManager.getAllComponents();
-          const componentBoxes = components.map(c => getComponentWorldBox(c));
-          const start = getPinAbsolutePosition(workspace, selectedWire.from, selectedWire.fromPin);
-          const end = getPinAbsolutePosition(workspace, selectedWire.to, selectedWire.toPin);
-          const poly = getRoutedWirePoints(start, end, selectedWire.bendPoints || [], componentBoxes, 14);
+          const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+          const componentBoxes = components.map(c => getComponentWorldBox(c, activeMode));
+          const { avoidPins, pinKeepouts, headerKeepouts } = collectPinGeometryForRouting(components, undefined, activeMode);
+          const allWires = (workspace.wireManager && workspace.wireManager.getWires()) || [];
+          const netManager = NetManager.getInstance();
+          const routedPolys = computeNonOverlappingWirePolylines(
+            allWires.map(w => ({
+              id: w.id,
+              netKey: netManager.getWireNet(w.id)?.id,
+              fromKey: `${w.from}::${w.fromPin}`,
+              toKey: `${w.to}::${w.toPin}`,
+              start: getPinAbsolutePosition(workspace, w.from, w.fromPin),
+              end: getPinAbsolutePosition(workspace, w.to, w.toPin),
+              bendPoints: w.bendPoints || [],
+            })),
+            componentBoxes,
+            14,
+            SCHEMATIC_THEME.grid.minParallelWireSpacingPx,
+            avoidPins,
+            pinKeepouts,
+            headerKeepouts
+          );
+          const poly = routedPolys[selectedWire.id] || [];
           if (poly.length < 2) return null;
 
           const startHandleDrag = (
@@ -2188,21 +3026,21 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   >
                     <circle cx={mx} cy={my} r={16} fill="transparent" pointerEvents="all" />
                     <rect
-                      x={mx - (isHorizontal ? 7 : 3.5)}
-                      y={my - (isHorizontal ? 3.5 : 7)}
-                      width={isHorizontal ? 14 : 7}
-                      height={isHorizontal ? 7 : 14}
-                      rx={3}
-                      fill="#22d3ee"
-                      stroke="#08101e"
-                      strokeWidth={1.4}
+                      x={mx - (isHorizontal ? 6 : 3)}
+                      y={my - (isHorizontal ? 3 : 6)}
+                      width={isHorizontal ? 12 : 6}
+                      height={isHorizontal ? 6 : 12}
+                      rx={2}
+                      fill={SCHEMATIC_THEME.colors.selectedWire}
+                      stroke={SCHEMATIC_THEME.colors.canvasBg}
+                      strokeWidth={1.2}
                       pointerEvents="none"
                     />
                   </g>
                 );
               })}
 
-              {/* Bend-point corner handles (free XY corner drag) */}
+              {/* Bend-point corner vertex handles (single accent #38BDF8) */}
               {poly.slice(1, -1).map((pt, idx) => {
                 const vertexIdx = idx + 1;
                 return (
@@ -2218,10 +3056,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     <circle
                       cx={pt.x}
                       cy={pt.y}
-                      r={5}
-                      fill="#f59e0b"
-                      stroke="#08101e"
-                      strokeWidth={1.6}
+                      r={4}
+                      fill={SCHEMATIC_THEME.colors.selectedWire}
+                      stroke={SCHEMATIC_THEME.colors.canvasBg}
+                      strokeWidth={1.2}
                       pointerEvents="none"
                     />
                   </g>
@@ -2232,24 +3070,33 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         })()}
 
         {/* Components Layer (rendered ABOVE wires so device symbols stay crisp and unobstructed) */}
-        <g ref={componentsLayerRef} id="components-layer" style={{ color: '#f1f5f9' }} />
+        <g ref={componentsLayerRef} id="components-layer" style={{ color: SCHEMATIC_THEME.colors.idleSymbol }} />
 
         {/* Invisible Component Hitbox Layer (disabled during Wire/Junction modes so pins & wires stay clean) */}
         <g id="component-hitboxes-layer">
           {workspace.componentManager.getAllComponents().map(comp => {
-            const artwork = getVisibleArtworkBounds(comp);
-            const dimensions = getComponentSvgDimensions(comp);
+            const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+            const artwork = getVisibleArtworkBounds(comp, activeMode);
+            const dimensions = getComponentSvgDimensions(comp, activeMode);
             const lcx = dimensions.centerX - dimensions.minX;
             const lcy = dimensions.centerY - dimensions.minY;
             const tx = comp.transform.position.x + dimensions.minX;
             const ty = comp.transform.position.y + dimensions.minY;
             const rotation = comp.transform.rotation;
-            const scaleX = comp.transform.scale?.x ?? 1;
-            const scaleY = comp.transform.scale?.y ?? 1;
+            const clampedScale = resolveComponentRenderScale(
+              comp.definitionId,
+              String((comp.definition as any)?.categoryId || ''),
+              comp.pins?.length || 0,
+              comp.transform.scale,
+              (comp.metadata as any)?.renderType || (comp.definition as any)?.metadata?.renderType
+            );
+            const scaleX = clampedScale.x;
+            const scaleY = clampedScale.y;
             const transformStr = `translate(${tx}, ${ty}) translate(${lcx}, ${lcy}) rotate(${rotation}) scale(${scaleX}, ${scaleY}) translate(${-lcx}, ${-lcy})`;
             const pad = comp.definitionId === 'wire_junction' ? 10 : 6;
             const hitDisabled = activeTool === 'wire' || activeTool === 'junction' || wireStartPin !== null;
 
+            const isCompDragging = workspace.draggingComponentIds?.includes(comp.id);
             return (
               <rect
                 key={`hitbox-${comp.id}`}
@@ -2261,62 +3108,392 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 height={Math.max(24, artwork.height + pad * 2)}
                 fill="transparent"
                 pointerEvents={hitDisabled ? 'none' : 'all'}
-                style={{ cursor: hitDisabled ? 'crosshair' : (isSimulating ? 'pointer' : 'grab') }}
+                style={{ cursor: hitDisabled ? 'crosshair' : (isCompDragging ? 'grabbing' : (isSimulating ? 'pointer' : 'grab')) }}
               />
             );
           })}
         </g>
 
-        {/* KiCad-style Dynamic Reference Designator & Value Labels */}
+        {/* Clean EDA Reference Designator & Value Labels (orientation-aware, non-colliding) */}
         {workspace.showComponentLabels !== false && (
           <g id="component-labels-layer" pointerEvents="none">
             {(() => {
               const components = workspace.componentManager.getAllComponents();
               const labelMap = buildComponentLabelMap(components);
+              const avgX =
+                components.length > 0
+                  ? components.reduce((acc, c) => acc + c.transform.position.x, 0) / components.length
+                  : 0;
+              const VERBOSE_NAMES = new Set([
+                'dc voltage source',
+                'ac voltage source',
+                'dc current source',
+                'ac current source',
+                'voltage source',
+                'current source',
+                'battery',
+                'resistor',
+                'capacitor',
+                'inductor',
+                'diode',
+                'led',
+                'led indicator',
+                'zener diode',
+                'fuse',
+                'ground',
+                'port',
+                'wire_junction',
+                'wire junction',
+              ]);
+              const resolveEffectiveIcRenderType = (c: Component): string => {
+                const rawRt = (c.metadata as any)?.renderType || (c.definition as any)?.metadata?.renderType;
+                if (rawRt) return String(rawRt);
+                if (isCustomIcComponent(c) || isCatalogIcComponent(c)) return 'ic_box';
+                return '';
+              };
+              const resolveIcRawDisplayTitle = (c: Component, fallbackValue: string): string => {
+                const m = (c.metadata || {}) as any;
+                const def = (c.definition || {}) as any;
+                return (
+                  (typeof def.displayName === 'string' && def.displayName.trim()) ||
+                  (typeof m.displayName === 'string' && m.displayName.trim()) ||
+                  (typeof m.customIcRef?.displayName === 'string' && m.customIcRef.displayName.trim()) ||
+                  (typeof m.customIcSnapshot?.displayName === 'string' && m.customIcSnapshot.displayName.trim()) ||
+                  fallbackValue
+                );
+              };
+              const icHeaderInputs = components.flatMap((c) => {
+                const lbl = labelMap.get(c.id);
+                const defLowerC = (c.definitionId || '').toLowerCase();
+                if (!lbl || defLowerC === 'wire_junction' || defLowerC === 'ground' || defLowerC === 'gnd' || defLowerC === 'port') {
+                  return [];
+                }
+                const catId = String((c.definition as any)?.categoryId || '');
+                const pCount = c.pins?.length || 0;
+                const cRenderType = resolveEffectiveIcRenderType(c);
+                if (!isIcOrGateTopLabelComponent(c.definitionId, catId, pCount, cRenderType)) return [];
+                const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+                const cBox = getComponentWorldBox(c, activeMode);
+                const cCleanVal =
+                  lbl.value && !VERBOSE_NAMES.has(lbl.value.trim().toLowerCase()) ? lbl.value.trim() : '';
+                const cShortTitle = getShortIcTitle(resolveIcRawDisplayTitle(c, cCleanVal), c.definitionId);
+                const cTopMostPinY =
+                  c.pins && c.pins.length > 0
+                    ? Math.min(...c.pins.map((p) => resolvePinWorldPosition(c, p, activeMode).y))
+                    : cBox.y;
+                const cSpec = resolveIcPartSpec(c.definitionId, c.properties);
+                const cIsSingleGate = Boolean(normalizeSingleLogicGateKey(c.definitionId));
+                return [
+                  {
+                    id: c.id,
+                    centerX: cBox.x + cBox.width / 2,
+                    baseY: getIcTopHeaderY(cBox.y, cTopMostPinY),
+                    reference: lbl.reference,
+                    partNumber: cIsSingleGate ? undefined : cSpec?.partNumber,
+                    shortTitle: cShortTitle,
+                  },
+                ];
+              });
+              const icHeaderLayoutMap = layoutIcTopHeaders(icHeaderInputs);
+
               return components.map((comp) => {
                 const labels = labelMap.get(comp.id);
                 if (!labels) return null;
-                const box = getComponentWorldBox(comp);
+                const defLower = (comp.definitionId || '').toLowerCase();
+                if (defLower === 'wire_junction') return null;
+
+                const isGround = defLower === 'ground' || defLower === 'gnd';
+                const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+                const box = getComponentWorldBox(comp, activeMode);
                 const centerX = box.x + box.width / 2;
-                const refY = box.y - 10;
-                const valY = box.y + box.height + 17;
+                const centerY = box.y + box.height / 2;
+                const rot = ((Math.round(comp.transform?.rotation || 0) % 360) + 360) % 360;
+                const categoryId = String((comp.definition as any)?.categoryId || '');
+                const pinCount = comp.pins?.length || 0;
+                const compRenderType = resolveEffectiveIcRenderType(comp);
+                const isTopLabelIc = !isGround && defLower !== 'port' && isIcOrGateTopLabelComponent(comp.definitionId, categoryId, pinCount, compRenderType);
+                const isVertical =
+                  !isGround &&
+                  !isTopLabelIc &&
+                  (rot === 90 || rot === 270 || (box.height > box.width * 1.15 && pinCount === 2));
+
+                // Never show verbose component names on the canvas
+                const cleanValue =
+                  labels.value && !VERBOSE_NAMES.has(labels.value.trim().toLowerCase())
+                    ? labels.value.trim()
+                    : '';
+
+                const shortIcTitle = isTopLabelIc
+                  ? getShortIcTitle(resolveIcRawDisplayTitle(comp, cleanValue), comp.definitionId)
+                  : '';
+                // Anchor top label >= 14px above BOTH outer selection/hover bounding box and any top-edge pin leads
+                const topMostPinY =
+                  isTopLabelIc && comp.pins && comp.pins.length > 0
+                    ? Math.min(...comp.pins.map((p) => resolvePinWorldPosition(comp, p, activeMode).y))
+                    : box.y;
+                const headerLayout = icHeaderLayoutMap[comp.id];
+                const icLabelY = headerLayout ? headerLayout.y : getIcTopHeaderY(box.y, topMostPinY);
+                const isStackedHeader = Boolean(headerLayout?.stacked && shortIcTitle);
+
+                const isSource =
+                  defLower.includes('voltage') ||
+                  defLower.includes('current') ||
+                  defLower.includes('battery') ||
+                  defLower.includes('source');
+                const verticalSide: 'left' | 'right' =
+                  isVertical && isSource ? 'left' : centerX <= avgX ? 'left' : 'right';
+                const placement = getSmartLabelPlacement(isVertical ? 90 : 0, isGround, verticalSide);
+                const rawHighlightedForLabel: string[] = Array.isArray((workspace as any).highlightedComponentIds)
+                  ? (workspace as any).highlightedComponentIds
+                  : [];
+                const highlightedIdSetForLabel = resolveHighlightedComponentIdSet(workspace, rawHighlightedForLabel);
+                const isLabelDimmed =
+                  rawHighlightedForLabel.length > 0 &&
+                  !highlightedIdSetForLabel.has(comp.id) &&
+                  !rawHighlightedForLabel.includes(comp.id);
 
                 return (
-                  <g key={`label-${comp.id}`} className="select-none">
-                    {labels.reference && (
+                  <g
+                    key={`label-${comp.id}`}
+                    className="select-none"
+                    opacity={isLabelDimmed ? SCHEMATIC_THEME.colors.dimmedOpacity : 1}
+                    style={{ transition: `opacity ${SCHEMATIC_THEME.box.transitionMs}ms ease-out` }}
+                  >
+                    {isGround ? (
                       <text
-                        x={centerX}
-                        y={refY}
-                        textAnchor="middle"
-                        fontSize="13"
-                        fontWeight="700"
-                        fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-                        fill="#38bdf8"
-                        stroke="#060a13"
-                        strokeWidth="3.5"
-                        strokeLinejoin="round"
-                        paintOrder="stroke"
+                        x={centerX + placement.designator.x}
+                        y={centerY + placement.designator.y}
+                        textAnchor={placement.designator.textAnchor}
+                        fontSize={SCHEMATIC_THEME.labels.designatorFontSizePx}
+                        fontWeight={SCHEMATIC_THEME.labels.designatorFontWeight}
+                        fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                        fill={SCHEMATIC_THEME.labels.designatorColor}
+                        style={SCHEMATIC_LABEL_HALO_STYLE}
                       >
-                        {labels.reference}
+                        GND
                       </text>
-                    )}
-                    {labels.value && (
-                      <text
-                        x={centerX}
-                        y={valY}
-                        textAnchor="middle"
-                        fontSize="11.5"
-                        fontWeight="600"
-                        fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-                        fill="#e2e8f0"
-                        stroke="#060a13"
-                        strokeWidth="3.5"
-                        strokeLinejoin="round"
-                        paintOrder="stroke"
-                      >
-                        {labels.value}
-                      </text>
-                    )}
+                    ) : isTopLabelIc ? (() => {
+                      const icSpec = resolveIcPartSpec(comp.definitionId, comp.properties);
+                      const isSingleGate = Boolean(normalizeSingleLogicGateKey(comp.definitionId));
+                      const headerReference = labels.reference;
+                      const headerPartNumber = isSingleGate ? undefined : icSpec?.partNumber;
+                      const headerShortTitle = shortIcTitle;
+                      const compMeta = (comp.metadata || {}) as any;
+                      const defMeta = ((comp.definition as any)?.metadata || {}) as any;
+                      const icVisibility = normalizeCustomIcVisibility(
+                        compMeta.customIcVisibility ??
+                          compMeta.customIcRef?.visibility ??
+                          compMeta.customIcSnapshot?.visibility ??
+                          defMeta.customIcVisibility ??
+                          compMeta.visibility ??
+                          'private'
+                      );
+                      const isLockedBadge = icVisibility === 'public_locked';
+                      const fullHeaderStr = [headerReference, headerPartNumber, headerShortTitle]
+                        .filter(Boolean)
+                        .join(' · ');
+                      const topStackedStr = [headerReference, headerPartNumber]
+                        .filter(Boolean)
+                        .join(' · ');
+                      const activeHeaderLen = isStackedHeader && headerShortTitle ? topStackedStr.length : fullHeaderStr.length;
+                      // 12px bold ui-monospace averages ~7.3–7.5px/char (half-width ~3.8px/char); add 8px clear gap
+                      const lockBadgeX = centerX + activeHeaderLen * 3.85 + 8;
+                      const lockBadgeY = (isStackedHeader && headerShortTitle ? icLabelY - 13 : icLabelY) - 8;
+
+                      const lockBadgeNode = isLockedBadge ? (
+                        <g transform={`translate(${lockBadgeX}, ${lockBadgeY})`}>
+                          <title>Protected Black-Box IC</title>
+                          <rect
+                            x={0}
+                            y={0}
+                            width={12}
+                            height={12}
+                            rx={3}
+                            fill="rgba(245, 158, 11, 0.14)"
+                            stroke="#F59E0B"
+                            strokeOpacity={0.55}
+                            strokeWidth={0.9}
+                          />
+                          <path
+                            d="M4.2 5.4V4.1a1.8 1.8 0 0 1 3.6 0v1.3"
+                            fill="none"
+                            stroke="#FBBF24"
+                            strokeWidth={1.1}
+                            strokeLinecap="round"
+                          />
+                          <rect
+                            x={3.2}
+                            y={5.4}
+                            width={5.6}
+                            height={4.2}
+                            rx={1}
+                            fill="none"
+                            stroke="#FBBF24"
+                            strokeWidth={1.1}
+                          />
+                        </g>
+                      ) : null;
+
+                      return isStackedHeader && headerShortTitle ? (
+                        <g>
+                          <text
+                            x={centerX}
+                            y={icLabelY - 13}
+                            textAnchor="middle"
+                            fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                            style={SCHEMATIC_LABEL_HALO_STYLE}
+                          >
+                            <tspan
+                              fontSize={SCHEMATIC_THEME.ic.headerFontSizePx}
+                              fontWeight={SCHEMATIC_THEME.labels.designatorFontWeight}
+                              fill={SCHEMATIC_THEME.labels.designatorColor}
+                            >
+                              {headerReference}
+                            </tspan>
+                            {headerPartNumber && (
+                              <tspan
+                                fontSize={SCHEMATIC_THEME.ic.headerFontSizePx}
+                                fontWeight="700"
+                                fill="#7DD3FC"
+                              >
+                                {` · ${headerPartNumber}`}
+                              </tspan>
+                            )}
+                          </text>
+                          <text
+                            x={centerX}
+                            y={icLabelY}
+                            textAnchor="middle"
+                            fontSize={SCHEMATIC_THEME.ic.headerFontSizePx}
+                            fontWeight="600"
+                            fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                            fill={SCHEMATIC_THEME.labels.valueColor}
+                            style={SCHEMATIC_LABEL_HALO_STYLE}
+                          >
+                            {headerShortTitle}
+                          </text>
+                          {lockBadgeNode}
+                        </g>
+                      ) : (
+                        <g>
+                          <text
+                            x={centerX}
+                            y={icLabelY}
+                            textAnchor="middle"
+                            fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                            style={SCHEMATIC_LABEL_HALO_STYLE}
+                          >
+                            <tspan
+                              fontSize={SCHEMATIC_THEME.ic.headerFontSizePx}
+                              fontWeight={SCHEMATIC_THEME.labels.designatorFontWeight}
+                              fill={SCHEMATIC_THEME.labels.designatorColor}
+                            >
+                              {headerReference}
+                            </tspan>
+                            {headerPartNumber && (
+                              <tspan
+                                fontSize={SCHEMATIC_THEME.ic.headerFontSizePx}
+                                fontWeight="700"
+                                fill="#7DD3FC"
+                              >
+                                {` · ${headerPartNumber}`}
+                              </tspan>
+                            )}
+                            {headerShortTitle && (
+                              <tspan
+                                fontSize={SCHEMATIC_THEME.ic.headerFontSizePx}
+                                fontWeight="600"
+                                fill={SCHEMATIC_THEME.labels.valueColor}
+                              >
+                                {` · ${headerShortTitle}`}
+                              </tspan>
+                            )}
+                          </text>
+                          {lockBadgeNode}
+                        </g>
+                      );
+                    })() : (() => {
+                      const physicalKind =
+                        activeMode === 'physical'
+                          ? classifyPhysicalKind(
+                              comp.definitionId || '',
+                              categoryId,
+                              pinCount,
+                              getComponentCatalogMeta(comp).physical
+                            )
+                          : 'other';
+                      const isPhysicalTransistor =
+                        physicalKind === 'transistor_bjt' || physicalKind === 'transistor_fet';
+
+                      if (isPhysicalTransistor) {
+                        const pinYs =
+                          comp.pins && comp.pins.length > 0
+                            ? comp.pins.map((p) => resolvePinWorldPosition(comp, p, activeMode).y)
+                            : [box.y];
+                        const transistorHeaderY = Math.min(box.y, ...pinYs) - 18;
+                        return (
+                          <text
+                            x={centerX}
+                            y={transistorHeaderY}
+                            textAnchor="middle"
+                            fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                            style={SCHEMATIC_LABEL_HALO_STYLE}
+                          >
+                            {labels.reference && (
+                              <tspan
+                                fontSize={SCHEMATIC_THEME.labels.designatorFontSizePx}
+                                fontWeight={SCHEMATIC_THEME.labels.designatorFontWeight}
+                                fill={SCHEMATIC_THEME.labels.designatorColor}
+                              >
+                                {labels.reference}
+                              </tspan>
+                            )}
+                            {cleanValue && (
+                              <tspan
+                                fontSize={SCHEMATIC_THEME.labels.valueFontSizePx}
+                                fontWeight="600"
+                                fill={SCHEMATIC_THEME.labels.valueColor}
+                              >
+                                {labels.reference ? ` · ${cleanValue}` : cleanValue}
+                              </tspan>
+                            )}
+                          </text>
+                        );
+                      }
+
+                      return (
+                        <>
+                          {labels.reference && (
+                            <text
+                              x={centerX + placement.designator.x}
+                              y={centerY + placement.designator.y}
+                              textAnchor={placement.designator.textAnchor}
+                              fontSize={SCHEMATIC_THEME.labels.designatorFontSizePx}
+                              fontWeight={SCHEMATIC_THEME.labels.designatorFontWeight}
+                              fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                              fill={SCHEMATIC_THEME.labels.designatorColor}
+                              style={SCHEMATIC_LABEL_HALO_STYLE}
+                            >
+                              {labels.reference}
+                            </text>
+                          )}
+                          {cleanValue && (
+                            <text
+                              x={centerX + placement.value.x}
+                              y={centerY + placement.value.y}
+                              textAnchor={placement.value.textAnchor}
+                              fontSize={SCHEMATIC_THEME.labels.valueFontSizePx}
+                              fontWeight="600"
+                              fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                              fill={SCHEMATIC_THEME.labels.valueColor}
+                              style={SCHEMATIC_LABEL_HALO_STYLE}
+                            >
+                              {cleanValue}
+                            </text>
+                          )}
+                        </>
+                      );
+                    })()}
                   </g>
                 );
               });
@@ -2348,16 +3525,41 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               const pinKey = `${comp.id}_${pin.name.toUpperCase()}`;
               const isPinHighlighted = !!(highlightedNet && highlightedNet.connectedPins.has(pinKey));
 
-              const style = SymbolPinStyle.getPinStyle({
-                isSelected: pin.isSelected,
-                isHovered: pin.isHovered,
-                isConnected: pin.isConnected,
-                isHighlighted: isPinHighlighted
-              });
+              const isWiringNow =
+                activeTool === 'wire' ||
+                activeTool === 'probe' ||
+                Boolean((workspace as any).probeMode) ||
+                wireStartPin !== null;
+              const isParentHovered = workspace.hoveredComponentId === comp.id;
+              const isPinFocused = pin.isSelected || pin.isHovered || isPinHighlighted;
+              const showHalo = isPinFocused && (isWiringNow || pin.isHovered || pin.isSelected || isPinHighlighted);
+              const showOverlay =
+                isPinFocused ||
+                shouldRenderPinCircle(pin.isConnected, isParentHovered || pin.isHovered, isWiringNow);
+              const pinRadius = pin.isHovered
+                ? SCHEMATIC_THEME.markers.pinHoverRadiusPx
+                : SCHEMATIC_THEME.markers.pinCircleRadiusPx;
 
-              const scaleVal = pin.isSelected || isPinHighlighted ? 1.15 : (pin.isHovered ? 1.1 : 1.0);
-              const showGlow = pin.isSelected || pin.isHovered || isPinHighlighted;
-              const showOverlay = pin.isSelected || pin.isHovered || pin.isConnected || isPinHighlighted;
+              const activeViewMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+              const isDipCompInPhysical = activeViewMode === 'physical' && usesPhysicalDipLayout(comp);
+              const metaPinRole = resolveComponentPinRole(comp, pin.name || pin.id);
+              // NC pins have no terminal ring and are non-interactive in Physical mode.
+              if (activeViewMode === 'physical' && metaPinRole === 'nc') {
+                return null;
+              }
+              const pinUpperName = pin.name.trim().toUpperCase();
+              const dipPowerStroke =
+                metaPinRole === 'power'
+                  ? '#F87171'
+                  : metaPinRole === 'ground'
+                    ? '#94A3B8'
+                    : isDipCompInPhysical
+                      ? ['VCC', 'VDD', 'V+', '+V', 'AVCC', 'DVCC'].includes(pinUpperName)
+                        ? '#F87171'
+                        : ['GND', 'VSS', 'V-', 'VEE', '0V', 'AGND', 'DGND'].includes(pinUpperName)
+                          ? '#94A3B8'
+                          : null
+                      : null;
 
               return (
                 <g
@@ -2367,58 +3569,65 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   data-pin-title={`${comp.name}.${pin.name}`}
                   style={{ cursor: 'crosshair' }}
                 >
-                  
-                  {/* Glow circle - rendered only as temporary hover/selection overlay using pure SVG attributes */}
-                  {showGlow && (
+                  {/* Subtle 20% opacity #38BDF8 halo on pin hover/focus (no heavy glow) */}
+                  {showHalo && (
                     <circle
                       cx={x}
                       cy={y}
-                      r={style.glow.radius}
-                      fill={style.glow.fillColor}
-                      opacity={style.glow.opacity}
+                      r={pinRadius + 4}
+                      fill={SCHEMATIC_THEME.colors.accent}
+                      opacity={0.2}
                     />
                   )}
 
-                  {/* Active Highlight Overlay (rendered using pure SVG concentric transparent circles on state changes) */}
+                  {/* Clean EDA Pin Circle: hidden when connected unless hovered/wiring/parent hovered */}
                   {showOverlay && (
-                    <>
-                      {/* Concentric Outer Highlight */}
-                      <circle
-                        cx={x}
-                        cy={y}
-                        r={style.head.radius}
-                        fill="none"
-                        stroke={style.head.strokeColor}
-                        strokeWidth={style.head.strokeWidth}
-                        opacity={style.head.opacity}
-                      />
-                      {/* Concentric Inner Highlight (keeps center fully transparent unless explicitly active-colored) */}
-                      <circle
-                        cx={x}
-                        cy={y}
-                        r={SymbolMetrics.PIN_INNER_CONTACT_RADIUS * scaleVal}
-                        fill={pin.isConnected || pin.isSelected || pin.isHovered || isPinHighlighted ? style.head.fillColor : 'none'}
-                        stroke={pin.isConnected || pin.isSelected || pin.isHovered || isPinHighlighted ? 'none' : style.head.strokeColor}
-                        strokeWidth={0.8}
-                        opacity={style.head.opacity}
-                      />
-                    </>
+                    <circle
+                      cx={x}
+                      cy={y}
+                      r={pinRadius}
+                      fill={pin.isSelected || isPinHighlighted ? SCHEMATIC_THEME.colors.accent : SCHEMATIC_THEME.colors.canvasBg}
+                      stroke={isPinFocused ? SCHEMATIC_THEME.colors.accent : dipPowerStroke || '#94a3b8'}
+                      strokeWidth={SCHEMATIC_THEME.stroke.pinCircleWidthPx}
+                      opacity={isParentHovered && pin.isConnected && !isPinFocused ? 0.65 : 0.95}
+                      style={{ transition: `opacity ${SCHEMATIC_THEME.box.transitionMs}ms ease-out` }}
+                    />
                   )}
 
-                  {/* Pin target zone (always responsive to direct pin touch/click; expanded while routing) */}
+                  {/* Pin target zone (wire_junction pins don't block dragging in Select mode) */}
                   <circle
                     className="pin-trigger"
                     cx={x}
                     cy={y}
-                    r={activeTool === 'wire' || wireStartPin !== null ? 20 : 12}
+                    r={
+                      activeTool === 'wire' ||
+                      activeTool === 'probe' ||
+                      Boolean((workspace as any).probeMode) ||
+                      wireStartPin !== null
+                        ? 20
+                        : 12
+                    }
                     fill="transparent"
-                    pointerEvents={activeTool === 'junction' ? 'none' : 'all'}
+                    pointerEvents={
+                      activeTool === 'junction' ||
+                      (comp.definitionId === 'wire_junction' && !activeTool && !wireStartPin)
+                        ? 'none'
+                        : 'all'
+                    }
+                    onClick={(e) => {
+                      if (tryCaptureDmmProbeClick(workspace, comp.id, pin.name)) {
+                        e.stopPropagation();
+                        onUpdate();
+                      }
+                    }}
                     onPointerEnter={() => {
                       workspace.hoverPin(pin, true);
+                      setHoveredProbePinKey(`${comp.id}.${pin.name}`);
                       onUpdate();
                     }}
                     onPointerLeave={() => {
                       workspace.hoverPin(pin, false);
+                      setHoveredProbePinKey((prev) => (prev === `${comp.id}.${pin.name}` ? null : prev));
                       onUpdate();
                     }}
                   />
@@ -2428,19 +3637,33 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           })}
         </g>
 
-        {/* Overlays Layer */}
+        <LabSvgOverlays
+          workspace={workspace}
+          getPinPos={(cid, pName) => getPinAbsolutePosition(workspace, cid, pName)}
+          onSelectComponent={onSelectComponent}
+          onUpdate={onUpdate}
+        />
+
+        {/* Overlays Layer (Restrained EDA Hover, Selection, and Derivation Focus) */}
         <g id="overlays-layer" pointerEvents="none">
           {workspace.componentManager.getAllComponents().map(comp => {
             const isSelected = comp.isSelected;
             const isHovered = workspace.hoveredComponentId === comp.id;
+            const isDragging = workspace.draggingComponentIds?.includes(comp.id);
+            const rawHighlightedIds: string[] = Array.isArray((workspace as any).highlightedComponentIds)
+              ? (workspace as any).highlightedComponentIds
+              : [];
+            const highlightedIdSet = resolveHighlightedComponentIdSet(workspace, rawHighlightedIds);
+            const isStepHighlighted = highlightedIdSet.has(comp.id) || rawHighlightedIds.includes(comp.id);
 
-            if (!isSelected && !isHovered) return null;
+            if (!isSelected && !isHovered && !isStepHighlighted) return null;
 
-            const artwork = getVisibleArtworkBounds(comp);
+            const activeMode: WorkspaceViewMode = workspace.viewMode || viewMode || 'schematic';
+            const artwork = getVisibleArtworkBounds(comp, activeMode);
             const selAttrs = SymbolSelectionStyle.getSelectionRect(artwork);
             const hoverAttrs = SymbolSelectionStyle.getHoverRect(artwork);
 
-            const dimensions = getComponentSvgDimensions(comp);
+            const dimensions = getComponentSvgDimensions(comp, activeMode);
             const cx = dimensions.centerX;
             const cy = dimensions.centerY;
             const minX = dimensions.minX;
@@ -2452,26 +3675,85 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             const tx = comp.transform.position.x + minX;
             const ty = comp.transform.position.y + minY;
             const rotation = comp.transform.rotation;
-            const scaleX = comp.transform.scale?.x ?? 1;
-            const scaleY = comp.transform.scale?.y ?? 1;
+            const clampedScale = resolveComponentRenderScale(
+              comp.definitionId,
+              String((comp.definition as any)?.categoryId || ''),
+              comp.pins?.length || 0,
+              comp.transform.scale,
+              (comp.metadata as any)?.renderType || (comp.definition as any)?.metadata?.renderType
+            );
+            const scaleX = clampedScale.x;
+            const scaleY = clampedScale.y;
 
             const transformStr = `translate(${tx}, ${ty}) translate(${lcx}, ${lcy}) rotate(${rotation}) scale(${scaleX}, ${scaleY}) translate(${-lcx}, ${-lcy})`;
 
+            const sx = selAttrs.x - minX;
+            const sy = selAttrs.y - minY;
+
             return (
-              <g key={comp.id} transform={transformStr}>
-                {isSelected && (
-                  <rect
-                    x={selAttrs.x - minX}
-                    y={selAttrs.y - minY}
-                    width={selAttrs.width}
-                    height={selAttrs.height}
-                    fill={selAttrs.fill}
-                    stroke={selAttrs.stroke}
-                    strokeWidth={selAttrs.strokeWidth}
-                    rx={selAttrs.rx}
-                  />
+              <g
+                key={comp.id}
+                transform={transformStr}
+                style={{ transition: isDragging ? 'none' : `opacity ${SCHEMATIC_THEME.box.transitionMs}ms ease-out` }}
+              >
+                {isStepHighlighted && (
+                  <g>
+                    {/* Subtle 4px blurred #38BDF8 halo at 25% opacity */}
+                    <rect
+                      x={sx}
+                      y={sy}
+                      width={selAttrs.width}
+                      height={selAttrs.height}
+                      fill="none"
+                      stroke={SCHEMATIC_THEME.colors.accent}
+                      strokeWidth={3}
+                      strokeOpacity={0.25}
+                      rx={SCHEMATIC_THEME.box.selectedRadiusPx}
+                      filter="url(#derivation-focus-blur)"
+                    />
+                    <rect
+                      x={sx}
+                      y={sy}
+                      width={selAttrs.width}
+                      height={selAttrs.height}
+                      fill={SCHEMATIC_THEME.colors.activeHighlightFill}
+                      stroke={SCHEMATIC_THEME.colors.accent}
+                      strokeWidth={SCHEMATIC_THEME.box.selectedStrokeWidthPx}
+                      rx={SCHEMATIC_THEME.box.selectedRadiusPx}
+                    />
+                  </g>
                 )}
-                {isHovered && (
+                {isSelected && (() => {
+                  const margin = SCHEMATIC_THEME.box.selectedMarginPx;
+                  const arm = SCHEMATIC_THEME.box.selectedTickLengthPx;
+                  const x1 = artwork.x - minX - margin;
+                  const y1 = artwork.y - minY - margin;
+                  const x2 = artwork.x + artwork.width - minX + margin;
+                  const y2 = artwork.y + artwork.height - minY + margin;
+                  const bracketPath = [
+                    `M ${x1} ${y1 + arm} L ${x1} ${y1} L ${x1 + arm} ${y1}`,
+                    `M ${x2 - arm} ${y1} L ${x2} ${y1} L ${x2} ${y1 + arm}`,
+                    `M ${x1} ${y2 - arm} L ${x1} ${y2} L ${x1 + arm} ${y2}`,
+                    `M ${x2 - arm} ${y2} L ${x2} ${y2} L ${x2} ${y2 - arm}`,
+                  ].join(' ');
+                  return (
+                    <path
+                      d={bracketPath}
+                      fill="none"
+                      stroke={SCHEMATIC_THEME.box.selectedTickColor}
+                      strokeWidth={SCHEMATIC_THEME.box.selectedTickStrokeWidthPx}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity={SCHEMATIC_THEME.box.selectedTickOpacity}
+                      style={{
+                        transition: isDragging
+                          ? 'none'
+                          : `opacity ${SCHEMATIC_THEME.box.transitionMs}ms ease-out`,
+                      }}
+                    />
+                  );
+                })()}
+                {!isSelected && !isStepHighlighted && isHovered && (
                   <rect
                     x={hoverAttrs.x - minX}
                     y={hoverAttrs.y - minY}
@@ -2483,6 +3765,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     strokeDasharray={hoverAttrs.strokeDasharray}
                     strokeOpacity={hoverAttrs.strokeOpacity}
                     rx={hoverAttrs.rx}
+                    style={{ transition: `all ${SCHEMATIC_THEME.box.transitionMs}ms ease-out` }}
                   />
                 )}
               </g>
@@ -2502,7 +3785,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             const faultCode = p.faultCode || sim?.faultCode;
             if (!isBroken && !isSpark && !isShort && !isOverheated && !faultCode) return null;
 
-            const box = getComponentWorldBox(comp);
+            const box = getComponentWorldBox(comp, workspace.viewMode || viewMode || 'schematic');
             const cx = box.x + box.width / 2;
             const cy = box.y + box.height / 2;
             const isCritical = isBroken || isShort || ['OC', 'OV', 'OP', 'REV', 'BLOWN', 'SHORT'].includes(String(faultCode || ''));
@@ -2541,25 +3824,16 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   </g>
                 )}
                 {faultCode && (
-                  <g transform={`translate(${cx}, ${box.y + box.height + 28})`}>
-                    <rect
-                      x={-22}
-                      y={-9}
-                      width={44}
-                      height={14}
-                      rx={4}
-                      fill={isCritical ? '#450a0a' : '#431407'}
-                      stroke={isCritical ? '#ef4444' : '#f59e0b'}
-                      strokeWidth={1}
-                    />
+                  <g transform={`translate(${cx}, ${box.y + box.height + 42})`}>
                     <text
                       x={0}
-                      y={1}
+                      y={0}
                       textAnchor="middle"
-                      fontSize="8.5"
+                      fontSize="9"
                       fontWeight="700"
-                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                      fill={isCritical ? '#fecaca' : '#fde68a'}
+                      fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                      fill={isCritical ? '#fca5a5' : '#fcd34d'}
+                      style={SCHEMATIC_LABEL_HALO_STYLE}
                     >
                       {String(faultCode)}
                     </text>
@@ -2570,78 +3844,218 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           })}
         </g>
 
-        {/* Live ON / OFF & Selected Voltage Badges in Simulation */}
-        {isSimulationWorkspace && (
-          <g id="sim-state-badges-layer" pointerEvents="none">
-            {workspace.componentManager.getAllComponents().map(comp => {
-              const isSw = isSwitchDefinitionId(comp.definitionId);
-              const isLed = comp.definitionId === 'led' || comp.definitionId === 'led_analog';
-              const sim = comp.properties?._sim || (workspace as any).simulationSummary?.componentMetrics?.[comp.id];
-              const isSelected = comp.isSelected;
-              if (!isSw && !(isLed && isSimulating) && !(isSelected && sim)) return null;
+        {/* Live ON/OFF, Non-Colliding Readouts & Thermal Power Warning Badges */}
+        {(isSimulationWorkspace || Boolean((workspace as any).showRealWorldOverlay)) && (
+          <g id="sim-state-badges-layer">
+            {(() => {
+              const allComps = workspace.componentManager.getAllComponents();
+              const avgX =
+                allComps.length > 0
+                  ? allComps.reduce((acc, c) => acc + c.transform.position.x, 0) / allComps.length
+                  : 0;
+              return allComps.map(comp => {
+                const defLower = (comp.definitionId || '').toLowerCase();
+                // Never cover GND or wire_junction symbols with telemetry badges
+                if (defLower === 'ground' || defLower === 'gnd' || defLower === 'wire_junction') {
+                  return null;
+                }
+                const isSw = isSwitchDefinitionId(comp.definitionId);
+                const isLed = defLower === 'led' || defLower === 'led_analog';
+                const isResistor = defLower.includes('resistor');
+                const sim = comp.properties?._sim || (workspace as any).simulationSummary?.componentMetrics?.[comp.id];
+                const isSelected = comp.isSelected;
+                const showAllOverlay = Boolean((workspace as any).showRealWorldOverlay);
 
-              const box = getComponentWorldBox(comp);
-              const cx = box.x + box.width / 2;
-              const isOn = isSw
-                ? (comp.properties?.closed === true || comp.properties?.state === 'closed' || comp.properties?.state === 'on')
-                : !!(comp.properties?.on || sim?.on);
-              const voltage = typeof sim?.voltageAcrossV === 'number' ? sim.voltageAcrossV : null;
+                const powerW = typeof sim?.powerMw === 'number' ? Math.abs(sim.powerMw) / 1000 : 0;
+                const isThermalHot = Boolean(sim?.overheated) || (isResistor && powerW > SCHEMATIC_THEME.thermal.resistorLimitW);
 
-              return (
-                <g key={`state-${comp.id}`} className="select-none">
-                  {(isSw || isLed) && (
-                    <g transform={`translate(${cx}, ${box.y - 12})`}>
-                      <rect
-                        x={-16}
-                        y={-8}
-                        width={32}
-                        height={14}
-                        rx={7}
-                        fill={isOn ? '#052e16' : '#0f172a'}
-                        stroke={isOn ? '#22c55e' : '#475569'}
-                        strokeWidth={1.1}
-                      />
+                if (!isSw && !(isLed && isSimulating) && !(isSelected && sim) && !(showAllOverlay && sim) && !isThermalHot) {
+                  return null;
+                }
+
+                const box = getComponentWorldBox(comp, workspace.viewMode || viewMode || 'schematic');
+                const cx = box.x + box.width / 2;
+                const cy = box.y + box.height / 2;
+                const rot = ((Math.round(comp.transform?.rotation || 0) % 360) + 360) % 360;
+                const isVertical = rot === 90 || rot === 270 || (box.height > box.width * 1.15 && comp.pins?.length === 2);
+                const isOn = isSw
+                  ? (comp.properties?.closed === true || comp.properties?.state === 'closed' || comp.properties?.state === 'on')
+                  : !!(comp.properties?.on || sim?.on);
+                const voltage = typeof sim?.voltageAcrossV === 'number' ? sim.voltageAcrossV : null;
+                const currentMa = typeof sim?.currentMa === 'number' ? Math.abs(sim.currentMa) : null;
+
+                const isSourceComp =
+                  defLower.includes('voltage') ||
+                  defLower.includes('current') ||
+                  defLower.includes('battery') ||
+                  defLower.includes('source');
+                // Place live readout AWAY from Designator & Value labels so nothing ever overlaps
+                const readoutPos = isVertical
+                  ? {
+                      x: (isSourceComp || cx <= avgX) ? cx + 32 : cx - 32,
+                      y: cy,
+                      anchor: ((isSourceComp || cx <= avgX) ? 'start' : 'end') as 'start' | 'end' | 'middle',
+                    }
+                  : {
+                      x: cx,
+                      y: cy + 47,
+                      anchor: 'middle' as const,
+                    };
+
+                const formattedCurrent =
+                  currentMa !== null
+                    ? currentMa >= 1
+                      ? `${currentMa.toFixed(1)}mA`
+                      : `${(currentMa * 1000).toFixed(0)}µA`
+                    : '0A';
+
+                const rawHighlightedForBadge: string[] = Array.isArray((workspace as any).highlightedComponentIds)
+                  ? (workspace as any).highlightedComponentIds
+                  : [];
+                const highlightedIdSetForBadge = resolveHighlightedComponentIdSet(workspace, rawHighlightedForBadge);
+                const hasDerivationFocus = rawHighlightedForBadge.length > 0;
+                const isFocusedInStep =
+                  hasDerivationFocus &&
+                  (highlightedIdSetForBadge.has(comp.id) || rawHighlightedForBadge.includes(comp.id));
+                const nodeVoltagesMap = (workspace as any).simulationSummary?.nodeVoltages as Record<string, any> | undefined;
+                const netManagerForBadges = NetManager.getInstance();
+                const compNodeVoltages = (() => {
+                  if (!nodeVoltagesMap || (!isFocusedInStep && !showAllOverlay)) return [];
+                  const seen = new Set<string>();
+                  const entries: string[] = [];
+                  for (const p of comp.pins || []) {
+                    const net = netManagerForBadges.getPinNet(`${comp.id}_${p.name.toUpperCase()}`);
+                    const candidates = [net?.id, net?.name, `${comp.name}.${p.name}`, p.name].filter(Boolean) as string[];
+                    for (const key of candidates) {
+                      const rawV = nodeVoltagesMap[key];
+                      if (rawV !== undefined && !seen.has(key)) {
+                        seen.add(key);
+                        const numV = typeof rawV === 'number' ? rawV : rawV?.mag;
+                        if (typeof numV === 'number' && Number.isFinite(numV)) {
+                          entries.push(`${key}:${numV.toFixed(1)}V`);
+                        }
+                      }
+                    }
+                  }
+                  return entries.slice(0, 2);
+                })();
+                const formattedPower =
+                  typeof sim?.powerMw === 'number'
+                    ? Math.abs(sim.powerMw) >= 1000
+                      ? `${(Math.abs(sim.powerMw) / 1000).toFixed(2)}W`
+                      : `${Math.abs(sim.powerMw).toFixed(1)}mW`
+                    : null;
+
+                return (
+                  <g
+                    key={`state-${comp.id}`}
+                    className="select-none"
+                    opacity={hasDerivationFocus && !isFocusedInStep ? SCHEMATIC_THEME.colors.dimmedOpacity : 1}
+                    style={{ transition: `opacity ${SCHEMATIC_THEME.box.transitionMs}ms ease-out` }}
+                  >
+                    {/* Subtle amber hairline frame + vector flame icon when resistor power > 0.25W */}
+                    {isThermalHot && (
+                      <g>
+                        <title>{SCHEMATIC_THEME.thermal.tooltipText}</title>
+                        <rect
+                          x={box.x - 3}
+                          y={box.y - 3}
+                          width={box.width + 6}
+                          height={box.height + 6}
+                          rx={5}
+                          fill={SCHEMATIC_THEME.colors.thermalHotFill}
+                          stroke={SCHEMATIC_THEME.colors.thermalHot}
+                          strokeWidth={1.25}
+                          pointerEvents="none"
+                        >
+                          <animate attributeName="stroke-opacity" values="0.5;0.95;0.5" dur="1.4s" repeatCount="indefinite" />
+                        </rect>
+                        <g transform={`translate(${box.x + box.width + 8}, ${box.y - 6})`} style={{ cursor: 'help' }}>
+                          <title>{SCHEMATIC_THEME.thermal.tooltipText}</title>
+                          <circle r={7} fill="#1a1405" stroke={SCHEMATIC_THEME.colors.thermalHot} strokeWidth={1.1} />
+                          <path
+                            d="M 0 -4 C 1.2 -2.2 2.8 -1 2.8 1.2 A 2.8 2.8 0 0 1 -2.8 1.2 C -2.8 -0.4 -1.8 -1.3 -1.2 -2.2 C -0.9 -1.2 -0.5 -1.1 -0.2 -1.6 C 0.1 -2.3 -0.2 -3.3 0 -4 Z"
+                            fill={SCHEMATIC_THEME.colors.thermalHot}
+                            pointerEvents="none"
+                          />
+                        </g>
+                      </g>
+                    )}
+
+                    {(isSw || isLed) && (
+                      <g transform={`translate(${cx}, ${box.y - 38})`} pointerEvents="none">
+                        <text
+                          x={0}
+                          y={0}
+                          textAnchor="middle"
+                          fontSize="8.5"
+                          fontWeight="700"
+                          fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                          fill={isOn ? '#86efac' : '#94a3b8'}
+                          style={SCHEMATIC_LABEL_HALO_STYLE}
+                        >
+                          {isOn ? 'ON' : 'OFF'}
+                        </text>
+                      </g>
+                    )}
+
+                    {showAllOverlay && sim && voltage !== null && (
                       <text
-                        x={0}
-                        y={2}
-                        textAnchor="middle"
-                        fontSize="7.5"
-                        fontWeight="800"
-                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                        fill={isOn ? '#86efac' : '#94a3b8'}
+                        x={readoutPos.x}
+                        y={readoutPos.y}
+                        textAnchor={readoutPos.anchor}
+                        fontSize="9.5"
+                        fontWeight="600"
+                        fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                        fill={isFocusedInStep ? '#38BDF8' : isThermalHot ? '#fdba74' : '#94a3b8'}
+                        style={SCHEMATIC_LABEL_HALO_STYLE}
+                        pointerEvents="none"
                       >
-                        {isOn ? 'ON' : 'OFF'}
+                        {isThermalHot
+                          ? `${powerW.toFixed(2)}W HOT`
+                          : isFocusedInStep && formattedPower
+                            ? `${Math.abs(voltage).toFixed(2)}V · ${formattedCurrent} · ${formattedPower}`
+                            : `${Math.abs(voltage).toFixed(2)}V · ${formattedCurrent}`}
                       </text>
-                    </g>
-                  )}
-                  {isSelected && voltage !== null && (
-                    <g transform={`translate(${cx}, ${box.y + box.height + 14})`}>
-                      <rect
-                        x={-22}
-                        y={-7}
-                        width={44}
-                        height={13}
-                        rx={4}
-                        fill="#0b111e"
-                        stroke="#38bdf8"
-                        strokeWidth={0.9}
-                      />
+                    )}
+
+                    {isFocusedInStep && compNodeVoltages.length > 0 && (
                       <text
-                        x={0}
-                        y={2}
-                        textAnchor="middle"
-                        fontSize="7.5"
-                        fontWeight="700"
-                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                        x={readoutPos.x}
+                        y={readoutPos.y + 12}
+                        textAnchor={readoutPos.anchor}
+                        fontSize="8.5"
+                        fontWeight="600"
+                        fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+                        fill="#7DD3FC"
+                        style={SCHEMATIC_LABEL_HALO_STYLE}
+                        pointerEvents="none"
+                      >
+                        {compNodeVoltages.join(' · ')}
+                      </text>
+                    )}
+
+                    {!showAllOverlay && isSelected && voltage !== null && (
+                      <text
+                        x={readoutPos.x}
+                        y={readoutPos.y}
+                        textAnchor={readoutPos.anchor}
+                        fontSize="9.5"
+                        fontWeight="600"
+                        fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
                         fill="#7dd3fc"
+                        style={SCHEMATIC_LABEL_HALO_STYLE}
+                        pointerEvents="none"
                       >
-                        {voltage.toFixed(2)}V
+                        {currentMa !== null
+                          ? `${Math.abs(voltage).toFixed(2)}V · ${formattedCurrent}`
+                          : `${Math.abs(voltage).toFixed(2)}V`}
                       </text>
-                    </g>
-                  )}
-                </g>
-              );
-            })}
+                    )}
+                  </g>
+                );
+              });
+            })()}
           </g>
         )}
 
@@ -2658,14 +4072,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 r={InteractionTheme.snap.outerRadius}
                 fill="none"
                 stroke={InteractionTheme.snap.stroke}
-                strokeWidth={InteractionTheme.snap.strokeWidth - 0.5}
-                strokeOpacity={0.55}
+                strokeWidth={1.15}
+                strokeOpacity={0.5}
               />
               <circle
                 cx={x}
                 cy={y}
                 r={InteractionTheme.snap.innerRadius}
-                fill="none"
+                fill={InteractionTheme.snap.stroke}
+                fillOpacity={0.22}
                 stroke={InteractionTheme.snap.stroke}
                 strokeWidth={InteractionTheme.snap.strokeWidth}
               />
@@ -2673,25 +4088,30 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           );
         })()}
 
-        {/* Selected Pins Layer */}
+        {/* Selected Pins Layer (static precision CAD target ring) */}
         <g id="selected-pins-layer" pointerEvents="none">
           {workspace.selectedPins.map(pin => {
             const pos = getPinAbsolutePosition(workspace, pin.parentComponentId, pin.name);
             const x = pos.x;
             const y = pos.y;
             return (
-              <circle
-                key={pin.id}
-                cx={x}
-                cy={y}
-                r={InteractionTheme.selectedPin.radius}
-                fill="none"
-                stroke={InteractionTheme.selectedPin.stroke}
-                strokeWidth={InteractionTheme.selectedPin.strokeWidth}
-                strokeDasharray={InteractionTheme.selectedPin.strokeDasharray}
-                className="animate-spin"
-                style={{ transformOrigin: `${x}px ${y}px`, animationDuration: InteractionTheme.selectedPin.animationDuration }}
-              />
+              <g key={pin.id}>
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={InteractionTheme.selectedPin.radius + 4}
+                  fill={SCHEMATIC_THEME.colors.accent}
+                  opacity={0.2}
+                />
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={InteractionTheme.selectedPin.radius}
+                  fill="none"
+                  stroke={InteractionTheme.selectedPin.stroke}
+                  strokeWidth={InteractionTheme.selectedPin.strokeWidth}
+                />
+              </g>
             );
           })}
         </g>
@@ -2710,12 +4130,59 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               fill={InteractionTheme.selectionBox.fill}
               stroke={InteractionTheme.selectionBox.stroke}
               strokeWidth={InteractionTheme.selectionBox.strokeWidth}
-              strokeDasharray={InteractionTheme.selectionBox.strokeDasharray}
+              strokeDasharray={InteractionTheme.selectionBox.strokeDasharray || undefined}
               rx={InteractionTheme.selectionBox.rx}
               pointerEvents="none"
             />
           );
         })()}
+
+        {/* Live T-Junction Snap Preview when hovering a wire in Wire/Junction mode */}
+        {junctionHoverPreview && (
+          <g id="junction-hover-preview" pointerEvents="none">
+            <circle
+              cx={junctionHoverPreview.point.x}
+              cy={junctionHoverPreview.point.y}
+              r={9}
+              fill="rgba(56, 189, 248, 0.14)"
+              stroke="#38BDF8"
+              strokeWidth={1.5}
+              strokeDasharray="3 2"
+            />
+            <circle
+              cx={junctionHoverPreview.point.x}
+              cy={junctionHoverPreview.point.y}
+              r={4}
+              fill="#34D399"
+              stroke="#060A14"
+              strokeWidth={1.2}
+            />
+            <g transform={`translate(${junctionHoverPreview.point.x}, ${junctionHoverPreview.point.y - 18})`}>
+              <rect
+                x={-31}
+                y={-9}
+                width={62}
+                height={15}
+                rx={4}
+                fill="rgba(6, 10, 20, 0.92)"
+                stroke="#38BDF8"
+                strokeWidth={0.9}
+              />
+              <text
+                x={0}
+                y={-1}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={9}
+                fontWeight={600}
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+                fill="#7DD3FC"
+              >
+                T-Junction
+              </text>
+            </g>
+          </g>
+        )}
 
         {/* Wire Preview Layer (from start pin or pending wire branch) */}
         {(wireStartPin || pendingBranchPoint) && pointerPos && (
@@ -2726,7 +4193,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 : pendingBranchPoint!;
               const posB = workspace.hoveredPin
                 ? getPinAbsolutePosition(workspace, workspace.hoveredPin.parentComponentId, workspace.hoveredPin.name)
-                : pointerPos;
+                : junctionHoverPreview
+                  ? junctionHoverPreview.point
+                  : pointerPos;
                 
               const x1 = posA.x;
               const y1 = posA.y;
@@ -2735,7 +4204,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
               const previewObstacles = workspace.componentManager
                 .getAllComponents()
-                .map((c) => getComponentWorldBox(c));
+                .map((c) => getComponentWorldBox(c, workspace.viewMode || viewMode || 'schematic'));
 
               const pathD = generateOrthogonalPath(
                 { x: x1, y: y1 },
@@ -2786,17 +4255,14 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
           return (
             <div
-              className="absolute z-30 pointer-events-none bg-[#08101e]/95 border border-cyan-400/50 text-cyan-200 font-mono text-[11px] font-semibold px-2.5 py-1 rounded-lg shadow-[0_8px_24px_rgba(0,0,0,0.55)] whitespace-nowrap"
+              className="absolute z-30 pointer-events-none bg-[#090f1d]/95 border border-slate-700/80 text-slate-200 font-mono text-[10.5px] font-medium px-2 py-0.5 rounded shadow-md whitespace-nowrap tabular-nums"
               style={{
-                left: `${screenX + 16}px`,
+                left: `${screenX + 14}px`,
                 top: `${screenY - 12}px`,
                 transform: 'translateY(-50%)',
               }}
             >
-              <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
-                <span>{label}</span>
-              </div>
+              {label}
             </div>
           );
         })()
@@ -2851,17 +4317,18 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 type="button"
                 data-testid="canvas-right-edge-toggle"
                 onClick={onToggleRightSlide}
-                aria-label={isRightOpen ? 'Collapse inspector panel' : 'Open inspector panel'}
+                aria-label={isRightOpen ? 'Collapse right panel' : 'Open right panel'}
                 aria-expanded={isRightOpen}
-                title={isRightOpen ? 'Collapse inspector panel' : 'Open inspector panel'}
+                title={isRightOpen ? 'Collapse right panel' : 'Open right panel'}
                 className="absolute right-0 top-1/2 -translate-y-1/2 z-20 w-7 sm:w-6 min-h-[48px] rounded-l-xl bg-[#0a101d]/95 hover:bg-[#131d34] border border-r-0 border-[#24324c] text-slate-300 hover:text-white flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.55)] cursor-pointer transition-colors touch-manipulation"
               >
                 {isRightOpen ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
               </button>
             )}
             <CanvasToolDock
-              toolMode={activeTool === 'junction' ? 'junction' : isWireActive ? 'wire' : 'select'}
+              toolMode={isWireActive ? 'wire' : 'select'}
               panActive={panModeActive}
+              autoPan={isSimulationWorkspace}
               onPanMode={() => {
                 if (wireStartPin) {
                   setWireStartPin(null);
@@ -2871,7 +4338,6 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               }}
               onSelectMode={() => setToolMode('select')}
               onWireMode={() => setToolMode('wire')}
-              onJunctionMode={() => setToolMode('junction')}
               toolsLocked={isSimulationWorkspace}
               canUndo={workspace.commandManager.canUndo()}
               canRedo={workspace.commandManager.canRedo()}
@@ -2903,6 +4369,232 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
         );
       })()}
 
+      {/* Non-overlapping Top Canvas HUD Row: Flow/Wire View (or Package as IC) + Schematic/Physical Toggle */}
+      {(() => {
+        const showSimToolbar =
+          isSimulating || isSimulationWorkspace || Boolean((workspace as any).showRealWorldOverlay);
+        const showPackageBtn =
+          !isSimulationWorkspace &&
+          workspace.componentManager.getAllComponents().some(isPortComponent);
+        const hasLeftHud = showSimToolbar || showPackageBtn;
+
+        return (
+          <div
+            className={`pointer-events-none absolute top-3 left-3 ${
+              onToggleRightSlide ? 'right-[116px]' : 'right-24'
+            } z-20 flex flex-wrap items-center gap-2`}
+          >
+            {showSimToolbar && (
+              <div
+                className="pointer-events-auto flex flex-wrap items-center gap-2"
+                data-testid="sim-wire-toolbar"
+              >
+                <div className="flex items-center gap-1 rounded-lg bg-[#0a101d]/92 border border-[#1f2d47] p-1 text-[10px] font-medium text-slate-300 shadow-[0_6px_20px_rgba(0,0,0,0.35)]">
+                  <span className="px-1.5 text-slate-500 uppercase tracking-wider font-semibold">Flow</span>
+                  <button
+                    type="button"
+                    data-testid="flow-mode-electrons"
+                    onClick={() => setFlowMode('electrons')}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                      flowMode === 'electrons'
+                        ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    }`}
+                    title="Animate actual electron flow (negative to positive)"
+                  >
+                    Electrons (e⁻)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="flow-mode-conventional"
+                    onClick={() => setFlowMode('conventional')}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                      flowMode === 'conventional'
+                        ? 'bg-slate-600/35 text-white border border-slate-400/40'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    }`}
+                    title="Animate conventional current flow (positive to negative)"
+                  >
+                    Conventional (I)
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1 rounded-lg bg-[#0a101d]/92 border border-[#1f2d47] p-1 text-[10px] font-medium text-slate-300 shadow-[0_6px_20px_rgba(0,0,0,0.35)]">
+                  <span className="px-1.5 text-slate-500 uppercase tracking-wider font-semibold">Wire View</span>
+                  <button
+                    type="button"
+                    data-testid="wire-view-role"
+                    onClick={() => setWireViewMode('role')}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                      wireViewMode === 'role'
+                        ? 'bg-emerald-500/18 text-emerald-200 border border-emerald-400/40'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    }`}
+                    title="Color wires by net role (VCC, GND, CLK, Digital, Analog)"
+                  >
+                    Role Colors
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="wire-view-heatmap"
+                    onClick={() => setWireViewMode('heatmap')}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                      wireViewMode === 'heatmap'
+                        ? 'bg-rose-500/18 text-rose-200 border border-rose-400/40'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    }`}
+                    title="Color wires by live voltage (-V to +Vmax)"
+                  >
+                    Voltage Heatmap
+                  </button>
+                </div>
+
+                {wireViewMode === 'heatmap' && (
+                  <div className="pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0a101d]/90 border border-[#1f2d47] text-[10px] font-mono text-slate-300 tabular-nums">
+                    <span className="font-semibold" style={{ color: SCHEMATIC_THEME.colors.heatmapLow }}>
+                      {`-${Math.max(5, Math.round(Number((workspace as any).simulationSummary?.sourceVoltageV) || 5))}V`}
+                    </span>
+                    <div
+                      className="w-24 h-1.5 rounded-full"
+                      style={{
+                        background: `linear-gradient(90deg, ${SCHEMATIC_THEME.colors.heatmapLow} 0%, ${SCHEMATIC_THEME.colors.heatmapZero} 50%, ${SCHEMATIC_THEME.colors.heatmapMidLow} 75%, ${SCHEMATIC_THEME.colors.heatmapHigh} 100%)`,
+                      }}
+                    />
+                    <span className="font-semibold" style={{ color: SCHEMATIC_THEME.colors.heatmapHigh }}>
+                      {`+${Math.max(5, Math.round(Number((workspace as any).simulationSummary?.sourceVoltageV) || 5))}V`}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {showPackageBtn && (
+              <button
+                type="button"
+                data-testid="package-as-ic-btn"
+                onClick={() => setPackageModalOpen(true)}
+                className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0a101d]/95 hover:bg-[#132038] border border-sky-400/50 text-sky-300 hover:text-white text-[11px] font-semibold cursor-pointer transition-colors shadow-[0_6px_20px_rgba(0,0,0,0.45)]"
+                title="Package this circuit and its Port pins into a reusable Custom IC"
+              >
+                <Package className="w-3.5 h-3.5 text-sky-400" />
+                Package as IC
+              </button>
+            )}
+
+            {/* Strict Non-Mixed View Mode Toggle: Schematic (pure IEEE/EDA) | Physical (Real-World Twin) */}
+            <div
+              className={`pointer-events-auto flex items-center gap-0.5 rounded-full bg-[#0a101d]/92 border border-[#1f2d47] p-1 text-[11px] font-medium text-slate-300 shadow-[0_6px_20px_rgba(0,0,0,0.4)] shrink-0 ${
+                hasLeftHud ? 'ml-auto' : 'mx-auto'
+              }`}
+              role="group"
+              aria-label="Canvas View Mode"
+              data-testid="view-mode-toggle"
+            >
+              <button
+                type="button"
+                data-testid="view-mode-schematic"
+                aria-pressed={viewMode === 'schematic'}
+                onClick={() => handleSetViewMode('schematic')}
+                className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
+                  viewMode === 'schematic'
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/45 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+                title="Pure IEEE/IEC schematic symbols"
+              >
+                Schematic
+              </button>
+              <button
+                type="button"
+                data-testid="view-mode-physical"
+                aria-pressed={viewMode === 'physical'}
+                onClick={() => handleSetViewMode('physical')}
+                className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
+                  viewMode === 'physical'
+                    ? 'bg-amber-500/20 text-amber-200 border border-amber-400/45 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+                title="Real-world physical components & Physical Twin inspector"
+              >
+                Physical
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {packageNotice && (
+        <div className="pointer-events-none absolute top-14 left-3 z-20 px-3 py-1.5 rounded-md bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[11px] font-medium">
+          {packageNotice}
+        </div>
+      )}
+
+      {packageModalOpen && (() => {
+        const allComps = workspace.componentManager.getAllComponents();
+        const initialPorts = extractPortsFromComponents(allComps);
+        let internalComponents: SerializedComponentData[] = [];
+        let internalWires: SerializedWireData[] = [];
+        try {
+          const parsed = JSON.parse(ProjectSerializer.serialize(workspace));
+          internalComponents = Array.isArray(parsed?.components) ? parsed.components : [];
+          internalWires = Array.isArray(parsed?.wires) ? parsed.wires : [];
+        } catch {
+          internalComponents = [];
+          internalWires = [];
+        }
+        return (
+          <PackageAsIcModal
+            initialPorts={initialPorts}
+            initialVisibility={packageInitialVisibility}
+            internalComponents={internalComponents}
+            internalWires={internalWires}
+            registry={registry}
+            onPlacePorts={() => setToolMode('port')}
+            onClose={() => setPackageModalOpen(false)}
+            onCreated={(ic, savedTo) => {
+              setPackageModalOpen(false);
+              setPackageNotice(
+                savedTo === 'backend'
+                  ? `Packaged "${ic.displayName}" and saved to your library.`
+                  : `Packaged "${ic.displayName}" locally (available in My ICs).`
+              );
+              onUpdate();
+            }}
+          />
+        );
+      })()}
+
+      {internalTarget && (() => {
+        const comp = workspace.componentManager.getComponent(internalTarget.componentId);
+        if (!comp) return null;
+        const refMap = buildComponentLabelMap(workspace.componentManager.getAllComponents());
+        const compRef = refMap.get(comp.id)?.reference;
+        return (
+          <InternalStructureModal
+            component={comp}
+            componentReference={compRef}
+            registry={registry}
+            simulationSummary={(workspace as any).simulationSummary}
+            initialDock={internalTarget.dock}
+            onClose={() => setInternalTarget(null)}
+            onOpenSpecs={() => {
+              const id = comp.id;
+              setInternalTarget(null);
+              openQuickSpec('component', id);
+            }}
+          />
+        );
+      })()}
+
+      {xRayRootFrame && (
+        <CustomIcXRayModal
+          rootFrame={xRayRootFrame}
+          registry={registry}
+          simulationSummary={(workspace as any).simulationSummary}
+          onClose={() => setXRayRootFrame(null)}
+        />
+      )}
+
       {quickSpecTarget && (
         <QuickSpecModal
           workspace={workspace}
@@ -2920,6 +4612,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           }}
         />
       )}
+      <LabProbeHud hoveredPinKey={hoveredProbePinKey} />
     </div>
   );
 };

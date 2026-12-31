@@ -22,6 +22,7 @@ import { KernelUnavailableError } from '../api/apiError';
 import { readEnvApiUrl, resolveApiBaseUrl } from '../api/apiConfig';
 import { sessionIdMap } from '../cloud/sessionIdMap';
 import { getFirebaseIdToken } from '../services/firebase';
+import { getClientIdentityHeaders, updateQuotaFromHttpResponse } from '../../storage/deviceSync';
 
 // ── Diagnostic types (matches POST /api/v1/diagnostics response) ─────────────
 export interface DiagnosticMarker {
@@ -167,6 +168,25 @@ export interface SolveMnaResult {
   warnings?: string[];
 }
 
+export interface StoryboardEquationToken {
+  label: string;
+  symbol: string;
+  value: string;
+  result?: string;
+  target_id?: string;
+}
+
+export interface StoryboardScene {
+  id: string;
+  title?: string;
+  duration_ms: number;
+  highlight_ids: string[];
+  kids_caption: string;
+  student_caption: string;
+  pro_caption: string;
+  equation_tokens: StoryboardEquationToken[];
+}
+
 export interface SolveCircuitResponse extends SolveMnaResult {
   // Diff mode
   ideal?: SolveMnaResult;
@@ -189,6 +209,8 @@ export interface SolveCircuitResponse extends SolveMnaResult {
   values?: Record<string, number>;
   // Shared derivations
   steps?: string[];
+  // Deterministic Equation Storyboard Player scenes
+  storyboard?: StoryboardScene[];
 }
 
 // ── AI Tutor Circuit Explanation (POST /api/explain-circuit) ──────────────
@@ -527,6 +549,7 @@ export class EngineeringAPI {
     const idToken = await getFirebaseIdToken();
     const res = await fetch(url, {
       headers: {
+        ...getClientIdentityHeaders(),
         Authorization: `Bearer ${idToken}`,
       },
     });
@@ -704,9 +727,38 @@ export class EngineeringAPI {
 
   /** POST /api/explain-circuit — plain-English AI tutor explanation of exact solverOutput */
   public async explainCircuit(payload: ExplainCircuitPayload): Promise<ExplainCircuitResponse> {
-    return this.request<ExplainCircuitPayload, ExplainCircuitResponse>(
-      '/api/explain-circuit', 'POST', payload
-    );
+    const url = `${this.baseUrl}/api/explain-circuit`;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...getClientIdentityHeaders(),
+    };
+    try {
+      const idToken = await getFirebaseIdToken();
+      if (idToken) {
+        headers['Authorization'] = `Bearer ${idToken}`;
+      }
+    } catch {
+      // Allow anonymous/local dev without blocking if Firebase token isn't ready
+    }
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let msg = `Request failed (${res.status})`;
+      try {
+        const errBody = await res.json();
+        updateQuotaFromHttpResponse(res.headers, errBody);
+        if (errBody?.error) msg = errBody.error;
+      } catch {
+        // ignore non-JSON errors
+      }
+      throw new Error(msg);
+    }
+    const data = (await res.json()) as ExplainCircuitResponse;
+    updateQuotaFromHttpResponse(res.headers, data as any);
+    return data;
   }
 
   // ── §3.9 Metrics & Extensibility ─────────────────────────────────────────

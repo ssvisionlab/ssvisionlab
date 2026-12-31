@@ -2,6 +2,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   WORKSPACE_BUNDLE_KIND,
+  isDuplicateProjectName,
+  makeUniqueProjectName,
+  normalizeProjectName,
   parseWorkspaceLocalBundle,
   sanitizeProjectFilename,
   serializeWorkspaceLocalBundle,
@@ -95,5 +98,15 @@ describe('projectFileTransfer', () => {
     if (!parsed.ok) {
       assert.match(parsed.error, /FPGA Workbench/i);
     }
+  });
+
+  it('normalizes, detects duplicates, and generates unique project names', () => {
+    assert.equal(normalizeProjectName('  My   Counter  '), 'my counter');
+    assert.equal(isDuplicateProjectName('counter', ['Counter', 'LED Blink']), true);
+    assert.equal(isDuplicateProjectName('  counter ', ['Counter'], 'Counter'), false);
+    assert.equal(isDuplicateProjectName('UART TX', ['Counter', 'LED Blink']), false);
+    assert.equal(makeUniqueProjectName('Counter', ['Counter']), 'Counter (2)');
+    assert.equal(makeUniqueProjectName('Counter', ['counter', 'Counter (2)']), 'Counter (3)');
+    assert.equal(makeUniqueProjectName('SPI Lab', ['Counter']), 'SPI Lab');
   });
 });

@@ -11,12 +11,6 @@ export class WireManager {
     if (!wire.bendPoints) {
       wire.bendPoints = [];
     }
-    console.debug('[DEBUG 5] WireManager.registerWire():', {
-      called: true,
-      wireId: wire.id,
-      from: `${wire.from}:${wire.fromPin}`,
-      to: `${wire.to}:${wire.toPin}`
-    });
     this._wires.set(wire.id, wire);
   }
 

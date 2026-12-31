@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { Component as ReactComponent, type ErrorInfo, type ReactNode, useState, useEffect, useRef, useCallback } from 'react';
 import { WorkspaceProvider } from '../core/services';
 import {
   LAST_SESSION_STORAGE_KEY,
@@ -9,7 +9,9 @@ import {
   type AppRouteState,
 } from '../core/services/navigationFlow';
 import {
+  getDriveNeedsConsent,
   initGoogleAuth,
+  shouldFallbackToPkce,
   signInAnonymouslySession,
   signInWithGoogleDrive,
   signOutGoogleDrive,
@@ -20,9 +22,22 @@ import { useProjectStore } from '../core/state/useProjectStore';
 import { EngineeringKernel } from '../core/kernel/EngineeringKernel';
 import { PLAYGROUND_PROJECTS } from '../ui/components/CodeGenerator';
 import { renderDigitalTwinBoard } from '../ui/components/BoardSVGs';
+import { AccountSyncControls, type UnifiedAccountStatus } from '../ui/components/AccountSyncControls';
+import { FloatingFeedbackWidget } from '../ui/components/FloatingFeedbackWidget';
 import EntryScreen from '../ui/panels/EntryScreen';
 import { Simulator } from '../ui/panels/Simulator';
 import { SignInDialog } from '../ui/dialogs/SignInDialog';
+import { SignOutVaultDialog } from '../ui/dialogs/SignOutVaultDialog';
+import { useDriveSync } from '../storage/useDriveSync';
+import {
+  handleDrivePkceCallbackIfPresent,
+  initDriveAutoSyncLifecycle,
+  setDriveSyncStatus,
+  signOutAndHandleVault,
+  startDrivePkceLogin,
+  syncVaultWithDrive,
+} from '../storage/driveSync';
+import { notifyAuthChanged } from '../storage/deviceSync';
 import { 
   Cpu, 
   Code, 
@@ -37,10 +52,68 @@ import {
   Terminal,
   Menu,
   X,
-  UserRound,
-  LogOut,
   Loader2,
 } from 'lucide-react';
+
+interface WorkspaceErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class WorkspaceErrorBoundary extends ReactComponent<
+  { children: ReactNode; onReset?: () => void },
+  WorkspaceErrorBoundaryState
+> {
+  state: WorkspaceErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): WorkspaceErrorBoundaryState {
+    return {
+      hasError: true,
+      message: error?.message || 'An unexpected error occurred in the workspace.',
+    };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[WorkspaceErrorBoundary]', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-[#060a13] text-slate-200 text-center">
+          <div className="max-w-md rounded-xl border border-rose-500/30 bg-[#0f172a] p-5 shadow-xl">
+            <h2 className="text-sm font-semibold text-rose-300 mb-1.5">Workspace encountered an error</h2>
+            <p className="text-xs text-slate-400 mb-4 break-words">{this.state.message}</p>
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false, message: '' });
+                }}
+                className="px-3 py-1.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs font-medium hover:bg-sky-500/30 cursor-pointer"
+              >
+                Retry Workspace
+              </button>
+              {this.props.onReset && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    this.setState({ hasError: false, message: '' });
+                    this.props.onReset?.();
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-xs font-medium hover:bg-slate-700 cursor-pointer"
+                >
+                  Back to Hub
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 // Documentation content for tutorials
 const SIDEBAR_GUIDES = [
@@ -239,12 +312,15 @@ export default function App() {
 
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [authMode, setAuthMode] = useState<'logged_out' | 'google' | 'anonymous'>('logged_out');
+  const [authNeedsReauth, setAuthNeedsReauth] = useState<boolean>(false);
   const [authUser, setAuthUser] = useState<GoogleAuthUser | null>(null);
   const [isAuthBusy, setIsAuthBusy] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [showSignInDialog, setShowSignInDialog] = useState<boolean>(false);
+  const [showSignOutVaultDialog, setShowSignOutVaultDialog] = useState<boolean>(false);
   const [signInPrompt, setSignInPrompt] = useState<string | null>(null);
   const pendingProjectIdRef = useRef<string | null>(null);
+  const driveSync = useDriveSync();
 
   const isAuthenticated = authMode === 'google' || authMode === 'anonymous';
   const isAuthenticatedRef = useRef(isAuthenticated);
@@ -314,34 +390,52 @@ export default function App() {
     setShowSignInDialog(true);
   }, []);
 
-  // Track Google and anonymous sessions at the app shell level to prevent unauthenticated workspace access.
+  // Track Google/anonymous sessions & Drive appDataFolder vault lifecycle without blocking anonymous users.
   useEffect(() => {
+    const stopLifecycle = initDriveAutoSyncLifecycle();
+    void handleDrivePkceCallbackIfPresent().then((pkceToken) => {
+      if (pkceToken) {
+        void syncVaultWithDrive(pkceToken);
+      }
+    });
+
     const unsub = initGoogleAuth(
-      (signedInUser) => {
+      (signedInUser, accessToken) => {
         setAuthUser(signedInUser);
         setAuthMode('google');
+        setAuthNeedsReauth(false);
         setAuthReady(true);
+        notifyAuthChanged('google', { skipImmediateSync: true });
+        void syncVaultWithDrive(accessToken);
       },
       (persistedUser) => {
         if (persistedUser) {
           setAuthUser(persistedUser);
           setAuthMode('google');
+          setAuthNeedsReauth(true);
+          setDriveSyncStatus('reconnect');
         } else {
           setAuthUser(null);
           setAuthMode('logged_out');
+          setAuthNeedsReauth(false);
+          setDriveSyncStatus('anonymous_local');
         }
         setAuthReady(true);
       },
       (anonUser) => {
         setAuthUser(anonUser);
         setAuthMode('anonymous');
+        setAuthNeedsReauth(false);
+        setDriveSyncStatus('anonymous_local');
         setAuthReady(true);
       }
     );
-    return unsub;
+    return () => {
+      stopLifecycle();
+      unsub();
+    };
   }, []);
 
-  // Enforce strict route gate once auth initializes or after signing out.
   useEffect(() => {
     if (!authReady) return;
     const gate = resolveAuthorizedRoute(
@@ -350,11 +444,8 @@ export default function App() {
     );
     if (!gate.allowed) {
       applyRouteState(gate.resolvedRoute, { replace: true });
-      if (gate.pendingProjectId) {
-        openSignInForTarget(gate.pendingProjectId);
-      }
     }
-  }, [authReady, isAuthenticated, activeView, activeProjectId, activeGuideId, applyRouteState, openSignInForTarget]);
+  }, [authReady, isAuthenticated, activeView, activeProjectId, activeGuideId, applyRouteState]);
 
   useEffect(() => {
     const initialRoute = parseRouteFromPath(window.location.pathname);
@@ -437,10 +528,6 @@ export default function App() {
   const overviewObj = PROJECT_OVERVIEWS[activeProjectId || 'blinky_f103'] || PROJECT_OVERVIEWS['blinky_f103'];
 
   const selectProject = (id: string) => {
-    if (!isAuthenticatedRef.current) {
-      openSignInForTarget(id);
-      return;
-    }
     applyRouteState({ view: 'project_overview', projectId: id, guideId: null });
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setSidebarOpen(false);
@@ -458,10 +545,16 @@ export default function App() {
     setIsAuthBusy(true);
     setAuthError(null);
     try {
-      const result = await signInWithGoogleDrive({ loginHint: authUser?.email });
+      const result = await signInWithGoogleDrive({
+        loginHint: authUser?.email,
+        forceConsent: getDriveNeedsConsent(),
+      });
       setAuthUser(result.user);
       setAuthMode('google');
+      setAuthNeedsReauth(false);
       setShowSignInDialog(false);
+      notifyAuthChanged('google', { skipImmediateSync: true });
+      void syncVaultWithDrive(result.accessToken);
       const pending = pendingProjectIdRef.current;
       pendingProjectIdRef.current = null;
       setSignInPrompt(null);
@@ -469,6 +562,11 @@ export default function App() {
         applyRouteState({ view: 'playground', projectId: pending, guideId: null });
       }
     } catch (err: any) {
+      // Fallback to OAuth 2.0 PKCE only when pop-ups are blocked/unsupported (never on user cancel).
+      if (shouldFallbackToPkce(err)) {
+        const pkceRedirected = await startDrivePkceLogin().catch(() => false);
+        if (pkceRedirected) return;
+      }
       setAuthError(err?.message || 'Google Sign-In failed. Please try again.');
     } finally {
       setIsAuthBusy(false);
@@ -496,12 +594,30 @@ export default function App() {
     }
   };
 
-  const handleEntrySignOut = async () => {
-    await signOutGoogleDrive();
-    setAuthUser(null);
-    setAuthMode('logged_out');
-    pendingProjectIdRef.current = null;
+  const handleConfirmVaultSignOut = async (clearLocalData: boolean) => {
+    setIsAuthBusy(true);
+    try {
+      await signOutGoogleDrive();
+      await signOutAndHandleVault(clearLocalData);
+      setAuthUser(null);
+      setAuthMode('logged_out');
+      setAuthNeedsReauth(false);
+      pendingProjectIdRef.current = null;
+      setShowSignOutVaultDialog(false);
+    } finally {
+      setIsAuthBusy(false);
+    }
   };
+
+  const unifiedAccountStatus: UnifiedAccountStatus = isAuthBusy
+    ? 'signing_in'
+    : authMode === 'google' && authUser
+      ? authNeedsReauth || driveSync.status === 'reconnect'
+        ? 'needs_reauth'
+        : 'signed_in'
+      : authMode === 'anonymous'
+        ? 'anonymous'
+        : 'guest';
 
   const enterConsolePlayground = (explicitProjectId?: string) => {
     const nextProjectId =
@@ -509,10 +625,6 @@ export default function App() {
       (activeProjectId && (activeProjectId.includes('custom') || activeProjectId.includes('blinky') || activeProjectId.includes('gate') || activeProjectId.includes('basys3') || activeProjectId.includes('logic_sim'))
         ? activeProjectId
         : 'custom_uno');
-    if (!isAuthenticatedRef.current) {
-      openSignInForTarget(nextProjectId);
-      return;
-    }
     applyRouteState({ view: 'playground', projectId: nextProjectId, guideId: null });
   };
 
@@ -576,65 +688,15 @@ export default function App() {
                 <span className="hidden sm:inline">Academy</span>
               </button>
             )}
-            {authMode === 'google' && authUser ? (
-              <div className="flex items-center gap-1.5 pl-1">
-                {authUser.photoURL ? (
-                  <img
-                    src={authUser.photoURL}
-                    alt={authUser.displayName || authUser.email || 'Google Account'}
-                    title={authUser.email || authUser.displayName || 'Signed in with Google'}
-                    className="w-8 h-8 rounded-full border border-[#2e3d62] object-cover shrink-0"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <div
-                    title={authUser.email || authUser.displayName || 'Signed in with Google'}
-                    className="w-8 h-8 rounded-full bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 text-xs font-bold flex items-center justify-center shrink-0"
-                  >
-                    {(authUser.displayName || authUser.email || 'G')[0].toUpperCase()}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handleEntrySignOut()}
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="w-9 h-9 rounded-lg bg-[#0e1525] hover:bg-[#162038] border border-[#202d47] text-slate-300 hover:text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors"
-                >
-                  <LogOut size={14} />
-                </button>
-              </div>
-            ) : authMode === 'anonymous' ? (
-              <div className="flex items-center gap-1.5 pl-1">
-                <button
-                  type="button"
-                  onClick={() => openSignInForTarget(null)}
-                  title="Anonymous session. Projects stay in this browser; click to connect Google Drive."
-                  className="h-9 px-2.5 sm:px-3 rounded-lg bg-[#11192b] hover:bg-[#19243d] border border-[#24324f] text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
-                >
-                  <UserRound size={13} className="text-slate-300 shrink-0" />
-                  <span className="hidden sm:inline">Anonymous · Local</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleEntrySignOut()}
-                  title="End anonymous session"
-                  aria-label="End anonymous session"
-                  className="w-9 h-9 rounded-lg bg-[#0e1525] hover:bg-rose-500/15 border border-[#202d47] hover:border-rose-400/50 text-slate-300 hover:text-rose-200 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
-                >
-                  <LogOut size={14} />
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => openSignInForTarget(null)}
-                className="flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#f8fafc] hover:bg-white text-[#0f172a] border border-slate-300 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <UserRound size={13} className="shrink-0" />
-                <span>Sign in</span>
-              </button>
-            )}
+            <AccountSyncControls
+              status={unifiedAccountStatus}
+              user={authUser}
+              driveSync={driveSync}
+              onOpenSignIn={() => openSignInForTarget(null)}
+              onReconnect={() => void handleEntryGoogleSignIn()}
+              onSyncNow={() => void syncVaultWithDrive()}
+              onRequestSignOut={() => setShowSignOutVaultDialog(true)}
+            />
           </div>
         </header>
       )}
@@ -1138,23 +1200,14 @@ export default function App() {
                   : undefined
               }
             />
-          ) : !authReady ? (
-            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-slate-300 text-xs">
-              <Loader2 size={20} className="animate-spin text-sky-400" />
-              <span>Checking session...</span>
-            </div>
-          ) : !isAuthenticated ? (
-            <EntryScreen
-              isAuthenticated={false}
-              onRequestSignIn={() => openSignInForTarget(activeProjectId || 'custom_blank')}
-              onSelectProject={(projectId) => enterConsolePlayground(projectId)}
-            />
           ) : (
             /* ------------------ IDE SHELL MOUNT POINT (Phase 3) ------------------ */
-            <Simulator
-              exitGuardRef={exitGuardRef}
-              onRequestExitToHub={() => applyRouteState({ view: 'entry', guideId: null })}
-            />
+            <WorkspaceErrorBoundary onReset={() => applyRouteState({ view: 'entry', guideId: null })}>
+              <Simulator
+                exitGuardRef={exitGuardRef}
+                onRequestExitToHub={() => applyRouteState({ view: 'entry', guideId: null })}
+              />
+            </WorkspaceErrorBoundary>
           )}
 
           {/* Minimal footer with compliance links */}
@@ -1188,6 +1241,22 @@ export default function App() {
         onContinueWithGoogle={() => void handleEntryGoogleSignIn()}
         onContinueAnonymously={() => void handleEntryAnonymousSignIn()}
       />
+      <SignOutVaultDialog
+        isOpen={showSignOutVaultDialog}
+        isBusy={isAuthBusy}
+        userLabel={authUser?.email || authUser?.displayName || null}
+        onCancel={() => {
+          if (!isAuthBusy) setShowSignOutVaultDialog(false);
+        }}
+        onSignOutKeepLocal={() => void handleConfirmVaultSignOut(false)}
+        onSignOutClearLocal={() => void handleConfirmVaultSignOut(true)}
+      />
+      {activeView !== 'playground' && (
+        <FloatingFeedbackWidget
+          userEmail={authUser?.email}
+          activePage={activeView}
+        />
+      )}
     </div>
     </WorkspaceProvider>
   );

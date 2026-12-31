@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { SlidersHorizontal, Edit3, FolderPlus, FolderOpen, Save, Cpu } from 'lucide-react';
+import { isDuplicateProjectName } from '../../../core/utils/projectFileTransfer';
 
 interface CircuitProjectSidebarProps {
   isOpen: boolean;
   workspaceLabel: string;
   targetLabel: string;
   projectName: string;
+  existingProjectNames?: string[];
   onRenameProject: (nextName: string) => void;
   onNewProject: () => void;
   onOpenProject: () => void;
@@ -17,23 +19,32 @@ export const CircuitProjectSidebar: React.FC<CircuitProjectSidebarProps> = ({
   workspaceLabel,
   targetLabel,
   projectName,
+  existingProjectNames = [],
   onRenameProject,
   onNewProject,
   onOpenProject,
   onSaveProject,
 }) => {
   const [nameDraft, setNameDraft] = useState(projectName);
+  const [renameError, setRenameError] = useState<string | null>(null);
 
   useEffect(() => {
     setNameDraft(projectName);
+    setRenameError(null);
   }, [projectName]);
 
   const commitName = () => {
     const trimmed = nameDraft.trim();
     if (!trimmed) {
       setNameDraft(projectName);
+      setRenameError(null);
       return;
     }
+    if (isDuplicateProjectName(trimmed, existingProjectNames, projectName)) {
+      setRenameError(`"${trimmed}" already exists. Choose a different name.`);
+      return;
+    }
+    setRenameError(null);
     if (trimmed !== projectName) {
       onRenameProject(trimmed);
     }
@@ -69,19 +80,30 @@ export const CircuitProjectSidebar: React.FC<CircuitProjectSidebarProps> = ({
               id="circuit-project-name"
               type="text"
               value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
+              onChange={(e) => {
+                setNameDraft(e.target.value);
+                if (renameError) setRenameError(null);
+              }}
               onBlur={commitName}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.currentTarget.blur();
                 } else if (e.key === 'Escape') {
                   setNameDraft(projectName);
+                  setRenameError(null);
                   e.currentTarget.blur();
                 }
               }}
               placeholder="Enter project name..."
-              className="w-full h-9 px-3 rounded-lg bg-[#0e1526] border border-[#1f2c48] focus:border-cyan-400/70 text-[12.5px] font-medium text-white outline-none transition-colors"
+              className={`w-full h-9 px-3 rounded-lg bg-[#0e1526] border text-[12.5px] font-medium text-white outline-none transition-colors ${
+                renameError
+                  ? 'border-rose-500/70 focus:border-rose-400'
+                  : 'border-[#1f2c48] focus:border-cyan-400/70'
+              }`}
             />
+            {renameError && (
+              <p className="text-[10.5px] text-rose-300 leading-snug">{renameError}</p>
+            )}
           </div>
 
           {/* Target Context */}

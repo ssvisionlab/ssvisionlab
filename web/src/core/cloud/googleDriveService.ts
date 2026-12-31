@@ -11,7 +11,7 @@ import {
   serializeDriveManifest,
   serializeWorkspaceDriveManifest,
 } from './driveManifest';
-import { clearDriveAccessToken } from './firebaseAuth';
+import { notifyDriveAuthInvalidated } from './firebaseAuth';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -49,7 +49,7 @@ async function driveFetch(
   const response = await fetch(url, { ...init, headers });
 
   if (response.status === 401) {
-    clearDriveAccessToken();
+    notifyDriveAuthInvalidated(false);
     throw new DriveAuthError();
   }
 
@@ -70,7 +70,7 @@ async function driveFetch(
     }
     if (response.status === 403) {
       if (/insufficient|scope|permission/i.test(detail)) {
-        clearDriveAccessToken();
+        notifyDriveAuthInvalidated(true);
         throw new DriveAuthError(
           'Google Drive permission was not granted for this account. Please sign in again and allow Google Drive access.',
           true
@@ -359,6 +359,15 @@ export async function saveWorkspaceProjectToDrive(
 ): Promise<{ driveFolderId: string; manifestFileId: string; manifest: DriveProjectManifest }> {
   const manifest = serializeWorkspaceDriveManifest(payload);
   if (existingFolderId) {
+    try {
+      await driveFetch(`${DRIVE_API_BASE}/files/${encodeURIComponent(existingFolderId)}`, accessToken, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: manifest.name }),
+      });
+    } catch {
+      // Fall through to manifest lookup/upload if folder rename fails
+    }
     const existing = await findManifestFile(accessToken, existingFolderId);
     if (existing) {
       await updateExistingManifestFile(accessToken, existing.id, manifest);
@@ -369,6 +378,17 @@ export async function saveWorkspaceProjectToDrive(
   }
 
   const rootFolderId = await findOrCreateRootFolder(accessToken);
+  const existingFolder = await findFolderByName(accessToken, manifest.name, rootFolderId);
+  if (existingFolder) {
+    const existingManifest = await findManifestFile(accessToken, existingFolder.id);
+    if (existingManifest) {
+      await updateExistingManifestFile(accessToken, existingManifest.id, manifest);
+      return { driveFolderId: existingFolder.id, manifestFileId: existingManifest.id, manifest };
+    }
+    const manifestFileId = await uploadNewManifestFile(accessToken, existingFolder.id, manifest);
+    return { driveFolderId: existingFolder.id, manifestFileId, manifest };
+  }
+
   const folder = await createFolder(accessToken, manifest.name, rootFolderId);
   const manifestFileId = await uploadNewManifestFile(accessToken, folder.id, manifest);
   return { driveFolderId: folder.id, manifestFileId, manifest };

@@ -1,4 +1,0 @@
-[
-  { "id": "propagation_delay", "name": "Propagation Delay", "type": "number", "defaultValue": 10, "unit": "ns" },
-  { "id": "hysteresis_voltage", "name": "Hysteresis Voltage", "type": "number", "defaultValue": 0.02, "unit": "V" }
-]

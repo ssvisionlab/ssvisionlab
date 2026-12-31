@@ -19,12 +19,19 @@ import {
   AlertTriangle,
   Zap,
   Wrench,
+  Layers,
+  Lock,
 } from 'lucide-react';
 import { Component } from '../../electronics/component/Component';
 import { Workspace } from '../../editor/workspace/Workspace';
-import { getComponentSvgDimensions, transformLocalToWorkspace } from '../../electronics/component/ComponentTransform';
+import { resolvePinWorldPosition } from '../../electronics/component/ComponentTransform';
 import { StandardsManager } from '../../core/standards/StandardsManager';
-import { getComponentPropertySchemas, ComponentPropertySchema } from '../../core/properties/ComponentPropertyMetadata';
+import {
+  getComponentPropertySchemas,
+  filterVisibleInspectorSchemas,
+  isHiddenInspectorParamKey,
+  ComponentPropertySchema,
+} from '../../core/properties/ComponentPropertyMetadata';
 import { Wire, WireMaterial } from '../../types';
 import {
   WIRE_AWG_TABLE,
@@ -37,6 +44,7 @@ import {
   getWireRealWorldSpec,
   isSwitchDefinitionId,
 } from '../../electronics/electrical/realWorldSpecs';
+import { resolveIcPartSpec } from '../../electronics/electrical/realWorldModel';
 import {
   DeleteWireCommand,
   PlaceComponentCommand,
@@ -51,19 +59,35 @@ import {
   getRoutedWirePoints,
   splitWireBendPointsAtPoint,
 } from '../../editor/workspace/schematicAnnotations';
+import { NetManager } from '../../electronics/electrical/NetManager';
+import {
+  classifyNetWireRole,
+  getWireRoleColor,
+  getWireRoleLabel,
+  isSingleLogicGateDefinition,
+} from '../../editor/workspace/schematicTheme';
+import { PhysicalTwinCard } from './PhysicalTwinCard';
+import { FunctionGeneratorCard } from './FunctionGeneratorCard';
+import { refreshLabSimulationLocal } from './labInstrumentsStore';
+import {
+  canPeekCustomIc,
+  isCustomIcComponent,
+  normalizeCustomIcVisibility,
+} from '../../electronics/customIc/customIcSchema';
+import {
+  getCurrentAuthorId,
+  getCurrentAuthorName,
+} from '../../electronics/customIc/customIcService';
+import {
+  evaluateCatalogLimitsDiagnostic,
+  getComponentCatalogMeta,
+} from '../../electronics/catalog/catalogMetadata';
+import { getCatalogIcExtras } from '../../storage/catalogClient';
 
 const getPinWorldPosition = (workspace: Workspace, componentId: string, pinName: string) => {
   const component = workspace.componentManager.getComponent(componentId);
   if (!component) return { x: 0, y: 0 };
-
-  const relativePins = component.assetReference?.pins || (component.definition as any).pins || [];
-  const relativeMatch = relativePins.find((pin: any) => pin.name === pinName || pin.id === pinName);
-
-  const relX = relativeMatch ? relativeMatch.position?.x ?? relativeMatch.x ?? 0 : 0;
-  const relY = relativeMatch ? relativeMatch.position?.y ?? relativeMatch.y ?? 0 : 0;
-
-  const svgDims = getComponentSvgDimensions(component);
-  return transformLocalToWorkspace({ x: relX, y: relY }, component.transform, svgDims);
+  return resolvePinWorldPosition(component, { name: pinName }, workspace.viewMode || 'schematic');
 };
 
 const getWireLength = (workspace: Workspace, wire: Wire): number => {
@@ -125,7 +149,45 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     const endRef = labelMap.get(endId)?.reference || endId;
     const startPinStr = `${startRef}.${selectedWire.startPin || selectedWire.fromPin}`;
     const endPinStr = `${endRef}.${selectedWire.endPin || selectedWire.toPin}`;
-    const wireColor = selectedWire.color || '#10b981';
+    const netManager = NetManager.getInstance();
+    const wireNet = netManager.getWireNet(selectedWire.id);
+    const allComps = workspace.componentManager.getAllComponents();
+    const compMap = new Map(allComps.map((c) => [c.id, c]));
+    const netEndpoints: Array<{ definitionId: string; categoryId?: string; pinName: string }> = [];
+    if (wireNet && wireNet.connectedPins.size > 0) {
+      for (const pinKey of wireNet.connectedPins) {
+        const node = netManager.getNode(pinKey);
+        if (!node) continue;
+        const c = compMap.get(node.componentId);
+        if (!c) continue;
+        netEndpoints.push({
+          definitionId: c.definitionId,
+          categoryId: String((c.definition as any)?.categoryId || ''),
+          pinName: node.pinName,
+        });
+      }
+    } else {
+      const cA = compMap.get(startId);
+      const cB = compMap.get(endId);
+      if (cA) {
+        netEndpoints.push({
+          definitionId: cA.definitionId,
+          categoryId: String((cA.definition as any)?.categoryId || ''),
+          pinName: selectedWire.startPin || selectedWire.fromPin,
+        });
+      }
+      if (cB) {
+        netEndpoints.push({
+          definitionId: cB.definitionId,
+          categoryId: String((cB.definition as any)?.categoryId || ''),
+          pinName: selectedWire.endPin || selectedWire.toPin,
+        });
+      }
+    }
+    const wireRole = classifyNetWireRole(netEndpoints);
+    const autoRoleColor = getWireRoleColor(wireRole);
+    const isManualColor = selectedWire.colorMode === 'manual';
+    const wireColor = isManualColor ? (selectedWire.color || autoRoleColor) : autoRoleColor;
     const wireThickness = selectedWire.thickness || 2;
 
     const wireSpec = getWireRealWorldSpec(selectedWire, selectedWireLength);
@@ -133,6 +195,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
     const commitWireSnapshot = (patch: Partial<{
       color: string;
+      colorMode: 'auto' | 'manual' | undefined;
       thickness: number;
       awg: number;
       material: WireMaterial;
@@ -143,7 +206,8 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       const bends = (selectedWire.bendPoints || []).map((p) => ({ ...p }));
       const prevSnap = {
         bendPoints: bends,
-        color: wireColor,
+        color: selectedWire.color,
+        colorMode: selectedWire.colorMode,
         thickness: wireThickness,
         awg: selectedWire.awg,
         material: selectedWire.material,
@@ -160,8 +224,12 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     };
 
     const handleColorChange = (nextColor: string) => {
-      if (nextColor === wireColor) return;
-      commitWireSnapshot({ color: nextColor });
+      if (nextColor === wireColor && isManualColor) return;
+      commitWireSnapshot({ color: nextColor, colorMode: 'manual' });
+    };
+
+    const handleResetColorToAuto = () => {
+      commitWireSnapshot({ color: autoRoleColor, colorMode: 'auto' });
     };
 
     const handleThicknessChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -461,7 +529,31 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
           <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-3">
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Color</div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-400">
+                  <span>Color</span>
+                  <span
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 normal-case tracking-normal text-[9px] font-mono border border-slate-700/80 bg-slate-900/80 text-slate-300"
+                    title={isManualColor ? 'Manual color override active' : 'Auto-assigned from connected net role'}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: autoRoleColor }}
+                    />
+                    {getWireRoleLabel(wireRole)}
+                  </span>
+                </div>
+                {isManualColor && (
+                  <button
+                    type="button"
+                    onClick={handleResetColorToAuto}
+                    className="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer transition-colors"
+                    title="Reset wire color to automatic role color"
+                  >
+                    Auto
+                  </button>
+                )}
+              </div>
               <div className="flex items-center gap-2">
                 <input
                   id="wire-color-picker"
@@ -508,21 +600,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full text-slate-200 select-none"
         style={{ width }}
       >
-        <div className="px-3.5 py-2.5 border-b border-[#1e293b] flex items-center justify-between bg-[#0b0f19] shrink-0">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
-            Inspector
-          </span>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Inspector"
-              className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 border-none bg-transparent cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
           <div className="p-3.5 rounded-full bg-slate-800/40 border border-slate-700/30 mb-3">
             <Settings2 className="w-6 h-6 text-slate-500" />
@@ -658,7 +735,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
     const schemas = getComponentPropertySchemas(activeComp.definitionId);
     const schemaKeys = new Set(schemas.map((s) => s.key));
-    const parameterSchemas = schemas;
+    const parameterSchemas = filterVisibleInspectorSchemas(schemas, workspace.viewMode);
 
     const renderSchemaPropertyField = (schema: ComponentPropertySchema) => {
       const { key, type, unit, options, minimum, maximum, step, target } = schema;
@@ -873,12 +950,16 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       }
 
       const displayUnit = unit || getUnitForKey(key);
+      const effectiveValue =
+        key === 'icPartNumber' && (!currentValue || String(currentValue).trim() === '')
+          ? (resolveIcPartSpec(activeComp.definitionId, properties)?.partNumber ?? '')
+          : currentValue;
       return (
         <div className="relative flex-1 flex items-center">
           <input
             type={type === 'number' ? 'number' : 'text'}
             id={`prop-${key}`}
-            value={currentValue !== undefined ? currentValue : ''}
+            value={effectiveValue !== undefined ? effectiveValue : ''}
             onChange={(e) => handleChange(type === 'number' ? Number(e.target.value) : e.target.value)}
             className={`w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 ${
               displayUnit ? 'pr-7' : 'pr-2.5'
@@ -986,10 +1067,48 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         'hfe',
         'vth',
         '_gpioMode',
+        'coreType',
+        'turns',
+        'coilLengthMm',
+        'coilRadiusMm',
+        'capType',
+        'maxVoltage',
+        'ledColor',
+        'icPartNumber',
+        'icGateUnit',
+        'catalogIc',
+        'icId',
+        'icVersion',
+        'dbId',
+        'inspectable',
+        'verified',
+        'visibility',
+        'displayName',
+        'renderType',
+        'ports',
+        'defaultParams',
+        'isCustomIc',
+        'customIcId',
+        'customIcVersion',
+        'customIcAuthor',
+        'customIcAuthorId',
+        'customIcVisibility',
+        'customIcVerified',
+        'customIcStarsCount',
+        'customIcIsStarred',
+        'customIcRef',
+        'customIcSnapshot',
       ].includes(k);
 
     const fallbackKeys = Array.from(new Set([...Object.keys(properties), ...Object.keys(metadata)])).filter((k) => {
-      if (k.startsWith('_') || schemaKeys.has(k) || isStandardKey(k)) return false;
+      if (
+        k.startsWith('_') ||
+        schemaKeys.has(k) ||
+        isStandardKey(k) ||
+        isHiddenInspectorParamKey(k, workspace.viewMode)
+      ) {
+        return false;
+      }
       const v = properties[k] !== undefined ? properties[k] : metadata[k];
       if (v && typeof v === 'object' && !('value' in v)) return false;
       return true;
@@ -1000,6 +1119,47 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       activeComp.definition.categoryId === 'fpga' ||
       activeComp.pins.some((p) => p.electricalType === 'fpgaBank' || p.electricalType === 'bidirectional');
 
+    const icPartSpec = resolveIcPartSpec(activeComp.definitionId, properties);
+
+    const defMeta = (activeComp.definition as any)?.metadata || {};
+    const isCustomIc = isCustomIcComponent(activeComp);
+    const customIcMeta = isCustomIc
+      ? {
+          visibility: normalizeCustomIcVisibility(
+            metadata.customIcRef?.visibility ??
+              metadata.customIcSnapshot?.visibility ??
+              metadata.customIcVisibility ??
+              'private'
+          ),
+          author:
+            metadata.customIcRef?.author ??
+            metadata.customIcSnapshot?.author ??
+            metadata.customIcAuthor ??
+            '',
+          authorId:
+            metadata.customIcRef?.authorId ??
+            metadata.customIcSnapshot?.authorId ??
+            metadata.customIcAuthorId,
+        }
+      : null;
+    const catalogVisibility = normalizeCustomIcVisibility(
+      metadata.customIcVisibility ?? metadata.visibility ?? defMeta.customIcVisibility ?? defMeta.visibility ?? 'public_open'
+    );
+    const catalogInspectable = metadata.inspectable ?? defMeta.inspectable;
+    const isSingleGate = isSingleLogicGateDefinition(
+      activeComp.definitionId,
+      String(metadata.schematic?.shape || defMeta.schematic?.shape || '')
+    );
+    const isLockedCatalogIc =
+      !isSingleGate &&
+      Boolean(metadata.catalogIc || defMeta.catalogIc) &&
+      (catalogInspectable === false || catalogVisibility === 'public_locked');
+    const isLockedBlackBox =
+      !isSingleGate &&
+      (isLockedCatalogIc ||
+        (isCustomIc &&
+          !canPeekCustomIc(customIcMeta, getCurrentAuthorId(), getCurrentAuthorName())));
+
     return (
       <div
         className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full select-none text-xs text-slate-300 overflow-hidden font-sans"
@@ -1009,6 +1169,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         <div className="px-3.5 py-2.5 border-b border-[#1e293b] flex items-center justify-between shrink-0 bg-[#0b0f19]">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-mono font-bold text-cyan-300 text-xs shrink-0">{reference}</span>
+            {icPartSpec && !isSingleGate && (
+              <span className="font-mono font-semibold text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-sky-300 shrink-0">
+                {icPartSpec.partNumber}
+              </span>
+            )}
             <span className="text-slate-600" aria-hidden="true">·</span>
             <span className="font-semibold text-slate-200 truncate text-xs">
               {activeComp.definition.displayName}
@@ -1028,8 +1193,25 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           )}
         </div>
 
+        {isLockedBlackBox && (
+          <div className="px-3.5 py-1.5 bg-amber-500/10 border-b border-amber-500/30 text-amber-200 text-[10.5px] font-medium flex items-center gap-1.5 shrink-0">
+            <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>Protected Black-Box IC</span>
+          </div>
+        )}
+
         {/* Canonical Component Quick Actions (Icon-Only; Delete hidden inside simulation inspect modal) */}
-        <div className={`px-3 py-2 border-b border-[#1e293b]/70 bg-[#0b1220] grid ${hideDelete ? 'grid-cols-2' : 'grid-cols-3'} gap-1.5 shrink-0`}>
+        <div className={`px-3 py-2 border-b border-[#1e293b]/70 bg-[#0b1220] grid ${hideDelete ? 'grid-cols-3' : 'grid-cols-4'} gap-1.5 shrink-0`}>
+          <button
+            type="button"
+            disabled={isLockedBlackBox}
+            onClick={() => workspace.emit('openInternalStructure' as any, { componentId: activeComp.id, dock: 'right' })}
+            className="h-9 rounded-lg bg-[#111b2f] hover:bg-sky-950/60 disabled:opacity-40 disabled:cursor-not-allowed border border-[#1e293b] hover:border-sky-400/45 text-slate-200 hover:text-sky-300 flex items-center justify-center transition-colors cursor-pointer"
+            title={isLockedBlackBox ? 'Protected Black-Box IC' : 'Inspect internal structure'}
+            aria-label={isLockedBlackBox ? 'Protected Black-Box IC' : 'Inspect internal structure'}
+          >
+            <Layers className="w-4 h-4" />
+          </button>
           <button
             type="button"
             onClick={() => handleRotationChange(((activeComp.transform.rotation || 0) + 90) % 360)}
@@ -1128,6 +1310,229 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   </div>
                 )}
                 {faultMsg && <div className="text-[10px] leading-snug font-sans opacity-90">{faultMsg}</div>}
+              </div>
+            );
+          })()}
+
+          {/* Benchtop Function Generator Control Card */}
+          {activeComp.definitionId.toLowerCase() === 'function_generator' && (
+            <FunctionGeneratorCard
+              properties={properties}
+              onChangeProp={(key, value) => {
+                const prevProperties = JSON.parse(JSON.stringify(activeComp.properties || {}));
+                const nextProperties = { ...prevProperties, [key]: value };
+                workspace.commandManager.execute(
+                  new UpdateComponentPropertiesCommand(
+                    workspace,
+                    [{ componentId: activeComp.id, previousProperties: prevProperties, newProperties: nextProperties }],
+                    () => {
+                      workspace.emit('stateRestore', { reason: 'simulation' });
+                      refreshLabSimulationLocal(workspace);
+                      onUpdate();
+                    }
+                  )
+                );
+              }}
+            />
+          )}
+
+          {/* Interactive Logic Toggle (0/1) Quick Control */}
+          {activeComp.definitionId.toLowerCase() === 'logic_toggle' && (
+            <div className="rounded-lg border border-[#22304a] bg-[#0B1120] p-2.5 flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-300">
+                Logic Output
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = Number(properties.logicState ?? 0) === 1 ? 0 : 1;
+                  const prevProperties = JSON.parse(JSON.stringify(activeComp.properties || {}));
+                  const nextProperties = { ...prevProperties, logicState: next };
+                  workspace.commandManager.execute(
+                    new UpdateComponentPropertiesCommand(
+                      workspace,
+                      [{ componentId: activeComp.id, previousProperties: prevProperties, newProperties: nextProperties }],
+                      () => {
+                        workspace.emit('stateRestore', { reason: 'simulation' });
+                        refreshLabSimulationLocal(workspace);
+                        onUpdate();
+                      }
+                    )
+                  );
+                }}
+                className={`h-7 px-3 rounded border font-mono text-[11px] font-bold cursor-pointer transition-colors ${
+                  Number(properties.logicState ?? 0) === 1
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                    : 'bg-[#060a13] border-[#334155] text-slate-300 hover:border-[#38BDF8]'
+                }`}
+              >
+                {Number(properties.logicState ?? 0) === 1 ? '1 · HIGH' : '0 · LOW'}
+              </button>
+            </div>
+          )}
+
+          {/* Interactive SPDT Throw Quick Control */}
+          {activeComp.definitionId.toLowerCase() === 'spdt_switch' && (
+            <div className="rounded-lg border border-[#22304a] bg-[#0B1120] p-2.5 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-300">
+                Switch Throw
+              </span>
+              <div className="grid grid-cols-2 gap-1">
+                {(['A', 'B'] as const).map((thr) => {
+                  const active = String(properties.activeThrow || 'A').toUpperCase() === thr;
+                  return (
+                    <button
+                      key={thr}
+                      type="button"
+                      onClick={() => {
+                        const prevProperties = JSON.parse(JSON.stringify(activeComp.properties || {}));
+                        const nextProperties = { ...prevProperties, activeThrow: thr };
+                        workspace.commandManager.execute(
+                          new UpdateComponentPropertiesCommand(
+                            workspace,
+                            [{ componentId: activeComp.id, previousProperties: prevProperties, newProperties: nextProperties }],
+                            () => {
+                              workspace.emit('stateRestore', { reason: 'simulation' });
+                              refreshLabSimulationLocal(workspace);
+                              onUpdate();
+                            }
+                          )
+                        );
+                      }}
+                      className={`h-7 px-2.5 rounded border font-mono text-[10.5px] font-bold cursor-pointer ${
+                        active
+                          ? 'bg-[#162640] border-[#38BDF8] text-[#38BDF8]'
+                          : 'bg-[#060a13] border-[#1d2840] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {thr}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Live Potentiometer Wiper Slider */}
+          {activeComp.definitionId.toLowerCase().includes('potentiometer') && (() => {
+            const wiper = Math.min(1, Math.max(0, Number(properties.wiperPosition ?? 0.5)));
+            const pct = Math.round(wiper * 100);
+            return (
+              <div className="rounded-lg border border-[#22304a] bg-[#0B1120] p-2.5 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-bold uppercase tracking-[0.08em] text-amber-300">
+                    Potentiometer Wiper
+                  </span>
+                  <span className="font-mono text-slate-200 tabular-nums">{pct}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={wiper}
+                  onChange={(e) => {
+                    const next = parseFloat(e.target.value);
+                    const prevProperties = JSON.parse(JSON.stringify(activeComp.properties || {}));
+                    const nextProperties = { ...prevProperties, wiperPosition: next };
+                    workspace.commandManager.execute(
+                      new UpdateComponentPropertiesCommand(
+                        workspace,
+                        [{ componentId: activeComp.id, previousProperties: prevProperties, newProperties: nextProperties }],
+                        () => {
+                          workspace.emit('stateRestore', { reason: 'simulation' });
+                          refreshLabSimulationLocal(workspace);
+                          onUpdate();
+                        }
+                      )
+                    );
+                  }}
+                  className="w-full h-1.5 bg-[#1a243b] rounded appearance-none cursor-pointer accent-[#FBBF24]"
+                />
+              </div>
+            );
+          })()}
+
+          {/* Physical Twin Preview Card (strictly in Physical View Mode) */}
+          {workspace.viewMode === 'physical' && (
+            <PhysicalTwinCard
+              workspace={workspace}
+              component={activeComp}
+              onUpdate={onUpdate}
+            />
+          )}
+
+          {/* Specs & Live Limit Diagnostics Card (data-driven from catalog limits) */}
+          {(() => {
+            const limits =
+              getComponentCatalogMeta(activeComp).limits ??
+              getCatalogIcExtras(activeComp.definitionId)?.limits;
+            const simMetrics =
+              properties._sim ||
+              (workspace as any).simulationSummary?.componentMetrics?.[activeComp.id];
+            const diag = evaluateCatalogLimitsDiagnostic(limits, simMetrics, activeComp);
+            if (!diag) return null;
+            const badgeStyle =
+              diag.status === 'fault'
+                ? 'bg-rose-500/15 border-rose-500/45 text-rose-300'
+                : diag.status === 'warn'
+                  ? 'bg-amber-500/15 border-amber-500/45 text-amber-300'
+                  : diag.status === 'ok'
+                    ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                    : 'bg-slate-800/70 border-slate-600/40 text-slate-300';
+            return (
+              <div
+                className="rounded-xl border border-slate-700/60 bg-[#090e1a] p-3 space-y-2"
+                data-testid="inspector-specs-card"
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="font-semibold uppercase tracking-wider text-slate-300">Specs</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded border font-mono text-[9.5px] font-bold tracking-wide ${badgeStyle}`}
+                    data-testid="inspector-limits-badge"
+                  >
+                    {diag.badgeLabel}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  {diag.vccRangeText && (
+                    <div className="rounded-lg bg-[#050811] border border-[#1e293b]/80 px-2 py-1.5">
+                      <div className="text-[9.5px] text-slate-500 uppercase tracking-wide">VCC Range</div>
+                      <div className="font-mono font-semibold text-slate-200 tabular-nums mt-0.5">
+                        {diag.vccRangeText}
+                      </div>
+                    </div>
+                  )}
+                  {diag.maxPinCurrentText && (
+                    <div className="rounded-lg bg-[#050811] border border-[#1e293b]/80 px-2 py-1.5">
+                      <div className="text-[9.5px] text-slate-500 uppercase tracking-wide">Max Pin I</div>
+                      <div className="font-mono font-semibold text-slate-200 tabular-nums mt-0.5">
+                        {diag.maxPinCurrentText}
+                      </div>
+                    </div>
+                  )}
+                  {diag.maxPowerText && (
+                    <div className="rounded-lg bg-[#050811] border border-[#1e293b]/80 px-2 py-1.5">
+                      <div className="text-[9.5px] text-slate-500 uppercase tracking-wide">Max Power</div>
+                      <div className="font-mono font-semibold text-slate-200 tabular-nums mt-0.5">
+                        {diag.maxPowerText}
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div
+                  className={`text-[10px] font-mono ${
+                    diag.status === 'fault'
+                      ? 'text-rose-300'
+                      : diag.status === 'warn'
+                        ? 'text-amber-300'
+                        : diag.status === 'ok'
+                          ? 'text-emerald-300/90'
+                          : 'text-slate-400'
+                  }`}
+                >
+                  {diag.detail}
+                </div>
               </div>
             );
           })()}

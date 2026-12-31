@@ -96,7 +96,14 @@ export function classifyComponentToFamily(componentType: string): SymbolFamily {
   }
   
   // Virtual Instruments
-  if (t.includes('oscilloscope') || t.includes('multimeter') || t.includes('scope') || t.includes('counter') || t.includes('analyzer')) {
+  if (
+    t.includes('oscilloscope') ||
+    t.includes('multimeter') ||
+    t.includes('scope') ||
+    t.includes('analyzer') ||
+    t.includes('frequency_counter') ||
+    t.includes('freq_counter')
+  ) {
     return SymbolFamily.FAMILY_I_VIRTUAL_INSTRUMENTS;
   }
   
@@ -121,7 +128,15 @@ export function classifyComponentToFamily(componentType: string): SymbolFamily {
   }
 
   // Medium Rectangles
-  if (t.includes('mux') || t.includes('demux') || t.includes('encoder') || t.includes('decoder') || t.includes('register') || t.includes('shift')) {
+  if (
+    t.includes('mux') ||
+    t.includes('demux') ||
+    t.includes('encoder') ||
+    t.includes('decoder') ||
+    t.includes('register') ||
+    t.includes('shift') ||
+    t.includes('counter')
+  ) {
     return SymbolFamily.FAMILY_E_MEDIUM_RECTANGLE;
   }
 

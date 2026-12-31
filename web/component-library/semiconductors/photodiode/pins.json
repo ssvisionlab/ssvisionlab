@@ -1,32 +1,4 @@
 [
-  {
-    "id": "A",
-    "name": "A",
-    "number": 1,
-    "electrical type": "passive",
-    "direction": [
-      -1,
-      0
-    ],
-    "side": "left",
-    "position": {
-      "x": -20,
-      "y": 0
-    }
-  },
-  {
-    "id": "K",
-    "name": "K",
-    "number": 2,
-    "electrical type": "passive",
-    "direction": [
-      1,
-      0
-    ],
-    "side": "right",
-    "position": {
-      "x": 20,
-      "y": 0
-    }
-  }
+  { "id": "A", "name": "A", "number": 1, "electrical type": "passive", "direction": [-1, 0], "side": "left", "position": { "x": -40, "y": 0 } },
+  { "id": "K", "name": "K", "number": 2, "electrical type": "passive", "direction": [1, 0], "side": "right", "position": { "x": 40, "y": 0 } }
 ]

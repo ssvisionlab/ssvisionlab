@@ -8,8 +8,8 @@ import (
 
 func TestStarterCatalogGeometryAndNames(t *testing.T) {
 	catalog := buildStarterCatalog()
-	if len(catalog) != 20 {
-		t.Fatalf("expected 20 starter ICs, got %d", len(catalog))
+	if len(catalog) != 21 {
+		t.Fatalf("expected 21 starter ICs, got %d", len(catalog))
 	}
 
 	requiredNames := map[string]bool{

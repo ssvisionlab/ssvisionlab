@@ -33,6 +33,55 @@ interface OperationProgressBarProps {
   className?: string;
 }
 
+interface ProgressStripProps {
+  progress: number;
+  status: ProjectOperationState['status'];
+  label: string;
+  indeterminate?: boolean;
+  className?: string;
+  testId?: string;
+}
+
+export const ProgressStrip: React.FC<ProgressStripProps> = ({
+  progress,
+  status,
+  label,
+  indeterminate = false,
+  className = '',
+  testId,
+}) => {
+  const pct = Math.max(0, Math.min(100, Math.round(progress)));
+  const fillClass =
+    status === 'success'
+      ? 'bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400 shadow-[0_0_10px_rgba(16,185,129,0.8)]'
+      : status === 'error'
+        ? 'bg-gradient-to-r from-rose-500 via-red-400 to-amber-400 shadow-[0_0_10px_rgba(244,63,94,0.85)]'
+        : indeterminate
+          ? 'topbar-progress-indeterminate bg-gradient-to-r from-violet-600 via-fuchsia-500 to-indigo-400 shadow-[0_0_14px_rgba(139,92,246,0.95)]'
+          : 'bg-gradient-to-r from-violet-600 via-purple-500 to-indigo-400 shadow-[0_0_14px_rgba(139,92,246,0.95)]';
+
+  return (
+    <div
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={status === 'running' ? pct : 100}
+      aria-label={label}
+      data-testid={testId}
+      className={`w-full h-[3px] bg-[#141a2b]/95 overflow-hidden ${className}`}
+    >
+      <div
+        className={`h-full transition-all duration-200 ease-out ${fillClass}`}
+        style={
+          status === 'running' && indeterminate
+            ? undefined
+            : { width: `${status === 'running' ? Math.max(8, pct) : 100}%` }
+        }
+      />
+    </div>
+  );
+};
+
 export const OperationProgressBar: React.FC<OperationProgressBarProps> = ({
   operation,
   onDismiss,
@@ -43,33 +92,11 @@ export const OperationProgressBar: React.FC<OperationProgressBarProps> = ({
 
   const pct = Math.max(0, Math.min(100, Math.round(operation.progress)));
 
-  const palette =
-    operation.status === 'success'
-      ? {
-          wrap: 'bg-[#081d18] border-emerald-500/40 text-emerald-100',
-          barTrack: 'bg-emerald-950/80',
-          barFill: 'bg-emerald-400',
-          pctText: 'text-emerald-300',
-        }
-      : operation.status === 'error'
-        ? {
-            wrap: 'bg-[#210f15] border-rose-500/40 text-rose-100',
-            barTrack: 'bg-rose-950/80',
-            barFill: 'bg-rose-400',
-            pctText: 'text-rose-300',
-          }
-        : {
-            wrap: 'bg-[#0b1528] border-sky-500/40 text-slate-100',
-            barTrack: 'bg-[#12223d]',
-            barFill: 'bg-sky-400',
-            pctText: 'text-sky-300',
-          };
-
   return (
     <div
       role="status"
       aria-live="polite"
-      className={`rounded-xl border ${palette.wrap} ${compact ? 'px-3 py-2' : 'px-3.5 py-2.5'} flex flex-col gap-1.5 shadow-lg ${className}`}
+      className={`flex flex-col gap-1.5 text-slate-100 ${compact ? 'text-[11px]' : 'text-xs'} ${className}`}
     >
       <div className="flex items-center justify-between gap-2.5 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -84,7 +111,7 @@ export const OperationProgressBar: React.FC<OperationProgressBarProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span className={`text-[11px] font-mono tabular-nums font-bold ${palette.pctText}`}>
+          <span className="text-[11px] font-mono tabular-nums font-bold text-slate-300">
             {pct}%
           </span>
           {onDismiss && operation.status !== 'running' && (
@@ -106,19 +133,12 @@ export const OperationProgressBar: React.FC<OperationProgressBarProps> = ({
         </div>
       )}
 
-      <div
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={pct}
-        aria-label={operation.label}
-        className={`w-full h-1.5 rounded-full overflow-hidden ${palette.barTrack}`}
-      >
-        <div
-          className={`h-full rounded-full transition-all duration-200 ease-out ${palette.barFill}`}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
+      <ProgressStrip
+        progress={operation.progress}
+        status={operation.status}
+        label={operation.label}
+        indeterminate={operation.status === 'running' && operation.progress <= 0}
+      />
     </div>
   );
 };

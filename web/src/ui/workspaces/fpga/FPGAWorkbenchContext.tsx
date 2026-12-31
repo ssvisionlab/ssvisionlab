@@ -8,9 +8,11 @@ import { apiClient } from '../../../core/api/ApiClient';
 import { VCDParser } from '../../../core/tal/vcdParser';
 import {
   GoogleAuthUser,
-  clearDriveAccessToken,
   getDriveAccessToken,
+  getDriveNeedsConsent,
   initGoogleAuth,
+  notifyDriveAuthInvalidated,
+  shouldFallbackToPkce,
   signInWithGoogleDrive,
   signOutGoogleDrive,
 } from '../../../core/cloud/firebaseAuth';
@@ -50,11 +52,23 @@ import {
   upsertProjectRecord,
   validateAndParseProjectBundle,
 } from './workbenchHelpers';
-import { downloadProjectBlob } from '../../../core/utils/projectFileTransfer';
+import {
+  downloadProjectBlob,
+  isDuplicateProjectName,
+  makeUniqueProjectName,
+} from '../../../core/utils/projectFileTransfer';
 import {
   IDLE_PROJECT_OPERATION,
   type ProjectOperationState,
 } from '../../components/OperationProgressBar';
+import { saveProjectRecord, deleteProjectRecord } from '../../../storage/localVault';
+import {
+  setDriveSyncStatus,
+  signOutAndHandleVault,
+  startDrivePkceLogin,
+  syncVaultWithDrive,
+} from '../../../storage/driveSync';
+import { notifyAuthChanged } from '../../../storage/deviceSync';
 
 export interface JobState {
   status: 'idle' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
@@ -88,7 +102,7 @@ export interface FPGAWorkbenchState {
   activeProjectSource: 'guest' | 'drive';
   activeBackendProjectId: string | null;
   signInWithGoogle: () => Promise<void>;
-  signOutGoogle: () => Promise<void>;
+  signOutGoogle: (clearLocalData?: boolean) => Promise<void>;
   refreshDriveProjects: () => Promise<void>;
 
   // Shared Project State
@@ -421,20 +435,9 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     setPreferences((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  const hasWorkspaceSession =
-    authStatus === 'signed_in' ||
-    authStatus === 'needs_reauth' ||
-    authStatus === 'anonymous';
-
   const openProjectsHub = useCallback(() => {
-    if (!hasWorkspaceSession) {
-      setAuthError(null);
-      setShowSignInDialog(true);
-      showToast('Sign in with Google or continue anonymously to manage local projects.', 'info');
-      return;
-    }
     setShowProjectsHub(true);
-  }, [hasWorkspaceSession, showToast]);
+  }, []);
   const closeProjectsHub = useCallback(() => setShowProjectsHub(false), []);
   const openRenameDialog = useCallback(() => setShowRenameDialog(true), []);
   const closeRenameDialog = useCallback(() => setShowRenameDialog(false), []);
@@ -449,7 +452,8 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
   const handleDriveAuthExpired = useCallback(
     (needsConsent: boolean = false) => {
       driveNeedsConsentRef.current = needsConsent;
-      clearDriveAccessToken();
+      notifyDriveAuthInvalidated(needsConsent);
+      setDriveSyncStatus('reconnect');
       setAuthStatus('needs_reauth');
       setDriveError(
         needsConsent
@@ -516,17 +520,28 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         setAuthStatus('signed_in');
         setAuthError(null);
         driveNeedsConsentRef.current = false;
+        notifyAuthChanged('google', { skipImmediateSync: true });
+        void syncVaultWithDrive(token);
         void loadDriveProjectList(token);
       },
       (persistedUser) => {
         setAuthUser(persistedUser);
-        setAuthStatus(persistedUser ? 'needs_reauth' : 'guest');
+        if (persistedUser) {
+          driveNeedsConsentRef.current = getDriveNeedsConsent();
+          setAuthStatus('needs_reauth');
+          setDriveSyncStatus('reconnect');
+        } else {
+          driveNeedsConsentRef.current = false;
+          setAuthStatus('guest');
+          setDriveSyncStatus('anonymous_local');
+        }
         setDriveProjects([]);
       },
       (anonUser) => {
         setAuthUser(anonUser);
         setAuthStatus('anonymous');
         setAuthError(null);
+        setDriveSyncStatus('anonymous_local');
         setDriveProjects([]);
       },
       () => {
@@ -546,15 +561,21 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     try {
       const result = await signInWithGoogleDrive({
         loginHint: authUser?.email,
-        forceConsent: driveNeedsConsentRef.current,
+        forceConsent: driveNeedsConsentRef.current || getDriveNeedsConsent(),
       });
       driveNeedsConsentRef.current = false;
       setAuthUser(result.user);
       setAuthStatus('signed_in');
       setShowSignInDialog(false);
+      notifyAuthChanged('google', { skipImmediateSync: true });
       showToast(`Connected Google Drive ("${DRIVE_ROOT_FOLDER_NAME}").`, 'success');
+      void syncVaultWithDrive(result.accessToken);
       await loadDriveProjectList(result.accessToken);
     } catch (err: any) {
+      if (shouldFallbackToPkce(err)) {
+        const redirected = await startDrivePkceLogin();
+        if (redirected) return;
+      }
       const message =
         err?.message || 'Sign-in was cancelled or blocked. Please allow pop-ups and try again.';
       setAuthStatus(authUser ? (authStatus === 'anonymous' ? 'anonymous' : 'needs_reauth') : 'guest');
@@ -563,10 +584,11 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     }
   }, [authStatus, authUser, loadDriveProjectList, showToast]);
 
-  const signOutGoogle = useCallback(async () => {
+  const signOutGoogle = useCallback(async (clearLocalData = false) => {
     const wasAnonymous = authStatus === 'anonymous';
     try {
       await signOutGoogleDrive();
+      await signOutAndHandleVault(clearLocalData);
     } finally {
       sessionIdMap.clear();
       EngineeringKernel.getInstance().socket.setProjectId(null);
@@ -578,14 +600,18 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       setActiveProjectSource('guest');
       setActiveBackendProjectId(null);
       const saved = safeReadStorage<SavedFPGAProjectEntry[]>(STORAGE_KEYS.projects, []);
-      if (Array.isArray(saved) && saved.length > 0) {
+      if (!clearLocalData && Array.isArray(saved) && saved.length > 0) {
         const first = saved[0];
         setProject(ensureConstraintsFile(first.project));
         setProjectMeta({ ...makeDefaultProjectMeta(), ...first.meta });
         setProjectName(first.project.name);
       }
       showToast(
-        wasAnonymous ? 'Anonymous session ended.' : 'Signed out. Returned to login screen.',
+        wasAnonymous
+          ? 'Anonymous session ended.'
+          : clearLocalData
+          ? 'Signed out and cleared local IndexedDB vault.'
+          : 'Signed out. Local browser projects kept.',
         'info'
       );
     }
@@ -604,6 +630,14 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     (newName: string) => {
       const trimmed = newName.trim();
       if (!trimmed) return;
+      const otherNames =
+        authStatus === 'signed_in'
+          ? driveProjects.filter((d) => d.driveFolderId !== project?.id).map((d) => d.name)
+          : savedProjects.filter((s) => s.id !== project?.id).map((s) => s.project.name);
+      if (isDuplicateProjectName(trimmed, otherNames)) {
+        showToast(`A project named "${trimmed}" already exists. Choose a different name.`, 'warning');
+        return;
+      }
       setProject((prev) => {
         if (!prev) return prev;
         const updated = { ...prev, name: trimmed };
@@ -634,7 +668,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       setProjectName(trimmed);
       setProjectMeta((prev) => ({ ...prev, updatedAt: new Date().toISOString() }));
     },
-    [activeProjectSource, handleDriveAuthExpired, projectMeta, setProjectName]
+    [activeProjectSource, authStatus, driveProjects, handleDriveAuthExpired, project?.id, projectMeta, savedProjects, setProjectName, showToast]
   );
 
   const persistList = useCallback((list: SavedFPGAProjectEntry[], activeId?: string) => {
@@ -651,13 +685,24 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
   const createNewProject = useCallback(
     async (name: string, template: ProjectTemplateId = 'blank') => {
       if (blockProjectChangeWhileBusy()) return;
-      if (!hasWorkspaceSession) {
-        setAuthError(null);
-        setShowSignInDialog(true);
-        showToast('Sign in or continue anonymously to create a local project.', 'warning');
+      const trimmedName = name.trim() || 'Untitled Project';
+      const existingNames =
+        authStatus === 'signed_in'
+          ? driveProjects.map((p) => p.name)
+          : savedProjects.map((p) => p.project.name);
+      if (isDuplicateProjectName(trimmedName, existingNames)) {
+        const msg = `A project named "${trimmedName}" already exists. Choose a different name.`;
+        setOperationProgress({
+          status: 'error',
+          action: 'create',
+          label: 'Duplicate project name',
+          detail: msg,
+          progress: 100,
+        });
+        showToast(msg, 'warning');
         return;
       }
-      const created = makeTemplateProject(name, template);
+      const created = makeTemplateProject(trimmedName, template);
 
       if (authStatus === 'signed_in') {
         const token = getDriveAccessToken();
@@ -746,6 +791,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         persistList(next, created.project.id);
         return next;
       });
+      void saveProjectRecord(created.project.id, { project: created.project, meta: created.meta }, { name: created.project.name });
       setShowProjectsHub(false);
       setOperationProgress({
         status: 'success',
@@ -759,11 +805,12 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     [
       authStatus,
       blockProjectChangeWhileBusy,
-      hasWorkspaceSession,
+      driveProjects,
       handleDriveAuthExpired,
       persistList,
       provisionTempBackendSession,
       resetActiveJob,
+      savedProjects,
       setProjectName,
       showToast,
     ]
@@ -773,12 +820,6 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     async (projectId: string) => {
       if (project?.id === projectId) return;
       if (blockProjectChangeWhileBusy()) return;
-      if (!hasWorkspaceSession) {
-        setAuthError(null);
-        setShowSignInDialog(true);
-        showToast('Sign in or continue anonymously to open a local project.', 'warning');
-        return;
-      }
       if (authStatus === 'signed_in') {
         const token = getDriveAccessToken();
         if (!token) {
@@ -878,7 +919,6 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     [
       authStatus,
       blockProjectChangeWhileBusy,
-      hasWorkspaceSession,
       handleDriveAuthExpired,
       persistList,
       project?.id,
@@ -899,7 +939,10 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
           return;
         }
         const source = driveProjects.find((p) => p.driveFolderId === projectId);
-        const copyName = `${source?.name || 'Project'} Copy`;
+        const copyName = makeUniqueProjectName(
+          `${source?.name || 'Project'} (Copy)`,
+          driveProjects.map((p) => p.name)
+        );
         setIsDriveSyncing(true);
         setOperationProgress({
           status: 'running',
@@ -1063,6 +1106,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         progress: 60,
       });
 
+      void deleteProjectRecord(projectId);
       setSavedProjects((prev) => {
         const next = removeProjectRecord(prev, projectId);
         if (next.length === 0) {
@@ -1130,12 +1174,6 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       if (blockProjectChangeWhileBusy()) {
         return { ok: false, error: 'Wait for the current FPGA run or project operation to finish before importing a project.' };
       }
-      if (!hasWorkspaceSession) {
-        setAuthError(null);
-        setShowSignInDialog(true);
-        showToast('Sign in or continue anonymously to import a local project.', 'warning');
-        return { ok: false, error: 'Sign in required to open a project.' };
-      }
       setOperationProgress({
         status: 'running',
         action: 'import',
@@ -1162,9 +1200,15 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         detail: `Loading ${Object.keys(parsed.project.files).length} file(s)...`,
         progress: 80,
       });
+      const uniqueName = makeUniqueProjectName(
+        parsed.project.name,
+        savedProjects.map((item) => item.project.name)
+      );
+      const wasRenamed = uniqueName !== parsed.project.name;
       const nextProject = {
         ...parsed.project,
         id: `fpga_imp_${Date.now()}`,
+        name: uniqueName,
       };
       setActiveProjectSource('guest');
       setActiveBackendProjectId(null);
@@ -1179,23 +1223,31 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
         persistList(next, nextProject.id);
         return next;
       });
+      void saveProjectRecord(nextProject.id, { project: nextProject, meta: parsed.meta }, { name: nextProject.name });
       setShowProjectsHub(false);
       setOperationProgress({
         status: 'success',
         action: 'import',
         label: `Imported "${nextProject.name}"`,
-        detail: `${Object.keys(nextProject.files).length} file(s) ready.`,
+        detail: wasRenamed
+          ? `Renamed from "${parsed.project.name}" to avoid duplicate name.`
+          : `${Object.keys(nextProject.files).length} file(s) ready.`,
         progress: 100,
       });
-      showToast(`Imported "${nextProject.name}".`, 'success');
+      showToast(
+        wasRenamed
+          ? `Imported as "${nextProject.name}" (duplicate name existed).`
+          : `Imported "${nextProject.name}".`,
+        'success'
+      );
       return { ok: true };
     },
     [
       blockProjectChangeWhileBusy,
       buildSnapshot,
-      hasWorkspaceSession,
       persistList,
       resetActiveJob,
+      savedProjects,
       setProjectName,
       showToast,
     ]
@@ -1283,12 +1335,20 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     if (!project) return;
     const kernel = EngineeringKernel.getInstance();
 
-    // Signed-in user: ALWAYS save to the logged-in account's Google Drive ("Engineering Karnal").
-    // If the active project started locally as a guest project, promote it to Drive automatically.
+    // Always mirror to local IndexedDB first so expired auth / offline never loses edits
+    await saveProjectRecord(
+      project.id,
+      { project, meta: projectMeta },
+      { name: project.name }
+    );
+
+    // Signed-in user: also sync to Google Drive if token is active
     if (authStatus === 'signed_in') {
       const token = getDriveAccessToken();
       if (!token) {
         handleDriveAuthExpired();
+        setLastSavedSnapshot(buildSnapshot(project, projectMeta));
+        showToast(`Saved "${project.name}" locally. Reconnect Drive to sync.`, 'warning');
         return;
       }
       setIsDriveSyncing(true);
@@ -1322,7 +1382,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
           } else {
             await kernel.api.saveProjectFiles(backendId, projectToBackendFiles(project));
           }
-          appendLog('Project saved to Google Drive and backend session.', 'success', 'system');
+          appendLog('Project saved to Google Drive and IndexedDB vault.', 'success', 'system');
           setLastSavedSnapshot(buildSnapshot(project, projectMeta));
           setOperationProgress({
             status: 'success',
@@ -1360,19 +1420,21 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
           showToast(`Saved "${created.name}" to your Google Drive ("${DRIVE_ROOT_FOLDER_NAME}").`, 'success');
         }
       } catch (err: any) {
-        const errMsg = err?.message || 'Failed to save project to Google Drive.';
-        setOperationProgress({
-          status: 'error',
-          action: 'drive_save',
-          label: 'Google Drive save failed',
-          detail: errMsg,
-          progress: 100,
-        });
+        const errMsg = err?.message || 'Saved locally; Google Drive upload failed.';
+        setLastSavedSnapshot(buildSnapshot(project, projectMeta));
         if (err instanceof DriveAuthError) {
           handleDriveAuthExpired(err.needsConsent);
+          showToast('Saved locally in IndexedDB. Reconnect Drive to sync.', 'warning');
         } else {
-          appendLog(`Save failed: ${err?.message || err}`, 'error', 'system');
-          showToast(errMsg, 'error');
+          setOperationProgress({
+            status: 'success',
+            action: 'save',
+            label: `Saved "${project.name}" locally`,
+            detail: 'Offline — stored in IndexedDB vault.',
+            progress: 100,
+          });
+          appendLog(`Saved locally (${errMsg})`, 'warning', 'system');
+          showToast(`Saved "${project.name}" locally (Drive offline).`, 'warning');
         }
       } finally {
         setIsDriveSyncing(false);
@@ -1380,7 +1442,7 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       return;
     }
 
-    // Anonymous projects stay in this browser and are never sent to Google Drive or the backend.
+    // Anonymous / local projects stay in IndexedDB + localStorage and never fail when offline or reauth-needed
     setOperationProgress({
       status: 'running',
       action: 'save',
@@ -1394,16 +1456,24 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       return next;
     });
     setLastSavedSnapshot(buildSnapshot(project, projectMeta));
-    if (authStatus === 'anonymous') {
-      appendLog('Project saved locally in this browser.', 'success', 'system');
+    if (authStatus === 'anonymous' || authStatus === 'needs_reauth' || authStatus === 'guest') {
+      appendLog('Project saved locally in IndexedDB vault.', 'success', 'system');
       setOperationProgress({
         status: 'success',
         action: 'save',
         label: `Saved "${project.name}"`,
-        detail: 'Saved locally in this browser. Not synced to Google Drive.',
+        detail:
+          authStatus === 'needs_reauth'
+            ? 'Saved locally in IndexedDB. Reconnect Drive to sync.'
+            : 'Saved locally in this browser.',
         progress: 100,
       });
-      showToast('Project saved locally in this browser.', 'success');
+      showToast(
+        authStatus === 'needs_reauth'
+          ? 'Saved locally in IndexedDB. Reconnect Drive to sync.'
+          : 'Project saved locally in this browser.',
+        'success'
+      );
       return;
     }
     try {

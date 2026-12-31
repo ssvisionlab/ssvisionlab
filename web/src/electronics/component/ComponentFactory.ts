@@ -6,6 +6,7 @@ import { ComponentPackage } from '../../core/services/AssetTypes';
 import { Pin } from './Pin';
 import { PinDefinition } from './PinDefinition';
 import { SymbolScale, classifyComponentToFamily } from '../../core/symbols';
+import { resolveComponentRenderScale } from '../../editor/workspace/schematicTheme';
 
 /**
  * Factory class responsible for creating, cloning, serializing, and deserializing component instances.
@@ -34,31 +35,80 @@ export class ComponentFactory {
   ): ComponentInstance {
     const id = customId || this.generateId(definition.id);
 
-    // Unify and apply the family scale factor from the Golden Symbol System
+    // Unify and apply the family scale factor from the Golden Symbol System,
+    // clamping multi-pin ICs strictly to 1:1 so leads, pins, and wires never drift.
     const family = classifyComponentToFamily(definition.id);
-    const scaleFactor = SymbolScale.getFamilyScaleFactor(family, (definition as any).pins?.length || 2);
+    const pinCount = (definition as any).pins?.length || 2;
+    const renderType = String((definition as any).metadata?.renderType || (definition as any).manifest?.renderType || '');
+    const rawScaleFactor = SymbolScale.getFamilyScaleFactor(family, pinCount);
+    const clampedDefault = resolveComponentRenderScale(
+      definition.id,
+      String((definition as any).categoryId || ''),
+      pinCount,
+      { x: rawScaleFactor, y: rawScaleFactor },
+      renderType
+    );
 
     let componentTransform: ComponentTransform;
     if (transform) {
-      const sx = transform.scale && transform.scale.x !== 1 ? transform.scale.x : scaleFactor;
-      const sy = transform.scale && transform.scale.y !== 1 ? transform.scale.y : scaleFactor;
+      const requested = {
+        x: transform.scale && transform.scale.x !== 1 ? transform.scale.x : clampedDefault.x,
+        y: transform.scale && transform.scale.y !== 1 ? transform.scale.y : clampedDefault.y,
+      };
+      const finalScale = resolveComponentRenderScale(
+        definition.id,
+        String((definition as any).categoryId || ''),
+        pinCount,
+        requested,
+        renderType
+      );
       componentTransform = {
         position: transform.position || { x: 0, y: 0 },
         rotation: transform.rotation || 0,
-        scale: { x: sx, y: sy }
+        scale: finalScale
       };
     } else {
       componentTransform = {
         position: { x: 0, y: 0 },
         rotation: 0,
-        scale: { x: scaleFactor, y: scaleFactor }
+        scale: clampedDefault
       };
     }
 
     // Safely resolve runtime properties using definition metadata defaults if needed
     const runtimeProperties: ComponentProperties = {};
-    if (definition.metadata) {
-      for (const [key, val] of Object.entries(definition.metadata)) {
+    const INTERNAL_DEF_META_KEYS = new Set([
+      'catalogIc',
+      'icId',
+      'icVersion',
+      'dbId',
+      'inspectable',
+      'verified',
+      'visibility',
+      'displayName',
+      'renderType',
+      'ports',
+      'defaultParams',
+      'electrical',
+      'isCustomIc',
+      'customIcId',
+      'customIcVersion',
+      'customIcAuthor',
+      'customIcAuthorId',
+      'customIcVisibility',
+      'customIcVerified',
+      'customIcStarsCount',
+      'customIcIsStarred',
+      'customIcRef',
+      'customIcSnapshot',
+    ]);
+    const defMeta = (definition as any).metadata;
+    if (defMeta && typeof defMeta === 'object') {
+      if (defMeta.defaultParams && typeof defMeta.defaultParams === 'object') {
+        Object.assign(runtimeProperties, defMeta.defaultParams);
+      }
+      for (const [key, val] of Object.entries(defMeta)) {
+        if (INTERNAL_DEF_META_KEYS.has(key)) continue;
         if (val && typeof val === 'object' && 'value' in val) {
           runtimeProperties[key] = (val as any).value;
         } else {

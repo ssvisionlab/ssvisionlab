@@ -108,7 +108,7 @@ export const RTLViewer: React.FC = () => {
     activeModule.gates.forEach(g => {
       layouts.push({
         id: g.id, label: g.type, type: 'gate', subType: g.type,
-        x: 0, y: 0, width: 54, height: 36,
+        x: 0, y: 0, width: 72, height: 36,
         inputs: g.inputs, outputs: [g.output], topologicalLevel: 1
       });
     });
@@ -437,22 +437,113 @@ export const RTLViewer: React.FC = () => {
         ctx.textAlign = 'center';
         ctx.fillText(node.label, node.x + node.width / 2, node.y + 14);
       } else if (node.type === 'gate') {
-        const isDff = node.subType === 'DFF';
-        const isMux = node.subType === 'MUX';
-        ctx.fillStyle = isDff ? '#1e1b4b' : isMux ? '#172554' : '#1e293b';
-        ctx.fillRect(node.x, node.y, node.width, node.height);
-        ctx.strokeRect(node.x, node.y, node.width, node.height);
-        if (isDff) {
+        const sub = String(node.subType || node.label || '').trim().toUpperCase();
+        const isDff = sub === 'DFF';
+        const isMux = sub === 'MUX';
+        const isAnd = sub === 'AND' || sub === 'NAND';
+        const isOr = sub === 'OR' || sub === 'NOR';
+        const isXor = sub === 'XOR' || sub === 'XNOR';
+        const isNotOrBuf = sub === 'NOT' || sub === 'INV' || sub === 'BUF' || sub === 'BUFFER';
+        const hasBubble = sub === 'NAND' || sub === 'NOR' || sub === 'XNOR' || sub === 'NOT' || sub === 'INV';
+
+        if (!isDff && !isMux && (isAnd || isOr || isXor || isNotOrBuf)) {
+          const cy = node.y + node.height / 2;
+          const bodyLeft = node.x + 18;
+          const bodyRight = hasBubble ? node.x + node.width - 25 : node.x + node.width - 20;
+          const bodyTop = node.y + 4;
+          const bodyBot = node.y + node.height - 4;
+          const r = (bodyBot - bodyTop) / 2;
+          const strokeCol = isSelected ? '#38bdf8' : isTraced ? '#06b6d4' : '#cbd5e1';
+
+          ctx.strokeStyle = strokeCol;
+          ctx.fillStyle = '#0f172a';
+          ctx.lineWidth = isSelected ? 2.2 : 1.6;
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+
+          // Straight input leads connecting exact net anchor positions to gate body
+          const inCount = Math.max(1, node.inputs.length);
+          for (let i = 0; i < inCount; i++) {
+            const iy = node.y + ((i + 1) / (inCount + 1)) * node.height;
+            const leadEndX = isXor ? bodyLeft + 2 : isOr ? bodyLeft + 4 : bodyLeft;
+            ctx.beginPath();
+            ctx.moveTo(node.x, iy);
+            ctx.lineTo(leadEndX, iy);
+            ctx.stroke();
+          }
+
+          // Straight output lead (18-20px clear past body/bubble)
+          const outLeadStart = hasBubble ? bodyRight + 6 : bodyRight;
           ctx.beginPath();
-          ctx.moveTo(node.x, node.y + node.height - 12);
-          ctx.lineTo(node.x + 7, node.y + node.height - 8);
-          ctx.lineTo(node.x, node.y + node.height - 4);
+          ctx.moveTo(outLeadStart, cy);
+          ctx.lineTo(node.x + node.width, cy);
           ctx.stroke();
+
+          // Standard IEEE gate shape
+          if (isAnd) {
+            ctx.beginPath();
+            ctx.moveTo(bodyLeft, bodyTop);
+            ctx.lineTo(bodyRight - r, bodyTop);
+            ctx.arc(bodyRight - r, cy, r, -Math.PI / 2, Math.PI / 2, false);
+            ctx.lineTo(bodyLeft, bodyBot);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          } else if (isOr || isXor) {
+            if (isXor) {
+              ctx.beginPath();
+              ctx.moveTo(bodyLeft - 3, bodyTop);
+              ctx.quadraticCurveTo(bodyLeft + 5, cy, bodyLeft - 3, bodyBot);
+              ctx.stroke();
+            }
+            const oLeft = isXor ? bodyLeft + 2 : bodyLeft;
+            ctx.beginPath();
+            ctx.moveTo(oLeft, bodyTop);
+            ctx.quadraticCurveTo(oLeft + 8, cy, oLeft, bodyBot);
+            ctx.quadraticCurveTo(oLeft + (bodyRight - oLeft) * 0.62, bodyBot, bodyRight, cy);
+            ctx.quadraticCurveTo(oLeft + (bodyRight - oLeft) * 0.62, bodyTop, oLeft, bodyTop);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(bodyLeft, bodyTop);
+            ctx.lineTo(bodyRight, cy);
+            ctx.lineTo(bodyLeft, bodyBot);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          if (hasBubble) {
+            ctx.beginPath();
+            ctx.arc(bodyRight + 3, cy, 3, 0, Math.PI * 2);
+            ctx.fillStyle = '#0f172a';
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          // Clean gate caption above symbol (no unit fractions, no DIP pins)
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = 'bold 8px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(sub === 'BUFFER' ? 'BUF' : sub, node.x + node.width / 2, node.y - 3);
+        } else {
+          ctx.fillStyle = isDff ? '#1e1b4b' : isMux ? '#172554' : '#1e293b';
+          ctx.fillRect(node.x, node.y, node.width, node.height);
+          ctx.strokeRect(node.x, node.y, node.width, node.height);
+          if (isDff) {
+            ctx.beginPath();
+            ctx.moveTo(node.x, node.y + node.height - 12);
+            ctx.lineTo(node.x + 7, node.y + node.height - 8);
+            ctx.lineTo(node.x, node.y + node.height - 4);
+            ctx.stroke();
+          }
+          ctx.fillStyle = isDff ? '#c7d2fe' : isMux ? '#bfdbfe' : '#e2e8f0';
+          ctx.font = 'bold 9px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(node.label, node.x + node.width / 2, node.y + node.height / 2 + 3);
         }
-        ctx.fillStyle = isDff ? '#c7d2fe' : isMux ? '#bfdbfe' : '#e2e8f0';
-        ctx.font = 'bold 9px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(node.label, node.x + node.width / 2, node.y + node.height / 2 + 3);
       } else if (node.type === 'instance') {
         ctx.fillStyle = '#0f172a';
         ctx.fillRect(node.x, node.y, node.width, node.height);

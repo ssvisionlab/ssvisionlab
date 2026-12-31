@@ -88,6 +88,9 @@ export default defineConfig(() => {
   return {
     customLogger: baseLogger,
     plugins: [react(), tailwindcss(), serveStaticAssets()],
+    build: {
+      sourcemap: false,
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

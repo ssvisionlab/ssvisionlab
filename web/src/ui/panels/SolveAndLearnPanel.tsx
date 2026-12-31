@@ -1,7 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Play, AlertCircle, CheckCircle2, Loader2, GitCompare, Zap, Waves, Layers, Binary, Sparkles } from 'lucide-react';
+import { Play, AlertCircle, CheckCircle2, Loader2, Sparkles, Wrench } from 'lucide-react';
 import { ProjectSerializer } from '../../editor/workspace/ProjectSerializer';
 import { buildCanonicalNetlist } from '../../electronics/simulation/canonicalNetlistBuilder';
+import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
+import { StoryboardPlayer } from './StoryboardPlayer';
+import { InteractiveCircuitLab } from './InteractiveCircuitLab';
+import type { ExplainLevel } from './circuitExplainEngine';
+import {
+  getDerivationState,
+  openDerivationSession,
+  setDerivationExplainLevel,
+  subscribeDerivationStore,
+} from './derivationStore';
+import { FAULT_CHALLENGE_PRESETS, type FaultChallengePreset } from './circuitChallenges';
 import {
   EngineeringAPI,
   ExplainCircuitResponse,
@@ -10,6 +21,7 @@ import {
   SolveMnaResult,
   SolveValue,
 } from '../../core/kernel/EngineeringAPI';
+import { getUserApiKey } from '../../storage/deviceSync';
 
 interface SolveAndLearnPanelProps {
   readonly workspace?: any;
@@ -18,14 +30,12 @@ interface SolveAndLearnPanelProps {
 const ANALYSIS_OPTIONS: Array<{
   id: SolveCircuitAnalysis;
   label: string;
-  shortLabel: string;
-  icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'diff', label: 'Ideal vs Real-World Diff', shortLabel: 'Diff', icon: GitCompare },
-  { id: 'mna', label: 'Circuit voltages, currents, and power', shortLabel: 'Voltages', icon: Waves },
-  { id: 'thevenin', label: 'Thevenin / Norton / MPT', shortLabel: 'Thevenin', icon: Zap },
-  { id: 'superposition', label: 'Superposition', shortLabel: 'Superposition', icon: Layers },
-  { id: 'logic', label: 'Digital Logic', shortLabel: 'Logic', icon: Binary },
+  { id: 'diff', label: 'Ideal vs real-world' },
+  { id: 'mna', label: 'Voltages, currents & power' },
+  { id: 'thevenin', label: 'Thevenin / Norton' },
+  { id: 'superposition', label: 'Superposition' },
+  { id: 'logic', label: 'Digital logic' },
 ];
 
 const DEFAULT_GATES_JSON = JSON.stringify(
@@ -198,9 +208,9 @@ const MnaResultView: React.FC<{ title?: string; result: SolveMnaResult }> = ({ t
                 {branches.map(([id, b]) => (
                   <tr key={id} className="hover:bg-white/[0.02]">
                     <td className="py-1 px-2.5 text-sky-300 truncate max-w-[120px]" title={id}>{id}</td>
-                    <td className="py-1 px-2 text-right text-cyan-200 tabular-nums">{formatSolveValue(b.v_drop, 'V')}</td>
-                    <td className="py-1 px-2 text-right text-slate-200 tabular-nums">{formatSolveValue(b.current_n1_to_n2, 'A')}</td>
-                    <td className="py-1 px-2.5 text-right text-amber-300 tabular-nums">{formatSolveValue(b.power_w, 'W')}</td>
+                    <td className="py-1 px-2 text-right text-cyan-200 tabular-nums whitespace-nowrap">{formatSolveValue(b.v_drop, 'V')}</td>
+                    <td className="py-1 px-2 text-right text-slate-200 tabular-nums whitespace-nowrap">{formatSolveValue(b.current_n1_to_n2, 'A')}</td>
+                    <td className="py-1 px-2.5 text-right text-amber-300 tabular-nums whitespace-nowrap">{formatSolveValue(b.power_w, 'W')}</td>
                   </tr>
                 ))}
               </tbody>
@@ -232,6 +242,44 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
   const [explainLoading, setExplainLoading] = useState<boolean>(false);
   const [explainError, setExplainError] = useState<string | null>(null);
   const [explainResult, setExplainResult] = useState<ExplainCircuitResponse | null>(null);
+  const [showChallenges, setShowChallenges] = useState<boolean>(false);
+  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
+  const [challengeStatus, setChallengeStatus] = useState<{ fixed: boolean; message: string } | null>(null);
+  const [explainLevel, setExplainLevel] = useState<ExplainLevel>(() => getDerivationState().explainLevel);
+
+  React.useEffect(() => {
+    return subscribeDerivationStore(() => {
+      const storeLevel = getDerivationState().explainLevel;
+      setExplainLevel((prev) => (prev !== storeLevel ? storeLevel : prev));
+    });
+  }, []);
+
+  const handleExplainLevelChange = (lvl: ExplainLevel) => {
+    setExplainLevel(lvl);
+    setDerivationExplainLevel(lvl);
+  };
+
+  const runChallenge = async (preset: FaultChallengePreset, useFix: boolean) => {
+    setError(null);
+    setChallengeStatus(null);
+    setExplainError(null);
+    setExplainResult(null);
+    setActiveChallengeId(preset.id);
+    setLoading(true);
+    try {
+      const payload = useFix ? preset.fixedPayload : preset.brokenPayload;
+      const res = await api.solveCircuit(payload);
+      setResult(res);
+      setChallengeStatus(preset.checkSolved(res));
+      if (workspace && (res.valid || (res.storyboard && res.storyboard.length > 0) || (res.steps && res.steps.length > 0))) {
+        openDerivationSession(workspace, res, explainLevel);
+      }
+    } catch (err: any) {
+      setError(err?.message || String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSolve = async () => {
     setError(null);
@@ -245,6 +293,9 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
         setLastProjectData(undefined);
         const res = await api.solveCircuit({ analysis: 'logic', gates, inputs });
         setResult(res);
+        if (workspace && (res.valid || (res.storyboard && res.storyboard.length > 0) || (res.steps && res.steps.length > 0))) {
+          openDerivationSession(workspace, res, explainLevel);
+        }
       } else {
         if (!workspace) {
           throw new Error('No active circuit workspace available to serialize.');
@@ -266,6 +317,58 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
           include_real_world: includeRealWorld,
         });
         setResult(res);
+
+        // Push exact solved telemetry back onto the schematic workspace so
+        // Real Breadboard mode displays V / I / P / HOT badges directly on the canvas.
+        if (workspace && res.valid) {
+          const activeMna =
+            (analysis === 'diff' || includeRealWorld) && res.realWorld?.valid
+              ? res.realWorld
+              : res.ideal?.valid
+                ? res.ideal
+                : res;
+          const solvedBranches = activeMna.branches || {};
+          const comps = workspace.componentManager.getAllComponents();
+          const labelMap = buildComponentLabelMap(comps);
+          const componentMetrics: Record<string, any> = {};
+
+          for (const comp of comps) {
+            const ref = labelMap.get(comp.id)?.reference || comp.name || comp.id;
+            const br = solvedBranches[ref] || solvedBranches[comp.id];
+            if (!br) continue;
+            const vNum = typeof br.v_drop === 'number' ? br.v_drop : br.v_drop?.mag ?? 0;
+            const iNum = typeof br.current_n1_to_n2 === 'number' ? br.current_n1_to_n2 : br.current_n1_to_n2?.mag ?? 0;
+            const pMw = (br.power_w ?? 0) * 1000;
+            const overheated = br.type === 'R' && Math.abs(br.power_w ?? 0) > 0.25;
+            const metric = {
+              componentId: comp.id,
+              definitionId: comp.definitionId,
+              voltageAcrossV: vNum,
+              nodeAVoltageV: vNum,
+              nodeBVoltageV: 0,
+              currentMa: iNum * 1000,
+              powerMw: pMw,
+              conducting: Math.abs(iNum) > 1e-6,
+              overheated,
+              faultCode: overheated ? 'OP' : undefined,
+              faultMessage: overheated ? `${ref} dissipates ${pMw.toFixed(0)} mW (> 250 mW 1/4W limit)` : undefined,
+            };
+            componentMetrics[comp.id] = metric;
+            if (!comp.properties) comp.properties = {};
+            comp.properties._sim = metric;
+          }
+
+          (workspace as any).simulationSummary = {
+            ...(workspace as any).simulationSummary,
+            componentMetrics,
+            nodeVoltages: activeMna.nodeVoltages || {},
+          };
+          (workspace as any).showRealWorldOverlay = true;
+          workspace.emit('stateChange' as any, { reason: 'solve' });
+        }
+        if (workspace && (res.valid || (res.storyboard && res.storyboard.length > 0) || (res.steps && res.steps.length > 0))) {
+          openDerivationSession(workspace, res, explainLevel);
+        }
       }
     } catch (err: any) {
       setError(err?.message || String(err));
@@ -279,10 +382,7 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
     setExplainError(null);
     setExplainLoading(true);
     try {
-      const userApiKey =
-        typeof window !== 'undefined'
-          ? (window.localStorage.getItem('ssvisionlab_user_llm_key') || '').trim()
-          : '';
+      const userApiKey = getUserApiKey();
       const q = studentQuestion.trim() || undefined;
       const res = await api.explainCircuit({
         analysis,
@@ -325,124 +425,190 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
   );
 
   return (
-    <div className="w-full min-w-0 space-y-3 text-slate-200" data-testid="solve-and-learn-panel">
-      {/* Controls bar */}
-      <div className="flex flex-wrap items-center gap-2 bg-[#0b101b] border border-[#1e293b] rounded-lg p-2">
-        <div className="flex flex-wrap items-center gap-1">
-          {ANALYSIS_OPTIONS.map((opt) => {
-            const Icon = opt.icon;
-            const active = analysis === opt.id;
-            return (
+    <div className="w-full min-w-0 space-y-2.5 text-slate-200" data-testid="solve-and-learn-panel">
+      <div className="rounded-lg border border-[#1e293b] bg-[#0b101b] px-2.5 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <label htmlFor="solve-analysis" className="sr-only">Analysis</label>
+          <select
+            id="solve-analysis"
+            value={analysis}
+            onChange={(event) => {
+              const nextAnalysis = event.target.value as SolveCircuitAnalysis;
+              setShowChallenges(false);
+              setChallengeStatus(null);
+              setAnalysis(nextAnalysis);
+              setError(null);
+              setResult(null);
+              setExplainError(null);
+              setExplainResult(null);
+            }}
+            className="h-9 min-w-0 flex-1 rounded-md border border-[#26344d] bg-[#111a2b] px-2.5 text-xs font-medium text-slate-100 focus:outline-none focus:border-cyan-400/70"
+          >
+            {ANALYSIS_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>{option.label}</option>
+            ))}
+          </select>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="challenges-tab-btn"
+              aria-pressed={showChallenges}
+              aria-label={showChallenges ? 'Close circuit challenges' : 'Open circuit challenges'}
+              title="Circuit challenges"
+              onClick={() => {
+                setShowChallenges((active) => !active);
+                setError(null);
+                setResult(null);
+                setChallengeStatus(null);
+              }}
+              className={`flex h-9 items-center justify-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
+                showChallenges
+                  ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                  : 'border-[#26344d] bg-[#111a2b] text-slate-300 hover:text-white'
+              }`}
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Challenges</span>
+            </button>
+            {!showChallenges && (
               <button
-                key={opt.id}
                 type="button"
-                onClick={() => {
-                  setAnalysis(opt.id);
-                  setError(null);
-                  setResult(null);
-                  setExplainError(null);
-                  setExplainResult(null);
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
-                    : 'bg-[#121a2a] border-[#1e293b] text-slate-400 hover:text-slate-200 hover:border-slate-600'
-                }`}
-                title={opt.label}
+                onClick={handleSolve}
+                disabled={loading}
+                data-testid="solve-circuit-run-btn"
+                className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md bg-cyan-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-cyan-500 disabled:cursor-not-allowed disabled:bg-slate-700"
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{opt.shortLabel}</span>
+                {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                <span>{loading ? 'Solving' : 'Solve'}</span>
               </button>
-            );
-          })}
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 ml-auto">
-          {analysis !== 'logic' && (
-            <label className="flex items-center gap-1.5 text-[11px] text-slate-400">
-              <span>Freq (Hz)</span>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={freqHz}
-                onChange={(e) => setFreqHz(e.target.value)}
-                className="w-20 px-2 py-0.5 rounded bg-[#0f1319] border border-[#1e293b] text-slate-200 font-mono text-[11px] focus:outline-none focus:border-cyan-500/60"
-                placeholder="0 = DC"
-              />
-            </label>
-          )}
-
-          {analysis === 'thevenin' && (
-            <>
-              <label className="flex items-center gap-1 text-[11px] text-slate-400">
-                <span>A</span>
+        {!showChallenges && analysis !== 'logic' && (
+          <details className="group mt-2 border-t border-[#1e293b] pt-1.5">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-[11px] text-slate-400 hover:text-slate-200 [&::-webkit-details-marker]:hidden">
+              <span className="text-cyan-400 transition-transform group-open:rotate-90">›</span>
+              <span>Options</span>
+              <span className="text-slate-600">Frequency{analysis === 'thevenin' ? ' · output nodes' : ''} · model</span>
+            </summary>
+            <div className="grid grid-cols-2 gap-2 pt-2 sm:grid-cols-4">
+              <label className="flex flex-col gap-1 text-[10px] text-slate-400">
+                <span>Frequency (Hz)</span>
                 <input
-                  type="text"
-                  value={portA}
-                  onChange={(e) => setPortA(e.target.value)}
-                  className="w-16 px-1.5 py-0.5 rounded bg-[#0f1319] border border-[#1e293b] text-slate-200 font-mono text-[11px] focus:outline-none focus:border-cyan-500/60"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={freqHz}
+                  onChange={(e) => setFreqHz(e.target.value)}
+                  className="h-8 w-full rounded border border-[#26344d] bg-[#0f1319] px-2 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-cyan-500/60"
+                  placeholder="0 = DC"
                 />
               </label>
-              <label className="flex items-center gap-1 text-[11px] text-slate-400">
-                <span>B</span>
-                <input
-                  type="text"
-                  value={portB}
-                  onChange={(e) => setPortB(e.target.value)}
-                  className="w-16 px-1.5 py-0.5 rounded bg-[#0f1319] border border-[#1e293b] text-slate-200 font-mono text-[11px] focus:outline-none focus:border-cyan-500/60"
-                />
-              </label>
-            </>
-          )}
 
-          {(analysis === 'mna' || analysis === 'thevenin' || analysis === 'superposition') && (
-            <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includeRealWorld}
-                onChange={(e) => setIncludeRealWorld(e.target.checked)}
-                className="accent-cyan-500"
+              {analysis === 'thevenin' && (
+                <>
+                  <label className="flex flex-col gap-1 text-[10px] text-slate-400">
+                    <span>Output node A</span>
+                    <input
+                      type="text"
+                      value={portA}
+                      onChange={(e) => setPortA(e.target.value)}
+                      className="h-8 w-full rounded border border-[#26344d] bg-[#0f1319] px-2 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-cyan-500/60"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-[10px] text-slate-400">
+                    <span>Output node B</span>
+                    <input
+                      type="text"
+                      value={portB}
+                      onChange={(e) => setPortB(e.target.value)}
+                      className="h-8 w-full rounded border border-[#26344d] bg-[#0f1319] px-2 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-cyan-500/60"
+                    />
+                  </label>
+                </>
+              )}
+
+              {(analysis === 'mna' || analysis === 'thevenin' || analysis === 'superposition') && (
+                <label className="flex flex-col gap-1 text-[10px] text-slate-400">
+                  <span>Circuit model</span>
+                  <select
+                    value={includeRealWorld ? 'real' : 'ideal'}
+                    onChange={(event) => setIncludeRealWorld(event.target.value === 'real')}
+                    className="h-8 w-full rounded border border-[#26344d] bg-[#0f1319] px-2 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-500/60"
+                  >
+                    <option value="ideal">Ideal textbook</option>
+                    <option value="real">Real-world</option>
+                  </select>
+                </label>
+              )}
+            </div>
+          </details>
+        )}
+      </div>
+
+      {analysis === 'logic' && !showChallenges && (
+        <details className="rounded-lg border border-[#1e293b] bg-[#0b101b] px-2.5 py-2">
+          <summary className="cursor-pointer text-[11px] font-medium text-slate-300">Edit logic gates and inputs</summary>
+          <div className="mt-2 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            <label className="space-y-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <span className="block">Gates (JSON)</span>
+              <textarea
+                value={gatesJson}
+                onChange={(e) => setGatesJson(e.target.value)}
+                rows={5}
+                className="w-full rounded border border-[#1e293b] bg-[#0b101b] p-2 text-[11px] font-mono font-normal normal-case tracking-normal text-slate-200 focus:outline-none focus:border-cyan-500/60"
               />
-              <span>Real-World</span>
             </label>
-          )}
+            <label className="space-y-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <span className="block">Inputs (JSON)</span>
+              <textarea
+                value={inputsJson}
+                onChange={(e) => setInputsJson(e.target.value)}
+                rows={5}
+                className="w-full rounded border border-[#1e293b] bg-[#0b101b] p-2 text-[11px] font-mono font-normal normal-case tracking-normal text-slate-200 focus:outline-none focus:border-cyan-500/60"
+              />
+            </label>
+          </div>
+        </details>
+      )}
 
-          <button
-            type="button"
-            onClick={handleSolve}
-            disabled={loading}
-            data-testid="solve-circuit-run-btn"
-            className="flex items-center gap-1.5 px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 text-white text-[11px] font-semibold transition-colors cursor-pointer"
-          >
-            {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{loading ? 'Solving...' : 'Solve'}</span>
-          </button>
+      {/* Progressive "Explain Level" Toggle (Zero AI Cost) */}
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-[#1e293b] bg-[#0b101b] px-2.5 py-1.5">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          Explain Level
+        </span>
+        <div className="inline-flex items-center rounded-md bg-[#111a2b] border border-[#26344d] p-0.5" role="group" aria-label="Explain Level">
+          {([
+            { id: 'kids', label: 'Kids 5+' },
+            { id: 'student', label: 'Student' },
+            { id: 'pro', label: 'Pro' },
+          ] as const).map((lvl) => (
+            <button
+              key={lvl.id}
+              type="button"
+              onClick={() => handleExplainLevelChange(lvl.id)}
+              aria-pressed={explainLevel === lvl.id}
+              className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                explainLevel === lvl.id
+                  ? 'bg-cyan-500/25 text-cyan-200'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {lvl.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Logic Inputs Editor */}
-      {analysis === 'logic' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-          <div className="space-y-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Gates (JSON)</div>
-            <textarea
-              value={gatesJson}
-              onChange={(e) => setGatesJson(e.target.value)}
-              rows={5}
-              className="w-full p-2 rounded bg-[#0b101b] border border-[#1e293b] text-slate-200 font-mono text-[11px] focus:outline-none focus:border-cyan-500/60"
-            />
-          </div>
-          <div className="space-y-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Inputs (JSON)</div>
-            <textarea
-              value={inputsJson}
-              onChange={(e) => setInputsJson(e.target.value)}
-              rows={5}
-              className="w-full p-2 rounded bg-[#0b101b] border border-[#1e293b] text-slate-200 font-mono text-[11px] focus:outline-none focus:border-cyan-500/60"
-            />
-          </div>
-        </div>
+      {/* Zero-AI Interactive Learning Lab (Analogies, Sliders, What-If Bar & Visual Step Cards) */}
+      {!showChallenges && workspace && (
+        <InteractiveCircuitLab
+          workspace={workspace}
+          explainLevel={explainLevel}
+          backendResult={result}
+        />
       )}
 
       {/* Error banner */}
@@ -456,14 +622,14 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
       {/* Empty state */}
       {!result && !error && !loading && (
         <div className="text-[11px] text-slate-500 italic px-1">
-          {analysis === 'mna'
-            ? <>Click <span className="text-cyan-400 font-semibold not-italic">Solve</span> to calculate node voltages relative to GND, plus each component&apos;s voltage drop, current, and power.</>
-            : <>Choose an analysis, then click <span className="text-cyan-400 font-semibold not-italic">Solve</span> to calculate the circuit.</>}
+          {explainLevel === 'pro'
+            ? <>Click <span className="text-cyan-400 font-semibold not-italic">Solve</span> for full KVL/KCL matrices, Thevenin/Norton equivalents, and exact step derivations.</>
+            : <>Drag sliders above to explore live, or click <span className="text-cyan-400 font-semibold not-italic">Solve</span> for deeper analysis.</>}
         </div>
       )}
 
-      {/* Results: Ideal vs Real-World Diff */}
-      {result && analysis === 'diff' && result.ideal && result.realWorld && (
+      {/* Results: Ideal vs Real-World Diff (Pro Mode) */}
+      {explainLevel === 'pro' && result && analysis === 'diff' && result.ideal && result.realWorld && (
         <div className="space-y-3">
           {/* Side-by-side Ideal vs Real-World Delta Table */}
           <div className="rounded border border-[#1e293b] bg-[#0b101b] overflow-hidden">
@@ -512,11 +678,11 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
         </div>
       )}
 
-      {/* Results: MNA */}
-      {result && analysis === 'mna' && <MnaResultView result={result} />}
+      {/* Results: MNA (Student & Pro) */}
+      {explainLevel !== 'kids' && result && analysis === 'mna' && <MnaResultView result={result} />}
 
-      {/* Results: Thevenin / Norton / MPT */}
-      {result && analysis === 'thevenin' && (
+      {/* Results: Thevenin / Norton / MPT (Pro Mode) */}
+      {explainLevel === 'pro' && result && analysis === 'thevenin' && (
         result.valid ? (
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-[11px] font-mono">
@@ -553,8 +719,8 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
         )
       )}
 
-      {/* Results: Superposition */}
-      {result && analysis === 'superposition' && (
+      {/* Results: Superposition (Pro Mode) */}
+      {explainLevel === 'pro' && result && analysis === 'superposition' && (
         <div className="space-y-2.5">
           {result.valid && result.contributions && result.contributions.length > 0 && (
             <div className="rounded border border-[#1e293b] bg-[#0b101b] overflow-hidden">
@@ -598,14 +764,119 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
         )
       )}
 
-      {/* Step-by-step derivation strings */}
-      {result?.steps && result.steps.length > 0 && (
-        <div className="rounded border border-[#1e293b] bg-[#0b101b] p-2.5 space-y-1">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-400">Step-by-Step Derivation</div>
-          <ol className="space-y-1 text-[11px] font-mono text-slate-300">
-            {result.steps.map((step, i) => (
-              <li key={i} className="leading-relaxed">{step}</li>
+      {/* Node Voltages overview (always visible for every analog analysis mode) */}
+      {result && result.nodeVoltages && Object.keys(result.nodeVoltages).length > 0 && analysis === 'thevenin' && (
+        <div className="rounded-lg border border-[#1e293b] bg-[#0b101b] p-3 space-y-2">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Circuit Nodes (Reference: 0 = GND)
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {Object.entries(result.nodeVoltages).map(([node, v]) => (
+              <span
+                key={node}
+                className={`px-2 py-1 rounded-md border font-mono text-[11px] tabular-nums ${
+                  node === '0'
+                    ? 'bg-slate-800/80 border-slate-700 text-slate-300'
+                    : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-200'
+                }`}
+              >
+                <span className="font-bold">{node === '0' ? '0 (GND)' : node}</span>
+                <span className="text-slate-400 mx-1">=</span>
+                <span>{formatSolveValue(v, 'V')}</span>
+              </span>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Deterministic "Fix the Circuit" Fault Challenges */}
+      {showChallenges && (
+        <div className="space-y-2.5" data-testid="fault-challenges-panel">
+          {challengeStatus && (
+            <div
+              className={`rounded-md border px-3 py-2 text-[12px] flex items-center gap-2 font-sans ${
+                challengeStatus.fixed
+                  ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-200'
+                  : 'border-rose-500/45 bg-rose-500/10 text-rose-200'
+              }`}
+            >
+              {challengeStatus.fixed ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+              <span>{challengeStatus.message}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {FAULT_CHALLENGE_PRESETS.map((preset) => {
+              const selected = activeChallengeId === preset.id;
+              return (
+                <div
+                  key={preset.id}
+                  className={`rounded-lg border p-2.5 space-y-2 ${
+                    selected ? 'border-amber-400/60 bg-amber-500/[0.06]' : 'border-[#1e293b] bg-[#0b101b]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-bold text-white">{preset.title}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[9px] font-mono uppercase text-amber-300">
+                      {preset.category}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">{preset.symptom}</p>
+                  <p className="text-[10.5px] text-cyan-300/90 leading-snug">Hint: {preset.hint}</p>
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => runChallenge(preset, false)}
+                      className="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-200 text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      Run Broken
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => runChallenge(preset, true)}
+                      className="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      Apply Fix &amp; Solve
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Deterministic Equation Storyboard Player (synced to Explain Level) */}
+      {result?.storyboard && result.storyboard.length > 0 && (
+        <StoryboardPlayer
+          scenes={result.storyboard}
+          solverResult={result}
+          steps={result.steps}
+          externalLevel={explainLevel}
+          onLevelChange={handleExplainLevelChange}
+        />
+      )}
+
+      {/* Step-by-step derivation cards (Pro Mode) */}
+      {explainLevel === 'pro' && result?.steps && result.steps.length > 0 && (
+        <div className="rounded-lg border border-[#1e293b] bg-[#0b101b] p-3 space-y-2">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-400">Step-by-Step Derivation</div>
+          <ol className="space-y-1.5">
+            {result.steps.map((step, i) => {
+              const cleaned = step.replace(/^\s*\d+\.\s*/, '');
+              return (
+                <li
+                  key={i}
+                  className="flex items-start gap-2.5 rounded-md bg-[#0f1623] border border-[#1e293b]/80 px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-200"
+                >
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cyan-500/15 border border-cyan-400/40 font-mono text-[10px] font-bold text-cyan-300">
+                    {i + 1}
+                  </span>
+                  <span className="font-mono text-[11px] whitespace-pre-wrap break-words min-w-0 flex-1">{cleaned}</span>
+                </li>
+              );
+            })}
           </ol>
         </div>
       )}
@@ -619,10 +890,18 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
         </div>
       )}
 
-      {/* AI Tutor: Explain This Circuit */}
+      {/* Optional AI Tutor (Collapsed by default so zero-AI learning stays primary) */}
       {result && (
-        <div className="rounded-lg border border-cyan-500/30 bg-[#0b101b] p-2.5 space-y-2.5" data-testid="ai-tutor-section">
-          <div className="flex flex-wrap items-center gap-2">
+        <details className="rounded-lg border border-indigo-500/30 bg-[#0b101b] px-3 py-2" data-testid="ai-tutor-section">
+          <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-semibold text-indigo-300 [&::-webkit-details-marker]:hidden">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              Ask AI Tutor (Optional)
+            </span>
+            <span className="text-[10px] font-normal text-slate-500">Click to expand</span>
+          </summary>
+          <div className="pt-3 space-y-3">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             <input
               type="text"
               value={studentQuestion}
@@ -633,14 +912,14 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
                 }
               }}
               placeholder="Ask a question about this result..."
-              className="flex-1 min-w-[200px] px-2.5 py-1 rounded bg-[#0f1319] border border-[#1e293b] text-slate-200 text-[11px] font-sans placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/60"
+              className="flex-1 min-w-0 px-3 py-2 rounded-md bg-[#0f1319] border border-[#1e293b] text-slate-200 text-[12px] font-sans placeholder:text-slate-500 focus:outline-none focus:border-indigo-400/70"
             />
             <button
               type="button"
               onClick={handleExplain}
               disabled={explainLoading}
               data-testid="explain-circuit-btn"
-              className="flex items-center gap-1.5 px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-700 text-white text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+              className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-700 text-white text-[12px] font-semibold transition-colors cursor-pointer shrink-0"
             >
               {explainLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
               <span>{explainLoading ? 'Explaining...' : 'Explain This Circuit'}</span>
@@ -648,14 +927,14 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
           </div>
 
           {explainError && (
-            <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-200 flex items-start gap-2 font-sans">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
+            <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11.5px] text-amber-200 flex items-start gap-2 font-sans">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
               <span>{explainError}</span>
             </div>
           )}
 
           {explainResult && (
-            <div className="space-y-2 border-t border-[#1e293b] pt-2.5 font-sans">
+            <div className="space-y-2.5 border-t border-[#1e293b] pt-3 font-sans">
               {explainResult.notice && (
                 <div className={`rounded border p-2 text-[11px] flex items-start gap-2 ${
                   explainResult.rateLimited
@@ -667,8 +946,8 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
                 </div>
               )}
               <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] uppercase tracking-wider">
-                <span className="font-bold text-indigo-300 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3" />
+                <span className="font-bold text-indigo-300 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
                   AI Tutor Explanation
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -687,13 +966,13 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
                   )}
                 </div>
               </div>
-              <p className="text-[12px] leading-relaxed text-slate-200 whitespace-pre-wrap">
+              <p className="text-[13px] leading-relaxed text-slate-200 whitespace-pre-wrap">
                 {explainResult.explanation}
               </p>
               {explainResult.keyTakeaways && explainResult.keyTakeaways.length > 0 && (
-                <div className="rounded bg-[#0f1623] border border-[#1e293b] p-2 space-y-1">
+                <div className="rounded-md bg-[#0f1623] border border-[#1e293b] p-3 space-y-1.5">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">Key Takeaways</div>
-                  <ul className="list-disc list-inside space-y-0.5 text-[11px] text-slate-300">
+                  <ul className="list-disc list-inside space-y-1 text-[12px] text-slate-300">
                     {explainResult.keyTakeaways.map((item, idx) => (
                       <li key={idx}>{item}</li>
                     ))}
@@ -702,7 +981,8 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
               )}
             </div>
           )}
-        </div>
+          </div>
+        </details>
       )}
     </div>
   );

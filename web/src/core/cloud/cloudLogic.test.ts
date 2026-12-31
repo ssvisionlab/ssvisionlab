@@ -233,3 +233,15 @@ test('session lifecycle markers distinguish explicit anonymous sessions and clos
   assert.equal(readGoogleAutoLoginState(localStore), null);
 });
 
+test('shouldFallbackToPkce triggers only for blocked/unsupported popups, never user cancellation', async () => {
+  const { shouldFallbackToPkce } = await import('./tokenCache');
+
+  assert.equal(shouldFallbackToPkce({ code: 'auth/popup-blocked' }), true);
+  assert.equal(shouldFallbackToPkce({ code: 'auth/operation-not-supported-in-this-environment' }), true);
+  assert.equal(shouldFallbackToPkce(new Error('Browser blocked the Google Sign-In pop-up.')), true);
+
+  assert.equal(shouldFallbackToPkce({ code: 'auth/popup-closed-by-user' }), false);
+  assert.equal(shouldFallbackToPkce({ code: 'auth/cancelled-popup-request' }), false);
+  assert.equal(shouldFallbackToPkce(new Error('Google Sign-In window closed before completing.')), false);
+  assert.equal(shouldFallbackToPkce(new Error('Network error')), false);
+});

@@ -2,7 +2,11 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getComponentPropertySchemas } from './ComponentPropertyMetadata';
+import {
+  filterVisibleInspectorSchemas,
+  getComponentPropertySchemas,
+  isHiddenInspectorParamKey,
+} from './ComponentPropertyMetadata';
 
 describe('ComponentPropertyMetadata coverage', () => {
   it('provides property schemas for every component registered in component-library/index.json', () => {
@@ -32,4 +36,22 @@ describe('ComponentPropertyMetadata coverage', () => {
     const switchSchemas = getComponentPropertySchemas('spst_switch');
     assert.ok(switchSchemas.some((s) => s.key === 'state'));
   });
+
+  it('filters managed keys like icPartNumber and voltageRating from Inspector Params', () => {
+    const gateSchemas = filterVisibleInspectorSchemas(getComponentPropertySchemas('and'), 'physical');
+    assert.equal(gateSchemas.some((s) => s.key === 'icPartNumber'), false);
+    assert.ok(gateSchemas.some((s) => s.key === 'propagationDelay'));
+
+    assert.equal(isHiddenInspectorParamKey('icPartNumber', 'schematic'), true);
+    assert.equal(isHiddenInspectorParamKey('icPartNumber', 'physical'), true);
+    assert.equal(isHiddenInspectorParamKey('icGateUnit', 'schematic'), true);
+    assert.equal(isHiddenInspectorParamKey('icGateUnit', 'physical'), true);
+    assert.equal(isHiddenInspectorParamKey('voltageRating', 'physical'), true);
+
+    const resPhysical = filterVisibleInspectorSchemas(getComponentPropertySchemas('resistor'), 'physical');
+    const resSchematic = filterVisibleInspectorSchemas(getComponentPropertySchemas('resistor'), 'schematic');
+    assert.equal(resPhysical.some((s) => s.key === 'powerRating'), false);
+    assert.equal(resSchematic.some((s) => s.key === 'powerRating'), true);
+  });
 });
+

@@ -1,4 +1,5 @@
 {
+  "Simulation Model": "FPGA",
   "type": "custom",
   "engine": "FPGASimulationEngine",
   "states": {

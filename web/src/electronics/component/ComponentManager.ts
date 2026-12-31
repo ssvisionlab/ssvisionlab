@@ -6,6 +6,7 @@ import { ComponentRegistry } from './ComponentRegistry';
 import { AssetLoader } from '../../core/services/AssetLoader';
 import { PinManager } from './PinManager';
 import { ComponentFactory } from './ComponentFactory';
+import { GenericComponentDefinitionLoader } from '../../core/registry/GenericComponentDefinitionLoader';
 
 /**
  * Manager class coordinating Component runtime instantiation, lifecycle events, and dependency mapping.
@@ -47,23 +48,36 @@ export class ComponentManager {
     definitionId: string,
     transform: ComponentTransform,
     initialProperties?: ComponentProperties,
-    _initialMetadata?: Record<string, any>
+    initialMetadata?: Record<string, any>
   ): Promise<Component> {
     if (this.componentsMap.has(id)) {
       throw new Error(`Cannot register component: Component with ID "${id}" is already registered.`);
     }
 
-    // Resolve component definition
-    const definition = this.registry.getComponent(definitionId);
+    // Resolve component definition, loading on demand if background library preload has not finished yet
+    let definition = this.registry.getComponent(definitionId);
+    if (!definition) {
+      await GenericComponentDefinitionLoader.getInstance().ensureComponentRegistered(
+        this.registry,
+        definitionId
+      );
+      definition = this.registry.getComponent(definitionId);
+    }
     if (!definition) {
       throw new Error(`Cannot create component: Definition ID "${definitionId}" is not registered.`);
     }
 
+    // Re-check after awaiting definition load in case another call registered the same instance ID
+    if (this.componentsMap.has(id)) {
+      throw new Error(`Cannot register component: Component with ID "${id}" is already registered.`);
+    }
+
     // Load component library package only if definition lacks inline SVG or pin definitions
     let pkg;
+    const defMeta = (definition as any).metadata || {};
     const hasInlineSvg = typeof (definition as any).componentSvg === 'string' && (definition as any).componentSvg.trim().startsWith('<svg');
     const hasInlinePins = Array.isArray((definition as any).pins) && (definition as any).pins.length > 0;
-    if (!hasInlineSvg || !hasInlinePins) {
+    if (!defMeta.catalogIc && !defMeta.isCustomIc && (!hasInlineSvg || !hasInlinePins)) {
       try {
         const getCategoryFolder = (catId: string): string => {
           const id = (catId || 'passive').toLowerCase();
@@ -82,6 +96,11 @@ export class ComponentManager {
       }
     }
 
+    // Re-check after optional asset load
+    if (this.componentsMap.has(id)) {
+      throw new Error(`Cannot register component: Component with ID "${id}" is already registered.`);
+    }
+
     // Delegate instantiation and default property & pin initialization to the ComponentFactory
     const component = ComponentFactory.create(
       definition,
@@ -91,10 +110,62 @@ export class ComponentManager {
       id
     );
 
-    // Register pins in global PinManager
-    component.pins.forEach(pin => {
-      this.pinManager.registerPin(pin);
-    });
+    // Preserve pinned custom IC snapshots, catalog IC shells, and caller-supplied metadata on the instance
+    if (initialMetadata || defMeta.customIcSnapshot || defMeta.isCustomIc || defMeta.catalogIc) {
+      const mergedMeta: Record<string, any> = {
+        ...component.metadata,
+        ...(defMeta.catalogIc
+          ? {
+              catalogIc: true,
+              icId: defMeta.icId || definition.id,
+              ...(defMeta.icVersion !== undefined ? { icVersion: defMeta.icVersion } : {}),
+              displayName: definition.displayName,
+              renderType: defMeta.renderType || 'ic_box',
+              ports: Array.isArray(defMeta.ports)
+                ? JSON.parse(JSON.stringify(defMeta.ports))
+                : [],
+            }
+          : {}),
+        ...(defMeta.isCustomIc
+          ? {
+              isCustomIc: true,
+              renderType: defMeta.renderType || 'ic_box',
+              customIcId: defMeta.customIcId,
+              customIcVersion: defMeta.customIcVersion,
+              customIcAuthor: defMeta.customIcAuthor,
+              ...(defMeta.customIcAuthorId !== undefined ? { customIcAuthorId: defMeta.customIcAuthorId } : {}),
+              customIcVisibility: defMeta.customIcVisibility,
+              customIcVerified: defMeta.customIcVerified,
+              ...(defMeta.customIcRef
+                ? { customIcRef: JSON.parse(JSON.stringify(defMeta.customIcRef)) }
+                : {}),
+              customIcSnapshot: defMeta.customIcSnapshot
+                ? JSON.parse(JSON.stringify(defMeta.customIcSnapshot))
+                : undefined,
+            }
+          : {}),
+        ...(initialMetadata ? JSON.parse(JSON.stringify(initialMetadata)) : {}),
+      };
+      Object.assign(component.metadata, mergedMeta);
+    }
+
+    // Register pins in global PinManager, rolling back on failure to avoid orphaned pins
+    const registeredPinIds: string[] = [];
+    try {
+      for (const pin of component.pins) {
+        this.pinManager.registerPin(pin);
+        registeredPinIds.push(pin.id);
+      }
+    } catch (err) {
+      for (const pinId of registeredPinIds) {
+        try {
+          this.pinManager.unregisterPin(pinId);
+        } catch {
+          // Ignore rollback errors
+        }
+      }
+      throw err;
+    }
 
     this.componentsMap.set(id, component);
     return component;

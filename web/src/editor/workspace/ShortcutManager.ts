@@ -1,6 +1,18 @@
 import { Workspace } from './Workspace';
-import { DeleteComponentCommand, DuplicateComponentCommand, DeleteWireCommand, UpdateComponentPropertiesCommand } from '../commands/Command';
+import {
+  ClipboardSnapshot,
+  DeleteComponentCommand,
+  DeleteWireCommand,
+  DuplicateComponentCommand,
+  MoveComponentCommand,
+  PasteClipboardCommand,
+  UpdateComponentPropertiesCommand,
+} from '../commands/Command';
 import { Component } from '../../electronics/component/Component';
+
+// Shared in-memory clipboard so Copy/Cut/Paste works reliably without browser permission prompts
+let sharedClipboard: ClipboardSnapshot | null = null;
+let sharedPasteCount = 0;
 
 export class ShortcutManager {
   private escapeInterceptors: (() => boolean)[] = [];
@@ -9,7 +21,9 @@ export class ShortcutManager {
     // Bind the event handler to this instance
     this.handleKeyDown = this.handleKeyDown.bind(this);
     // Listen to keydown events on the window
-    window.addEventListener('keydown', this.handleKeyDown);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', this.handleKeyDown);
+    }
   }
 
   /**
@@ -27,24 +41,169 @@ export class ShortcutManager {
    * Cleans up the event listeners.
    */
   public dispose(): void {
-    window.removeEventListener('keydown', this.handleKeyDown);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', this.handleKeyDown);
+    }
+  }
+
+  private captureSelectionSnapshot(): ClipboardSnapshot | null {
+    const selectedIds = this.workspace.selection.selectedComponentIds;
+    if (selectedIds.length === 0) return null;
+
+    const selectedSet = new Set(selectedIds);
+    const components = selectedIds
+      .map(id => this.workspace.componentManager.getComponent(id))
+      .filter((c): c is Component => !!c)
+      .map(comp => ({
+        sourceId: comp.id,
+        definitionId: comp.definitionId,
+        transform: JSON.parse(JSON.stringify(comp.transform)),
+        properties: JSON.parse(JSON.stringify(comp.properties || {})),
+        metadata: JSON.parse(JSON.stringify(comp.metadata || {})),
+      }));
+
+    if (components.length === 0) return null;
+
+    const wires = (this.workspace.wireManager?.getWires() || [])
+      .filter(w => selectedSet.has(w.from) && selectedSet.has(w.to))
+      .map(w => ({
+        fromSourceId: w.from,
+        fromPin: w.fromPin,
+        toSourceId: w.to,
+        toPin: w.toPin,
+        color: w.color || '#34D399',
+        bendPoints: w.bendPoints ? w.bendPoints.map(pt => ({ x: pt.x, y: pt.y })) : [],
+      }));
+
+    return { components, wires };
+  }
+
+  private notifyCanvasUpdate(): void {
+    this.workspace.emit('stateRestore', { reason: 'simulation' });
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
-    const target = e.target as HTMLElement;
+    const target = e.target as HTMLElement | null;
     if (
       target &&
       (target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
         target.isContentEditable)
     ) {
       return;
     }
 
     const isCtrlOrMeta = e.ctrlKey || e.metaKey;
+    const keyLower = e.key.toLowerCase();
+
+    // Ctrl/Cmd + A -> Select all components on canvas
+    if (keyLower === 'a' && isCtrlOrMeta && !e.altKey) {
+      const allComps = this.workspace.componentManager.getAllComponents();
+      if (allComps.length > 0) {
+        e.preventDefault();
+        this.workspace.selectedWireId = null;
+        this.workspace.selection.clear();
+        for (const comp of allComps) {
+          this.workspace.selection.select(comp.id);
+        }
+        this.notifyCanvasUpdate();
+      }
+      return;
+    }
+
+    // Ctrl/Cmd + C -> Copy selected components (+ interconnecting wires)
+    if (keyLower === 'c' && isCtrlOrMeta && !e.altKey) {
+      const snapshot = this.captureSelectionSnapshot();
+      if (snapshot) {
+        e.preventDefault();
+        sharedClipboard = snapshot;
+        sharedPasteCount = 0;
+        this.workspace.emit('clipboardAction' as any, {
+          action: 'copy',
+          count: snapshot.components.length,
+        });
+      }
+      return;
+    }
+
+    // Ctrl/Cmd + X -> Cut selected components (+ interconnecting wires, undoable)
+    if (keyLower === 'x' && isCtrlOrMeta && !e.altKey) {
+      const snapshot = this.captureSelectionSnapshot();
+      if (snapshot) {
+        e.preventDefault();
+        sharedClipboard = snapshot;
+        sharedPasteCount = 0;
+        const compsToDelete = snapshot.components
+          .map(item => this.workspace.componentManager.getComponent(item.sourceId))
+          .filter((c): c is Component => !!c);
+        if (compsToDelete.length > 0) {
+          void this.workspace.commandManager.execute(
+            new DeleteComponentCommand(this.workspace, compsToDelete, undefined, () => {
+              this.notifyCanvasUpdate();
+            })
+          );
+        }
+        this.workspace.emit('clipboardAction' as any, {
+          action: 'cut',
+          count: snapshot.components.length,
+        });
+      }
+      return;
+    }
+
+    // Ctrl/Cmd + V -> Paste copied components & wires with grid-snapped offset (undoable)
+    if (keyLower === 'v' && isCtrlOrMeta && !e.altKey) {
+      if (sharedClipboard && sharedClipboard.components.length > 0) {
+        e.preventDefault();
+        sharedPasteCount += 1;
+        const step = Math.max(20, this.workspace.grid.snapSize || 20);
+        const offset = step * 2 * sharedPasteCount;
+        const cmd = new PasteClipboardCommand(
+          this.workspace,
+          sharedClipboard,
+          offset,
+          offset,
+          undefined,
+          () => this.notifyCanvasUpdate()
+        );
+        void this.workspace.commandManager.execute(cmd).catch(err => {
+          console.error('Failed to paste components:', err);
+        });
+        this.workspace.emit('clipboardAction' as any, {
+          action: 'paste',
+          count: sharedClipboard.components.length,
+        });
+      }
+      return;
+    }
+
+    // Ctrl/Cmd + D -> Duplicate selected components (undoable, triggers immediate redraw)
+    if (keyLower === 'd' && isCtrlOrMeta && !e.altKey) {
+      const selectedIds = this.workspace.selection.selectedComponentIds;
+      if (selectedIds.length > 0) {
+        e.preventDefault();
+        const compsToClone = selectedIds
+          .map(id => this.workspace.componentManager.getComponent(id))
+          .filter((c): c is Component => !!c);
+
+        if (compsToClone.length > 0) {
+          const cmd = new DuplicateComponentCommand(
+            this.workspace,
+            compsToClone,
+            undefined,
+            () => this.notifyCanvasUpdate()
+          );
+          this.workspace.commandManager.execute(cmd).catch(err => {
+            console.error('Failed to duplicate components:', err);
+          });
+        }
+      }
+      return;
+    }
 
     // R -> Rotate selected components 90° clockwise
-    if ((e.key === 'r' || e.key === 'R') && !isCtrlOrMeta && !e.altKey) {
+    if (keyLower === 'r' && !isCtrlOrMeta && !e.altKey) {
       const selectedComps = this.workspace.selection.selectedComponents;
       if (selectedComps.length > 0) {
         e.preventDefault();
@@ -61,35 +220,61 @@ export class ShortcutManager {
         });
         void this.workspace.commandManager.execute(
           new UpdateComponentPropertiesCommand(this.workspace, deltas, () => {
-            this.workspace.emit('stateRestore', { reason: 'simulation' });
+            this.notifyCanvasUpdate();
           })
         );
       }
       return;
     }
 
+    // Arrow keys -> Nudge selected components by 1 grid unit (Shift = 2 grid units)
+    if (
+      !isCtrlOrMeta &&
+      !e.altKey &&
+      (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+    ) {
+      const selectedComps = this.workspace.selection.selectedComponents;
+      if (selectedComps.length > 0) {
+        e.preventDefault();
+        const step = (this.workspace.grid.snapSize || 20) * (e.shiftKey ? 2 : 1);
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        const items = selectedComps.map(comp => ({
+          id: comp.id,
+          startX: comp.transform.position.x,
+          startY: comp.transform.position.y,
+          endX: comp.transform.position.x + dx,
+          endY: comp.transform.position.y + dy,
+        }));
+        void this.workspace.commandManager.execute(
+          new MoveComponentCommand(this.workspace, items, () => this.notifyCanvasUpdate())
+        );
+      }
+      return;
+    }
+
     // Ctrl + Z -> Undo
-    if ((e.key === 'z' || e.key === 'Z') && isCtrlOrMeta && !e.shiftKey) {
+    if (keyLower === 'z' && isCtrlOrMeta && !e.shiftKey) {
       e.preventDefault();
       this.workspace.commandManager.undo();
       return;
     }
 
     // Ctrl + Shift + Z -> Redo
-    if ((e.key === 'z' || e.key === 'Z') && isCtrlOrMeta && e.shiftKey) {
+    if (keyLower === 'z' && isCtrlOrMeta && e.shiftKey) {
       e.preventDefault();
       this.workspace.commandManager.redo();
       return;
     }
 
     // Ctrl + Y -> Redo
-    if ((e.key === 'y' || e.key === 'Y') && isCtrlOrMeta) {
+    if (keyLower === 'y' && isCtrlOrMeta) {
       e.preventDefault();
       this.workspace.commandManager.redo();
       return;
     }
 
-    // Delete -> Delete selected components or selected wire
+    // Delete / Backspace -> Delete selected components or selected wire
     if (e.key === 'Delete' || e.key === 'Backspace') {
       const selectedWireId = this.workspace.selectedWireId;
       if (selectedWireId && this.workspace.wireManager) {
@@ -97,7 +282,7 @@ export class ShortcutManager {
         const wire = this.workspace.wireManager.getWire(selectedWireId);
         if (wire) {
           const cmd = new DeleteWireCommand(this.workspace, wire, () => {
-            this.workspace.emit('stateRestore', { reason: 'simulation' });
+            this.notifyCanvasUpdate();
           });
           this.workspace.commandManager.execute(cmd);
           this.workspace.selectedWireId = null;
@@ -113,7 +298,7 @@ export class ShortcutManager {
           .filter((c): c is Component => !!c);
         if (compsToDelete.length > 0) {
           const cmd = new DeleteComponentCommand(this.workspace, compsToDelete, undefined, () => {
-            this.workspace.emit('stateRestore', { reason: 'simulation' });
+            this.notifyCanvasUpdate();
           });
           this.workspace.commandManager.execute(cmd);
         }
@@ -121,11 +306,10 @@ export class ShortcutManager {
       return;
     }
 
-    // Escape -> Clear selection
+    // Escape -> Clear selection / cancel active tool
     if (e.key === 'Escape') {
       e.preventDefault();
-      
-      // Check interceptors first (e.g. canceling active drag or active tool in WorkspaceView)
+
       let intercepted = false;
       for (const interceptor of this.escapeInterceptors) {
         if (interceptor()) {
@@ -136,20 +320,19 @@ export class ShortcutManager {
         return;
       }
 
-      // Default Escape behavior:
       if ((this.workspace as any).currentTool) {
         (this.workspace as any).currentTool = null;
         this.workspace.emit('toolChange' as any, { tool: null });
       } else {
         this.workspace.selectedWireId = null;
         this.workspace.selection.clear();
-        this.workspace.emit('stateRestore', { reason: 'simulation' });
+        this.notifyCanvasUpdate();
       }
       return;
     }
 
     // W -> Set tool to wire
-    if ((e.key === 'w' || e.key === 'W') && !isCtrlOrMeta && !e.altKey) {
+    if (keyLower === 'w' && !isCtrlOrMeta && !e.altKey) {
       e.preventDefault();
       (this.workspace as any).currentTool = 'wire';
       this.workspace.emit('toolChange' as any, { tool: 'wire' });
@@ -157,7 +340,7 @@ export class ShortcutManager {
     }
 
     // J -> Set tool to junction node
-    if ((e.key === 'j' || e.key === 'J') && !isCtrlOrMeta && !e.altKey) {
+    if (keyLower === 'j' && !isCtrlOrMeta && !e.altKey) {
       e.preventDefault();
       (this.workspace as any).currentTool = 'junction';
       this.workspace.emit('toolChange' as any, { tool: 'junction' });
@@ -165,30 +348,12 @@ export class ShortcutManager {
     }
 
     // V or S -> Set tool back to default Select/Move tool
-    if ((e.key === 'v' || e.key === 'V' || e.key === 's' || e.key === 'S') && !isCtrlOrMeta && !e.altKey) {
+    if ((keyLower === 'v' || keyLower === 's') && !isCtrlOrMeta && !e.altKey) {
       e.preventDefault();
       (this.workspace as any).currentTool = null;
       this.workspace.emit('toolChange' as any, { tool: null });
       return;
     }
-
-    // Ctrl + D -> Duplicate
-    if ((e.key === 'd' || e.key === 'D') && isCtrlOrMeta) {
-      const selectedIds = this.workspace.selection.selectedComponentIds;
-      if (selectedIds.length > 0) {
-        e.preventDefault();
-        const compsToClone = selectedIds
-          .map(id => this.workspace.componentManager.getComponent(id))
-          .filter((c): c is Component => !!c);
-
-        if (compsToClone.length > 0) {
-          const cmd = new DuplicateComponentCommand(this.workspace, compsToClone);
-          this.workspace.commandManager.execute(cmd).catch(err => {
-            console.error('Failed to duplicate components:', err);
-          });
-        }
-      }
-      return;
-    }
   }
 }
+

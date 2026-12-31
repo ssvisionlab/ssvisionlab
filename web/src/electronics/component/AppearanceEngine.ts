@@ -9,6 +9,7 @@ import { ZenerDiodeProcessor } from './processors/ZenerDiodeProcessor';
 import { GroundProcessor } from './processors/GroundProcessor';
 import { FuseProcessor } from './processors/FuseProcessor';
 import { PotentiometerProcessor } from './processors/PotentiometerProcessor';
+import { PortProcessor } from './processors/PortProcessor';
 
 /**
  * Interface representing the Strategy Pattern for component dynamic appearances.
@@ -44,6 +45,7 @@ export class ComponentAppearanceEngine {
     this.registerProcessor('ground', new GroundProcessor());
     this.registerProcessor('fuse', new FuseProcessor());
     this.registerProcessor('potentiometer', new PotentiometerProcessor());
+    this.registerProcessor('port', new PortProcessor());
   }
 
   /**

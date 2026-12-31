@@ -37,13 +37,29 @@ export const SimulationDebuggerUI: React.FC<SimulationDebuggerUIProps> = ({
   const [filterText, setFilterText] = useState('');
 
   useEffect(() => {
-    const unsubscribe = SimulationDebugger.getInstance().addChangeListener(() => {
-      setSnapshot(SimulationDebugger.getInstance().getSnapshot());
-    });
+    const applyIfChanged = () => {
+      const next = SimulationDebugger.getInstance().getSnapshot();
+      setSnapshot((prev) => {
+        if (
+          prev.status === next.status &&
+          prev.currentTick === next.currentTick &&
+          prev.simulationTimeNs === next.simulationTimeNs &&
+          prev.nets.length === next.nets.length &&
+          prev.components.length === next.components.length
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    const unsubscribe = SimulationDebugger.getInstance().addChangeListener(applyIfChanged);
 
     const interval = setInterval(() => {
-      setSnapshot(SimulationDebugger.getInstance().getSnapshot());
-    }, 100);
+      if (SimulationKernel.getInstance().getState() === 'RUNNING') {
+        applyIfChanged();
+      }
+    }, 150);
 
     return () => {
       unsubscribe();

@@ -5,6 +5,7 @@ import {
   KernelUnavailableError,
 } from './apiError';
 import { getFirebaseIdToken } from '../services/firebase';
+import { getClientIdentityHeaders, updateQuotaFromHttpResponse } from '../../storage/deviceSync';
 
 export interface ApiClientOptions {
   baseUrl?: string;
@@ -112,6 +113,7 @@ class ApiClient {
     const hasBody = payload !== undefined && method !== 'GET' && method !== 'DELETE';
     const headers: Record<string, string> = {
       ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+      ...getClientIdentityHeaders(),
       ...this.defaultHeaders,
       ...customHeaders,
     };
@@ -145,7 +147,9 @@ class ApiClient {
           rawText,
           contentType
         );
-        if (formatted.isOffline || formatted.isRateLimited || formatted.isChallenge) {
+        const shouldTripCooldown =
+          response.status === 429 || response.status >= 500;
+        if (shouldTripCooldown) {
           this.kernelCooldownUntil = Date.now() + KERNEL_COOLDOWN_MS;
           throw new KernelUnavailableError(formatted.message, {
             status: response.status,
@@ -154,7 +158,9 @@ class ApiClient {
             isOffline: true,
           });
         }
-        throw new Error(formatted.message);
+        const httpErr = new Error(formatted.message) as Error & { status?: number };
+        httpErr.status = response.status;
+        throw httpErr;
       }
 
       if (isHtmlOrCloudflareChallenge(rawText, contentType)) {
@@ -170,19 +176,24 @@ class ApiClient {
       }
 
       if (!rawText.trim()) {
+        updateQuotaFromHttpResponse(response.headers, null);
         return {} as T;
       }
 
-      return JSON.parse(rawText) as T;
+      const parsed = JSON.parse(rawText) as T;
+      updateQuotaFromHttpResponse(response.headers, parsed as any);
+      return parsed;
     } catch (err: any) {
       const msg = String(err?.message ?? err);
+      const errStatus = Number(err?.status ?? 0);
+      const isClientHttpError = errStatus === 400 || errStatus === 403 || errStatus === 404 || (errStatus >= 400 && errStatus < 500 && errStatus !== 429);
       const isNetworkOrUpstream =
-        err instanceof TypeError ||
-        msg.includes('Failed to fetch') ||
-        msg.includes('Upstream backend unavailable') ||
-        msg.includes('502') ||
-        msg.includes('503') ||
-        msg.includes('504');
+        !isClientHttpError &&
+        (err instanceof TypeError ||
+          msg.includes('Failed to fetch') ||
+          msg.includes('NetworkError') ||
+          msg.includes('Upstream backend unavailable') ||
+          errStatus >= 500);
 
       if (isNetworkOrUpstream && !(err instanceof KernelUnavailableError)) {
         this.kernelCooldownUntil = Date.now() + KERNEL_COOLDOWN_MS;

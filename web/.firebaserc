@@ -1,5 +1,15 @@
 {
   "projects": {
     "default": "ssvisionlab-46026"
-  }
+  },
+  "targets": {
+    "ssvisionlab-46026": {
+      "hosting": {
+        "ssvision": [
+          "ssvision"
+        ]
+      }
+    }
+  },
+  "etags": {}
 }

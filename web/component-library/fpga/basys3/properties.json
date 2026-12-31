@@ -1,20 +1,27 @@
-{
-  "name": {
+[
+  {
+    "id": "name",
+    "name": "Board Name",
     "type": "string",
-    "value": "Basys 3 Board",
+    "defaultValue": "Basys 3 Board",
     "editable": true,
     "description": "User-defined board instance label"
   },
-  "part": {
+  {
+    "id": "part",
+    "name": "FPGA Part",
     "type": "string",
-    "value": "xc7a35tcpg236-1",
+    "defaultValue": "xc7a35tcpg236-1",
     "editable": false,
     "description": "Artix-7 physical chip model"
   },
-  "frequency": {
+  {
+    "id": "frequency",
+    "name": "Clock Frequency",
     "type": "number",
-    "value": 100,
+    "defaultValue": 100,
+    "unit": "MHz",
     "editable": true,
     "description": "Onboard oscillator speed in MHz"
   }
-}
+]

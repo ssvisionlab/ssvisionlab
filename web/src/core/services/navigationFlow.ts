@@ -194,25 +194,18 @@ export function getLeavePromptCopy(
   }
 }
 
-export function requiresAuthForRoute(route: AppRouteState): boolean {
-  return route.view === 'playground' || route.view === 'project_overview';
+export function requiresAuthForRoute(_route: AppRouteState): boolean {
+  return false;
 }
 
 export function resolveAuthorizedRoute(
   route: AppRouteState,
-  isAuthenticated: boolean
+  _isAuthenticated: boolean
 ): {
   allowed: boolean;
   resolvedRoute: AppRouteState;
   pendingProjectId: string | null;
 } {
-  if (!isAuthenticated && requiresAuthForRoute(route)) {
-    return {
-      allowed: false,
-      resolvedRoute: { view: 'entry', guideId: null },
-      pendingProjectId: route.projectId ?? 'custom_blank',
-    };
-  }
   return {
     allowed: true,
     resolvedRoute: route,

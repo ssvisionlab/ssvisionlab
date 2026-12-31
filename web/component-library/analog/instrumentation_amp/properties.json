@@ -1,4 +1,0 @@
-[
-  { "id": "resistor_gain", "name": "Internal Resistor R_G", "type": "number", "defaultValue": 49400, "unit": "Ohm" },
-  { "id": "cmrr", "name": "Common Mode Rejection Ratio", "type": "number", "defaultValue": 100, "unit": "dB" }
-]

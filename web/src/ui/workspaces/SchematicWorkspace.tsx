@@ -8,6 +8,7 @@ import { DeleteComponentCommand } from '../../editor/commands/Command';
 import { Component } from '../../electronics/component/Component';
 import type { CircuitVerificationStatus } from '../../electronics/electrical/circuitVerification';
 import { useWindowMouseDrag } from '../hooks/useWindowMouseDrag';
+import { DerivationBottomPlayer, DerivationParametersPanel } from '../panels/DerivationWorkspaceDock';
 
 export interface SchematicWorkspaceProps extends WorkspaceContextData {
   readonly verificationStatus?: CircuitVerificationStatus;
@@ -27,16 +28,16 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
   verificationStatus = 'unverified',
   onVerifyDesign,
 }) => {
-  const [propertyPanelWidth, setPropertyPanelWidth] = React.useState(280);
-  const [sidebarWidth, setSidebarWidth] = React.useState(280);
+  const [rightSidebarWidth, setRightSidebarWidth] = React.useState(280);
   const [bottomPanelHeight, setBottomPanelHeight] = React.useState(220);
   const [isBottomOpen, setIsBottomOpen] = React.useState(false);
   const [bottomDefaultTab, setBottomDefaultTab] = React.useState<'problems' | 'netlist' | 'console'>('problems');
-  const [isDesktopExplorerOpen, setIsDesktopExplorerOpen] = React.useState(true);
-  const [isDesktopInspectorOpen, setIsDesktopInspectorOpen] = React.useState(false);
+  const [isDesktopRightOpen, setIsDesktopRightOpen] = React.useState(true);
+  const [rightDrawerTab, setRightDrawerTab] = React.useState<'components' | 'properties'>('components');
   const [mobilePartsOpen, setMobilePartsOpen] = React.useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = React.useState(false);
   const attachResizeListeners = useWindowMouseDrag();
+  const prevHasSelectionRef = React.useRef(false);
 
   // Design workspace must never run simulation
   React.useEffect(() => {
@@ -45,7 +46,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
     }
   }, [isSimulating, setIsSimulating]);
 
-  // Auto-close mobile parts drawer when user picks a component to place
+  // Listen to workspace panel toggle & placement events
   React.useEffect(() => {
     const unsubTool = workspace.addEventListener('toolChange' as any, (e: any) => {
       if (e?.details?.tool && e.details.tool !== 'select' && e.details.tool !== 'wire' && e.details.tool !== 'junction') {
@@ -55,16 +56,23 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
     const unsubExplorer = workspace.addEventListener('toggleExplorerPanel' as any, (e: any) => {
       const explicitOpen = typeof e?.details?.open === 'boolean' ? e.details.open : null;
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setMobileInspectorOpen(false);
         setMobilePartsOpen(prev => (explicitOpen !== null ? explicitOpen : !prev));
       } else {
-        setIsDesktopExplorerOpen(prev => (explicitOpen !== null ? explicitOpen : !prev));
+        setRightDrawerTab('components');
+        setIsDesktopRightOpen(prev => {
+          if (explicitOpen !== null) return explicitOpen;
+          return rightDrawerTab === 'components' ? !prev : true;
+        });
       }
     });
     const unsubInspector = workspace.addEventListener('toggleInspectorPanel' as any, () => {
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setMobilePartsOpen(false);
         setMobileInspectorOpen(prev => !prev);
       } else {
-        setIsDesktopInspectorOpen(prev => !prev);
+        setRightDrawerTab('properties');
+        setIsDesktopRightOpen(prev => (rightDrawerTab === 'properties' ? !prev : true));
       }
     });
     const unsubBottomTab = workspace.addEventListener('selectBottomTab' as any, (e: any) => {
@@ -87,30 +95,17 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
       unsubBottomTab();
       unsubToggleBottom();
     };
-  }, [workspace]);
+  }, [workspace, rightDrawerTab]);
 
-  // Handle panel resizing
-  const handlePropertyResize = (e: React.MouseEvent) => {
+  // Handle right panel resizing (drag left border inward/outward)
+  const handleRightSidebarResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
-    const startWidth = propertyPanelWidth;
+    const startWidth = rightSidebarWidth;
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       const dx = moveEvent.clientX - startX;
-      setPropertyPanelWidth(Math.max(180, Math.min(450, startWidth + dx)));
-    };
-
-    attachResizeListeners(onMouseMove);
-  };
-
-  const handleSidebarResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = sidebarWidth;
-
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      const dx = moveEvent.clientX - startX;
-      setSidebarWidth(Math.max(180, Math.min(450, startWidth - dx)));
+      setRightSidebarWidth(Math.max(200, Math.min(460, startWidth - dx)));
     };
 
     attachResizeListeners(onMouseMove);
@@ -119,7 +114,8 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
   const handleSelectComponent = (comp: Component | null) => {
     setSelectedComponent(comp);
     if (comp) {
-      setIsDesktopInspectorOpen(true);
+      setRightDrawerTab('properties');
+      setIsDesktopRightOpen(true);
     }
     triggerUpdate();
   };
@@ -148,73 +144,35 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
   );
 
   React.useEffect(() => {
-    if (hasSelection) {
-      setIsDesktopInspectorOpen(true);
-    } else {
+    const prev = prevHasSelectionRef.current;
+    prevHasSelectionRef.current = hasSelection;
+    if (hasSelection && !prev) {
+      setRightDrawerTab('properties');
+      setIsDesktopRightOpen(true);
+    } else if (!hasSelection && prev) {
+      setRightDrawerTab('components');
       setMobileInspectorOpen(false);
     }
   }, [hasSelection]);
 
-  const handleToggleLeftSlide = () => {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setMobilePartsOpen((prev) => !prev);
-    } else {
-      setIsDesktopExplorerOpen((prev) => !prev);
-    }
-  };
-
   const handleToggleRightSlide = () => {
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setMobileInspectorOpen((prev) => !prev);
+      if (mobileInspectorOpen || mobilePartsOpen) {
+        setMobileInspectorOpen(false);
+        setMobilePartsOpen(false);
+      } else {
+        setMobilePartsOpen(true);
+      }
     } else {
-      setIsDesktopInspectorOpen((prev) => !prev);
+      setIsDesktopRightOpen((prev) => !prev);
     }
   };
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden text-slate-100 bg-[#060a13]" id="schematic-workspace-root">
       <div className="flex-1 flex overflow-hidden relative">
-        {/* Desktop Left Component Library — hidden while simulating so canvas gets maximum space */}
-        {!isSimulating && isDesktopExplorerOpen && (
-          <div className="hidden md:flex h-full shrink-0" data-testid="desktop-parts-sidebar">
-            <LeftSidebar
-              workspace={workspace}
-              registry={registry}
-              width={propertyPanelWidth}
-              onClose={() => setIsDesktopExplorerOpen(false)}
-            />
-            <div
-              onMouseDown={handlePropertyResize}
-              className="w-1 cursor-col-resize hover:bg-cyan-500/50 bg-[#1e293b]/40 border-r border-[#1e293b]/80 transition-colors z-10"
-            />
-          </div>
-        )}
-
-        {/* Mobile Slide-Over Component Library (< md) */}
-        {!isSimulating && mobilePartsOpen && (
-          <>
-            <div
-              className="md:hidden fixed inset-0 bg-slate-950/60 backdrop-blur-[1px] z-30"
-              onClick={() => setMobilePartsOpen(false)}
-            />
-            <div
-              data-testid="mobile-parts-drawer"
-              className="md:hidden absolute inset-y-0 left-0 z-40 w-[296px] max-w-[88vw] flex flex-col bg-[#090e1a] border-r border-[#1d2840] shadow-2xl"
-            >
-              <div className="flex-1 overflow-hidden">
-                <LeftSidebar
-                  workspace={workspace}
-                  registry={registry}
-                  width={296}
-                  onClose={() => setMobilePartsOpen(false)}
-                />
-              </div>
-            </div>
-          </>
-        )}
-
         {/* Canvas Area */}
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <WorkspaceView
             workspace={workspace}
             registry={registry}
@@ -224,20 +182,27 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
             updateTrigger={updateTrigger}
             onUpdate={triggerUpdate}
             isSimulating={false}
-            isLeftOpen={isDesktopExplorerOpen || mobilePartsOpen}
-            onToggleLeftSlide={handleToggleLeftSlide}
-            isRightOpen={isDesktopInspectorOpen || mobileInspectorOpen}
+            isRightOpen={isDesktopRightOpen || mobilePartsOpen || mobileInspectorOpen}
             onToggleRightSlide={handleToggleRightSlide}
             isBottomOpen={isBottomOpen}
             onToggleBottomSlide={() => setIsBottomOpen((prev) => !prev)}
             isPartsOpen={mobilePartsOpen}
-            onTogglePartsDrawer={() => setMobilePartsOpen((prev) => !prev)}
-            onOpenMobileInspector={() => setMobileInspectorOpen((prev) => !prev)}
+            onTogglePartsDrawer={() => {
+              setMobileInspectorOpen(false);
+              setMobilePartsOpen((prev) => !prev);
+            }}
+            onOpenMobileInspector={() => {
+              setMobilePartsOpen(false);
+              setMobileInspectorOpen((prev) => !prev);
+            }}
             isMobileInspectorOpen={mobileInspectorOpen}
             workspaceMode="design"
             verificationStatus={verificationStatus}
             onVerifyDesign={onVerifyDesign}
           />
+
+          {/* Docked Non-Overlapping Step-by-Step Derivation Player */}
+          <DerivationBottomPlayer workspace={workspace} />
 
           {/* Verification Bottom Console (Issues, Nets, Log only) */}
           {isBottomOpen && (
@@ -252,22 +217,95 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
           )}
         </div>
 
-        {/* Desktop Right Sidebar Properties Panel (md+) */}
-        {isDesktopInspectorOpen && (
-          <div className="hidden md:flex h-full shrink-0" data-testid="desktop-inspector-sidebar">
+        {/* Docked Side Parameters & Step Flow Checklist Panel */}
+        <DerivationParametersPanel workspace={workspace} />
+
+        {/* Desktop Right Sidebar (Components Library + Properties Inspector) */}
+        {!isSimulating && isDesktopRightOpen && (
+          <div
+            className="hidden md:flex h-full shrink-0"
+            data-testid={rightDrawerTab === 'components' ? 'desktop-parts-sidebar' : 'desktop-inspector-sidebar'}
+          >
             <div
-              onMouseDown={handleSidebarResize}
+              onMouseDown={handleRightSidebarResize}
               className="w-1 cursor-col-resize hover:bg-cyan-500/50 bg-[#1e293b]/40 border-l border-[#1e293b]/80 transition-colors z-10"
             />
-            <RightSidebar
-              workspace={workspace}
-              selectedComponent={selectedComponent}
-              onDeleteComponent={handleDeleteComponent}
-              onUpdate={triggerUpdate}
-              onClose={() => setIsDesktopInspectorOpen(false)}
-              width={sidebarWidth}
-            />
+            <div className="flex flex-col h-full overflow-hidden bg-[#090e1a]" style={{ width: rightSidebarWidth }}>
+              <div className="px-2 pt-2 pb-1.5 border-b border-[#182235] bg-[#080c17] border-l border-l-[#1d2840] shrink-0">
+                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#060a13] border border-[#182235]">
+                  <button
+                    type="button"
+                    data-testid="right-drawer-tab-components"
+                    onClick={() => setRightDrawerTab('components')}
+                    className={`h-6 rounded-md text-[10px] font-bold uppercase tracking-wider cursor-pointer border-none transition-colors ${
+                      rightDrawerTab === 'components'
+                        ? 'bg-[#162038] text-cyan-300'
+                        : 'bg-transparent text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Components
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="right-drawer-tab-properties"
+                    onClick={() => setRightDrawerTab('properties')}
+                    className={`h-6 rounded-md text-[10px] font-bold uppercase tracking-wider cursor-pointer border-none transition-colors ${
+                      rightDrawerTab === 'properties'
+                        ? 'bg-[#162038] text-sky-300'
+                        : 'bg-transparent text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Properties
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-hidden">
+                {rightDrawerTab === 'components' ? (
+                  <LeftSidebar
+                    workspace={workspace}
+                    registry={registry}
+                    width={rightSidebarWidth}
+                    side="right"
+                    onClose={() => setIsDesktopRightOpen(false)}
+                  />
+                ) : (
+                  <RightSidebar
+                    workspace={workspace}
+                    selectedComponent={selectedComponent}
+                    onDeleteComponent={handleDeleteComponent}
+                    onUpdate={triggerUpdate}
+                    onClose={() => setIsDesktopRightOpen(false)}
+                    width={rightSidebarWidth}
+                  />
+                )}
+              </div>
+            </div>
           </div>
+        )}
+
+        {/* Mobile Slide-Over Component Library (< md, right-docked) */}
+        {!isSimulating && mobilePartsOpen && (
+          <>
+            <div
+              className="md:hidden fixed inset-0 bg-slate-950/60 backdrop-blur-[1px] z-30"
+              onClick={() => setMobilePartsOpen(false)}
+            />
+            <div
+              data-testid="mobile-parts-drawer"
+              className="md:hidden absolute inset-y-0 right-0 z-40 w-[296px] max-w-[88vw] flex flex-col bg-[#090e1a] border-l border-[#1d2840] shadow-2xl"
+            >
+              <div className="flex-1 overflow-hidden">
+                <LeftSidebar
+                  workspace={workspace}
+                  registry={registry}
+                  width={296}
+                  side="right"
+                  onClose={() => setMobilePartsOpen(false)}
+                />
+              </div>
+            </div>
+          </>
         )}
 
         {/* Mobile Slide-Over Properties Inspector (< md) — opens on explicit Inspect tap */}
@@ -284,7 +322,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
                 onDeleteComponent={handleDeleteComponent}
                 onUpdate={triggerUpdate}
                 onClose={() => setMobileInspectorOpen(false)}
-                width={sidebarWidth}
+                width={rightSidebarWidth}
               />
             </div>
           </>

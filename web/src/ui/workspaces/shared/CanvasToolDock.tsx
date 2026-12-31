@@ -21,6 +21,7 @@ export interface CanvasToolDockProps {
   readonly onWireMode: () => void;
   readonly onJunctionMode?: () => void;
   readonly panActive?: boolean;
+  readonly autoPan?: boolean;
   readonly onPanMode?: () => void;
   readonly toolsLocked?: boolean;
   readonly canUndo: boolean;
@@ -62,6 +63,7 @@ export const CanvasToolDock: React.FC<CanvasToolDockProps> = ({
   onWireMode,
   onJunctionMode,
   panActive = false,
+  autoPan = false,
   onPanMode,
   toolsLocked = false,
   canUndo,
@@ -106,70 +108,71 @@ export const CanvasToolDock: React.FC<CanvasToolDockProps> = ({
           data-testid={desktopTestId}
           className="touch-coarse-dock pointer-events-auto max-h-full overflow-y-auto scrollbar-none flex flex-col gap-1.5 w-[74px] p-1.5 rounded-2xl bg-[#0a101d]/95 backdrop-blur-md border border-[#24324c] shadow-[0_14px_40px_rgba(0,0,0,0.6)] font-sans text-slate-200"
         >
-          {/* 1. Select / Wire */}
-          <div className="grid grid-cols-2 gap-1">
-            <button
-              type="button"
-              data-testid="tool-select-btn"
-              disabled={toolsLocked}
-              onClick={onSelectMode}
-              title={toolsLocked ? 'Locked in simulation' : 'Select / Move Items (Esc)'}
-              aria-label="Select"
-              aria-pressed={!toolsLocked && isSelect && !panActive}
-              className={`h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                !toolsLocked && isSelect && !panActive
-                  ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-300'
-                  : 'bg-[#11192b] border-[#22304a] text-slate-400 hover:text-white'
-              }`}
-            >
-              <MousePointer2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              data-testid="tool-wire-btn"
-              disabled={toolsLocked}
-              onClick={onWireMode}
-              title={toolsLocked ? 'Locked in simulation' : 'Wire (W)'}
-              aria-label="Wire"
-              aria-pressed={!toolsLocked && isWire && !panActive}
-              className={`h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                !toolsLocked && isWire && !panActive
-                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                  : 'bg-[#11192b] border-[#22304a] text-slate-400 hover:text-white'
-              }`}
-            >
-              <Cable className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          {onJunctionMode && (
-            <button
-              type="button"
-              data-testid="tool-junction-btn"
-              disabled={toolsLocked}
-              onClick={onJunctionMode}
-              title={toolsLocked ? 'Locked in simulation' : 'Junction (J): click a wire to split it or empty grid to place a node'}
-              aria-label="Junction"
-              aria-pressed={!toolsLocked && isJunction}
-              className={`w-full h-7 rounded-lg border flex items-center justify-center gap-1 text-[9px] font-semibold transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                !toolsLocked && isJunction
-                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                  : 'bg-[#11192b] border-[#22304a] text-slate-400 hover:text-white'
-              }`}
-            >
-              <CircleDot className="w-3 h-3" />
-              <span>Junction</span>
-            </button>
+          {/* 1. Select / Wire (hidden when toolsLocked, e.g. Sim mode) */}
+          {!toolsLocked && (
+            <>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  data-testid="tool-select-btn"
+                  onClick={onSelectMode}
+                  title="Select / Move Items (Esc)"
+                  aria-label="Select"
+                  aria-pressed={isSelect && !panActive}
+                  className={`h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                    isSelect && !panActive
+                      ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-300'
+                      : 'bg-[#11192b] border-[#22304a] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <MousePointer2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="tool-wire-btn"
+                  onClick={onWireMode}
+                  title="Wire (W)"
+                  aria-label="Wire"
+                  aria-pressed={isWire && !panActive}
+                  className={`h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                    isWire && !panActive
+                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                      : 'bg-[#11192b] border-[#22304a] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Cable className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {onJunctionMode && (
+                <button
+                  type="button"
+                  data-testid="tool-junction-btn"
+                  onClick={onJunctionMode}
+                  title="Junction (J): click a wire to split it or empty grid to place a node"
+                  aria-label="Junction"
+                  aria-pressed={isJunction}
+                  className={`w-full h-7 rounded-lg border flex items-center justify-center gap-1 text-[9px] font-semibold transition-colors cursor-pointer ${
+                    isJunction
+                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                      : 'bg-[#11192b] border-[#22304a] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <CircleDot className="w-3 h-3" />
+                  <span>Junction</span>
+                </button>
+              )}
+            </>
           )}
           {onPanMode && (
             <button
               type="button"
               data-testid="tool-pan-btn"
               onClick={onPanMode}
-              title="Move / Pan Canvas (H or Space)"
+              title={autoPan ? 'Auto-Pan active by default — drag empty canvas to move' : 'Move / Pan Canvas (H or Space)'}
               aria-label="Move Canvas"
-              aria-pressed={panActive}
+              aria-pressed={panActive || autoPan}
               className={`w-full h-7 rounded-lg border flex items-center justify-center gap-1 text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
-                panActive
+                panActive || autoPan
                   ? 'bg-amber-500/20 border-amber-400/55 text-amber-300'
                   : 'bg-[#11192b] border-[#22304a] text-slate-300 hover:bg-[#19253f] hover:text-white'
               }`}
@@ -179,31 +182,34 @@ export const CanvasToolDock: React.FC<CanvasToolDockProps> = ({
             </button>
           )}
 
-          {/* 2. Undo / Redo */}
-          <div className="grid grid-cols-2 gap-1">
-            <button
-              type="button"
-              disabled={toolsLocked || !canUndo}
-              onClick={onUndo}
-              title="Undo (Ctrl+Z)"
-              aria-label="Undo"
-              className={`${desktopBtnBase} ${desktopNeutral}`}
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={toolsLocked || !canRedo}
-              onClick={onRedo}
-              title="Redo (Ctrl+Y)"
-              aria-label="Redo"
-              className={`${desktopBtnBase} ${desktopNeutral}`}
-            >
-              <Redo2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="h-px bg-[#1f2b42]" />
+          {/* 2. Undo / Redo (hidden when toolsLocked, e.g. Sim mode) */}
+          {!toolsLocked && (
+            <>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  title="Undo (Ctrl+Z)"
+                  aria-label="Undo"
+                  className={`${desktopBtnBase} ${desktopNeutral}`}
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  title="Redo (Ctrl+Y)"
+                  aria-label="Redo"
+                  className={`${desktopBtnBase} ${desktopNeutral}`}
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="h-px bg-[#1f2b42]" />
+            </>
+          )}
 
           {/* 3. Zoom In / Out */}
           <div className="grid grid-cols-2 gap-1">
@@ -323,53 +329,54 @@ export const CanvasToolDock: React.FC<CanvasToolDockProps> = ({
         data-testid={mobileTestId}
         className="flex md:hidden absolute bottom-[max(0.625rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-16px)] overflow-x-auto scrollbar-none items-center gap-1 p-1 rounded-2xl bg-[#0a101d]/95 backdrop-blur-md border border-[#24324c] shadow-[0_10px_30px_rgba(0,0,0,0.65)]"
       >
-        <button
-          type="button"
-          data-testid="mobile-mode-select"
-          disabled={toolsLocked}
-          onClick={onSelectMode}
-          aria-label="Select"
-          aria-pressed={!toolsLocked && isSelect && !panActive}
-          className={`${mobileBtnBase} ${
-            !toolsLocked && isSelect && !panActive
-              ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
-              : 'bg-[#11192b] border-[#22304a] text-slate-400'
-          }`}
-        >
-          <MousePointer2 className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          data-testid="mobile-mode-wire"
-          disabled={toolsLocked}
-          onClick={onWireMode}
-          aria-label="Wire"
-          aria-pressed={!toolsLocked && isWire && !panActive}
-          className={`${mobileBtnBase} ${
-            !toolsLocked && isWire && !panActive
-              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-              : 'bg-[#11192b] border-[#22304a] text-slate-400'
-          }`}
-        >
-          <Cable className="w-4 h-4" />
-        </button>
-        {onJunctionMode && (
-          <button
-            type="button"
-            data-testid="mobile-mode-junction"
-            disabled={toolsLocked}
-            onClick={onJunctionMode}
-            title="Click a wire to split it or empty grid to place a junction"
-            aria-label="Junction"
-            aria-pressed={!toolsLocked && isJunction}
-            className={`${mobileBtnBase} ${
-              !toolsLocked && isJunction
-                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                : 'bg-[#11192b] border-[#22304a] text-slate-400'
-            }`}
-          >
-            <CircleDot className="w-4 h-4" />
-          </button>
+        {!toolsLocked && (
+          <>
+            <button
+              type="button"
+              data-testid="mobile-mode-select"
+              onClick={onSelectMode}
+              aria-label="Select"
+              aria-pressed={isSelect && !panActive}
+              className={`${mobileBtnBase} ${
+                isSelect && !panActive
+                  ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                  : 'bg-[#11192b] border-[#22304a] text-slate-400'
+              }`}
+            >
+              <MousePointer2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              data-testid="mobile-mode-wire"
+              onClick={onWireMode}
+              aria-label="Wire"
+              aria-pressed={isWire && !panActive}
+              className={`${mobileBtnBase} ${
+                isWire && !panActive
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                  : 'bg-[#11192b] border-[#22304a] text-slate-400'
+              }`}
+            >
+              <Cable className="w-4 h-4" />
+            </button>
+            {onJunctionMode && (
+              <button
+                type="button"
+                data-testid="mobile-mode-junction"
+                onClick={onJunctionMode}
+                title="Click a wire to split it or empty grid to place a junction"
+                aria-label="Junction"
+                aria-pressed={isJunction}
+                className={`${mobileBtnBase} ${
+                  isJunction
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                    : 'bg-[#11192b] border-[#22304a] text-slate-400'
+                }`}
+              >
+                <CircleDot className="w-4 h-4" />
+              </button>
+            )}
+          </>
         )}
         {onPanMode && (
           <button
@@ -377,9 +384,9 @@ export const CanvasToolDock: React.FC<CanvasToolDockProps> = ({
             data-testid="mobile-mode-pan"
             onClick={onPanMode}
             aria-label="Move Canvas"
-            aria-pressed={panActive}
+            aria-pressed={panActive || autoPan}
             className={`${mobileBtnBase} ${
-              panActive
+              panActive || autoPan
                 ? 'bg-amber-500/20 border-amber-400/55 text-amber-200'
                 : 'bg-[#11192b] border-[#22304a] text-slate-400'
             }`}
@@ -387,24 +394,28 @@ export const CanvasToolDock: React.FC<CanvasToolDockProps> = ({
             <Hand className="w-4 h-4" />
           </button>
         )}
-        <button
-          type="button"
-          disabled={toolsLocked || !canUndo}
-          onClick={onUndo}
-          aria-label="Undo"
-          className={`${mobileBtnBase} ${mobileNeutral}`}
-        >
-          <Undo2 className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          disabled={toolsLocked || !canRedo}
-          onClick={onRedo}
-          aria-label="Redo"
-          className={`${mobileBtnBase} ${mobileNeutral}`}
-        >
-          <Redo2 className="w-4 h-4" />
-        </button>
+        {!toolsLocked && (
+          <>
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={onUndo}
+              aria-label="Undo"
+              className={`${mobileBtnBase} ${mobileNeutral}`}
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              disabled={!canRedo}
+              onClick={onRedo}
+              aria-label="Redo"
+              className={`${mobileBtnBase} ${mobileNeutral}`}
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+          </>
+        )}
         <button
           type="button"
           onClick={onZoomOut}

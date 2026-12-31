@@ -131,7 +131,10 @@ export const FPGAExplorer: React.FC = () => {
 
     setProject(prev => {
       if (!prev) return prev;
-      if (prev.files[path]) return prev; // already exists
+      const targetLower = path.toLowerCase();
+      if (Object.keys(prev.files).some((existing) => existing.toLowerCase() === targetLower)) {
+        return prev; // already exists
+      }
       const newFile: HDLFile = {
         name,
         path,
@@ -175,6 +178,16 @@ export const FPGAExplorer: React.FC = () => {
       if (!prev) return prev;
       const oldFile = prev.files[oldPath];
       if (!oldFile) return prev;
+      if (newPath !== oldPath) {
+        const targetLower = newPath.toLowerCase();
+        if (
+          Object.keys(prev.files).some(
+            (existing) => existing !== oldPath && existing.toLowerCase() === targetLower
+          )
+        ) {
+          return prev;
+        }
+      }
       const files = { ...prev.files };
       delete files[oldPath];
       files[newPath] = { ...oldFile, name, path: newPath };

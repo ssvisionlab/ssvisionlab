@@ -47,7 +47,11 @@ func New() *Config {
 	originsStr := getEnv("ALLOWED_ORIGINS", "")
 	var allowedOrigins []string
 	if frontendOrigin != "" {
-		allowedOrigins = []string{frontendOrigin}
+		for _, origin := range strings.Split(frontendOrigin, ",") {
+			if trimmed := strings.TrimSpace(origin); trimmed != "" {
+				allowedOrigins = append(allowedOrigins, trimmed)
+			}
+		}
 	} else if originsStr != "" {
 		allowedOrigins = strings.Split(originsStr, ",")
 		for i, origin := range allowedOrigins {
@@ -60,6 +64,7 @@ func New() *Config {
 			"http://localhost:5173",
 			"http://localhost:8080",
 			"https://ssvisionlab.web.app",
+			"https://ssvision.web.app",
 			"https://ssvisionlab.onrender.com",
 		}
 	}

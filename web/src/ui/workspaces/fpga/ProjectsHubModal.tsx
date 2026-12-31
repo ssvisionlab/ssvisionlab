@@ -23,6 +23,7 @@ import {
 import { DRIVE_ROOT_FOLDER_NAME } from '../../../core/cloud/driveManifest';
 import { GoogleSignInButton } from '../../components/GoogleSignInButton';
 import { OperationProgressBar } from '../../components/OperationProgressBar';
+import { isDuplicateProjectName } from '../../../core/utils/projectFileTransfer';
 
 const TEMPLATES: Array<{ id: ProjectTemplateId; label: string; desc: string }> = [
   { id: 'blank', label: 'Blank Basys 3', desc: 'Switches mapped directly to LEDs with XDC.' },
@@ -133,12 +134,24 @@ export const ProjectsHubModal: React.FC = () => {
     );
   }, [isSignedIn, driveProjects, savedProjects, query]);
 
+  const allExistingNames = useMemo(
+    () => (isSignedIn ? driveProjects.map((e) => e.name) : savedProjects.map((e) => e.project.name)),
+    [isSignedIn, driveProjects, savedProjects]
+  );
+
   if (!showProjectsHub) return null;
+
+  const candidateLabel = newName.trim() || 'Untitled Project';
+  const isNameDuplicate = Boolean(newName.trim()) && isDuplicateProjectName(newName, allExistingNames);
+  const isDefaultDuplicate = !newName.trim() && isDuplicateProjectName('Untitled Project', allExistingNames);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const label = newName.trim() || 'Untitled Project';
-    await createNewProject(label, selectedTemplate);
+    if (isNameDuplicate || isDefaultDuplicate) {
+      showToast(`A project named "${candidateLabel}" already exists. Choose a different name.`, 'warning');
+      return;
+    }
+    await createNewProject(candidateLabel, selectedTemplate);
     setNewName('');
   };
 
@@ -305,22 +318,45 @@ export const ProjectsHubModal: React.FC = () => {
             onSubmit={(e) => void handleCreate(e)}
             className="rounded-xl bg-[#0e1526] border border-[#1f2c48] p-4 flex flex-col gap-3"
           >
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                type="text"
-                placeholder="New project name (e.g. VGA Controller)"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                className="flex-1 h-9 px-3 rounded-lg bg-[#080d18] border border-[#22304e] focus:border-indigo-500 focus:outline-none text-[12.5px] text-white"
-              />
-              <button
-                type="submit"
-                disabled={isDriveSyncing || isWorkspaceRunActive || !hasWorkspaceSession}
-                className="h-9 px-4 rounded-lg bg-[#232b62] hover:bg-[#2f3a82] border border-indigo-400/50 text-white text-[12px] font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {isDriveSyncing ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                Create Project
-              </button>
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  placeholder="New project name (e.g. VGA Controller)"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  aria-invalid={isNameDuplicate}
+                  className={`flex-1 h-9 px-3 rounded-lg bg-[#080d18] border focus:outline-none text-[12.5px] text-white ${
+                    isNameDuplicate
+                      ? 'border-rose-500/70 focus:border-rose-400'
+                      : 'border-[#22304e] focus:border-indigo-500'
+                  }`}
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    isDriveSyncing ||
+                    isWorkspaceRunActive ||
+                    !hasWorkspaceSession ||
+                    isNameDuplicate ||
+                    isDefaultDuplicate
+                  }
+                  className="h-9 px-4 rounded-lg bg-[#232b62] hover:bg-[#2f3a82] border border-indigo-400/50 text-white text-[12px] font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isDriveSyncing ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                  Create Project
+                </button>
+              </div>
+              {isNameDuplicate && (
+                <p className="text-[11px] text-rose-300">
+                  A project named &ldquo;{newName.trim()}&rdquo; already exists. Choose a different name.
+                </p>
+              )}
+              {!newName.trim() && isDefaultDuplicate && (
+                <p className="text-[11px] text-amber-300/90">
+                  Enter a unique project name (&ldquo;Untitled Project&rdquo; already exists).
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

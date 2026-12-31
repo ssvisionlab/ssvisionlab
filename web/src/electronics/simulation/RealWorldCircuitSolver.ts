@@ -18,6 +18,9 @@ import {
   isSwitchDefinitionId,
 } from '../electrical/realWorldSpecs';
 
+import { isCustomIcComponent } from '../customIc/customIcSchema';
+import { flattenSubcircuits } from '../customIc/subcircuitFlattener';
+
 export interface RealWorldSolveOptions {
   dtSeconds?: number;
   timeSeconds?: number;
@@ -25,6 +28,7 @@ export interface RealWorldSolveOptions {
   mutateComponents?: boolean;
   forceCloseSwitches?: boolean;
   preserveHistory?: Map<string, number>;
+  skipSubcircuitFlatten?: boolean;
 }
 
 interface ResolvedPin {
@@ -238,6 +242,20 @@ export function solveRealWorldCircuit(
   const forceCloseSwitches = options.forceCloseSwitches ?? false;
   const history = options.preserveHistory ?? new Map<string, number>();
 
+  // Recursively flatten any custom_ic subcircuits before stamping MNA equations
+  if (!options.skipSubcircuitFlatten && Array.isArray(components) && components.some((c) => isCustomIcComponent(c))) {
+    const flattened = flattenSubcircuits(components, wires || []);
+    if (flattened.errors.length === 0 && flattened.components.length > 0) {
+      const subSummary = solveRealWorldCircuit(flattened.components, flattened.wires, {
+        ...options,
+        mutateComponents: false,
+        skipSubcircuitFlatten: true,
+      });
+      // Surface internal component metrics (e.g., `${icInstanceId}__${internalCompId}`) for X-Ray Peek Inside
+      return subSummary;
+    }
+  }
+
   const compMap = new Map<string, any>();
   for (const c of components || []) compMap.set(c.id, c);
 
@@ -439,10 +457,14 @@ export function solveRealWorldCircuit(
 
   const sources: SourceMeta[] = [];
   let maxSourceVoltage = 0;
+  let maxAcFreqHz = 0;
 
   for (const comp of components) {
     const spec = getRealWorldSpec(comp);
     if (spec.family === 'source_dc' || spec.family === 'source_ac') {
+      if (spec.family === 'source_ac') {
+        maxAcFreqHz = Math.max(maxAcFreqHz, Math.max(0.01, spec.frequencyHz ?? 60));
+      }
       const emf = getSourceEmfAtTime(comp, spec, timeSeconds);
       maxSourceVoltage = Math.max(maxSourceVoltage, Math.abs(emf));
       const posPin = resolvePin(comp, 'positive', 0);
@@ -1278,7 +1300,6 @@ export function solveRealWorldCircuit(
 
     const vStart = wn ? (nodeVoltages[wn.nodeA] || 0) : 0;
     const vEnd = wn ? (nodeVoltages[wn.nodeB] || 0) : 0;
-    const vDiff = Math.abs(vStart - vEnd);
     const vAvg = (vStart + vEnd) * 0.5;
     const rStamp = Math.max(MIN_STAMP_WIRE_OHM, wSpec.resistanceOhm);
 
@@ -1288,7 +1309,8 @@ export function solveRealWorldCircuit(
     let faultCode = w.faultCode as ComponentFaultCode | undefined;
     let faultMessage = w.faultMessage;
 
-    const currentA = broken || !wn || wn.nodeA === wn.nodeB ? 0 : vDiff / rStamp;
+    const signedCurrentA = broken || !wn || wn.nodeA === wn.nodeB ? 0 : (vStart - vEnd) / rStamp;
+    const currentA = Math.abs(signedCurrentA);
     const actualDropV = currentA * wSpec.resistanceOhm;
     const powerLossW = currentA * currentA * wSpec.resistanceOhm;
     const loadRatio = wSpec.ampacityA > 0 ? currentA / wSpec.ampacityA : 0;
@@ -1372,11 +1394,38 @@ export function solveRealWorldCircuit(
     else if (overheated) state = 'fault';
     else if (iMa >= 0.05) state = 'active';
 
+    const fromComp = components.find((c) => c.id === (w.from || w.startComponentId));
+    const toComp = components.find((c) => c.id === (w.to || w.endComponentId));
+    const isDigitalEndpoint = (c: any): boolean => {
+      if (!c) return false;
+      const spec = getRealWorldSpec(c);
+      if (spec.family === 'digital') return true;
+      const cat = String(c.definition?.categoryId || '').toLowerCase();
+      return ['logic', 'sequential', 'arithmetic', 'memory', 'mcu', 'fpga', 'custom'].includes(cat);
+    };
+    let digitalState: WireFlowTelemetry['digitalState'] | undefined;
+    if (isDigitalEndpoint(fromComp) || isDigitalEndpoint(toComp)) {
+      if (wireHasShort) {
+        digitalState = 'CONTENTION';
+      } else if (broken || !wn) {
+        digitalState = 'Z';
+      } else {
+        const hiThreshold = Math.max(2.0, (maxSourceVoltage || 5) * 0.55);
+        const loThreshold = Math.max(0.8, (maxSourceVoltage || 5) * 0.25);
+        if (vAvg >= hiThreshold) digitalState = 'HIGH';
+        else if (vAvg <= loThreshold) digitalState = 'LOW';
+        else digitalState = 'Z';
+      }
+    }
+
     wireFlows[w.id] = {
       wireId: w.id,
       netId,
       voltageV: vAvg,
       currentMa: iMa,
+      signedCurrentA,
+      freqHz: maxAcFreqHz > 0 ? maxAcFreqHz : undefined,
+      digitalState,
       state,
       awg: wSpec.awg,
       material: wSpec.material,
@@ -1425,6 +1474,7 @@ export function solveRealWorldCircuit(
   return {
     loopState,
     sourceVoltageV: maxSourceVoltage,
+    freqHz: maxAcFreqHz > 0 ? maxAcFreqHz : undefined,
     totalCurrentMa,
     totalPowerMw: totalPowerW * 1000,
     activeLedsCount,
