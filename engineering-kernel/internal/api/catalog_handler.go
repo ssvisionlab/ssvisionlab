@@ -17,12 +17,13 @@ import (
 const OfficialCatalogAuthorID = "ssvisionlab-official"
 
 type CatalogPort struct {
-	Name      string `json:"name"`
-	Direction string `json:"direction"`
-	Side      string `json:"side"`
-	Order     int    `json:"order"`
-	Clock     bool   `json:"clock,omitempty"`
-	Inverted  bool   `json:"inverted,omitempty"`
+	Name        string `json:"name"`
+	Direction   string `json:"direction"`
+	Side        string `json:"side"`
+	Order       int    `json:"order"`
+	PhysicalPin int    `json:"physicalPin,omitempty"`
+	Clock       bool   `json:"clock,omitempty"`
+	Inverted    bool   `json:"inverted,omitempty"`
 }
 
 type CatalogPrimitive struct {
@@ -42,6 +43,9 @@ type CatalogOfficialIC struct {
 	RenderType    string         `json:"renderType"`
 	Ports         []CatalogPort  `json:"ports"`
 	DefaultParams map[string]any `json:"defaultParams"`
+	Schematic     map[string]any `json:"schematic,omitempty"`
+	Physical      map[string]any `json:"physical,omitempty"`
+	Limits        map[string]any `json:"limits,omitempty"`
 	Inspectable   bool           `json:"inspectable"`
 	Visibility    string         `json:"visibility"`
 	Verified      bool           `json:"verified"`
@@ -186,14 +190,74 @@ func builtinOfficialICs() []CatalogOfficialIC {
 		{
 			ID: "lm741_opamp", DisplayName: "LM741 Op-Amp", Category: "analog", RenderType: "ic_box",
 			Ports: []CatalogPort{
-				{Name: "IN+", Direction: "in", Side: "left", Order: 0},
-				{Name: "IN-", Direction: "in", Side: "left", Order: 1},
-				{Name: "V+", Direction: "in", Side: "top", Order: 0},
-				{Name: "V-", Direction: "in", Side: "bottom", Order: 0},
-				{Name: "OUT", Direction: "out", Side: "right", Order: 0},
+				{Name: "IN+", Direction: "in", Side: "left", Order: 0, PhysicalPin: 3},
+				{Name: "IN-", Direction: "in", Side: "left", Order: 1, PhysicalPin: 2},
+				{Name: "V+", Direction: "in", Side: "top", Order: 0, PhysicalPin: 7},
+				{Name: "V-", Direction: "in", Side: "bottom", Order: 0, PhysicalPin: 4},
+				{Name: "OUT", Direction: "out", Side: "right", Order: 0, PhysicalPin: 6},
 			},
-			DefaultParams: map[string]any{"level": 1, "compensationCapPf": 30},
-			Inspectable:   true, Visibility: "public_open", Verified: true,
+			DefaultParams: map[string]any{
+				"level":             1,
+				"compensationCapPf": 30,
+				"package":           "DIP-8",
+				"dipPinout": map[string]string{
+					"1": "OS1 (NC)",
+					"2": "IN-",
+					"3": "IN+",
+					"4": "V-",
+					"5": "OS2 (NC)",
+					"6": "OUT",
+					"7": "V+",
+					"8": "NC",
+				},
+			},
+			Inspectable: true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "seven_segment_cc", DisplayName: "7-Segment Display (CC)", Category: "display", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "a", Direction: "in", Side: "left", Order: 0, PhysicalPin: 7},
+				{Name: "b", Direction: "in", Side: "left", Order: 1, PhysicalPin: 6},
+				{Name: "c", Direction: "in", Side: "left", Order: 2, PhysicalPin: 4},
+				{Name: "d", Direction: "in", Side: "left", Order: 3, PhysicalPin: 2},
+				{Name: "e", Direction: "in", Side: "left", Order: 4, PhysicalPin: 1},
+				{Name: "f", Direction: "in", Side: "left", Order: 5, PhysicalPin: 9},
+				{Name: "g", Direction: "in", Side: "left", Order: 6, PhysicalPin: 10},
+				{Name: "dp", Direction: "in", Side: "left", Order: 7, PhysicalPin: 5},
+				{Name: "COM", Direction: "inout", Side: "bottom", Order: 0, PhysicalPin: 3},
+			},
+			DefaultParams: map[string]any{
+				"common":  "cathode",
+				"package": "DIP-10 (5161AS)",
+				"dipPinout": map[string]string{
+					"1": "e", "2": "d", "3": "COM", "4": "c", "5": "dp",
+					"6": "b", "7": "a", "8": "COM", "9": "f", "10": "g",
+				},
+			},
+			Inspectable: true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "seven_segment_ca", DisplayName: "7-Segment Display (CA)", Category: "display", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "a", Direction: "in", Side: "left", Order: 0, PhysicalPin: 7},
+				{Name: "b", Direction: "in", Side: "left", Order: 1, PhysicalPin: 6},
+				{Name: "c", Direction: "in", Side: "left", Order: 2, PhysicalPin: 4},
+				{Name: "d", Direction: "in", Side: "left", Order: 3, PhysicalPin: 2},
+				{Name: "e", Direction: "in", Side: "left", Order: 4, PhysicalPin: 1},
+				{Name: "f", Direction: "in", Side: "left", Order: 5, PhysicalPin: 9},
+				{Name: "g", Direction: "in", Side: "left", Order: 6, PhysicalPin: 10},
+				{Name: "dp", Direction: "in", Side: "left", Order: 7, PhysicalPin: 5},
+				{Name: "COM", Direction: "inout", Side: "top", Order: 0, PhysicalPin: 3},
+			},
+			DefaultParams: map[string]any{
+				"common":  "anode",
+				"package": "DIP-10 (5161BS)",
+				"dipPinout": map[string]string{
+					"1": "e", "2": "d", "3": "COM", "4": "c", "5": "dp",
+					"6": "b", "7": "a", "8": "COM", "9": "f", "10": "g",
+				},
+			},
+			Inspectable: true, Visibility: "public_open", Verified: true,
 		},
 		// Level 2: Composite Gates
 		{
@@ -504,6 +568,10 @@ func normalizeICKey(s string) string {
 func officialICDisplayNameBySlug(slug string) string {
 	raw := strings.ToLower(strings.TrimSpace(slug))
 	norm := normalizeICKey(slug)
+	// Explicit aliases for LM741 op-amp lookups.
+	if norm == "lm741" || norm == "opamp" || norm == "lm741_opamp" {
+		return "LM741 Op-Amp"
+	}
 	for _, ic := range builtinOfficialICs() {
 		if strings.ToLower(ic.ID) == raw || normalizeICKey(ic.ID) == norm ||
 			strings.ToLower(ic.DisplayName) == raw || normalizeICKey(ic.DisplayName) == norm {

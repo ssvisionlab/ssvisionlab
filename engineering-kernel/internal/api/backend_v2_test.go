@@ -429,6 +429,59 @@ func TestNestedCMOSNORSlugAndPortHydration(t *testing.T) {
 	}
 }
 
+func TestLM741AliasesAndSevenSegmentCatalog(t *testing.T) {
+	cipher, err := crypto.NewDevFallbackCipher("lm741-7seg-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewCustomICStore(nil, cipher)
+	defStore := NewComponentDefinitionStore(nil)
+	ctx := context.Background()
+
+	_, err = store.PublishIC(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		DisplayName: "LM741 Op-Amp",
+		Category:    "analog",
+		Visibility:  "public_open",
+		Ports: []CustomICPort{
+			{Name: "IN+", Direction: "in", Side: "left", Order: 0},
+			{Name: "IN-", Direction: "in", Side: "left", Order: 1},
+			{Name: "V+", Direction: "in", Side: "top", Order: 0},
+			{Name: "V-", Direction: "in", Side: "bottom", Order: 0},
+			{Name: "OUT", Direction: "out", Side: "right", Order: 0},
+		},
+		Internal: CustomICInternal{
+			Components: json.RawMessage(`[{"id":"Q1","definitionId":"bjt_npn"}]`),
+			Wires:      json.RawMessage(`[]`),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"7-Segment Display (CC)", "7-Segment Display (CA)"} {
+		_, err = store.PublishIC(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+			DisplayName: name,
+			Category:    "display",
+			Visibility:  "public_open",
+			Ports:       []CustomICPort{{Name: "a", Direction: "in", Side: "left", Order: 0}, {Name: "COM", Direction: "inout", Side: "bottom", Order: 0}},
+			Internal:    CustomICInternal{Components: json.RawMessage(`[{"id":"LED_A","definitionId":"led"}]`), Wires: json.RawMessage(`[]`)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r := gin.New()
+	registerCatalogRoute(r, store, defStore, nil)
+
+	for _, slug := range []string{"lm741", "opamp", "lm741_opamp", "seven_segment_cc", "seven_segment_ca"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/catalog/"+slug+"/internals", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("/api/catalog/%s/internals expected 200, got %d: %s", slug, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestComponentDefinitionMergeAndValidate(t *testing.T) {
 	ds := NewComponentDefinitionStore(nil)
 

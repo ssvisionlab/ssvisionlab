@@ -696,7 +696,7 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 		defID := strings.ToLower(strings.TrimSpace(strField(c, "definitionId")))
 		ctype := strings.ToLower(strings.TrimSpace(strField(c, "type")))
 		switch defID {
-		case "mosfet_n", "mosfet_p", "bjt_npn", "bjt_pnp":
+		case "mosfet_n", "mosfet_p", "bjt_npn", "bjt_pnp", "led", "diode", "zener_diode":
 			hasLevel0Transistor = true
 		case "custom_ic":
 			if strings.TrimSpace(strField(c, "icId")) != "" || strings.TrimSpace(strField(c, "refSlug")) != "" {

@@ -231,7 +231,64 @@ func catalogLevels() map[string]string {
 		"2:1 Multiplexer":             "L3",
 		"Voltage Divider (1:2)":       "L1 (Passive)",
 		"RC Low-Pass Filter":          "L1 (Passive)",
+		"7-Segment Display (CC)":      "L1 (LED)",
+		"7-Segment Display (CA)":      "L1 (LED)",
 		"Protected Logic Core (Demo)": "L3 (Locked)",
+	}
+}
+
+func buildSevenSegmentIC(displayName, description string, commonCathode bool) api.PublishCustomICRequest {
+	segs := []struct {
+		name string
+		led  string
+		y    int
+	}{
+		{"a", "LED_A", 80},
+		{"b", "LED_B", 120},
+		{"c", "LED_C", 160},
+		{"d", "LED_D", 200},
+		{"e", "LED_E", 240},
+		{"f", "LED_F", 280},
+		{"g", "LED_G", 320},
+		{"dp", "LED_DP", 360},
+	}
+	comSide := "bottom"
+	comY := 400
+	if !commonCathode {
+		comSide = "top"
+		comY = 40
+	}
+	ports := make([]api.CustomICPort, 0, 9)
+	comps := make([]map[string]any, 0, 17)
+	wires := make([]map[string]any, 0, 16)
+	for i, s := range segs {
+		ports = append(ports, api.CustomICPort{Name: s.name, Direction: "in", Side: "left", Order: i})
+		comps = append(comps,
+			portComp("p_"+s.name, s.name, "in", "left", i, 80, s.y),
+			primComp(s.led, "led", 260, s.y, 0, map[string]any{"vf": 2.0, "rOn": 15.0, "label": s.led}),
+		)
+		if commonCathode {
+			wires = append(wires,
+				wire("w_"+s.name+"_in", "p_"+s.name, "1", s.led, "A", [][2]int{{80, s.y}, {220, s.y}}),
+				wire("w_"+s.name+"_com", s.led, "K", "p_COM", "1", [][2]int{{300, s.y}, {400, s.y}, {400, comY}}),
+			)
+		} else {
+			wires = append(wires,
+				wire("w_"+s.name+"_in", "p_"+s.name, "1", s.led, "K", [][2]int{{80, s.y}, {220, s.y}}),
+				wire("w_"+s.name+"_com", s.led, "A", "p_COM", "1", [][2]int{{300, s.y}, {400, s.y}, {400, comY}}),
+			)
+		}
+	}
+	ports = append(ports, api.CustomICPort{Name: "COM", Direction: "inout", Side: comSide, Order: 0})
+	comps = append(comps, portComp("p_COM", "COM", "inout", comSide, 0, 400, comY))
+	return api.PublishCustomICRequest{
+		DisplayName: displayName,
+		Category:    "display",
+		Description: description,
+		Visibility:  "public_open",
+		AuthorName:  officialAuthorName,
+		Ports:       ports,
+		Internal:    buildInternal(comps, wires),
 	}
 }
 
@@ -860,6 +917,9 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				},
 			),
 		},
+		// ==================== LEVEL 1: 7-SEGMENT DISPLAYS (8x LED) ====================
+		buildSevenSegmentIC("7-Segment Display (CC)", "Common Cathode 5161AS 7-segment display built from 8 Level-0 LED primitives (all cathodes tied to COM pins 3 & 8).", true),
+		buildSevenSegmentIC("7-Segment Display (CA)", "Common Anode 5161BS 7-segment display built from 8 Level-0 LED primitives (all anodes tied to COM pins 3 & 8).", false),
 		{
 			DisplayName: "Protected Logic Core (Demo)",
 			Category:    "digital",

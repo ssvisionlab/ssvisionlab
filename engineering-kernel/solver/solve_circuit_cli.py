@@ -1427,10 +1427,11 @@ def compute_dmm(mna_comps, mna_out, dmm_cfg, diode_specs, freq_hz=0.0):
     }
 
 
-def compute_diagnostics(mna_comps, mna_out, fuse_ratings=None, power_ratings=None):
+def compute_diagnostics(mna_comps, mna_out, fuse_ratings=None, power_ratings=None, diode_specs=None, raw_comps=None):
     """Return structured fault diagnostics: missing_ground, floating_node, short_circuit, overcurrent, power_exceeded."""
     fuse_ratings = fuse_ratings or {}
     power_ratings = power_ratings or {}
+    diode_specs = diode_specs or {}
     diags = []
 
     nodes = set()
@@ -1440,6 +1441,32 @@ def compute_diagnostics(mna_comps, mna_out, fuse_ratings=None, power_ratings=Non
         nodes.update([n1, n2])
         degree[n1] = degree.get(n1, 0) + 1
         degree[n2] = degree.get(n2, 0) + 1
+
+    # Warn if an LM741 / opamp instance leaves V+ (Pin 7) or V- (Pin 4) floating.
+    for rc in (raw_comps or []):
+        rt = str(rc.get("type") or rc.get("definitionId") or "").lower()
+        ic_ref = str(rc.get("icId") or rc.get("refSlug") or "").lower()
+        if rt in ("opamp", "lm741", "lm741_opamp") or ic_ref in ("opamp", "lm741", "lm741_opamp"):
+            pb = rc.get("portBindings") if isinstance(rc.get("portBindings"), dict) else {}
+            vp = _norm_node(rc.get("v_pos", pb.get("V+", ""))) if (rc.get("v_pos") or pb.get("V+")) else ""
+            vm = _norm_node(rc.get("v_neg", pb.get("V-", ""))) if (rc.get("v_neg") or pb.get("V-")) else ""
+            cid = str(rc.get("id", "U_OPAMP"))
+            if not vp or (vp != "0" and degree.get(vp, 0) < 2):
+                diags.append({
+                    "code": "floating_node",
+                    "severity": "warning",
+                    "componentId": cid,
+                    "nodeId": vp or "V+",
+                    "message": f"LM741 '{cid}' supply pin V+ (Pin 7) is floating or unconnected.",
+                })
+            if not vm or (vm != "0" and degree.get(vm, 0) < 2):
+                diags.append({
+                    "code": "floating_node",
+                    "severity": "warning",
+                    "componentId": cid,
+                    "nodeId": vm or "V-",
+                    "message": f"LM741 '{cid}' supply pin V- (Pin 4) is floating or unconnected.",
+                })
 
     if "0" not in nodes:
         diags.append({
@@ -1472,7 +1499,14 @@ def compute_diagnostics(mna_comps, mna_out, fuse_ratings=None, power_ratings=Non
                     "componentId": bid,
                     "message": f"Voltage source '{bid}' is sourcing {fmt_si(i_mag, 'A')} (possible short circuit).",
                 })
-            if bid in fuse_ratings and i_mag > fuse_ratings[bid]:
+            if bid in diode_specs and diode_specs[bid].get("type") == "led" and i_mag > 0.025:
+                diags.append({
+                    "code": "overcurrent",
+                    "severity": "error",
+                    "componentId": bid,
+                    "message": f"LED '{bid}' current {fmt_si(i_mag, 'A')} exceeds 25 mA safe limit (add a series resistor).",
+                })
+            elif bid in fuse_ratings and i_mag > fuse_ratings[bid]:
                 diags.append({
                     "code": "overcurrent",
                     "severity": "error",
@@ -1669,7 +1703,7 @@ def main():
             out["transient"] = solve_transient(mna_comps, wf_sources, dur, sc, probes)
         if dmm_cfg is not None:
             out["dmmResult"] = compute_dmm(mna_comps, out, dmm_cfg, diode_specs, freq_hz=solve_freq)
-        out["diagnostics"] = compute_diagnostics(mna_comps, out, fuse_ratings=fuse_ratings, power_ratings=power_ratings)
+        out["diagnostics"] = compute_diagnostics(mna_comps, out, fuse_ratings=fuse_ratings, power_ratings=power_ratings, diode_specs=diode_specs, raw_comps=raw_comps)
         out["warnings"] = warns
 
     out["storyboard"] = build_storyboard(analysis, out)

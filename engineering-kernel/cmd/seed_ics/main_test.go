@@ -8,8 +8,8 @@ import (
 
 func TestStarterCatalogGeometryAndNames(t *testing.T) {
 	catalog := buildStarterCatalog()
-	if len(catalog) != 18 {
-		t.Fatalf("expected 18 starter ICs, got %d", len(catalog))
+	if len(catalog) != 20 {
+		t.Fatalf("expected 20 starter ICs, got %d", len(catalog))
 	}
 
 	requiredNames := map[string]bool{
@@ -27,6 +27,8 @@ func TestStarterCatalogGeometryAndNames(t *testing.T) {
 		"Half Adder":                  true,
 		"Full Adder":                  true,
 		"2-to-4 Decoder":              true,
+		"7-Segment Display (CC)":      true,
+		"7-Segment Display (CA)":      true,
 		"Protected Logic Core (Demo)": true,
 	}
 

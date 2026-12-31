@@ -21,6 +21,7 @@ engineering-kernel
 # Runtime & job data directories
 jobs/
 data/
+datasheets/
 *.db
 *.sqlite*
 
