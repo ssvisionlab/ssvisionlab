@@ -76,8 +76,8 @@ func CORS(allowedOrigins []string) gin.HandlerFunc {
 			c.Header("Vary", "Origin")
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Access-Control-Allow-Credentials", "true")
-			c.Header("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, X-Request-ID, X-Device-ID, X-Device-Id, X-User-API-Key, X-User-Api-Key")
-			c.Header("Access-Control-Expose-Headers", "X-Device-Id, X-Request-ID")
+			c.Header("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, If-None-Match, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, X-Request-ID, X-Device-ID, X-Device-Id, X-User-API-Key, X-User-Api-Key")
+			c.Header("Access-Control-Expose-Headers", "ETag, X-Device-Id, X-Request-ID")
 			c.Header("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE, MOVE")
 		}
 
