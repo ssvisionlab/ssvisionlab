@@ -3,6 +3,7 @@ package services
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"ssvisionlab/engineering-kernel/internal/domain"
 	"ssvisionlab/engineering-kernel/internal/engineering/parser"
+	"ssvisionlab/engineering-kernel/internal/infrastructure/cleanup"
 	"ssvisionlab/engineering-kernel/internal/infrastructure/filesystem"
 
 	"github.com/google/uuid"
@@ -69,11 +71,70 @@ type SessionProjectManager struct {
 	activeProjectID string
 	sandbox         *filesystem.Sandbox
 	broadcaster     Broadcaster
+	metadataStore   *ProjectMetadataStore
 
 	BuildManager    *BuildManager
 	LogManager      *LogManager
 	ReportManager   *ReportManager
 	WaveformManager *WaveformManager
+}
+
+// AttachMetadataStore enables durable persistence & startup rehydration of
+// project metadata and ownership maps (PostgreSQL in production, local manifest in dev).
+func (pm *SessionProjectManager) AttachMetadataStore(store *ProjectMetadataStore) {
+	pm.mutex.Lock()
+	defer pm.mutex.Unlock()
+	pm.metadataStore = store
+}
+
+// Rehydrate restores persisted projects and ownership mappings into memory on startup.
+func (pm *SessionProjectManager) Rehydrate(ctx context.Context) error {
+	pm.mutex.Lock()
+	store := pm.metadataStore
+	pm.mutex.Unlock()
+	if store == nil {
+		return nil
+	}
+	records, err := store.LoadAll(ctx)
+	if err != nil {
+		return err
+	}
+	pm.mutex.Lock()
+	defer pm.mutex.Unlock()
+	for _, rec := range records {
+		if rec.ProjectID == "" {
+			continue
+		}
+		if pm.projects[rec.ProjectID] == nil {
+			pm.projects[rec.ProjectID] = &SessionProject{
+				ID: rec.ProjectID,
+				Metadata: SessionProjectMetadata{
+					Name:         rec.Name,
+					CreatedTime:  rec.CreatedAt,
+					LastModified: rec.LastAccessedAt,
+				},
+			}
+		}
+		if rec.OwnerID != "" {
+			pm.projectOwners[rec.ProjectID] = rec.OwnerID
+		}
+	}
+	return nil
+}
+
+func (pm *SessionProjectManager) touchActivityNoLock(projectID string) {
+	now := time.Now().UTC()
+	if proj := pm.projects[projectID]; proj != nil {
+		proj.Metadata.LastModified = now
+	}
+	if pm.sandbox != nil {
+		if projDir, err := pm.sandbox.ResolvePath(filepath.Join("projects", projectID)); err == nil {
+			_ = cleanup.TouchProjectActivity(projDir, now)
+		}
+	}
+	if pm.metadataStore != nil {
+		_ = pm.metadataStore.Touch(context.Background(), projectID, now)
+	}
 }
 
 // NewSessionProjectManager initializes the SessionProjectManager.
@@ -218,6 +279,16 @@ func (pm *SessionProjectManager) CreateProject(name string, example string) (*do
 			_ = pm.sandbox.WriteFile(subPath, f.Content)
 		}
 	}
+	pm.touchActivityNoLock(project.ID)
+	if pm.metadataStore != nil {
+		_ = pm.metadataStore.Upsert(context.Background(), ProjectMetadataRecord{
+			ProjectID:      project.ID,
+			OwnerID:        pm.projectOwners[project.ID],
+			Name:           project.Metadata.Name,
+			CreatedAt:      project.Metadata.CreatedTime,
+			LastAccessedAt: project.Metadata.LastModified,
+		})
+	}
 
 	return &domain.Project{
 		ID:        project.ID,
@@ -324,6 +395,9 @@ func (pm *SessionProjectManager) DeleteProject(id string) error {
 	if pm.activeProjectID == id {
 		pm.activeProjectID = ""
 	}
+	if pm.metadataStore != nil {
+		_ = pm.metadataStore.Delete(context.Background(), id)
+	}
 	return nil
 }
 
@@ -413,6 +487,16 @@ func (pm *SessionProjectManager) SetProjectOwner(projectID, userID string) error
 		return fmt.Errorf("project owner cannot be changed")
 	}
 	pm.projectOwners[projectID] = userID
+	if pm.metadataStore != nil {
+		proj := pm.projects[projectID]
+		_ = pm.metadataStore.Upsert(context.Background(), ProjectMetadataRecord{
+			ProjectID:      projectID,
+			OwnerID:        userID,
+			Name:           proj.Metadata.Name,
+			CreatedAt:      proj.Metadata.CreatedTime,
+			LastAccessedAt: proj.Metadata.LastModified,
+		})
+	}
 	return nil
 }
 
@@ -529,6 +613,7 @@ func (pm *SessionProjectManager) WriteFile(projectID, path string, content []byt
 	subPath := filepath.Join("projects", projectID, "workspace", path)
 	err := pm.sandbox.WriteFile(subPath, content)
 	if err == nil {
+		pm.touchActivityNoLock(projectID)
 		pm.broadcaster.Broadcast("project.modified", project.ID)
 	}
 	return err

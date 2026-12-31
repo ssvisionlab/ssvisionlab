@@ -3,10 +3,16 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"ssvisionlab/engineering-kernel/internal/domain"
 )
+
+const DefaultMaxQueuedJobs = 100
+
+// ErrQueueFull is returned by TrySubmit when the scheduler queue is at capacity.
+var ErrQueueFull = errors.New("scheduler queue is full")
 
 // Task represents a runnable unit of work wrapped in a job context.
 type Task struct {
@@ -22,15 +28,34 @@ type Scheduler struct {
 	activeTasks    map[string]*Task
 	queue          []*Task
 	maxConcurrency int
+	maxQueueSize   int
 	runningCount   int
 }
 
-// New creates a new Scheduler instance.
+// New creates a new Scheduler instance with validated concurrency (>= 1) and
+// the default bounded queue size (DefaultMaxQueuedJobs).
 func New(maxConcurrency int) *Scheduler {
+	return NewWithQueueLimit(maxConcurrency, DefaultMaxQueuedJobs)
+}
+
+// NewWithQueueLimit creates a Scheduler with explicit worker and queue caps.
+func NewWithQueueLimit(maxConcurrency, maxQueueSize int) *Scheduler {
+	if maxConcurrency <= 0 {
+		maxConcurrency = 1
+	}
+	if maxQueueSize <= 0 {
+		maxQueueSize = DefaultMaxQueuedJobs
+	}
 	return &Scheduler{
 		activeTasks:    make(map[string]*Task),
 		maxConcurrency: maxConcurrency,
+		maxQueueSize:   maxQueueSize,
 	}
+}
+
+// MaxConcurrency returns the validated worker concurrency limit.
+func (s *Scheduler) MaxConcurrency() int {
+	return s.maxConcurrency
 }
 
 // GetQueueMetrics returns the number of active (running) and queued tasks.
@@ -40,15 +65,25 @@ func (s *Scheduler) GetQueueMetrics() (active int, queued int) {
 	return s.runningCount, len(s.queue)
 }
 
-// Submit enqueues a task for asynchronous execution.
-func (s *Scheduler) Submit(task *Task) {
+// TrySubmit enqueues a task if capacity permits, returning ErrQueueFull otherwise.
+func (s *Scheduler) TrySubmit(task *Task) error {
 	s.mu.Lock()
+	if s.runningCount >= s.maxConcurrency && len(s.queue) >= s.maxQueueSize {
+		s.mu.Unlock()
+		return ErrQueueFull
+	}
 	task.Job.Status = domain.StatusQueued
 	s.queue = append(s.queue, task)
 	s.activeTasks[task.Job.ID] = task
 	s.mu.Unlock()
 
 	s.processQueue()
+	return nil
+}
+
+// Submit enqueues a task for asynchronous execution.
+func (s *Scheduler) Submit(task *Task) {
+	_ = s.TrySubmit(task)
 }
 
 // Cancel interrupts a queued or currently executing task.
@@ -61,7 +96,9 @@ func (s *Scheduler) Cancel(jobID string) bool {
 		return false
 	}
 
-	task.Cancel()
+	if task.Cancel != nil {
+		task.Cancel()
+	}
 	task.Job.Status = domain.StatusCancelled
 
 	// Remove from queue if it hasn't started running yet

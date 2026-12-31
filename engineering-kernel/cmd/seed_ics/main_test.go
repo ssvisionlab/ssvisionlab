@@ -8,15 +8,30 @@ import (
 
 func TestStarterCatalogGeometryAndNames(t *testing.T) {
 	catalog := buildStarterCatalog()
-	if len(catalog) != 9 {
-		t.Fatalf("expected 9 starter ICs, got %d", len(catalog))
+	if len(catalog) != 18 {
+		t.Fatalf("expected 18 starter ICs, got %d", len(catalog))
 	}
 
-	foundProtected := false
+	requiredNames := map[string]bool{
+		"CMOS NOT":                    true,
+		"CMOS NAND":                   true,
+		"CMOS NOR":                    true,
+		"LM741 Op-Amp":                true,
+		"AND Gate":                    true,
+		"OR Gate":                     true,
+		"XOR Gate":                    true,
+		"555 Timer":                   true,
+		"SR Latch (NOR)":              true,
+		"SR Latch (NAND)":             true,
+		"D Latch":                     true,
+		"Half Adder":                  true,
+		"Full Adder":                  true,
+		"2-to-4 Decoder":              true,
+		"Protected Logic Core (Demo)": true,
+	}
+
 	for _, ic := range catalog {
-		if ic.DisplayName == "Protected Logic Core (Demo)" {
-			foundProtected = true
-		}
+		delete(requiredNames, ic.DisplayName)
 
 		var comps []struct {
 			ID string `json:"id"`
@@ -65,7 +80,7 @@ func TestStarterCatalogGeometryAndNames(t *testing.T) {
 		}
 	}
 
-	if !foundProtected {
-		t.Fatal(`expected "Protected Logic Core (Demo)" in starter catalog`)
+	if len(requiredNames) > 0 {
+		t.Fatalf("missing required hierarchical official ICs: %v", requiredNames)
 	}
 }

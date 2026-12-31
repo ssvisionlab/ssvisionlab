@@ -13,24 +13,26 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"ssvisionlab/engineering-kernel/internal/middleware"
 )
 
 const (
 	maxBlackboxBodyBytes = 4 << 20
-	blackboxSolveTimeout = 6 * time.Second
+	blackboxSolveTimeout = 10 * time.Second
 )
 
 type simulateComponent map[string]any
 
 type simulateCircuitPayload struct {
-	Analysis         string              `json:"analysis"`
-	FreqHz           float64             `json:"freq_hz"`
-	Port             []string            `json:"port,omitempty"`
-	IncludeRealWorld bool                `json:"include_real_world,omitempty"`
-	Netlist          *simulateNetlist    `json:"netlist,omitempty"`
-	Project          *simulateNetlist    `json:"project,omitempty"`
-	Gates            json.RawMessage     `json:"gates,omitempty"`
-	Inputs           json.RawMessage     `json:"inputs,omitempty"`
+	Analysis         json.RawMessage  `json:"analysis,omitempty"`
+	FreqHz           float64          `json:"freq_hz"`
+	Port             []string         `json:"port,omitempty"`
+	IncludeRealWorld bool             `json:"include_real_world,omitempty"`
+	DMM              json.RawMessage  `json:"dmm,omitempty"`
+	Netlist          *simulateNetlist `json:"netlist,omitempty"`
+	Project          *simulateNetlist `json:"project,omitempty"`
+	Gates            json.RawMessage  `json:"gates,omitempty"`
+	Inputs           json.RawMessage  `json:"inputs,omitempty"`
 }
 
 type simulateNetlist struct {
@@ -38,11 +40,11 @@ type simulateNetlist struct {
 	Wires      json.RawMessage     `json:"wires,omitempty"`
 }
 
-func registerSimulateBlackboxRoute(router *gin.Engine, store *CustomICStore, log *slog.Logger) {
-	router.POST("/api/simulate", simulateBlackboxHandler(store, log))
+func registerSimulateBlackboxRoute(router *gin.Engine, store *CustomICStore, defStore *ComponentDefinitionStore, log *slog.Logger) {
+	router.POST("/api/simulate", middleware.GzipResponse(), middleware.IPRateLimit(60, time.Minute), simulateBlackboxHandler(store, defStore, log))
 }
 
-func simulateBlackboxHandler(store *CustomICStore, log *slog.Logger) gin.HandlerFunc {
+func simulateBlackboxHandler(store *CustomICStore, defStore *ComponentDefinitionStore, log *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxBlackboxBodyBytes+1))
 		if err != nil {
@@ -59,16 +61,39 @@ func simulateBlackboxHandler(store *CustomICStore, log *slog.Logger) gin.Handler
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON payload"})
 			return
 		}
-		if strings.TrimSpace(req.Analysis) == "" {
-			req.Analysis = "mna"
+		if err := ValidateSolverComplexity(body); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if len(bytes.TrimSpace(req.Analysis)) == 0 {
+			req.Analysis = json.RawMessage(`"mna"`)
 		}
 
 		uid := requesterUserID(c)
 		lockedPrefixes := make([]string, 0)
 
-		// Resolve any public custom_ic components strictly on the server.
+		// Resolve any public custom_ic components and merge/validate componentId + paramOverrides strictly on the server.
 		resolveList := func(comps []simulateComponent) error {
 			for _, comp := range comps {
+				if defStore != nil {
+					if compID := strings.TrimSpace(strField(comp, "componentId")); compID != "" {
+						var overrides map[string]any
+						if ov, ok := comp["paramOverrides"].(map[string]any); ok {
+							overrides = ov
+						}
+						effective, mErr := defStore.MergeAndValidate(compID, overrides)
+						if mErr != nil {
+							return mErr
+						}
+						comp["properties"] = effective
+						if def, ok := defStore.Get(compID); ok {
+							comp["behaviorKey"] = def.BehaviorKey
+							if strField(comp, "type") == "" {
+								comp["type"] = def.ID
+							}
+						}
+					}
+				}
 				ctype := strings.ToLower(strings.TrimSpace(strField(comp, "type")))
 				defID := strings.ToLower(strings.TrimSpace(strField(comp, "definitionId")))
 				if ctype != "custom_ic" && defID != "custom_ic" {
@@ -142,6 +167,13 @@ func simulateBlackboxHandler(store *CustomICStore, log *slog.Logger) gin.Handler
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to serialize solver input"})
 			return
 		}
+
+		release, ok := acquireSolverSlot(c.Request.Context())
+		if !ok {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "solver is busy; please retry shortly"})
+			return
+		}
+		defer release()
 
 		scriptPath := resolveSolverScriptPath()
 		ctx, cancel := context.WithTimeout(c.Request.Context(), blackboxSolveTimeout)

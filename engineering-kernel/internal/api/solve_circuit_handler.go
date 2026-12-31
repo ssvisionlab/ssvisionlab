@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"ssvisionlab/engineering-kernel/internal/middleware"
 )
 
 const solveCircuitTimeout = 5 * time.Second
@@ -33,7 +34,7 @@ func resolveSolverScriptPath() string {
 }
 
 func registerSolveCircuitRoute(router *gin.Engine, log *slog.Logger) {
-	router.POST("/api/solve-circuit", solveCircuitHandler(log))
+	router.POST("/api/solve-circuit", middleware.IPRateLimit(60, time.Minute), solveCircuitHandler(log))
 }
 
 func solveCircuitHandler(log *slog.Logger) gin.HandlerFunc {
@@ -51,6 +52,17 @@ func solveCircuitHandler(log *slog.Logger) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON payload"})
 			return
 		}
+		if err := ValidateSolverComplexity(body); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		release, ok := acquireSolverSlot(c.Request.Context())
+		if !ok {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "solver is busy; please retry shortly"})
+			return
+		}
+		defer release()
 
 		scriptPath := resolveSolverScriptPath()
 		ctx, cancel := context.WithTimeout(c.Request.Context(), solveCircuitTimeout)

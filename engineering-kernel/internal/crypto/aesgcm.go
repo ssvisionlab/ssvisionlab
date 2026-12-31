@@ -1,19 +1,25 @@
 package crypto
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 )
 
-const gcmNonceSize = 12
+const (
+	gcmNonceSize         = 12
+	maxDecompressedBytes = 10 << 20 // 10 MB safety cap
+)
 
 // Cipher encrypts and decrypts payloads using AES-256-GCM.
 type Cipher struct {
@@ -107,4 +113,61 @@ func (c *Cipher) Decrypt(ciphertext []byte) ([]byte, error) {
 		return nil, fmt.Errorf("decrypt failed: %w", err)
 	}
 	return plaintext, nil
+}
+
+// EncryptJSONCompressed validates JSON, compresses with gzip.BestCompression,
+// and encrypts the compressed payload with AES-256-GCM.
+func (c *Cipher) EncryptJSONCompressed(rawJSON []byte) ([]byte, error) {
+	if !json.Valid(rawJSON) {
+		return nil, errors.New("cannot compress/encrypt invalid JSON")
+	}
+	var buf bytes.Buffer
+	gw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, fmt.Errorf("gzip.NewWriterLevel: %w", err)
+	}
+	if _, err := gw.Write(rawJSON); err != nil {
+		_ = gw.Close()
+		return nil, fmt.Errorf("gzip write: %w", err)
+	}
+	if err := gw.Close(); err != nil {
+		return nil, fmt.Errorf("gzip close: %w", err)
+	}
+	return c.Encrypt(buf.Bytes())
+}
+
+// DecryptJSONAuto decrypts with AES-256-GCM, transparently gunzips if the
+// Gzip magic header (0x1F, 0x8B) is present (with a 10 MB safety cap), or
+// passes through legacy uncompressed JSON rows directly. Always verifies valid JSON.
+func (c *Cipher) DecryptJSONAuto(ciphertext []byte) ([]byte, error) {
+	plain, err := c.Decrypt(ciphertext)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []byte
+	if len(plain) >= 2 && plain[0] == 0x1F && plain[1] == 0x8B {
+		gr, err := gzip.NewReader(bytes.NewReader(plain))
+		if err != nil {
+			return nil, fmt.Errorf("gzip.NewReader: %w", err)
+		}
+		defer gr.Close()
+
+		limited := io.LimitReader(gr, maxDecompressedBytes+1)
+		out, err = io.ReadAll(limited)
+		if err != nil {
+			return nil, fmt.Errorf("gunzip read: %w", err)
+		}
+		if len(out) > maxDecompressedBytes {
+			return nil, errors.New("decompressed netlist exceeds 10 MB safety limit")
+		}
+	} else {
+		// Legacy uncompressed row (e.g. starts with '{' or '[').
+		out = plain
+	}
+
+	if !json.Valid(out) {
+		return nil, errors.New("decrypted netlist is not valid JSON")
+	}
+	return out, nil
 }

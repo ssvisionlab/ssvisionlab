@@ -3,10 +3,29 @@
 .github
 .gitignore
 
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
 # Local development
 .idea
 .vscode
 
-# Build artifacts and dependencies
+# Build artifacts, local binaries, and dependencies
 build/
 vendor/
+server
+engineering-kernel
+
+# Runtime & job data directories
+jobs/
+data/
+*.db
+*.sqlite*
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/

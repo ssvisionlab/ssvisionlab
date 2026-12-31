@@ -2,8 +2,10 @@ package api
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -244,7 +246,8 @@ func TestIPRateLimitMiddleware(t *testing.T) {
 
 func TestCatalogEndpointAndETag304(t *testing.T) {
 	r := gin.New()
-	registerCatalogRoute(r, nil, nil)
+	defStore := NewComponentDefinitionStore(nil)
+	registerCatalogRoute(r, nil, defStore, nil)
 
 	req1 := httptest.NewRequest(http.MethodGet, "/api/catalog", nil)
 	w1 := httptest.NewRecorder()
@@ -293,5 +296,146 @@ func TestCatalogEndpointAndETag304(t *testing.T) {
 	r.ServeHTTP(w2, req2)
 	if w2.Code != http.StatusNotModified {
 		t.Fatalf("expected 304 Not Modified, got %d", w2.Code)
+	}
+}
+
+func TestCatalogInternalsEndpointAndLocked403(t *testing.T) {
+	cipher, err := crypto.NewDevFallbackCipher("catalog-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewCustomICStore(nil, cipher)
+	ctx := context.Background()
+
+	openIC, err := store.PublishIC(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		DisplayName: "CMOS NOT",
+		Category:    "digital",
+		Visibility:  "public_open",
+		Ports:       []CustomICPort{{Name: "A", Direction: "in", Side: "left", Order: 0}, {Name: "Y", Direction: "out", Side: "right", Order: 0}},
+		Internal:    CustomICInternal{Components: json.RawMessage(`[{"id":"MP1","definitionId":"mosfet_p"}]`), Wires: json.RawMessage(`[]`)},
+	})
+	if err != nil {
+		t.Fatalf("publish open official IC: %v", err)
+	}
+	lockedIC, err := store.PublishIC(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		DisplayName: "Protected Core",
+		Category:    "digital",
+		Visibility:  "public_locked",
+		Ports:       []CustomICPort{{Name: "A", Direction: "in", Side: "left", Order: 0}},
+		Internal:    CustomICInternal{Components: json.RawMessage(`[{"id":"MP1","definitionId":"mosfet_p"}]`), Wires: json.RawMessage(`[]`)},
+	})
+	if err != nil {
+		t.Fatalf("publish locked official IC: %v", err)
+	}
+
+	r := gin.New()
+	defStore := NewComponentDefinitionStore(nil)
+	registerCatalogRoute(r, store, defStore, nil)
+
+	// Open official IC by slug ("cmos_not") returns 200 with authorName + internal.
+	wSlug := httptest.NewRecorder()
+	r.ServeHTTP(wSlug, httptest.NewRequest(http.MethodGet, "/api/catalog/cmos_not/internals", nil))
+	if wSlug.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /api/catalog/cmos_not/internals, got %d: %s", wSlug.Code, wSlug.Body.String())
+	}
+	if !strings.Contains(wSlug.Body.String(), `"authorName"`) || !strings.Contains(wSlug.Body.String(), openIC.ID) {
+		t.Fatalf("unexpected internals payload: %s", wSlug.Body.String())
+	}
+
+	// Locked official IC returns 403 Forbidden to non-owner.
+	wLocked := httptest.NewRecorder()
+	r.ServeHTTP(wLocked, httptest.NewRequest(http.MethodGet, "/api/catalog/"+lockedIC.ID+"/internals", nil))
+	if wLocked.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for locked official IC internals, got %d", wLocked.Code)
+	}
+}
+
+func TestComponentDefinitionMergeAndValidate(t *testing.T) {
+	ds := NewComponentDefinitionStore(nil)
+
+	// Merges default powerRatingW=0.25 with override resistance=4700
+	eff, err := ds.MergeAndValidate("resistor", map[string]any{"resistance": 4700.0})
+	if err != nil {
+		t.Fatalf("expected valid merge, got %v", err)
+	}
+	if eff["resistance"] != 4700.0 || eff["powerRatingW"] != 0.25 {
+		t.Fatalf("unexpected effective params: %+v", eff)
+	}
+
+	// Rejects out-of-range wiper > 1.0
+	if _, err := ds.MergeAndValidate("potentiometer", map[string]any{"wiper": 1.5}); err == nil {
+		t.Fatal("expected bounds error for potentiometer wiper=1.5")
+	}
+
+	// Rejects wrong type
+	if _, err := ds.MergeAndValidate("resistor", map[string]any{"resistance": "not-a-number"}); err == nil {
+		t.Fatal("expected type error for string resistance")
+	}
+
+	// Rejects unknown componentId
+	if _, err := ds.MergeAndValidate("nonexistent_part", nil); err == nil {
+		t.Fatal("expected error for unknown componentId")
+	}
+}
+
+func TestGzipResponseMiddleware(t *testing.T) {
+	r := gin.New()
+	r.Use(middleware.GzipResponse())
+	r.GET("/big", func(c *gin.Context) {
+		c.Data(http.StatusOK, "application/json", []byte(`{"data":"`+strings.Repeat("ssvisionlab-", 200)+`"}`))
+	})
+	r.GET("/tiny", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	// Large response with Accept-Encoding: gzip must be compressed.
+	reqBig := httptest.NewRequest(http.MethodGet, "/big", nil)
+	reqBig.Header.Set("Accept-Encoding", "gzip")
+	wBig := httptest.NewRecorder()
+	r.ServeHTTP(wBig, reqBig)
+	if wBig.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatalf("expected Vary: Accept-Encoding, got %q", wBig.Header().Get("Vary"))
+	}
+	if wBig.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip Content-Encoding on big response, got %q", wBig.Header().Get("Content-Encoding"))
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(wBig.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip reader failed: %v", err)
+	}
+	decoded, err := io.ReadAll(gr)
+	_ = gr.Close()
+	if err != nil || !strings.Contains(string(decoded), "ssvisionlab-") {
+		t.Fatalf("decompressed payload mismatch: err=%v len=%d", err, len(decoded))
+	}
+
+	// Tiny response (< 1 KB) must NOT be compressed.
+	reqTiny := httptest.NewRequest(http.MethodGet, "/tiny", nil)
+	reqTiny.Header.Set("Accept-Encoding", "gzip")
+	wTiny := httptest.NewRecorder()
+	r.ServeHTTP(wTiny, reqTiny)
+	if wTiny.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("expected tiny response to skip gzip, got %q", wTiny.Header().Get("Content-Encoding"))
+	}
+	if wTiny.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatalf("expected Vary: Accept-Encoding on tiny response, got %q", wTiny.Header().Get("Vary"))
+	}
+}
+
+func TestValidateSolverComplexity(t *testing.T) {
+	// Normal circuit passes
+	okBody := []byte(`{"analysis":{"mode":"transient","sampleCount":2000},"netlist":{"components":[{"id":"R1"}],"wires":[]}}`)
+	if err := ValidateSolverComplexity(okBody); err != nil {
+		t.Fatalf("expected valid circuit to pass, got %v", err)
+	}
+	// sampleCount > 2000 rejected
+	badSamples := []byte(`{"analysis":{"mode":"transient","sampleCount":2001},"netlist":{"components":[{"id":"R1"}]}}`)
+	if err := ValidateSolverComplexity(badSamples); err == nil {
+		t.Fatal("expected error for sampleCount > 2000")
+	}
+	// components > 500 rejected
+	manyComps := `{"netlist":{"components":[` + strings.TrimSuffix(strings.Repeat(`{},`, 501), ",") + `]}}`
+	if err := ValidateSolverComplexity([]byte(manyComps)); err == nil {
+		t.Fatal("expected error for components > 500")
 	}
 }

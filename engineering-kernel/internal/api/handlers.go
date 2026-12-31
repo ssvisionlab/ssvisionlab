@@ -145,13 +145,14 @@ func RegisterBackendV2Routes(
 	log *slog.Logger,
 	quotaStore *QuotaStore,
 	customICStore *CustomICStore,
+	defStore *ComponentDefinitionStore,
 	isProduction bool,
 ) {
-	registerCatalogRoute(router, customICStore, log)
+	registerCatalogRoute(router, customICStore, defStore, log)
 	registerExplainCircuitRoute(router, log, quotaStore)
 	registerAuthGoogleExchangeRoute(router, quotaStore, isProduction)
 	registerCustomICRoutes(router, customICStore, log)
-	registerSimulateBlackboxRoute(router, customICStore, log)
+	registerSimulateBlackboxRoute(router, customICStore, defStore, log)
 }
 
 func getBuildHistory(s services.BuildService) gin.HandlerFunc {

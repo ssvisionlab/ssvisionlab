@@ -165,9 +165,9 @@ func (s *CustomICStore) OverwriteVersion1(ctx context.Context, icID string, req 
 	if err != nil {
 		return nil, err
 	}
-	internalEnc, err := s.cipher.Encrypt(internalPlain)
+	internalEnc, err := s.cipher.EncryptJSONCompressed(internalPlain)
 	if err != nil {
-		return nil, fmt.Errorf("encrypt internal netlist: %w", err)
+		return nil, fmt.Errorf("compress/encrypt internal netlist: %w", err)
 	}
 	category := strings.TrimSpace(req.Category)
 	if category == "" {
@@ -255,9 +255,9 @@ func (s *CustomICStore) Publish(ctx context.Context, authorID, authorName string
 	if err != nil {
 		return nil, err
 	}
-	internalEnc, err := s.cipher.Encrypt(internalPlain)
+	internalEnc, err := s.cipher.EncryptJSONCompressed(internalPlain)
 	if err != nil {
-		return nil, fmt.Errorf("encrypt internal netlist: %w", err)
+		return nil, fmt.Errorf("compress/encrypt internal netlist: %w", err)
 	}
 
 	category := strings.TrimSpace(req.Category)
@@ -523,9 +523,9 @@ func (s *CustomICStore) ResolveVersion(ctx context.Context, icID string, version
 	if err := json.Unmarshal(portsRaw, &resolved.Ports); err != nil {
 		return nil, fmt.Errorf("decode ports_json: %w", err)
 	}
-	plain, err := s.cipher.Decrypt(internalEnc)
+	plain, err := s.cipher.DecryptJSONAuto(internalEnc)
 	if err != nil {
-		return nil, fmt.Errorf("decrypt internal_netlist_enc: %w", err)
+		return nil, fmt.Errorf("decrypt/decompress internal_netlist_enc: %w", err)
 	}
 	if err := json.Unmarshal(plain, &resolved.Internal); err != nil {
 		return nil, fmt.Errorf("decode internal netlist: %w", err)
@@ -688,6 +688,29 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 		return allKnown && len(logicGates) >= 2
 	}
 
+	// 1b. Recognize valid hierarchical subcircuit ICs (referencing lower-level official ICs)
+	// and Level 0 transistor-level ICs (mosfet_p/mosfet_n/bjt_npn/bjt_pnp).
+	hasLevel0Transistor := false
+	hasSubICRef := false
+	for _, c := range comps {
+		defID := strings.ToLower(strings.TrimSpace(strField(c, "definitionId")))
+		ctype := strings.ToLower(strings.TrimSpace(strField(c, "type")))
+		switch defID {
+		case "mosfet_n", "mosfet_p", "bjt_npn", "bjt_pnp":
+			hasLevel0Transistor = true
+		case "custom_ic":
+			if strings.TrimSpace(strField(c, "icId")) != "" || strings.TrimSpace(strField(c, "refSlug")) != "" {
+				hasSubICRef = true
+			}
+		}
+		if ctype == "custom_ic" && (strings.TrimSpace(strField(c, "icId")) != "" || strings.TrimSpace(strField(c, "refSlug")) != "") {
+			hasSubICRef = true
+		}
+	}
+	if (hasLevel0Transistor || hasSubICRef) && len(ports) >= 1 {
+		return true
+	}
+
 	// 2. Analog circuit check: try direct MNA first.
 	directPayload := map[string]any{
 		"analysis": "mna",
@@ -815,9 +838,9 @@ func runSolverSanityCheck(ctx context.Context, internal CustomICInternal) bool {
 func registerCustomICRoutes(router *gin.Engine, store *CustomICStore, log *slog.Logger) {
 	grp := router.Group("/api/custom-ics")
 	// Per-IP rate limit on public list/search endpoints to prevent bulk library scraping.
-	grp.GET("", middleware.IPRateLimit(60, time.Minute), listCustomICsHandler(store, log))
+	grp.GET("", middleware.GzipResponse(), middleware.IPRateLimit(60, time.Minute), listCustomICsHandler(store, log))
 	grp.POST("/publish", publishCustomICHandler(store, log))
-	grp.GET("/:id/internals", getCustomICInternalsHandler(store))
+	grp.GET("/:id/internals", middleware.GzipResponse(), getCustomICInternalsHandler(store))
 	grp.POST("/:id/fork", forkCustomICHandler(store))
 	grp.POST("/:id/star", starCustomICHandler(store))
 }

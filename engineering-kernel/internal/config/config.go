@@ -25,7 +25,14 @@ type Config struct {
 // New creates a new Config struct and loads values from environment variables.
 func New() *Config {
 	port := getEnv("PORT", "8080")
-	env := getEnv("ENV", "development")
+	// Honor explicit APP_ENV or GO_ENV first, falling back to ENV / development.
+	env := strings.ToLower(strings.TrimSpace(getEnv("APP_ENV", "")))
+	if env == "" {
+		env = strings.ToLower(strings.TrimSpace(getEnv("GO_ENV", "")))
+	}
+	if env == "" {
+		env = strings.ToLower(strings.TrimSpace(getEnv("ENV", "development")))
+	}
 
 	// Define the workspace root directory.
 	// Render deployments can mount a persistent disk at /data or custom folder.

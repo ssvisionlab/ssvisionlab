@@ -146,6 +146,96 @@ func defaultCatalogPrimitives() []CatalogPrimitive {
 // official multi-pin digital & analog ICs. NEVER put internal subcircuits here.
 func builtinOfficialICs() []CatalogOfficialIC {
 	return []CatalogOfficialIC{
+		// Level 1: CMOS Gates (from mosfet_p + mosfet_n) & Transistor Op-Amp (LM741)
+		{
+			ID: "cmos_not", DisplayName: "CMOS NOT", Category: "digital", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+				{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true},
+			},
+			DefaultParams: map[string]any{"level": 1},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "cmos_nand", DisplayName: "CMOS NAND", Category: "digital", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+				{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true},
+			},
+			DefaultParams: map[string]any{"level": 1},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "cmos_nor", DisplayName: "CMOS NOR", Category: "digital", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+				{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0, Inverted: true},
+			},
+			DefaultParams: map[string]any{"level": 1},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "lm741_opamp", DisplayName: "LM741 Op-Amp", Category: "analog", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "IN+", Direction: "in", Side: "left", Order: 0},
+				{Name: "IN-", Direction: "in", Side: "left", Order: 1},
+				{Name: "V+", Direction: "in", Side: "top", Order: 0},
+				{Name: "V-", Direction: "in", Side: "bottom", Order: 0},
+				{Name: "OUT", Direction: "out", Side: "right", Order: 0},
+			},
+			DefaultParams: map[string]any{"level": 1, "compensationCapPf": 30},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		// Level 2: Composite Gates
+		{
+			ID: "and_gate", DisplayName: "AND Gate", Category: "digital", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			DefaultParams: map[string]any{"level": 2},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "or_gate", DisplayName: "OR Gate", Category: "digital", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			DefaultParams: map[string]any{"level": 2},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "xor_gate", DisplayName: "XOR Gate", Category: "digital", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			DefaultParams: map[string]any{"level": 2},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
+		{
+			ID: "sr_latch_nor", DisplayName: "SR Latch (NOR)", Category: "sequential", RenderType: "ic_box",
+			Ports: []CatalogPort{
+				{Name: "S", Direction: "in", Side: "left", Order: 0},
+				{Name: "R", Direction: "in", Side: "left", Order: 1},
+				{Name: "Q", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q_bar", Direction: "out", Side: "right", Order: 1, Inverted: true},
+			},
+			DefaultParams: map[string]any{"level": 3},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
 		{
 			ID: "d_latch", DisplayName: "D Latch", Category: "sequential", RenderType: "ic_box",
 			Ports: []CatalogPort{
@@ -410,13 +500,56 @@ func officialICDisplayNameBySlug(slug string) string {
 	return ""
 }
 
-func registerCatalogRoute(router *gin.Engine, store *CustomICStore, log *slog.Logger) {
-	router.GET("/api/catalog", middleware.IPRateLimit(120, time.Minute), catalogHandler(store, log))
+func registerCatalogRoute(router *gin.Engine, store *CustomICStore, defStore *ComponentDefinitionStore, log *slog.Logger) {
+	router.GET("/api/catalog", middleware.GzipResponse(), middleware.IPRateLimit(120, time.Minute), catalogHandler(store, defStore, log))
+	router.GET("/api/catalog/:id/internals", middleware.GzipResponse(), middleware.IPRateLimit(120, time.Minute), catalogInternalsHandler(store))
 }
 
-func catalogHandler(store *CustomICStore, log *slog.Logger) gin.HandlerFunc {
+// catalogInternalsHandler serves the same JSON contract as GET /api/custom-ics/:id/internals
+// for official catalog ICs (accepting either DB UUID or catalog slug such as "cmos_nand",
+// "lm741_opamp", "timer_555", "half_adder", "full_adder"). Still blocks public_locked ICs.
+func catalogInternalsHandler(store *CustomICStore) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		primitives := defaultCatalogPrimitives()
+		if store == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "catalog store unavailable"})
+			return
+		}
+		icID := strings.TrimSpace(c.Param("id"))
+		resolved, err := store.ResolveVersion(c.Request.Context(), icID, 0)
+		if err != nil {
+			if displayName := officialICDisplayNameBySlug(icID); displayName != "" {
+				if dbID, found, fErr := store.FindByAuthorAndName(c.Request.Context(), OfficialCatalogAuthorID, displayName); fErr == nil && found {
+					resolved, err = store.ResolveVersion(c.Request.Context(), dbID, 0)
+				}
+			}
+		}
+		if err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "official IC internals not found"})
+			return
+		}
+		uid := requesterUserID(c)
+		if resolved.Visibility == "public_locked" && (uid == "" || uid != resolved.AuthorID) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "internals are locked for this official IC"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"id":         resolved.ID,
+			"version":    resolved.Version,
+			"authorName": resolved.AuthorName,
+			"ports":      resolved.Ports,
+			"internal":   resolved.Internal,
+		})
+	}
+}
+
+func catalogHandler(store *CustomICStore, defStore *ComponentDefinitionStore, log *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var primitives []CatalogPrimitive
+		if defStore != nil {
+			primitives = defStore.ToCatalogPrimitives()
+		} else {
+			primitives = defaultCatalogPrimitives()
+		}
 		officialICs := builtinOfficialICs()
 
 		// Merge any seeded/published official ICs from Supabase (metadata ONLY — never internals).

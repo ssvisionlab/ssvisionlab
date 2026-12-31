@@ -52,15 +52,22 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	go hub.Run()
 
 	// 2. Database (Supabase PostgreSQL via pgxpool) & AES-256-GCM IC cipher
+	// Fail-fast in production when DATABASE_URL is missing or PostgreSQL ping fails.
+	if cfg.Env == "production" && cfg.DatabaseURL == "" {
+		return fmt.Errorf("DATABASE_URL is required in production; refusing to start with in-memory stores")
+	}
 	pgPool, err := db.ConnectPool(rootCtx, cfg.DatabaseURL)
 	if err != nil {
+		if cfg.Env == "production" {
+			return fmt.Errorf("production startup aborted: failed to connect to PostgreSQL: %w", err)
+		}
 		return fmt.Errorf("failed to connect to PostgreSQL: %w", err)
 	}
 	if pgPool != nil {
 		defer pgPool.Close()
 		log.Info("connected to PostgreSQL database pool")
 	} else {
-		log.Warn("DATABASE_URL not set; running quota and custom IC stores in memory")
+		log.Warn("DATABASE_URL not set outside production; running quota, project metadata, and custom IC stores in memory/local manifest")
 	}
 
 	var icCipher *crypto.Cipher
@@ -81,6 +88,12 @@ func run(cfg *config.Config, log *slog.Logger) error {
 
 	quotaStore := api.NewQuotaStore(pgPool, api.MaxDailyFreePrompts)
 	customICStore := api.NewCustomICStore(pgPool, icCipher)
+	defStore := api.NewComponentDefinitionStore(pgPool)
+	if err := defStore.Reload(rootCtx); err != nil {
+		log.Warn("component_definitions reload failed; using built-in Level 0 defaults", "error", err)
+	} else if pgPool != nil {
+		log.Info("loaded component_definitions cache from PostgreSQL")
+	}
 
 	// 2b. Repositories
 	buildRepo := repositories.NewFilesystemBuildRepository(sb)
@@ -94,6 +107,13 @@ func run(cfg *config.Config, log *slog.Logger) error {
 
 	// 4. Core Application Services
 	pm := services.NewSessionProjectManager(sb, hub)
+	projectMetaStore := services.NewProjectMetadataStore(pgPool, cfg.WorkspaceRoot)
+	pm.AttachMetadataStore(projectMetaStore)
+	if err := pm.Rehydrate(rootCtx); err != nil {
+		log.Warn("project metadata rehydration failed", "error", err)
+	} else {
+		log.Info("rehydrated project metadata and ownership cache")
+	}
 	buildService := services.NewBuildService(buildRepo)
 	artifactService := services.NewArtifactService(artifactRepo, pm)
 	toolchainService := services.NewToolchainService()
@@ -101,14 +121,24 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	pipelineService := services.NewPipelineService()
 	sessionService := services.NewSessionService()
 
-	// 5. Asynchronous Job System
+	// 5. Asynchronous Job System (validated worker count >= 1 & bounded queue size)
 	concurrencyVal := 4
 	if envVal, exists := os.LookupEnv("WORKER_CONCURRENCY"); exists {
 		if val, err := strconv.Atoi(envVal); err == nil {
 			concurrencyVal = val
 		}
 	}
-	jobScheduler := scheduler.New(concurrencyVal)
+	if concurrencyVal <= 0 {
+		log.Warn("WORKER_CONCURRENCY <= 0; defaulting to 1", "configured", concurrencyVal)
+		concurrencyVal = 1
+	}
+	maxQueuedJobs := scheduler.DefaultMaxQueuedJobs
+	if envVal, exists := os.LookupEnv("MAX_QUEUED_JOBS"); exists {
+		if val, err := strconv.Atoi(envVal); err == nil && val > 0 {
+			maxQueuedJobs = val
+		}
+	}
+	jobScheduler := scheduler.NewWithQueueLimit(concurrencyVal, maxQueuedJobs)
 	jobRepo := repositories.NewInMemoryJobRepository()
 	jobService := services.NewJobService(
 		jobRepo,
@@ -166,12 +196,16 @@ func run(cfg *config.Config, log *slog.Logger) error {
 		log,
 		toolchainRegistry,
 	)
-	api.RegisterBackendV2Routes(router, log, quotaStore, customICStore, cfg.Env == "production")
+	api.RegisterBackendV2Routes(router, log, quotaStore, customICStore, defStore, cfg.Env == "production")
 
-	// 9. Create HTTP Server
+	// 9. Create HTTP Server with safe timeouts (no short global WriteTimeout so
+	// long-lived WebSocket streams remain open; REST routes use context deadlines).
 	srv := &http.Server{
-		Addr:    ":" + cfg.Port,
-		Handler: router,
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20, // 1 MB
 	}
 
 	// 10. Boot Server

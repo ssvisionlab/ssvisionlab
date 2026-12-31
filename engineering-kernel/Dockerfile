@@ -77,7 +77,7 @@ USER appuser
 
 # Copy the compiled binary from the builder stage to a standard location.
 COPY --from=builder /engineering-kernel /usr/local/bin/engineering-kernel
-COPY --chown=appuser:appuser solver/solve_circuit_cli.py /app/solver/solve_circuit_cli.py
+COPY --chown=appuser:appuser solver/ /app/solver/
 
 # Expose Gin API Server Port
 EXPOSE 8080

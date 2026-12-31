@@ -82,9 +82,9 @@ class TestSubcircuitFlattening(unittest.TestCase):
         self.assertFalse(out["valid"])
         self.assertIn("SUBCIRCUIT_CYCLE", out["error"])
 
-    def test_max_depth_5_exceeded(self):
+    def test_max_depth_10_exceeded(self):
         inner = {"components": [{"id": "R1", "type": "R", "n1": "A", "n2": "B", "value": 100.0}]}
-        for d in range(6):
+        for d in range(11):
             inner = {
                 "components": [
                     {

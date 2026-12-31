@@ -22,6 +22,7 @@ const (
 
 type seedResult struct {
 	name       string
+	level      string
 	visibility string
 	verified   bool
 	status     string
@@ -58,20 +59,22 @@ func main() {
 
 	store := api.NewCustomICStore(pool, cipher)
 	catalog := buildStarterCatalog()
+	levelMap := catalogLevels()
 
 	results := make([]seedResult, 0, len(catalog))
 	hasFailure := false
 
 	for _, req := range catalog {
+		lvl := levelMap[req.DisplayName]
 		existingID, found, err := store.FindByAuthorAndName(ctx, officialAuthorID, req.DisplayName)
 		if err != nil {
 			hasFailure = true
-			results = append(results, seedResult{req.DisplayName, req.Visibility, false, "FAILED", err.Error()})
+			results = append(results, seedResult{req.DisplayName, lvl, req.Visibility, false, "FAILED", err.Error()})
 			continue
 		}
 
 		if found && !*force {
-			results = append(results, seedResult{req.DisplayName, req.Visibility, true, "SKIPPED", "already exists"})
+			results = append(results, seedResult{req.DisplayName, lvl, req.Visibility, true, "SKIPPED", "already exists"})
 			continue
 		}
 
@@ -79,38 +82,37 @@ func main() {
 			verified := api.RunSolverSanityCheck(ctx, req.Internal, req.Ports)
 			if _, err := store.OverwriteVersion1(ctx, existingID, req, verified); err != nil {
 				hasFailure = true
-				results = append(results, seedResult{req.DisplayName, req.Visibility, verified, "FAILED", err.Error()})
+				results = append(results, seedResult{req.DisplayName, lvl, req.Visibility, verified, "FAILED", err.Error()})
 				continue
 			}
-			results = append(results, seedResult{req.DisplayName, req.Visibility, verified, "UPDATED", "--force"})
+			results = append(results, seedResult{req.DisplayName, lvl, req.Visibility, verified, "UPDATED", "--force"})
 			continue
 		}
 
 		published, err := store.PublishIC(ctx, officialAuthorID, officialAuthorName, req)
 		if err != nil {
 			hasFailure = true
-			results = append(results, seedResult{req.DisplayName, req.Visibility, false, "FAILED", err.Error()})
+			results = append(results, seedResult{req.DisplayName, lvl, req.Visibility, false, "FAILED", err.Error()})
 			continue
 		}
-		results = append(results, seedResult{req.DisplayName, req.Visibility, published.Verified, "CREATED", published.ID})
+		results = append(results, seedResult{req.DisplayName, lvl, req.Visibility, published.Verified, "CREATED", published.ID})
 	}
 
-	fmt.Println("\nSSVISIONLAB Official Custom IC Seeder")
-	fmt.Println(strings.Repeat("-", 78))
+	fmt.Println("\nSSVISIONLAB Official Hierarchical Custom IC Seeder")
+	fmt.Println(strings.Repeat("-", 92))
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(tw, "IC NAME\tVISIBILITY\tVERIFIED\tSTATUS\tDETAIL")
+	fmt.Fprintln(tw, "IC NAME\tLEVEL\tVISIBILITY\tVERIFIED\tSTATUS\tDETAIL")
 	for _, r := range results {
-		fmt.Fprintf(tw, "%s\t%s\t%t\t%s\t%s\n", r.name, r.visibility, r.verified, r.status, r.detail)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%t\t%s\t%s\n", r.name, r.level, r.visibility, r.verified, r.status, r.detail)
 	}
 	_ = tw.Flush()
-	fmt.Println(strings.Repeat("-", 78))
+	fmt.Println(strings.Repeat("-", 92))
 
 	if hasFailure {
 		os.Exit(1)
 	}
 }
 
-// Helper constructors aligned strictly to the 20px grid.
 func mustJSON(v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -141,50 +143,51 @@ func portComp(id, name, direction, side string, order, x, y int) map[string]any 
 	}
 }
 
-func gateComp(id, defID string, x, y int, inputs []string, output string) map[string]any {
+func primComp(id, defID string, x, y, rotation int, props map[string]any) map[string]any {
+	if props == nil {
+		props = map[string]any{}
+	}
+	if _, ok := props["label"]; !ok {
+		props["label"] = id
+	}
 	return map[string]any{
 		"id":           id,
 		"type":         defID,
 		"definitionId": defID,
 		"x":            x,
 		"y":            y,
+		"rotation":     rotation,
+		"properties":   props,
+	}
+}
+
+// subICComp references another official IC by its catalog slug so X-Ray mode
+// and recursive flattening can drill down level-by-level to Level 0 transistors.
+func subICComp(id, refSlug, displayName string, x, y int, portBindings map[string]string) map[string]any {
+	return map[string]any{
+		"id":           id,
+		"type":         "custom_ic",
+		"definitionId": "custom_ic",
+		"icId":         refSlug,
+		"refSlug":      refSlug,
+		"x":            x,
+		"y":            y,
 		"rotation":     0,
-		"inputs":       inputs,
-		"output":       output,
+		"portBindings": portBindings,
 		"properties": map[string]any{
-			"label": strings.ToUpper(id),
+			"label":       id,
+			"displayName": displayName,
+			"icId":        refSlug,
 		},
 	}
 }
 
-func resistorComp(id string, x, y, rotation int, resistance int) map[string]any {
-	return map[string]any{
-		"id":           id,
-		"type":         "resistor",
-		"definitionId": "resistor",
-		"x":            x,
-		"y":            y,
-		"rotation":     rotation,
-		"properties": map[string]any{
-			"resistance": resistance,
-			"label":      id,
-		},
-	}
+func resistorComp(id string, x, y, rotation, resistance int) map[string]any {
+	return primComp(id, "resistor", x, y, rotation, map[string]any{"resistance": resistance, "label": id})
 }
 
 func capacitorComp(id string, x, y, rotation int, capacitance float64) map[string]any {
-	return map[string]any{
-		"id":           id,
-		"type":         "capacitor",
-		"definitionId": "capacitor",
-		"x":            x,
-		"y":            y,
-		"rotation":     rotation,
-		"properties": map[string]any{
-			"capacitance": capacitance,
-			"label":       id,
-		},
-	}
+	return primComp(id, "capacitor", x, y, rotation, map[string]any{"capacitance": capacitance, "label": id})
 }
 
 func wire(id, from, fromPin, to, toPin string, points [][2]int) map[string]any {
@@ -209,124 +212,385 @@ func buildInternal(comps, wires []map[string]any) api.CustomICInternal {
 	}
 }
 
+func catalogLevels() map[string]string {
+	return map[string]string{
+		"CMOS NOT":                    "L1 (MOS)",
+		"CMOS NAND":                   "L1 (MOS)",
+		"CMOS NOR":                    "L1 (MOS)",
+		"LM741 Op-Amp":                "L1 (BJT)",
+		"AND Gate":                    "L2",
+		"OR Gate":                     "L2",
+		"XOR Gate":                    "L2",
+		"555 Timer":                   "L2 (Mixed)",
+		"SR Latch (NOR)":              "L3",
+		"SR Latch (NAND)":             "L3",
+		"D Latch":                     "L3",
+		"Half Adder":                  "L3",
+		"Full Adder":                  "L3",
+		"2-to-4 Decoder":              "L3",
+		"2:1 Multiplexer":             "L3",
+		"Voltage Divider (1:2)":       "L1 (Passive)",
+		"RC Low-Pass Filter":          "L1 (Passive)",
+		"Protected Logic Core (Demo)": "L3 (Locked)",
+	}
+}
+
 func buildStarterCatalog() []api.PublishCustomICRequest {
 	return []api.PublishCustomICRequest{
-		// 1. Half Adder
+		// ==================== LEVEL 1: CMOS GATES (mosfet_p + mosfet_n) ====================
 		{
-			DisplayName: "Half Adder",
+			DisplayName: "CMOS NOT",
 			Category:    "digital",
-			Description: "1-bit half adder computing Sum = A XOR B and Cout = A AND B.",
+			Description: "Level 1 CMOS inverter built from 1 PMOS pull-up (MP1) and 1 NMOS pull-down (MN1).",
 			Visibility:  "public_open",
 			AuthorName:  officialAuthorName,
 			Ports: []api.CustomICPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
-				{Name: "B", Direction: "in", Side: "left", Order: 1},
-				{Name: "Sum", Direction: "out", Side: "right", Order: 0},
-				{Name: "Cout", Direction: "out", Side: "right", Order: 1},
-			},
-			Internal: buildInternal(
-				[]map[string]any{
-					portComp("p_A", "A", "in", "left", 0, 80, 120),
-					portComp("p_B", "B", "in", "left", 1, 80, 200),
-					gateComp("U1", "xor", 240, 120, []string{"A", "B"}, "Sum"),
-					gateComp("U2", "and", 240, 220, []string{"A", "B"}, "Cout"),
-					portComp("p_Sum", "Sum", "out", "right", 0, 400, 120),
-					portComp("p_Cout", "Cout", "out", "right", 1, 400, 220),
-				},
-				[]map[string]any{
-					wire("w1", "p_A", "1", "U1", "A", [][2]int{{80, 120}, {240, 120}}),
-					wire("w2", "p_B", "1", "U1", "B", [][2]int{{80, 200}, {160, 200}, {160, 140}, {240, 140}}),
-					wire("w3", "p_A", "1", "U2", "A", [][2]int{{140, 120}, {140, 220}, {240, 220}}),
-					wire("w4", "p_B", "1", "U2", "B", [][2]int{{160, 200}, {160, 240}, {240, 240}}),
-					wire("w5", "U1", "Y", "p_Sum", "1", [][2]int{{280, 120}, {400, 120}}),
-					wire("w6", "U2", "Y", "p_Cout", "1", [][2]int{{280, 220}, {400, 220}}),
-				},
-			),
-		},
-		// 2. Full Adder
-		{
-			DisplayName: "Full Adder",
-			Category:    "digital",
-			Description: "1-bit full adder using 2 XOR, 2 AND, and 1 OR gate.",
-			Visibility:  "public_open",
-			AuthorName:  officialAuthorName,
-			Ports: []api.CustomICPort{
-				{Name: "A", Direction: "in", Side: "left", Order: 0},
-				{Name: "B", Direction: "in", Side: "left", Order: 1},
-				{Name: "Cin", Direction: "in", Side: "left", Order: 2},
-				{Name: "Sum", Direction: "out", Side: "right", Order: 0},
-				{Name: "Cout", Direction: "out", Side: "right", Order: 1},
-			},
-			Internal: buildInternal(
-				[]map[string]any{
-					portComp("p_A", "A", "in", "left", 0, 80, 100),
-					portComp("p_B", "B", "in", "left", 1, 80, 160),
-					portComp("p_Cin", "Cin", "in", "left", 2, 80, 260),
-					gateComp("U1", "xor", 220, 120, []string{"A", "B"}, "U1"),
-					gateComp("U2", "xor", 380, 140, []string{"U1", "Cin"}, "Sum"),
-					gateComp("U3", "and", 220, 220, []string{"A", "B"}, "U3"),
-					gateComp("U4", "and", 380, 260, []string{"U1", "Cin"}, "U4"),
-					gateComp("U5", "or", 520, 240, []string{"U3", "U4"}, "Cout"),
-					portComp("p_Sum", "Sum", "out", "right", 0, 660, 140),
-					portComp("p_Cout", "Cout", "out", "right", 1, 660, 240),
-				},
-				[]map[string]any{
-					wire("w1", "p_A", "1", "U1", "A", [][2]int{{80, 100}, {220, 100}, {220, 120}}),
-					wire("w2", "p_B", "1", "U1", "B", [][2]int{{80, 160}, {160, 160}, {160, 140}, {220, 140}}),
-					wire("w3", "U1", "Y", "U2", "A", [][2]int{{260, 120}, {380, 120}, {380, 140}}),
-					wire("w4", "p_Cin", "1", "U2", "B", [][2]int{{80, 260}, {320, 260}, {320, 160}, {380, 160}}),
-					wire("w5", "U2", "Y", "p_Sum", "1", [][2]int{{420, 140}, {660, 140}}),
-					wire("w6", "p_A", "1", "U3", "A", [][2]int{{140, 100}, {140, 220}, {220, 220}}),
-					wire("w7", "p_B", "1", "U3", "B", [][2]int{{160, 160}, {160, 240}, {220, 240}}),
-					wire("w8", "U1", "Y", "U4", "A", [][2]int{{300, 120}, {300, 260}, {380, 260}}),
-					wire("w9", "p_Cin", "1", "U4", "B", [][2]int{{320, 260}, {320, 280}, {380, 280}}),
-					wire("w10", "U3", "Y", "U5", "A", [][2]int{{260, 220}, {460, 220}, {460, 240}, {520, 240}}),
-					wire("w11", "U4", "Y", "U5", "B", [][2]int{{420, 260}, {520, 260}}),
-					wire("w12", "U5", "Y", "p_Cout", "1", [][2]int{{560, 240}, {660, 240}}),
-				},
-			),
-		},
-		// 3. 2:1 Multiplexer
-		{
-			DisplayName: "2:1 Multiplexer",
-			Category:    "digital",
-			Description: "2-to-1 digital multiplexer: Y = (D0 AND NOT SEL) OR (D1 AND SEL).",
-			Visibility:  "public_open",
-			AuthorName:  officialAuthorName,
-			Ports: []api.CustomICPort{
-				{Name: "D0", Direction: "in", Side: "left", Order: 0},
-				{Name: "D1", Direction: "in", Side: "left", Order: 1},
-				{Name: "SEL", Direction: "in", Side: "left", Order: 2},
+				{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+				{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
 				{Name: "Y", Direction: "out", Side: "right", Order: 0},
 			},
 			Internal: buildInternal(
 				[]map[string]any{
-					portComp("p_D0", "D0", "in", "left", 0, 80, 100),
-					portComp("p_D1", "D1", "in", "left", 1, 80, 220),
-					portComp("p_SEL", "SEL", "in", "left", 2, 80, 160),
-					gateComp("U1", "not", 200, 160, []string{"SEL"}, "U1"),
-					gateComp("U2", "and", 340, 120, []string{"D0", "U1"}, "U2"),
-					gateComp("U3", "and", 340, 220, []string{"D1", "SEL"}, "U3"),
-					gateComp("U4", "or", 480, 160, []string{"U2", "U3"}, "Y"),
-					portComp("p_Y", "Y", "out", "right", 0, 620, 160),
+					portComp("p_VDD", "VDD", "in", "top", 0, 260, 60),
+					portComp("p_A", "A", "in", "left", 0, 80, 180),
+					primComp("MP1", "mosfet_p", 260, 140, 0, map[string]any{"vth": -1.5, "rdsOn": 50}),
+					primComp("MN1", "mosfet_n", 260, 240, 0, map[string]any{"vth": 1.5, "rdsOn": 50}),
+					portComp("p_Y", "Y", "out", "right", 0, 420, 180),
+					portComp("p_VSS", "VSS", "inout", "bottom", 0, 260, 320),
 				},
 				[]map[string]any{
-					wire("w1", "p_SEL", "1", "U1", "A", [][2]int{{80, 160}, {200, 160}}),
-					wire("w2", "p_D0", "1", "U2", "A", [][2]int{{80, 100}, {340, 100}, {340, 120}}),
-					wire("w3", "U1", "Y", "U2", "B", [][2]int{{240, 160}, {280, 160}, {280, 140}, {340, 140}}),
-					wire("w4", "p_D1", "1", "U3", "A", [][2]int{{80, 220}, {340, 220}}),
-					wire("w5", "p_SEL", "1", "U3", "B", [][2]int{{160, 160}, {160, 240}, {340, 240}}),
-					wire("w6", "U2", "Y", "U4", "A", [][2]int{{380, 120}, {420, 120}, {420, 160}, {480, 160}}),
-					wire("w7", "U3", "Y", "U4", "B", [][2]int{{380, 220}, {420, 220}, {420, 180}, {480, 180}}),
-					wire("w8", "U4", "Y", "p_Y", "1", [][2]int{{520, 160}, {620, 160}}),
+					wire("w1", "p_VDD", "1", "MP1", "S", [][2]int{{260, 60}, {260, 120}}),
+					wire("w2", "MP1", "D", "MN1", "D", [][2]int{{260, 160}, {260, 220}}),
+					wire("w3", "MN1", "S", "p_VSS", "1", [][2]int{{260, 260}, {260, 320}}),
+					wire("w4", "p_A", "1", "MP1", "G", [][2]int{{80, 180}, {180, 180}, {180, 140}, {240, 140}}),
+					wire("w5", "p_A", "1", "MN1", "G", [][2]int{{180, 180}, {180, 240}, {240, 240}}),
+					wire("w6", "MP1", "D", "p_Y", "1", [][2]int{{260, 180}, {420, 180}}),
 				},
 			),
 		},
-		// 4. SR Latch (NAND)
+		{
+			DisplayName: "CMOS NAND",
+			Category:    "digital",
+			Description: "Level 1 2-input CMOS NAND gate: 2 parallel PMOS pull-ups + 2 series NMOS pull-downs.",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+				{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_VDD", "VDD", "in", "top", 0, 280, 60),
+					portComp("p_A", "A", "in", "left", 0, 80, 140),
+					portComp("p_B", "B", "in", "left", 1, 80, 300),
+					primComp("MP1", "mosfet_p", 220, 140, 0, map[string]any{"vth": -1.5, "rdsOn": 50}),
+					primComp("MP2", "mosfet_p", 340, 140, 0, map[string]any{"vth": -1.5, "rdsOn": 50}),
+					primComp("MN1", "mosfet_n", 280, 240, 0, map[string]any{"vth": 1.5, "rdsOn": 50}),
+					primComp("MN2", "mosfet_n", 280, 320, 0, map[string]any{"vth": 1.5, "rdsOn": 50}),
+					portComp("p_Y", "Y", "out", "right", 0, 460, 200),
+					portComp("p_VSS", "VSS", "inout", "bottom", 0, 280, 380),
+				},
+				[]map[string]any{
+					wire("w1", "p_VDD", "1", "MP1", "S", [][2]int{{280, 60}, {220, 60}, {220, 120}}),
+					wire("w2", "p_VDD", "1", "MP2", "S", [][2]int{{280, 60}, {340, 60}, {340, 120}}),
+					wire("w3", "MP1", "D", "p_Y", "1", [][2]int{{220, 160}, {220, 200}, {460, 200}}),
+					wire("w4", "MP2", "D", "p_Y", "1", [][2]int{{340, 160}, {340, 200}}),
+					wire("w5", "MN1", "D", "p_Y", "1", [][2]int{{280, 220}, {280, 200}}),
+					wire("w6", "MN1", "S", "MN2", "D", [][2]int{{280, 260}, {280, 300}}),
+					wire("w7", "MN2", "S", "p_VSS", "1", [][2]int{{280, 340}, {280, 380}}),
+					wire("w8", "p_A", "1", "MP1", "G", [][2]int{{80, 140}, {200, 140}}),
+					wire("w9", "p_A", "1", "MN1", "G", [][2]int{{140, 140}, {140, 240}, {260, 240}}),
+					wire("w10", "p_B", "1", "MN2", "G", [][2]int{{80, 300}, {220, 300}, {220, 320}, {260, 320}}),
+					wire("w11", "p_B", "1", "MP2", "G", [][2]int{{120, 300}, {120, 100}, {320, 100}, {320, 140}}),
+				},
+			),
+		},
+		{
+			DisplayName: "CMOS NOR",
+			Category:    "digital",
+			Description: "Level 1 2-input CMOS NOR gate: 2 series PMOS pull-ups + 2 parallel NMOS pull-downs.",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+				{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_VDD", "VDD", "in", "top", 0, 280, 60),
+					portComp("p_A", "A", "in", "left", 0, 80, 120),
+					portComp("p_B", "B", "in", "left", 1, 80, 200),
+					primComp("MP1", "mosfet_p", 280, 120, 0, map[string]any{"vth": -1.5, "rdsOn": 50}),
+					primComp("MP2", "mosfet_p", 280, 200, 0, map[string]any{"vth": -1.5, "rdsOn": 50}),
+					primComp("MN1", "mosfet_n", 220, 300, 0, map[string]any{"vth": 1.5, "rdsOn": 50}),
+					primComp("MN2", "mosfet_n", 340, 300, 0, map[string]any{"vth": 1.5, "rdsOn": 50}),
+					portComp("p_Y", "Y", "out", "right", 0, 460, 240),
+					portComp("p_VSS", "VSS", "inout", "bottom", 0, 280, 380),
+				},
+				[]map[string]any{
+					wire("w1", "p_VDD", "1", "MP1", "S", [][2]int{{280, 60}, {280, 100}}),
+					wire("w2", "MP1", "D", "MP2", "S", [][2]int{{280, 140}, {280, 180}}),
+					wire("w3", "MP2", "D", "p_Y", "1", [][2]int{{280, 220}, {280, 240}, {460, 240}}),
+					wire("w4", "MN1", "D", "p_Y", "1", [][2]int{{220, 280}, {220, 240}, {280, 240}}),
+					wire("w5", "MN2", "D", "p_Y", "1", [][2]int{{340, 280}, {340, 240}}),
+					wire("w6", "MN1", "S", "p_VSS", "1", [][2]int{{220, 320}, {220, 380}, {280, 380}}),
+					wire("w7", "MN2", "S", "p_VSS", "1", [][2]int{{340, 320}, {340, 380}, {280, 380}}),
+					wire("w8", "p_A", "1", "MP1", "G", [][2]int{{80, 120}, {260, 120}}),
+					wire("w9", "p_A", "1", "MN1", "G", [][2]int{{140, 120}, {140, 300}, {200, 300}}),
+					wire("w10", "p_B", "1", "MP2", "G", [][2]int{{80, 200}, {260, 200}}),
+					wire("w11", "p_B", "1", "MN2", "G", [][2]int{{180, 200}, {180, 260}, {320, 260}, {320, 300}}),
+				},
+			),
+		},
+		// ==================== LEVEL 1: LM741 TRANSISTOR OP-AMP ====================
+		{
+			DisplayName: "LM741 Op-Amp",
+			Category:    "analog",
+			Description: "Simplified real LM741 core built from NPN/PNP BJTs, bias resistors, and 30pF Miller compensation capacitor (diff pair + current mirror + VAS + Class-AB output).",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "IN+", Direction: "in", Side: "left", Order: 0},
+				{Name: "IN-", Direction: "in", Side: "left", Order: 1},
+				{Name: "V+", Direction: "in", Side: "top", Order: 0},
+				{Name: "V-", Direction: "in", Side: "bottom", Order: 0},
+				{Name: "OUT", Direction: "out", Side: "right", Order: 0},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_VP", "V+", "in", "top", 0, 360, 40),
+					portComp("p_VM", "V-", "in", "bottom", 0, 360, 380),
+					portComp("p_INP", "IN+", "in", "left", 0, 60, 180),
+					portComp("p_INM", "IN-", "in", "left", 1, 60, 240),
+					portComp("p_OUT", "OUT", "out", "right", 0, 640, 200),
+					// Differential input pair (Q1, Q2)
+					primComp("Q1", "bjt_npn", 160, 180, 0, map[string]any{"label": "Q1 (Diff+)"}),
+					primComp("Q2", "bjt_npn", 260, 240, 0, map[string]any{"label": "Q2 (Diff-)"}),
+					resistorComp("R_TAIL", 200, 320, 90, 10000),
+					// Current-mirror active load (Q3, Q4)
+					primComp("Q3", "bjt_pnp", 160, 100, 0, map[string]any{"label": "Q3 (Mirror)"}),
+					primComp("Q4", "bjt_pnp", 260, 100, 0, map[string]any{"label": "Q4 (Mirror)"}),
+					// High-gain VAS stage (Q5) + 30pF Miller compensation cap
+					primComp("Q5", "bjt_npn", 380, 200, 0, map[string]any{"label": "Q5 (VAS)"}),
+					capacitorComp("C_COMP", 340, 140, 0, 30e-12),
+					resistorComp("R_VAS", 380, 100, 90, 22000),
+					// Class-AB push-pull output stage (Q6 NPN, Q7 PNP)
+					primComp("Q6", "bjt_npn", 520, 140, 0, map[string]any{"label": "Q6 (Pull-Up)"}),
+					primComp("Q7", "bjt_pnp", 520, 260, 0, map[string]any{"label": "Q7 (Pull-Dn)"}),
+					resistorComp("R_BIAS", 520, 200, 90, 1000),
+				},
+				[]map[string]any{
+					wire("w1", "p_VP", "1", "Q3", "E", [][2]int{{360, 40}, {160, 40}, {160, 80}}),
+					wire("w2", "p_VP", "1", "Q4", "E", [][2]int{{260, 40}, {260, 80}}),
+					wire("w3", "p_VP", "1", "R_VAS", "1", [][2]int{{360, 40}, {380, 40}, {380, 80}}),
+					wire("w4", "p_VP", "1", "Q6", "C", [][2]int{{380, 40}, {520, 40}, {520, 120}}),
+					wire("w5", "p_INP", "1", "Q1", "B", [][2]int{{60, 180}, {140, 180}}),
+					wire("w6", "p_INM", "1", "Q2", "B", [][2]int{{60, 240}, {240, 240}}),
+					wire("w7", "Q1", "C", "Q3", "C", [][2]int{{160, 160}, {160, 120}}),
+					wire("w8", "Q2", "C", "Q4", "C", [][2]int{{260, 220}, {260, 120}}),
+					wire("w9", "Q1", "E", "R_TAIL", "1", [][2]int{{160, 200}, {160, 280}, {200, 280}, {200, 300}}),
+					wire("w10", "Q2", "E", "R_TAIL", "1", [][2]int{{260, 260}, {260, 280}, {200, 280}}),
+					wire("w11", "R_TAIL", "2", "p_VM", "1", [][2]int{{200, 340}, {200, 380}, {360, 380}}),
+					wire("w12", "Q4", "C", "Q5", "B", [][2]int{{260, 180}, {340, 180}, {340, 200}, {360, 200}}),
+					wire("w13", "C_COMP", "1", "Q5", "B", [][2]int{{320, 140}, {320, 200}}),
+					wire("w14", "C_COMP", "2", "Q5", "C", [][2]int{{360, 140}, {380, 140}, {380, 180}}),
+					wire("w15", "Q5", "C", "Q6", "B", [][2]int{{380, 140}, {500, 140}}),
+					wire("w16", "Q5", "E", "p_VM", "1", [][2]int{{380, 220}, {380, 380}, {360, 380}}),
+					wire("w17", "Q6", "E", "p_OUT", "1", [][2]int{{520, 160}, {580, 160}, {580, 200}, {640, 200}}),
+					wire("w18", "Q7", "E", "p_OUT", "1", [][2]int{{520, 240}, {580, 240}, {580, 200}}),
+					wire("w19", "Q7", "C", "p_VM", "1", [][2]int{{520, 280}, {520, 380}, {360, 380}}),
+				},
+			),
+		},
+		// ==================== LEVEL 2: COMPOSITE GATES & 555 TIMER ====================
+		{
+			DisplayName: "AND Gate",
+			Category:    "digital",
+			Description: "Level 2 composite AND gate built from CMOS NAND + CMOS NOT.",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_A", "A", "in", "left", 0, 80, 120),
+					portComp("p_B", "B", "in", "left", 1, 80, 180),
+					subICComp("U1", "cmos_nand", "CMOS NAND", 220, 140, map[string]string{"A": "A", "B": "B", "Y": "N_MID"}),
+					subICComp("U2", "cmos_not", "CMOS NOT", 380, 140, map[string]string{"A": "N_MID", "Y": "Y"}),
+					portComp("p_Y", "Y", "out", "right", 0, 520, 140),
+				},
+				[]map[string]any{
+					wire("w1", "p_A", "1", "U1", "A", [][2]int{{80, 120}, {220, 120}, {220, 140}}),
+					wire("w2", "p_B", "1", "U1", "B", [][2]int{{80, 180}, {160, 180}, {160, 160}, {220, 160}}),
+					wire("w3", "U1", "Y", "U2", "A", [][2]int{{260, 140}, {380, 140}}),
+					wire("w4", "U2", "Y", "p_Y", "1", [][2]int{{420, 140}, {520, 140}}),
+				},
+			),
+		},
+		{
+			DisplayName: "OR Gate",
+			Category:    "digital",
+			Description: "Level 2 composite OR gate built from CMOS NOR + CMOS NOT.",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_A", "A", "in", "left", 0, 80, 120),
+					portComp("p_B", "B", "in", "left", 1, 80, 180),
+					subICComp("U1", "cmos_nor", "CMOS NOR", 220, 140, map[string]string{"A": "A", "B": "B", "Y": "N_MID"}),
+					subICComp("U2", "cmos_not", "CMOS NOT", 380, 140, map[string]string{"A": "N_MID", "Y": "Y"}),
+					portComp("p_Y", "Y", "out", "right", 0, 520, 140),
+				},
+				[]map[string]any{
+					wire("w1", "p_A", "1", "U1", "A", [][2]int{{80, 120}, {220, 120}, {220, 140}}),
+					wire("w2", "p_B", "1", "U1", "B", [][2]int{{80, 180}, {160, 180}, {160, 160}, {220, 160}}),
+					wire("w3", "U1", "Y", "U2", "A", [][2]int{{260, 140}, {380, 140}}),
+					wire("w4", "U2", "Y", "p_Y", "1", [][2]int{{420, 140}, {520, 140}}),
+				},
+			),
+		},
+		{
+			DisplayName: "XOR Gate",
+			Category:    "digital",
+			Description: "Level 2 composite XOR gate built from 4 CMOS NAND subcircuits.",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_A", "A", "in", "left", 0, 80, 120),
+					portComp("p_B", "B", "in", "left", 1, 80, 240),
+					subICComp("U1", "cmos_nand", "CMOS NAND", 220, 180, map[string]string{"A": "A", "B": "B", "Y": "N1"}),
+					subICComp("U2", "cmos_nand", "CMOS NAND", 380, 120, map[string]string{"A": "A", "B": "N1", "Y": "N2"}),
+					subICComp("U3", "cmos_nand", "CMOS NAND", 380, 240, map[string]string{"A": "N1", "B": "B", "Y": "N3"}),
+					subICComp("U4", "cmos_nand", "CMOS NAND", 540, 180, map[string]string{"A": "N2", "B": "N3", "Y": "Y"}),
+					portComp("p_Y", "Y", "out", "right", 0, 680, 180),
+				},
+				[]map[string]any{
+					wire("w1", "p_A", "1", "U1", "A", [][2]int{{80, 120}, {160, 120}, {160, 160}, {220, 160}}),
+					wire("w2", "p_B", "1", "U1", "B", [][2]int{{80, 240}, {160, 240}, {160, 200}, {220, 200}}),
+					wire("w3", "p_A", "1", "U2", "A", [][2]int{{160, 120}, {380, 120}}),
+					wire("w4", "U1", "Y", "U2", "B", [][2]int{{260, 180}, {320, 180}, {320, 140}, {380, 140}}),
+					wire("w5", "U1", "Y", "U3", "A", [][2]int{{320, 180}, {320, 220}, {380, 220}}),
+					wire("w6", "p_B", "1", "U3", "B", [][2]int{{160, 240}, {380, 240}}),
+					wire("w7", "U2", "Y", "U4", "A", [][2]int{{420, 120}, {480, 120}, {480, 160}, {540, 160}}),
+					wire("w8", "U3", "Y", "U4", "B", [][2]int{{420, 240}, {480, 240}, {480, 200}, {540, 200}}),
+					wire("w9", "U4", "Y", "p_Y", "1", [][2]int{{580, 180}, {680, 180}}),
+				},
+			),
+		},
+		{
+			DisplayName: "555 Timer",
+			Category:    "analog",
+			Description: "Mixed-signal NE555 timer built from 3x 5kΩ divider resistors, 2x LM741 Op-Amp comparators, SR Latch (NOR), CMOS NOT output buffer, and NPN discharge transistor.",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "TRIG", Direction: "in", Side: "left", Order: 0},
+				{Name: "THRS", Direction: "in", Side: "left", Order: 1},
+				{Name: "CV", Direction: "inout", Side: "left", Order: 2},
+				{Name: "RST_n", Direction: "in", Side: "top", Order: 0},
+				{Name: "VCC", Direction: "in", Side: "top", Order: 1},
+				{Name: "GND", Direction: "inout", Side: "bottom", Order: 0},
+				{Name: "OUT", Direction: "out", Side: "right", Order: 0},
+				{Name: "DISCH", Direction: "inout", Side: "right", Order: 1},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_VCC", "VCC", "in", "top", 1, 200, 40),
+					portComp("p_RST", "RST_n", "in", "top", 0, 460, 40),
+					portComp("p_GND", "GND", "inout", "bottom", 0, 200, 400),
+					portComp("p_THRS", "THRS", "in", "left", 1, 60, 140),
+					portComp("p_CV", "CV", "inout", "left", 2, 60, 200),
+					portComp("p_TRIG", "TRIG", "in", "left", 0, 60, 280),
+					portComp("p_OUT", "OUT", "out", "right", 0, 700, 200),
+					portComp("p_DISCH", "DISCH", "inout", "right", 1, 700, 320),
+					// 3x 5kΩ precision divider ladder
+					resistorComp("R1", 200, 100, 90, 5000),
+					resistorComp("R2", 200, 200, 90, 5000),
+					resistorComp("R3", 200, 300, 90, 5000),
+					// 2x LM741 Op-Amp comparators
+					subICComp("CMP1", "lm741_opamp", "LM741 Op-Amp", 320, 140, map[string]string{"IN+": "THRS", "IN-": "V_2_3", "V+": "VCC", "V-": "GND", "OUT": "N_R"}),
+					subICComp("CMP2", "lm741_opamp", "LM741 Op-Amp", 320, 260, map[string]string{"IN+": "V_1_3", "IN-": "TRIG", "V+": "VCC", "V-": "GND", "OUT": "N_S"}),
+					// SR Latch (NOR)
+					subICComp("FF1", "sr_latch_nor", "SR Latch (NOR)", 460, 200, map[string]string{"S": "N_S", "R": "N_R", "Q": "N_Q", "Q_bar": "N_QB"}),
+					// CMOS NOT output buffer
+					subICComp("BUF1", "cmos_not", "CMOS NOT", 580, 200, map[string]string{"A": "N_QB", "VDD": "VCC", "VSS": "GND", "Y": "OUT"}),
+					// NPN open-collector discharge transistor
+					primComp("Q_DIS", "bjt_npn", 580, 320, 0, map[string]any{"label": "Q_DISCH"}),
+				},
+				[]map[string]any{
+					wire("w1", "p_VCC", "1", "R1", "1", [][2]int{{200, 40}, {200, 80}}),
+					wire("w2", "R1", "2", "R2", "1", [][2]int{{200, 120}, {200, 180}}),
+					wire("w3", "R2", "2", "R3", "1", [][2]int{{200, 220}, {200, 280}}),
+					wire("w4", "R3", "2", "p_GND", "1", [][2]int{{200, 320}, {200, 400}}),
+					wire("w5", "p_THRS", "1", "CMP1", "IN+", [][2]int{{60, 140}, {320, 140}}),
+					wire("w6", "p_TRIG", "1", "CMP2", "IN-", [][2]int{{60, 280}, {320, 280}}),
+					wire("w7", "CMP1", "OUT", "FF1", "R", [][2]int{{360, 140}, {400, 140}, {400, 180}, {460, 180}}),
+					wire("w8", "CMP2", "OUT", "FF1", "S", [][2]int{{360, 260}, {400, 260}, {400, 220}, {460, 220}}),
+					wire("w9", "FF1", "Q_bar", "BUF1", "A", [][2]int{{500, 200}, {580, 200}}),
+					wire("w10", "BUF1", "Y", "p_OUT", "1", [][2]int{{620, 200}, {700, 200}}),
+					wire("w11", "FF1", "Q_bar", "Q_DIS", "B", [][2]int{{520, 200}, {520, 320}, {560, 320}}),
+					wire("w12", "Q_DIS", "C", "p_DISCH", "1", [][2]int{{580, 300}, {580, 320}, {700, 320}}),
+					wire("w13", "Q_DIS", "E", "p_GND", "1", [][2]int{{580, 340}, {580, 400}, {200, 400}}),
+				},
+			),
+		},
+		// ==================== LEVEL 3: LATCHES, ADDERS, DECODERS ====================
+		{
+			DisplayName: "SR Latch (NOR)",
+			Category:    "sequential",
+			Description: "Level 3 cross-coupled SR latch built from 2 CMOS NOR subcircuits.",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "S", Direction: "in", Side: "left", Order: 0},
+				{Name: "R", Direction: "in", Side: "left", Order: 1},
+				{Name: "Q", Direction: "out", Side: "right", Order: 0},
+				{Name: "Q_bar", Direction: "out", Side: "right", Order: 1},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_R", "R", "in", "left", 1, 80, 120),
+					portComp("p_S", "S", "in", "left", 0, 80, 240),
+					subICComp("U1", "cmos_nor", "CMOS NOR", 260, 120, map[string]string{"A": "R", "B": "Q_bar", "Y": "Q"}),
+					subICComp("U2", "cmos_nor", "CMOS NOR", 260, 240, map[string]string{"A": "Q", "B": "S", "Y": "Q_bar"}),
+					portComp("p_Q", "Q", "out", "right", 0, 440, 120),
+					portComp("p_Qbar", "Q_bar", "out", "right", 1, 440, 240),
+				},
+				[]map[string]any{
+					wire("w1", "p_R", "1", "U1", "A", [][2]int{{80, 120}, {260, 120}}),
+					wire("w2", "p_S", "1", "U2", "B", [][2]int{{80, 240}, {260, 240}}),
+					wire("w3", "U1", "Y", "p_Q", "1", [][2]int{{300, 120}, {440, 120}}),
+					wire("w4", "U2", "Y", "p_Qbar", "1", [][2]int{{300, 240}, {440, 240}}),
+					wire("w5", "U1", "Y", "U2", "A", [][2]int{{360, 120}, {360, 180}, {200, 180}, {200, 220}, {260, 220}}),
+					wire("w6", "U2", "Y", "U1", "B", [][2]int{{380, 240}, {380, 160}, {220, 160}, {220, 140}, {260, 140}}),
+				},
+			),
+		},
 		{
 			DisplayName: "SR Latch (NAND)",
 			Category:    "sequential",
-			Description: "Active-low cross-coupled NAND SR latch.",
+			Description: "Level 3 active-low cross-coupled SR latch built from 2 CMOS NAND subcircuits.",
 			Visibility:  "public_open",
 			AuthorName:  officialAuthorName,
 			Ports: []api.CustomICPort{
@@ -339,8 +603,8 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_Sbar", "S_bar", "in", "left", 0, 80, 120),
 					portComp("p_Rbar", "R_bar", "in", "left", 1, 80, 240),
-					gateComp("U1", "nand", 260, 120, []string{"S_bar", "R_bar"}, "Q"),
-					gateComp("U2", "nand", 260, 240, []string{"R_bar", "S_bar"}, "Q_bar"),
+					subICComp("U1", "cmos_nand", "CMOS NAND", 260, 120, map[string]string{"A": "S_bar", "B": "Q_bar", "Y": "Q"}),
+					subICComp("U2", "cmos_nand", "CMOS NAND", 260, 240, map[string]string{"A": "Q", "B": "R_bar", "Y": "Q_bar"}),
 					portComp("p_Q", "Q", "out", "right", 0, 440, 120),
 					portComp("p_Qbar", "Q_bar", "out", "right", 1, 440, 240),
 				},
@@ -354,11 +618,10 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				},
 			),
 		},
-		// 5. D Latch
 		{
 			DisplayName: "D Latch",
 			Category:    "sequential",
-			Description: "Gated D Latch built from 1 NOT gate and 4 NAND gates.",
+			Description: "Level 3 gated D Latch built from 1 CMOS NOT + 4 CMOS NAND subcircuits.",
 			Visibility:  "public_open",
 			AuthorName:  officialAuthorName,
 			Ports: []api.CustomICPort{
@@ -371,11 +634,11 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_D", "D", "in", "left", 0, 80, 120),
 					portComp("p_EN", "EN", "in", "left", 1, 80, 200),
-					gateComp("U1", "not", 180, 260, []string{"D"}, "U1"),
-					gateComp("U2", "nand", 300, 120, []string{"D", "EN"}, "U2"),
-					gateComp("U3", "nand", 300, 240, []string{"EN", "U1"}, "U3"),
-					gateComp("U4", "nand", 460, 120, []string{"U2", "U3"}, "Q"),
-					gateComp("U5", "nand", 460, 240, []string{"U3", "U2"}, "Q_bar"),
+					subICComp("U1", "cmos_not", "CMOS NOT", 180, 260, map[string]string{"A": "D", "Y": "N_DN"}),
+					subICComp("U2", "cmos_nand", "CMOS NAND", 300, 120, map[string]string{"A": "D", "B": "EN", "Y": "N_S"}),
+					subICComp("U3", "cmos_nand", "CMOS NAND", 300, 240, map[string]string{"A": "EN", "B": "N_DN", "Y": "N_R"}),
+					subICComp("U4", "cmos_nand", "CMOS NAND", 460, 120, map[string]string{"A": "N_S", "B": "Q_bar", "Y": "Q"}),
+					subICComp("U5", "cmos_nand", "CMOS NAND", 460, 240, map[string]string{"A": "Q", "B": "N_R", "Y": "Q_bar"}),
 					portComp("p_Q", "Q", "out", "right", 0, 620, 120),
 					portComp("p_Qbar", "Q_bar", "out", "right", 1, 620, 240),
 				},
@@ -394,11 +657,77 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				},
 			),
 		},
-		// 6. 2-to-4 Decoder
+		{
+			DisplayName: "Half Adder",
+			Category:    "digital",
+			Description: "Level 3 hierarchical 1-bit Half Adder built from XOR Gate + AND Gate subcircuits.",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Sum", Direction: "out", Side: "right", Order: 0},
+				{Name: "Cout", Direction: "out", Side: "right", Order: 1},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_A", "A", "in", "left", 0, 80, 120),
+					portComp("p_B", "B", "in", "left", 1, 80, 200),
+					subICComp("U1", "xor_gate", "XOR Gate", 240, 120, map[string]string{"A": "A", "B": "B", "Y": "Sum"}),
+					subICComp("U2", "and_gate", "AND Gate", 240, 220, map[string]string{"A": "A", "B": "B", "Y": "Cout"}),
+					portComp("p_Sum", "Sum", "out", "right", 0, 400, 120),
+					portComp("p_Cout", "Cout", "out", "right", 1, 400, 220),
+				},
+				[]map[string]any{
+					wire("w1", "p_A", "1", "U1", "A", [][2]int{{80, 120}, {240, 120}}),
+					wire("w2", "p_B", "1", "U1", "B", [][2]int{{80, 200}, {160, 200}, {160, 140}, {240, 140}}),
+					wire("w3", "p_A", "1", "U2", "A", [][2]int{{140, 120}, {140, 220}, {240, 220}}),
+					wire("w4", "p_B", "1", "U2", "B", [][2]int{{160, 200}, {160, 240}, {240, 240}}),
+					wire("w5", "U1", "Y", "p_Sum", "1", [][2]int{{280, 120}, {400, 120}}),
+					wire("w6", "U2", "Y", "p_Cout", "1", [][2]int{{280, 220}, {400, 220}}),
+				},
+			),
+		},
+		{
+			DisplayName: "Full Adder",
+			Category:    "digital",
+			Description: "Level 3 hierarchical 1-bit Full Adder built from 2x Half Adder + OR Gate subcircuits (drills down to CMOS MOSFETs).",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "B", Direction: "in", Side: "left", Order: 1},
+				{Name: "Cin", Direction: "in", Side: "left", Order: 2},
+				{Name: "Sum", Direction: "out", Side: "right", Order: 0},
+				{Name: "Cout", Direction: "out", Side: "right", Order: 1},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_A", "A", "in", "left", 0, 80, 100),
+					portComp("p_B", "B", "in", "left", 1, 80, 160),
+					portComp("p_Cin", "Cin", "in", "left", 2, 80, 260),
+					subICComp("HA1", "half_adder", "Half Adder", 220, 120, map[string]string{"A": "A", "B": "B", "Sum": "S1", "Cout": "C1"}),
+					subICComp("HA2", "half_adder", "Half Adder", 380, 160, map[string]string{"A": "S1", "B": "Cin", "Sum": "Sum", "Cout": "C2"}),
+					subICComp("OR1", "or_gate", "OR Gate", 540, 240, map[string]string{"A": "C1", "B": "C2", "Y": "Cout"}),
+					portComp("p_Sum", "Sum", "out", "right", 0, 660, 160),
+					portComp("p_Cout", "Cout", "out", "right", 1, 660, 240),
+				},
+				[]map[string]any{
+					wire("w1", "p_A", "1", "HA1", "A", [][2]int{{80, 100}, {220, 100}, {220, 120}}),
+					wire("w2", "p_B", "1", "HA1", "B", [][2]int{{80, 160}, {160, 160}, {160, 140}, {220, 140}}),
+					wire("w3", "HA1", "Sum", "HA2", "A", [][2]int{{260, 120}, {340, 120}, {340, 160}, {380, 160}}),
+					wire("w4", "p_Cin", "1", "HA2", "B", [][2]int{{80, 260}, {320, 260}, {320, 180}, {380, 180}}),
+					wire("w5", "HA1", "Cout", "OR1", "A", [][2]int{{260, 140}, {260, 240}, {540, 240}}),
+					wire("w6", "HA2", "Cout", "OR1", "B", [][2]int{{420, 180}, {480, 180}, {480, 260}, {540, 260}}),
+					wire("w7", "HA2", "Sum", "p_Sum", "1", [][2]int{{420, 160}, {660, 160}}),
+					wire("w8", "OR1", "Y", "p_Cout", "1", [][2]int{{580, 240}, {660, 240}}),
+				},
+			),
+		},
 		{
 			DisplayName: "2-to-4 Decoder",
 			Category:    "digital",
-			Description: "Binary 2-to-4 active-high decoder using 2 NOT and 4 AND gates.",
+			Description: "Level 3 binary 2-to-4 active-high decoder built from 2 CMOS NOT + 4 AND Gate subcircuits.",
 			Visibility:  "public_open",
 			AuthorName:  officialAuthorName,
 			Ports: []api.CustomICPort{
@@ -413,12 +742,12 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_A0", "A0", "in", "left", 0, 80, 120),
 					portComp("p_A1", "A1", "in", "left", 1, 80, 280),
-					gateComp("U1", "not", 180, 160, []string{"A0"}, "U1"),
-					gateComp("U2", "not", 180, 320, []string{"A1"}, "U2"),
-					gateComp("U3", "and", 340, 100, []string{"U2", "U1"}, "Y0"),
-					gateComp("U4", "and", 340, 180, []string{"U2", "A0"}, "Y1"),
-					gateComp("U5", "and", 340, 260, []string{"A1", "U1"}, "Y2"),
-					gateComp("U6", "and", 340, 340, []string{"A1", "A0"}, "Y3"),
+					subICComp("U1", "cmos_not", "CMOS NOT", 180, 160, map[string]string{"A": "A0", "Y": "N_A0"}),
+					subICComp("U2", "cmos_not", "CMOS NOT", 180, 320, map[string]string{"A": "A1", "Y": "N_A1"}),
+					subICComp("U3", "and_gate", "AND Gate", 340, 100, map[string]string{"A": "N_A1", "B": "N_A0", "Y": "Y0"}),
+					subICComp("U4", "and_gate", "AND Gate", 340, 180, map[string]string{"A": "N_A1", "B": "A0", "Y": "Y1"}),
+					subICComp("U5", "and_gate", "AND Gate", 340, 260, map[string]string{"A": "A1", "B": "N_A0", "Y": "Y2"}),
+					subICComp("U6", "and_gate", "AND Gate", 340, 340, map[string]string{"A": "A1", "B": "A0", "Y": "Y3"}),
 					portComp("p_Y0", "Y0", "out", "right", 0, 480, 100),
 					portComp("p_Y1", "Y1", "out", "right", 1, 480, 180),
 					portComp("p_Y2", "Y2", "out", "right", 2, 480, 260),
@@ -442,7 +771,41 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				},
 			),
 		},
-		// 7. Voltage Divider (1:2)
+		{
+			DisplayName: "2:1 Multiplexer",
+			Category:    "digital",
+			Description: "Level 3 2-to-1 multiplexer built from CMOS NOT + 2x AND Gate + OR Gate subcircuits.",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "D0", Direction: "in", Side: "left", Order: 0},
+				{Name: "D1", Direction: "in", Side: "left", Order: 1},
+				{Name: "SEL", Direction: "in", Side: "left", Order: 2},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_D0", "D0", "in", "left", 0, 80, 100),
+					portComp("p_D1", "D1", "in", "left", 1, 80, 220),
+					portComp("p_SEL", "SEL", "in", "left", 2, 80, 160),
+					subICComp("U1", "cmos_not", "CMOS NOT", 200, 160, map[string]string{"A": "SEL", "Y": "N_SEL"}),
+					subICComp("U2", "and_gate", "AND Gate", 340, 120, map[string]string{"A": "D0", "B": "N_SEL", "Y": "N_0"}),
+					subICComp("U3", "and_gate", "AND Gate", 340, 220, map[string]string{"A": "D1", "B": "SEL", "Y": "N_1"}),
+					subICComp("U4", "or_gate", "OR Gate", 480, 160, map[string]string{"A": "N_0", "B": "N_1", "Y": "Y"}),
+					portComp("p_Y", "Y", "out", "right", 0, 620, 160),
+				},
+				[]map[string]any{
+					wire("w1", "p_SEL", "1", "U1", "A", [][2]int{{80, 160}, {200, 160}}),
+					wire("w2", "p_D0", "1", "U2", "A", [][2]int{{80, 100}, {340, 100}, {340, 120}}),
+					wire("w3", "U1", "Y", "U2", "B", [][2]int{{240, 160}, {280, 160}, {280, 140}, {340, 140}}),
+					wire("w4", "p_D1", "1", "U3", "A", [][2]int{{80, 220}, {340, 220}}),
+					wire("w5", "p_SEL", "1", "U3", "B", [][2]int{{160, 160}, {160, 240}, {340, 240}}),
+					wire("w6", "U2", "Y", "U4", "A", [][2]int{{380, 120}, {420, 120}, {420, 160}, {480, 160}}),
+					wire("w7", "U3", "Y", "U4", "B", [][2]int{{380, 220}, {420, 220}, {420, 180}, {480, 180}}),
+					wire("w8", "U4", "Y", "p_Y", "1", [][2]int{{520, 160}, {620, 160}}),
+				},
+			),
+		},
 		{
 			DisplayName: "Voltage Divider (1:2)",
 			Category:    "analog",
@@ -470,7 +833,6 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				},
 			),
 		},
-		// 8. RC Low-Pass Filter
 		{
 			DisplayName: "RC Low-Pass Filter",
 			Category:    "analog",
@@ -498,11 +860,10 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				},
 			),
 		},
-		// 9. Protected Logic Core (Demo) - public_locked
 		{
 			DisplayName: "Protected Logic Core (Demo)",
 			Category:    "digital",
-			Description: "Encrypted IP demo core implementing Y = NOT(A XOR B) (XNOR). Black-box simulatable; internals & fork locked.",
+			Description: "Encrypted IP demo core implementing Y = NOT(A XOR B) (XNOR) using XOR Gate + CMOS NOT subcircuits. Internals & fork locked.",
 			Visibility:  "public_locked",
 			AuthorName:  officialAuthorName,
 			Ports: []api.CustomICPort{
@@ -514,8 +875,8 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_A", "A", "in", "left", 0, 80, 120),
 					portComp("p_B", "B", "in", "left", 1, 80, 180),
-					gateComp("U1", "xor", 220, 140, []string{"A", "B"}, "U1"),
-					gateComp("U2", "not", 360, 140, []string{"U1"}, "Y"),
+					subICComp("U1", "xor_gate", "XOR Gate", 220, 140, map[string]string{"A": "A", "B": "B", "Y": "N_XOR"}),
+					subICComp("U2", "cmos_not", "CMOS NOT", 360, 140, map[string]string{"A": "N_XOR", "Y": "Y"}),
 					portComp("p_Y", "Y", "out", "right", 0, 480, 140),
 				},
 				[]map[string]any{

@@ -91,7 +91,15 @@ def deduplicate_comp_ids(components):
         out.append(item)
     return out
 
-MAX_SUBCIRCUIT_DEPTH = 5
+MAX_SUBCIRCUIT_DEPTH = 10
+GMIN_SHUNT = 1e-12
+
+try:
+    import scipy.sparse as _sp
+    import scipy.sparse.linalg as _spla
+    HAS_SCIPY_SPARSE = True
+except Exception:
+    HAS_SCIPY_SPARSE = False
 
 def _norm_node(n):
     s = str(n).strip()
@@ -100,7 +108,15 @@ def _norm_node(n):
 def flatten_subcircuits(components, depth=0, active_stack=None, prefix=""):
     """
     Recursively flatten custom_ic subcircuits into flat MNA component list.
-    Enforces strict cycle detection and MAX_SUBCIRCUIT_DEPTH = 5.
+    Enforces strict cycle detection and MAX_SUBCIRCUIT_DEPTH = 10
+GMIN_SHUNT = 1e-12
+
+try:
+    import scipy.sparse as _sp
+    import scipy.sparse.linalg as _spla
+    HAS_SCIPY_SPARSE = True
+except Exception:
+    HAS_SCIPY_SPARSE = False.
     Returns (flat_components, warnings, error_str_or_none).
     """
     if active_stack is None:
@@ -259,10 +275,33 @@ def solve_mna(components, freq_hz=0.0):
             A[r, idx[vs["n2"]]] -= 1.0
         z[r] = cmath.rect(float(vs["value"]), math.radians(vs.get("phase_deg", 0.0)))
 
+    # Solve using sparse MNA (scipy.sparse.linalg.spsolve) for larger flattened
+    # transistor-level circuits when available, with gmin stepping fallback.
     try:
-        x = np.linalg.solve(A, z)
+        if HAS_SCIPY_SPARSE and (N + M) > 64:
+            x = _spla.spsolve(_sp.csc_matrix(A), z)
+        else:
+            x = np.linalg.solve(A, z)
+        if not np.all(np.isfinite(x)):
+            raise np.linalg.LinAlgError("non-finite MNA solution")
     except np.linalg.LinAlgError:
-        return {"valid": False, "error": "SINGULAR_MATRIX: Check for floating nodes, voltage loops, or shorts."}
+        solved = False
+        for gmin_step in (GMIN_SHUNT, 1e-9, 1e-6, 1e-3):
+            A_step = A.copy()
+            for i in range(N):
+                A_step[i, i] += gmin_step
+            try:
+                if HAS_SCIPY_SPARSE and (N + M) > 64:
+                    x = _spla.spsolve(_sp.csc_matrix(A_step), z)
+                else:
+                    x = np.linalg.solve(A_step, z)
+                if np.all(np.isfinite(x)):
+                    solved = True
+                    break
+            except np.linalg.LinAlgError:
+                continue
+        if not solved:
+            return {"valid": False, "error": "SINGULAR_MATRIX: Check for floating nodes, voltage loops, or shorts."}
 
     nv = {"0": 0.0j, **{n: x[i] for n, i in idx.items()}}
     vmap = {vs["id"]: k for k, vs in enumerate(v_sources)}
@@ -961,15 +1000,519 @@ def build_storyboard(analysis, out, gates=None, inputs=None):
     })
     return scenes
 
+def _float_val(c, *keys, default=0.0):
+    props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
+    for k in keys:
+        if k in c and c[k] is not None:
+            return parse_eng(c[k], default)
+        if k in props and props[k] is not None:
+            return parse_eng(props[k], default)
+    return default
+
+
+def eval_waveform(spec, t):
+    """Evaluate voltage of function_generator, digital_clock, or logic_toggle at time t (s)."""
+    kind = str(spec.get("kind") or spec.get("type") or "").lower()
+    if kind == "logic_toggle":
+        state = int(spec.get("state", 0))
+        v_high = float(spec.get("v_high", 5.0))
+        v_low = float(spec.get("v_low", 0.0))
+        return v_high if state else v_low
+
+    if kind == "digital_clock":
+        freq = max(1e-6, float(spec.get("freq_hz", 1000.0)))
+        duty = min(0.99, max(0.01, float(spec.get("duty_cycle", 0.5))))
+        v_high = float(spec.get("v_high", 5.0))
+        v_low = float(spec.get("v_low", 0.0))
+        phase_deg = float(spec.get("phase_deg", 0.0))
+        cyc = ((t * freq) + (phase_deg / 360.0)) % 1.0
+        return v_high if cyc < duty else v_low
+
+    # function_generator
+    wf = str(spec.get("waveform", "sine")).lower()
+    amp = float(spec.get("amplitude", 5.0))
+    freq = max(1e-6, float(spec.get("freq_hz", 1000.0)))
+    offset = float(spec.get("dc_offset", 0.0))
+    phase_deg = float(spec.get("phase_deg", 0.0))
+    duty = min(0.99, max(0.01, float(spec.get("duty_cycle", 0.5))))
+    cyc = ((t * freq) + (phase_deg / 360.0)) % 1.0
+
+    if wf == "square":
+        val = amp if cyc < 0.5 else -amp
+    elif wf == "pulse":
+        val = amp if cyc < duty else 0.0
+    elif wf == "triangle":
+        if cyc < 0.25:
+            val = 4.0 * cyc * amp
+        elif cyc < 0.75:
+            val = (2.0 - 4.0 * cyc) * amp
+        else:
+            val = (4.0 * cyc - 4.0) * amp
+    elif wf == "sawtooth":
+        val = amp * (2.0 * cyc - 1.0)
+    else:  # sine
+        val = amp * math.sin(2.0 * math.pi * cyc)
+    return offset + val
+
+
+def expand_primitives(components, blown_fuses=None):
+    """
+    Expand rich single-component primitives (potentiometer, fuse, switches,
+    relay, diodes, BJTs, MOSFETs, opamp, digital_clock, logic_toggle,
+    function_generator) into MNA-ready elements.
+    Returns (mna_components, waveform_sources, fuse_ratings, power_ratings, diode_specs).
+    """
+    blown = blown_fuses or set()
+    mna_comps = []
+    waveform_sources = {}
+    fuse_ratings = {}
+    power_ratings = {}
+    diode_specs = {}
+
+    for c in (components or []):
+        cid = str(c.get("id", "")).strip()
+        raw_type = str(c.get("type") or c.get("definitionId") or "").strip().lower()
+        n1 = _norm_node(c.get("n1", "0"))
+        n2 = _norm_node(c.get("n2", "0"))
+        val = _float_val(c, "value", "resistance", "capacitance", "inductance", "voltage", "current", default=0.0)
+        p_rating = _float_val(c, "powerRatingW", "power_rating_w", "maxPowerW", default=0.25)
+
+        if raw_type in ("r", "resistor"):
+            r = max(1e-6, val if val > 0 else 1000.0)
+            mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": r})
+            power_ratings[cid] = p_rating
+        elif raw_type == "potentiometer":
+            total_r = max(1.0, _float_val(c, "resistance", "value", default=10000.0))
+            wiper = min(1.0, max(0.0, _float_val(c, "wiper", "position", default=0.5)))
+            nw = _norm_node(c.get("nw") or c.get("wiperNode") or f"{cid}_W")
+            r1 = max(1e-3, total_r * wiper)
+            r2 = max(1e-3, total_r * (1.0 - wiper))
+            mna_comps.append({"id": f"{cid}_R1", "type": "R", "n1": n1, "n2": nw, "value": r1})
+            mna_comps.append({"id": f"{cid}_R2", "type": "R", "n1": nw, "n2": n2, "value": r2})
+            power_ratings[f"{cid}_R1"] = p_rating
+            power_ratings[f"{cid}_R2"] = p_rating
+        elif raw_type in ("c", "capacitor"):
+            cap = max(1e-15, val if val > 0 else 100e-9)
+            mna_comps.append({"id": cid, "type": "C", "n1": n1, "n2": n2, "value": cap})
+        elif raw_type in ("l", "inductor"):
+            ind = max(1e-12, val if val > 0 else 1e-3)
+            mna_comps.append({"id": cid, "type": "L", "n1": n1, "n2": n2, "value": ind})
+        elif raw_type == "fuse":
+            rating = max(1e-6, _float_val(c, "rating", "maxCurrent", "ratingA", "value", default=1.0))
+            fuse_ratings[cid] = rating
+            r_fuse = 1e12 if cid in blown else 0.05
+            mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": r_fuse})
+        elif raw_type in ("spst_switch", "push_button"):
+            props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
+            closed = bool(c.get("closed", props.get("closed", c.get("state", props.get("state", False)))))
+            mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": 0.01 if closed else 1e12})
+        elif raw_type == "spdt_switch":
+            props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
+            com = _norm_node(c.get("com", n1))
+            no_n = _norm_node(c.get("no", n2))
+            nc_n = _norm_node(c.get("nc", f"{cid}_NC"))
+            pos = str(c.get("position", props.get("position", c.get("state", "nc")))).lower()
+            is_no = pos in ("no", "1", "true", "on", "active")
+            mna_comps.append({"id": f"{cid}_NO", "type": "R", "n1": com, "n2": no_n, "value": 0.01 if is_no else 1e12})
+            mna_comps.append({"id": f"{cid}_NC", "type": "R", "n1": com, "n2": nc_n, "value": 1e12 if is_no else 0.01})
+        elif raw_type == "relay":
+            props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
+            coil_r = max(1.0, _float_val(c, "coilResistance", "coil_resistance", default=400.0))
+            energized = bool(c.get("energized", props.get("energized", False)))
+            mna_comps.append({"id": f"{cid}_COIL", "type": "R", "n1": n1, "n2": n2, "value": coil_r})
+            com = c.get("com")
+            no_n = c.get("no")
+            nc_n = c.get("nc")
+            if com is not None and no_n is not None:
+                mna_comps.append({"id": f"{cid}_NO", "type": "R", "n1": _norm_node(com), "n2": _norm_node(no_n), "value": 0.05 if energized else 1e12})
+            if com is not None and nc_n is not None:
+                mna_comps.append({"id": f"{cid}_NC", "type": "R", "n1": _norm_node(com), "n2": _norm_node(nc_n), "value": 1e12 if energized else 0.05})
+        elif raw_type in ("diode", "led", "zener_diode"):
+            vf_default = 2.0 if raw_type == "led" else 0.7
+            vf = _float_val(c, "vf", "forwardVoltage", "v_f", default=vf_default)
+            vz = _float_val(c, "vz", "zenerVoltage", "v_z", default=5.1)
+            props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
+            conducting = bool(c.get("conducting", props.get("conducting", True)))
+            diode_specs[cid] = {"type": raw_type, "n1": n1, "n2": n2, "vf": vf, "vz": vz}
+            if conducting:
+                # Piecewise-linear forward model: vf drop + 10 ohm dynamic resistance
+                n_mid = f"{cid}_MID"
+                mna_comps.append({"id": f"{cid}_VF", "type": "V", "n1": n1, "n2": n_mid, "value": vf})
+                mna_comps.append({"id": cid, "type": "R", "n1": n_mid, "n2": n2, "value": 10.0})
+            else:
+                mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": 1e9})
+            power_ratings[cid] = p_rating if p_rating > 0 else 0.5
+        elif raw_type in ("bjt_npn", "bjt_pnp"):
+            props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
+            nb = _norm_node(c.get("base", c.get("b", n1)))
+            nc = _norm_node(c.get("collector", c.get("c", n2)))
+            ne = _norm_node(c.get("emitter", c.get("e", "0")))
+            on = bool(c.get("active", props.get("active", True)))
+            # Linearized B-E input resistance + C-E conducting/cutoff path
+            mna_comps.append({"id": f"{cid}_BE", "type": "R", "n1": nb, "n2": ne, "value": 1500.0 if on else 1e9})
+            mna_comps.append({"id": f"{cid}_CE", "type": "R", "n1": nc, "n2": ne, "value": 25.0 if on else 1e9})
+        elif raw_type in ("mosfet_n", "mosfet_p"):
+            props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
+            ng = _norm_node(c.get("gate", c.get("g", n1)))
+            nd = _norm_node(c.get("drain", c.get("d", n2)))
+            ns = _norm_node(c.get("source", c.get("s", "0")))
+            on = bool(c.get("active", props.get("active", False)))
+            r_ds = max(0.01, _float_val(c, "rdsOn", "r_ds_on", default=0.5))
+            # High-impedance gate + switchable D-S channel
+            mna_comps.append({"id": f"{cid}_GS", "type": "R", "n1": ng, "n2": ns, "value": 1e12})
+            mna_comps.append({"id": f"{cid}_DS", "type": "R", "n1": nd, "n2": ns, "value": r_ds if on else 1e9})
+        elif raw_type == "opamp":
+            nin_p = _norm_node(c.get("in_pos", c.get("vp", n1)))
+            nin_m = _norm_node(c.get("in_neg", c.get("vn", n2)))
+            nout = _norm_node(c.get("out", f"{cid}_OUT"))
+            v_rail = _float_val(c, "v_rail", "vRail", default=15.0)
+            mna_comps.append({"id": f"{cid}_IN", "type": "R", "n1": nin_p, "n2": nin_m, "value": 1e9})
+            # Output buffer default at 0V unless overridden by gain model
+            mna_comps.append({"id": f"{cid}_OUT", "type": "V", "n1": nout, "n2": "0", "value": min(v_rail, max(-v_rail, _float_val(c, "outputVoltage", default=0.0)))})
+        elif raw_type == "digital_clock":
+            props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
+            spec = {
+                "kind": "digital_clock",
+                "freq_hz": _float_val(c, "freq_hz", "frequency", default=1000.0),
+                "duty_cycle": _float_val(c, "duty_cycle", "dutyCycle", default=0.5),
+                "v_high": _float_val(c, "v_high", "vHigh", default=5.0),
+                "v_low": _float_val(c, "v_low", "vLow", default=0.0),
+                "phase_deg": _float_val(c, "phase_deg", "phaseDeg", default=0.0),
+            }
+            waveform_sources[cid] = spec
+            v0 = eval_waveform(spec, 0.0)
+            mna_comps.append({"id": cid, "type": "V", "n1": n1, "n2": n2, "value": v0})
+        elif raw_type == "logic_toggle":
+            props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
+            spec = {
+                "kind": "logic_toggle",
+                "state": int(c.get("state", props.get("state", 0))),
+                "v_high": _float_val(c, "v_high", "vHigh", default=5.0),
+                "v_low": _float_val(c, "v_low", "vLow", default=0.0),
+            }
+            waveform_sources[cid] = spec
+            v0 = eval_waveform(spec, 0.0)
+            mna_comps.append({"id": cid, "type": "V", "n1": n1, "n2": n2, "value": v0})
+        elif raw_type == "function_generator":
+            props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
+            spec = {
+                "kind": "function_generator",
+                "waveform": str(c.get("waveform", props.get("waveform", "sine"))).lower(),
+                "amplitude": _float_val(c, "amplitude", "amp", "value", default=5.0),
+                "freq_hz": _float_val(c, "freq_hz", "frequency", default=1000.0),
+                "dc_offset": _float_val(c, "dc_offset", "dcOffset", "offset", default=0.0),
+                "phase_deg": _float_val(c, "phase_deg", "phaseDeg", default=0.0),
+                "duty_cycle": _float_val(c, "duty_cycle", "dutyCycle", default=0.5),
+            }
+            waveform_sources[cid] = spec
+            v0 = eval_waveform(spec, 0.0)
+            mna_comps.append({"id": cid, "type": "V", "n1": n1, "n2": n2, "value": v0})
+        elif raw_type in ("v", "dc_voltage", "ac_voltage", "battery"):
+            v = val if val != 0.0 else _float_val(c, "amplitude", default=5.0)
+            mna_comps.append({"id": cid, "type": "V", "n1": n1, "n2": n2, "value": v, "phase_deg": _float_val(c, "phase_deg", "phaseDeg", default=0.0)})
+        elif raw_type in ("i", "dc_current", "ac_current"):
+            cur = val if val != 0.0 else _float_val(c, "amplitude", default=0.01)
+            mna_comps.append({"id": cid, "type": "I", "n1": n1, "n2": n2, "value": cur, "phase_deg": _float_val(c, "phase_deg", "phaseDeg", default=0.0)})
+        elif raw_type in ("gnd", "ground", "wire_junction", "port"):
+            continue
+        else:
+            # Pass through already-normalized MNA item
+            if "n1" in c and "n2" in c and "type" in c:
+                mna_comps.append(dict(c))
+
+    return mna_comps, waveform_sources, fuse_ratings, power_ratings, diode_specs
+
+
+def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, probes):
+    """Backward-Euler transient solver returning CRO / Logic Analyzer waveforms & metrics."""
+    n_samples = max(2, min(2000, int(sample_count or 200)))
+    if not duration_sec or duration_sec <= 0.0:
+        min_freq = min((float(s.get("freq_hz", 1000.0)) for s in waveform_sources.values() if float(s.get("freq_hz", 0.0)) > 0), default=1000.0)
+        duration_sec = 3.0 / max(1e-3, min_freq)
+    dt = duration_sec / float(n_samples - 1)
+
+    times = [round(i * dt, 9) for i in range(n_samples)]
+    prev_v = {}
+    prev_i = {}
+
+    if not probes:
+        # Auto-probe all non-ground nodes from components
+        seen_nodes = set()
+        for c in mna_comps:
+            for nn in (c["n1"], c["n2"]):
+                if nn != "0":
+                    seen_nodes.add(nn)
+        probes = [{"id": f"CH_{n}", "nodeId": n} for n in sorted(seen_nodes)[:4]]
+
+    ch_data = {p["id"]: {"voltages": [], "currents": [], "logicStates": []} for p in probes}
+    has_branch_probe = {p["id"]: bool(p.get("branchId")) for p in probes}
+
+    for t in times:
+        step_comps = []
+        for c in mna_comps:
+            cid = c["id"]
+            ctype = c["type"].upper()
+            if cid in waveform_sources:
+                step_comps.append({**c, "type": "V", "value": eval_waveform(waveform_sources[cid], t)})
+            elif ctype == "C":
+                cap = float(c["value"])
+                g = cap / max(1e-12, dt)
+                r_eq = 1.0 / max(1e-12, g)
+                v_old = prev_v.get(cid, 0.0)
+                step_comps.append({"id": f"{cid}_Ceq", "type": "R", "n1": c["n1"], "n2": c["n2"], "value": r_eq})
+                step_comps.append({"id": f"{cid}_Ieq", "type": "I", "n1": c["n2"], "n2": c["n1"], "value": g * v_old})
+            elif ctype == "L":
+                ind = float(c["value"])
+                r_eq = ind / max(1e-12, dt)
+                i_old = prev_i.get(cid, 0.0)
+                step_comps.append({"id": f"{cid}_Leq", "type": "R", "n1": c["n1"], "n2": c["n2"], "value": max(1e-6, r_eq)})
+                step_comps.append({"id": f"{cid}_Ieq", "type": "I", "n1": c["n1"], "n2": c["n2"], "value": i_old})
+            else:
+                step_comps.append(c)
+
+        res = solve_mna(step_comps, freq_hz=0.0)
+        nv = res.get("nodeVoltages", {}) if res.get("valid") else {}
+        br = res.get("branches", {}) if res.get("valid") else {}
+
+        # Update capacitor/inductor companion states
+        for c in mna_comps:
+            cid = c["id"]
+            ctype = c["type"].upper()
+            v1 = float(nv.get(c["n1"], 0.0))
+            v2 = float(nv.get(c["n2"], 0.0))
+            if ctype == "C":
+                prev_v[cid] = v1 - v2
+            elif ctype == "L":
+                i_r = float(br.get(f"{cid}_Leq", {}).get("i", 0.0))
+                prev_i[cid] = i_r + prev_i.get(cid, 0.0)
+
+        for p in probes:
+            pid = p["id"]
+            node_id = _norm_node(p.get("nodeId", "0")) if p.get("nodeId") else "0"
+            v = float(nv.get(node_id, 0.0))
+            ch_data[pid]["voltages"].append(round(v, 6))
+            if v >= 2.0:
+                ch_data[pid]["logicStates"].append("1")
+            elif v <= 0.8:
+                ch_data[pid]["logicStates"].append("0")
+            else:
+                ch_data[pid]["logicStates"].append("Z")
+            if has_branch_probe[pid]:
+                bid = p["branchId"]
+                cur = float(br.get(bid, {}).get("i", 0.0))
+                ch_data[pid]["currents"].append(round(cur, 6))
+
+    channels_out = {}
+    for p in probes:
+        pid = p["id"]
+        vs = ch_data[pid]["voltages"]
+        vmax = max(vs) if vs else 0.0
+        vmin = min(vs) if vs else 0.0
+        vpp = vmax - vmin
+        vrms = math.sqrt(sum(x * x for x in vs) / len(vs)) if vs else 0.0
+        mid = 0.5 * (vmax + vmin)
+        crossings = []
+        if vpp > 1e-6:
+            for i in range(1, len(vs)):
+                if vs[i - 1] < mid and vs[i] >= mid:
+                    crossings.append(times[i])
+        freq_est = 0.0
+        if len(crossings) >= 2:
+            avg_period = (crossings[-1] - crossings[0]) / float(len(crossings) - 1)
+            if avg_period > 0:
+                freq_est = 1.0 / avg_period
+        entry = {
+            "voltages": vs,
+            "logicStates": ch_data[pid]["logicStates"],
+            "metrics": {
+                "vpp": round(vpp, 6),
+                "vrms": round(vrms, 6),
+                "vmax": round(vmax, 6),
+                "vmin": round(vmin, 6),
+                "freqHz": round(freq_est, 3),
+            },
+        }
+        if has_branch_probe[pid]:
+            entry["currents"] = ch_data[pid]["currents"]
+        channels_out[pid] = entry
+
+    return {"time": times, "channels": channels_out}
+
+
+def compute_dmm(mna_comps, mna_out, dmm_cfg, diode_specs, freq_hz=0.0):
+    """Virtual Digital Multimeter calculation (v_dc, v_ac, i_dc, i_ac, resistance, diode, continuity)."""
+    mode = str(dmm_cfg.get("mode", "v_dc")).lower()
+    pos = _norm_node(dmm_cfg.get("posNodeId", "0"))
+    neg = _norm_node(dmm_cfg.get("negNodeId", "0"))
+    nv = mna_out.get("nodeVoltages", {}) if mna_out.get("valid") else {}
+    br = mna_out.get("branches", {}) if mna_out.get("valid") else {}
+
+    def node_v(nid):
+        raw = nv.get(nid, 0.0)
+        return float(raw["mag"]) if isinstance(raw, dict) else float(raw)
+
+    if mode in ("v_dc", "v_ac"):
+        val = node_v(pos) - node_v(neg)
+        return {
+            "value": round(val, 6),
+            "unit": "V",
+            "display": fmt_si(val, "V"),
+            "continuityBeep": False,
+            "overload": abs(val) > 1000.0,
+        }
+
+    if mode in ("i_dc", "i_ac"):
+        bid = str(dmm_cfg.get("branchId", "")).strip()
+        val = 0.0
+        if bid and bid in br:
+            raw = br[bid].get("i", br[bid].get("current_n1_to_n2", 0.0))
+            val = float(raw["mag"]) if isinstance(raw, dict) else float(raw)
+        elif br:
+            first_b = next(iter(br.values()))
+            raw = first_b.get("i", first_b.get("current_n1_to_n2", 0.0))
+            val = float(raw["mag"]) if isinstance(raw, dict) else float(raw)
+        return {
+            "value": round(val, 6),
+            "unit": "A",
+            "display": fmt_si(val, "A"),
+            "continuityBeep": False,
+            "overload": abs(val) > 10.0,
+        }
+
+    if mode == "diode":
+        for d in diode_specs.values():
+            if (d["n1"] == pos and d["n2"] == neg):
+                vf = float(d["vf"])
+                return {
+                    "value": round(vf, 4),
+                    "unit": "V",
+                    "display": f"{vf:.3f} V",
+                    "continuityBeep": False,
+                    "overload": False,
+                }
+            if (d["n1"] == neg and d["n2"] == pos):
+                return {
+                    "value": 0.0,
+                    "unit": "V",
+                    "display": "OL",
+                    "continuityBeep": False,
+                    "overload": True,
+                }
+        return {"value": 0.0, "unit": "V", "display": "OL", "continuityBeep": False, "overload": True}
+
+    # resistance / continuity: deactivate independent sources (short V, open I), inject 1A test source
+    deact = []
+    for c in mna_comps:
+        t = c["type"].upper()
+        if t == "V":
+            deact.append({**c, "value": 0.0})
+        elif t == "I":
+            continue
+        else:
+            deact.append(c)
+    deact.append({"id": "__DMM_ITEST", "type": "I", "n1": neg, "n2": pos, "value": 1.0})
+    r_res = solve_mna(deact, freq_hz=0.0)
+    if not r_res.get("valid"):
+        return {"value": 1e12, "unit": "Ω", "display": "OL", "continuityBeep": False, "overload": True}
+    r_nv = r_res.get("nodeVoltages", {})
+    r_val = abs(float(r_nv.get(pos, 0.0)) - float(r_nv.get(neg, 0.0)))
+    overload = r_val >= 1e8
+    beep = (mode == "continuity") and (r_val < 50.0)
+    return {
+        "value": round(r_val, 4),
+        "unit": "Ω",
+        "display": "OL" if overload else fmt_si(r_val, "Ω"),
+        "continuityBeep": bool(beep),
+        "overload": bool(overload),
+    }
+
+
+def compute_diagnostics(mna_comps, mna_out, fuse_ratings=None, power_ratings=None):
+    """Return structured fault diagnostics: missing_ground, floating_node, short_circuit, overcurrent, power_exceeded."""
+    fuse_ratings = fuse_ratings or {}
+    power_ratings = power_ratings or {}
+    diags = []
+
+    nodes = set()
+    degree = {}
+    for c in mna_comps:
+        n1, n2 = c["n1"], c["n2"]
+        nodes.update([n1, n2])
+        degree[n1] = degree.get(n1, 0) + 1
+        degree[n2] = degree.get(n2, 0) + 1
+
+    if "0" not in nodes:
+        diags.append({
+            "code": "missing_ground",
+            "severity": "error",
+            "message": "Circuit has no reference ground node ('0' or 'GND').",
+        })
+
+    for n, deg in sorted(degree.items()):
+        if n != "0" and deg < 2:
+            diags.append({
+                "code": "floating_node",
+                "severity": "warning",
+                "nodeId": n,
+                "message": f"Node '{n}' has only {deg} connection(s) and may be floating.",
+            })
+
+    if mna_out.get("valid"):
+        branches = mna_out.get("branches", {})
+        for bid, br in branches.items():
+            raw_i = br.get("i", br.get("current_n1_to_n2", 0.0))
+            i_mag = abs(float(raw_i["mag"]) if isinstance(raw_i, dict) else float(raw_i))
+            p_w = abs(float(br.get("power_w", 0.0)))
+            btype = br.get("type", "")
+
+            if btype == "V" and i_mag > 100.0:
+                diags.append({
+                    "code": "short_circuit",
+                    "severity": "error",
+                    "componentId": bid,
+                    "message": f"Voltage source '{bid}' is sourcing {fmt_si(i_mag, 'A')} (possible short circuit).",
+                })
+            if bid in fuse_ratings and i_mag > fuse_ratings[bid]:
+                diags.append({
+                    "code": "overcurrent",
+                    "severity": "error",
+                    "componentId": bid,
+                    "message": f"Fuse '{bid}' exceeded rating ({fmt_si(i_mag, 'A')} > {fmt_si(fuse_ratings[bid], 'A')}).",
+                })
+            elif btype in ("R", "L", "C") and i_mag > 1.0:
+                diags.append({
+                    "code": "overcurrent",
+                    "severity": "warning",
+                    "componentId": bid,
+                    "message": f"Component '{bid}' current is high ({fmt_si(i_mag, 'A')}).",
+                })
+            p_limit = power_ratings.get(bid, 0.25)
+            if btype == "R" and p_w > p_limit:
+                diags.append({
+                    "code": "power_exceeded",
+                    "severity": "warning",
+                    "componentId": bid,
+                    "message": f"Resistor '{bid}' dissipates {fmt_si(p_w, 'W')}, exceeding {fmt_si(p_limit, 'W')} rating.",
+                })
+
+    return diags
+
+
 def main():
     payload = json.loads(sys.stdin.read())
-    analysis = payload.get("analysis", "mna").lower()
+    raw_analysis = payload.get("analysis", "mna")
+    analysis_cfg = raw_analysis if isinstance(raw_analysis, dict) else {}
+    analysis = str(analysis_cfg.get("mode", "mna") if isinstance(raw_analysis, dict) else raw_analysis).lower()
     freq_hz = float(payload.get("freq_hz", 0.0))
+    dmm_cfg = payload.get("dmm") if isinstance(payload.get("dmm"), dict) else None
+    probes = analysis_cfg.get("probes") if isinstance(analysis_cfg.get("probes"), list) else []
+    want_transient = (analysis == "transient") or (len(probes) > 0)
 
     if analysis == "logic":
         gates = payload.get("gates", [])
         inputs = payload.get("inputs", {})
         out = solve_logic(gates, inputs)
+        out["diagnostics"] = []
         out["storyboard"] = build_storyboard("logic", out, gates=gates, inputs=inputs)
         print(json.dumps(out))
         return
@@ -993,6 +1536,9 @@ def main():
                     return flat, f_warns, None
                 comps, warns = parse_canonical_netlist({**netlist, "components": flat}, include_real_world=False)
                 return comps, warns + f_warns, None
+            # Direct netlist items with n1/n2 go straight through expand_primitives()
+            if all("n1" in c and "n2" in c for c in raw_comps):
+                return raw_comps, [], None
             comps, warns = parse_canonical_netlist(netlist, include_real_world=False)
             return comps, warns, None
         if project and isinstance(project, dict) and project.get("components"):
@@ -1088,18 +1634,42 @@ def main():
             "steps": diff_steps,
             "warnings": sorted(set(w_i + w_r)),
         }
+        out["diagnostics"] = compute_diagnostics(ideal_c, ideal_res)
     else:
-        comps, warns, f_err = build_comps(include_real_world=bool(payload.get("include_real_world", False)))
+        raw_comps, warns, f_err = build_comps(include_real_world=bool(payload.get("include_real_world", False)))
         if f_err:
-            print(json.dumps({"valid": False, "error": f_err, "freq_hz": float(freq_hz) if freq_hz > 0.0 else 0.0}))
+            print(json.dumps({"valid": False, "error": f_err, "freq_hz": float(freq_hz) if freq_hz > 0.0 else 0.0, "diagnostics": []}))
             return
+        mna_comps, wf_sources, fuse_ratings, power_ratings, diode_specs = expand_primitives(raw_comps)
+        solve_freq = freq_hz if analysis in ("ac", "mna", "thevenin", "superposition") else 0.0
         if analysis == "thevenin":
             pa, pb = payload.get("port", ["N001", "0"])
-            out = solve_thevenin(comps, pa, pb, freq_hz)
+            out = solve_thevenin(mna_comps, pa, pb, solve_freq)
         elif analysis == "superposition":
-            out = solve_superposition(comps, freq_hz)
+            out = solve_superposition(mna_comps, solve_freq)
         else:
-            out = solve_mna(comps, freq_hz)
+            out = solve_mna(mna_comps, solve_freq)
+            # Second pass: open any fuse whose |I| exceeded its rating.
+            if out.get("valid") and fuse_ratings:
+                blown = set()
+                for fid, rating in fuse_ratings.items():
+                    br = out.get("branches", {}).get(fid)
+                    if br:
+                        ri = br.get("i", br.get("current_n1_to_n2", 0.0))
+                        imag = abs(float(ri["mag"]) if isinstance(ri, dict) else float(ri))
+                        if imag > rating:
+                            blown.add(fid)
+                if blown:
+                    mna_comps, wf_sources, fuse_ratings, power_ratings, diode_specs = expand_primitives(raw_comps, blown_fuses=blown)
+                    out = solve_mna(mna_comps, solve_freq)
+                    out["blownFuses"] = sorted(blown)
+        if want_transient:
+            dur = float(analysis_cfg.get("durationSec") or 0.0)
+            sc = int(analysis_cfg.get("sampleCount") or 200)
+            out["transient"] = solve_transient(mna_comps, wf_sources, dur, sc, probes)
+        if dmm_cfg is not None:
+            out["dmmResult"] = compute_dmm(mna_comps, out, dmm_cfg, diode_specs, freq_hz=solve_freq)
+        out["diagnostics"] = compute_diagnostics(mna_comps, out, fuse_ratings=fuse_ratings, power_ratings=power_ratings)
         out["warnings"] = warns
 
     out["storyboard"] = build_storyboard(analysis, out)
