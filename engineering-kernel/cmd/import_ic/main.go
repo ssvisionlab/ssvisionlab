@@ -27,6 +27,7 @@ func main() {
 	metaPath := flag.String("meta", "", "Path to metadata manifest JSON (used with --spice)")
 	datasheetPath := flag.String("datasheet", "", "Path to semiconductor datasheet PDF")
 	partNumber := flag.String("part", "", "Part number (used with --datasheet)")
+	internalPath := flag.String("internal", "", "Optional path to internal subcircuit JSON ({components, wires}) to pair with --datasheet")
 	dryRun := flag.Bool("dry-run", false, "Validate and run testbench without writing to Supabase")
 	force := flag.Bool("force", false, "Overwrite existing official IC version 1")
 	flag.Parse()
@@ -49,6 +50,38 @@ func main() {
 		}
 		manifest = &m
 
+	case strings.TrimSpace(*datasheetPath) != "":
+		if strings.TrimSpace(*partNumber) == "" {
+			fatal("--part <PART_NUMBER> is required with --datasheet")
+		}
+		apiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+		model := strings.TrimSpace(os.Getenv("LLM_MODEL"))
+		manifest, err = icimport.ExtractManifestFromDatasheetPDF(ctx, *datasheetPath, *partNumber, apiKey, model)
+		if err != nil {
+			fatal("datasheet extraction failed: %v", err)
+		}
+		// Optionally combine official PDF shell/pinout with real SPICE or internal subcircuit JSON.
+		if strings.TrimSpace(*spicePath) != "" {
+			spiceRaw, rErr := os.ReadFile(*spicePath)
+			if rErr != nil {
+				fatal("failed to read SPICE file: %v", rErr)
+			}
+			manifest, err = icimport.ParseSpiceSubckt(string(spiceRaw), manifest)
+			if err != nil {
+				fatal("SPICE parse failed: %v", err)
+			}
+		} else if strings.TrimSpace(*internalPath) != "" {
+			intRaw, rErr := os.ReadFile(*internalPath)
+			if rErr != nil {
+				fatal("failed to read --internal JSON: %v", rErr)
+			}
+			var internalSpec icimport.InternalSpec
+			if uErr := json.Unmarshal(intRaw, &internalSpec); uErr != nil {
+				fatal("invalid --internal JSON: %v", uErr)
+			}
+			manifest.Internal = internalSpec
+		}
+
 	case strings.TrimSpace(*spicePath) != "":
 		if strings.TrimSpace(*metaPath) == "" {
 			fatal("--meta <meta.json> is required with --spice")
@@ -70,19 +103,8 @@ func main() {
 			fatal("SPICE parse failed: %v", err)
 		}
 
-	case strings.TrimSpace(*datasheetPath) != "":
-		if strings.TrimSpace(*partNumber) == "" {
-			fatal("--part <PART_NUMBER> is required with --datasheet")
-		}
-		apiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
-		model := strings.TrimSpace(os.Getenv("LLM_MODEL"))
-		manifest, err = icimport.ExtractManifestFromDatasheetPDF(ctx, *datasheetPath, *partNumber, apiKey, model)
-		if err != nil {
-			fatal("datasheet extraction failed: %v", err)
-		}
-
 	default:
-		fatal("specify one input adapter: --manifest <file.json> | --spice <file> --meta <file> | --datasheet <file.pdf> --part <NAME>")
+		fatal("specify one input adapter: --manifest <file.json> | --spice <file> --meta <file> | --datasheet <file.pdf> --part <NAME> [--spice|--internal]")
 	}
 
 	// Build known component set from ComponentDefinitionStore (Level 0 primitives + custom ICs).
@@ -118,6 +140,16 @@ func main() {
 		out, _ := json.MarshalIndent(summary, "", "  ")
 		fmt.Println(string(out))
 		return
+	}
+
+	// Publish safety guard: reject empty-shell / failed structural checks before writing to Supabase.
+	if len(manifest.Internal.Components) == 0 {
+		fatal("publish aborted: manifest has 0 internal components (pair --datasheet with --spice or --internal)")
+	}
+	for _, r := range tbResults {
+		if !r.Passed {
+			fatal("publish aborted: check %q did not pass (%s)", r.Name, r.Error)
+		}
 	}
 
 	if cfg.DatabaseURL == "" || cfg.ICEncryptionKey == "" {
