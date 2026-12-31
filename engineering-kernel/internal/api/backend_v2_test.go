@@ -189,13 +189,16 @@ func TestCustomICLockedIPProtection(t *testing.T) {
 		t.Fatalf("expected 403 for non-owner fork, got %d", wFork.Code)
 	}
 
-	// Owner requesting internals must get 200.
+	// Owner requesting internals must get 200 and include authorName.
 	reqOwner := httptest.NewRequest(http.MethodGet, "/api/custom-ics/"+pubResp.ID+"/internals", nil)
 	reqOwner.Header.Set("X-Test-UID", "owner-1")
 	wOwner := httptest.NewRecorder()
 	r.ServeHTTP(wOwner, reqOwner)
 	if wOwner.Code != http.StatusOK {
 		t.Fatalf("expected 200 for owner internals, got %d: %s", wOwner.Code, wOwner.Body.String())
+	}
+	if !strings.Contains(wOwner.Body.String(), `"authorName"`) {
+		t.Fatalf("expected authorName in internals response, got: %s", wOwner.Body.String())
 	}
 }
 

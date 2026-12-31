@@ -56,6 +56,7 @@ type CustomICResolvedVersion struct {
 	ID          string           `json:"id"`
 	Version     int              `json:"version"`
 	AuthorID    string           `json:"-"`
+	AuthorName  string           `json:"authorName"`
 	DisplayName string           `json:"displayName"`
 	Visibility  string           `json:"visibility"`
 	Verified    bool             `json:"verified"`
@@ -484,6 +485,7 @@ func (s *CustomICStore) ResolveVersion(ctx context.Context, icID string, version
 		resolved.ID = ic.id
 		resolved.Version = ic.version
 		resolved.AuthorID = ic.authorID
+		resolved.AuthorName = ic.authorName
 		resolved.DisplayName = ic.displayName
 		resolved.Visibility = ic.visibility
 		resolved.Verified = ic.verified
@@ -493,22 +495,22 @@ func (s *CustomICStore) ResolveVersion(ctx context.Context, icID string, version
 		var err error
 		if version > 0 {
 			err = s.pool.QueryRow(ctx,
-				`SELECT c.id, v.version, c.author_id, c.display_name, c.visibility, c.verified, v.ports_json, v.internal_netlist_enc
+				`SELECT c.id, v.version, c.author_id, c.author_name, c.display_name, c.visibility, c.verified, v.ports_json, v.internal_netlist_enc
 				 FROM custom_ics c
 				 JOIN custom_ic_versions v ON v.ic_id = c.id
 				 WHERE c.id = $1 AND v.version = $2`,
 				icID, version,
-			).Scan(&resolved.ID, &resolved.Version, &resolved.AuthorID, &resolved.DisplayName, &resolved.Visibility, &resolved.Verified, &portsRaw, &internalEnc)
+			).Scan(&resolved.ID, &resolved.Version, &resolved.AuthorID, &resolved.AuthorName, &resolved.DisplayName, &resolved.Visibility, &resolved.Verified, &portsRaw, &internalEnc)
 		} else {
 			err = s.pool.QueryRow(ctx,
-				`SELECT c.id, v.version, c.author_id, c.display_name, c.visibility, c.verified, v.ports_json, v.internal_netlist_enc
+				`SELECT c.id, v.version, c.author_id, c.author_name, c.display_name, c.visibility, c.verified, v.ports_json, v.internal_netlist_enc
 				 FROM custom_ics c
 				 JOIN custom_ic_versions v ON v.ic_id = c.id
 				 WHERE c.id = $1
 				 ORDER BY v.version DESC
 				 LIMIT 1`,
 				icID,
-			).Scan(&resolved.ID, &resolved.Version, &resolved.AuthorID, &resolved.DisplayName, &resolved.Visibility, &resolved.Verified, &portsRaw, &internalEnc)
+			).Scan(&resolved.ID, &resolved.Version, &resolved.AuthorID, &resolved.AuthorName, &resolved.DisplayName, &resolved.Visibility, &resolved.Verified, &portsRaw, &internalEnc)
 		}
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -917,10 +919,11 @@ func getCustomICInternalsHandler(store *CustomICStore) gin.HandlerFunc {
 		}
 
 		c.JSON(http.StatusOK, gin.H{
-			"id":       resolved.ID,
-			"version":  resolved.Version,
-			"ports":    resolved.Ports,
-			"internal": resolved.Internal,
+			"id":         resolved.ID,
+			"version":    resolved.Version,
+			"authorName": resolved.AuthorName,
+			"ports":      resolved.Ports,
+			"internal":   resolved.Internal,
 		})
 	}
 }
