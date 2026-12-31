@@ -14,7 +14,14 @@ WORKDIR /app
 COPY go.mod go.sum ./
 
 # Download all dependencies into the module cache.
-RUN go mod download
+# Use HTTP/1.1 (http2client=0) and retries to avoid transient proxy.golang.org HTTP/2 stream errors.
+RUN for i in 1 2 3; do \
+        GODEBUG=http2client=0 go mod download && break || { \
+            echo "go mod download attempt $i failed, retrying..." >&2; \
+            sleep 5; \
+            [ "$i" -eq 3 ] && exit 1; \
+        }; \
+    done
 
 # Copy the entire source code into the container.
 COPY . .
