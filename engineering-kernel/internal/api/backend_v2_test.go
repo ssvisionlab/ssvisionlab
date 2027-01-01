@@ -536,8 +536,10 @@ func TestCatalogSeparatesSingleGatesFrom74HCDIP14(t *testing.T) {
 		"or":        "OR Gate",
 		"xor":         "XOR Gate",
 		"xnor":        "XNOR Gate",
-		"buffer":      "Buffer Gate",
-		"buffer_gate": "Buffer Gate",
+		"buffer":          "Buffer Gate",
+		"buffer_gate":     "Buffer Gate",
+		"tristate":        "Tri-State Buffer",
+		"tristate_buffer": "Tri-State Buffer",
 	}
 	for slug, wantName := range aliasChecks {
 		got := officialICDisplayNameBySlug(slug)

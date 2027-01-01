@@ -361,6 +361,17 @@ func builtinOfficialICs() []CatalogOfficialIC {
 			DefaultParams: map[string]any{"level": 2},
 			Inspectable:   true, Visibility: "public_open", Verified: true,
 		},
+		{
+			ID: "tristate_buffer", DisplayName: "Tri-State Buffer", Category: "digital", RenderType: "symbol",
+			Ports: []CatalogPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "EN", Direction: "in", Side: "bottom", Order: 0},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			Schematic:     map[string]any{"shape": "gate"},
+			DefaultParams: map[string]any{"level": 2},
+			Inspectable:   true, Visibility: "public_open", Verified: true,
+		},
 		// Full 74HC DIP-14 Packages (all 14 pins, 4 or 6 internal single gates)
 		make74HCQuadCatalog("sn74hc00", "SN74HC00 Quad NAND", "cmos_nand"),
 		make74HC02QuadNorCatalog(),
@@ -762,6 +773,8 @@ func officialICDisplayNameBySlug(slug string) string {
 		return "XNOR Gate"
 	case "buffer", "buffer_gate", "buf":
 		return "Buffer Gate"
+	case "tristate", "tristate_buffer", "tri_state_buffer":
+		return "Tri-State Buffer"
 	}
 	for _, ic := range builtinOfficialICs() {
 		if strings.ToLower(ic.ID) == raw || normalizeICKey(ic.ID) == norm ||
