@@ -70,15 +70,15 @@ export const SCHEMATIC_THEME = {
     idleSymbol: '#CBD5E1',
     hoverSymbol: '#F8FAFC',
     selectedSymbol: '#FFFFFF',
-    idleWire: '#34D399',
-    idleWireOpacity: 0.85,
-    hoverWire: '#6EE7B7',
-    selectedWire: '#38BDF8',
-    accent: '#38BDF8',
-    activeHighlight: '#38BDF8',
+    idleWire: '#94a3b8',
+    idleWireOpacity: 0.92,
+    hoverWire: '#38bdf8',
+    selectedWire: '#38bdf8',
+    accent: '#38bdf8',
+    activeHighlight: '#38bdf8',
     hoverStroke: '#64748B',
     hoverFill: 'rgba(148, 163, 184, 0.06)',
-    selectedStroke: '#38BDF8',
+    selectedStroke: '#38bdf8',
     selectedBracketStroke: '#94A3B8',
     selectedFill: 'rgba(56, 189, 248, 0.08)',
     activeHighlightFill: 'rgba(56, 189, 248, 0.06)',
@@ -98,14 +98,14 @@ export const SCHEMATIC_THEME = {
       ground: '#64748B',         // -, GND, node 0 (visible cool slate)
       negativeSupply: '#60A5FA', // -V, VEE
       clock: '#FBBF24',          // CLK
-      digital: '#38BDF8',        // Digital logic nets
-      analog: '#34D399',         // General analog / signal nets
+      digital: '#94a3b8',        // Digital logic nets (muted slate when idle)
+      analog: '#94a3b8',         // General analog / signal nets (muted slate when idle)
     },
     /** Live digital net state colors (Simulation Mode) */
     digitalWire: {
-      high: '#38BDF8',
-      low: '#475569',
-      highZ: '#64748B',
+      high: '#2dd4bf',
+      low: '#64748b',
+      highZ: '#64748b',
       contention: '#EF4444',
     },
     /** Muted simulation voltage palette: -V Steel Blue -> 0V Slate -> Mid Teal -> +Vmax Red */
@@ -525,7 +525,7 @@ export function getWireFlowAnimationStyle(
       ? SCHEMATIC_THEME.colors.flowElectronDot
       : SCHEMATIC_THEME.colors.flowConventionalChevron;
 
-  if (!Number.isFinite(signedCurrentA) || absA < 1e-9) {
+  if (!Number.isFinite(signedCurrentA) || absA < 1e-6) {
     return {
       moving: false,
       reverse: false,
@@ -671,28 +671,7 @@ export interface IcBlockLayout {
 const CLOCK_PIN_NAMES = new Set(['clk', 'cp', 'clock', 'sclk', 'ck']);
 const CLASSIC_NON_BOX_LOGIC_IDS = new Set([
   'and', 'or', 'not', 'nand', 'nor', 'xor', 'xnor', 'buffer', 'tri_state_buffer',
-  'and_gate', 'or_gate', 'not_gate', 'nand_gate', 'nor_gate', 'xor_gate', 'xnor_gate',
-  'buffer_gate', 'inverter', 'inv', 'buf',
-  'cmos_not', 'cmos_nand', 'cmos_nor',
 ]);
-
-const MULTI_GATE_DIP_RE = /(?:sn)?74(?:hc|ls)?(?:00|02|04|08|32|86|266)|cd40\d+/i;
-
-/**
- * Returns true if the definition represents a single logic gate (AND, OR, NAND,
- * NOR, XOR, XNOR, NOT, Buffer) — explicitly excluding full multi-gate DIP-14 ICs
- * like SN74HC08, SN74HC00, SN74HC02, SN74HC04, SN74HC32, SN74HC86.
- */
-export function isSingleLogicGateDefinition(
-  definitionId: string,
-  schematicShape?: string | null
-): boolean {
-  const id = String(definitionId || '').trim().toLowerCase();
-  if (!id || MULTI_GATE_DIP_RE.test(id)) return false;
-  if (CLASSIC_NON_BOX_LOGIC_IDS.has(id)) return true;
-  if (String(schematicShape || '').trim().toLowerCase() === 'gate') return true;
-  return false;
-}
 
 /**
  * Returns true if the explicit renderType specifies the generic multi-pin `ic_box` renderer.
@@ -717,10 +696,6 @@ export function isMultiPinIcDefinition(
   const id = (definitionId || '').toLowerCase();
   const cat = (categoryId || '').toLowerCase();
   if (id === 'port' || id === 'wire_junction') return false;
-  // Single logic gates must ALWAYS use their IEEE gate SVG symbol, never ic_box.
-  if (isSingleLogicGateDefinition(id)) return false;
-  // Full multi-gate 74HC/CD40xx DIP packages must ALWAYS render as multi-pin ic_box.
-  if (MULTI_GATE_DIP_RE.test(id)) return true;
   if (isIcBoxRenderType(renderType)) {
     return true;
   }
@@ -844,19 +819,33 @@ export function resolveComponentRenderScale(
   return { x: sx, y: sy };
 }
 
+export function cleanGateOrIcDisplayName(name?: string): string {
+  const raw = String(name || '').trim();
+  if (!raw) return '';
+  return raw.replace(/^cmos\s+/i, '');
+}
+
 /**
  * Shortens verbose display names into crisp canvas IC titles.
  */
 export function getShortIcTitle(displayName?: string, definitionId?: string): string {
-  const raw = (displayName || '').trim();
-  const isRawSlugId = raw.length > 0 && /^[a-z0-9]+(?:[_-][a-z0-9]+)+$/i.test(raw);
-  if (raw && !isRawSlugId) {
-    const shortened = raw
-      .replace(/\s+(IC|Circuit|Block|Module)$/i, '')
-      .trim();
-    if (shortened) return shortened;
+  const raw = cleanGateOrIcDisplayName(displayName || '');
+  const isUuidOrHexHash = (s: string) => {
+    const trimmed = String(s || '').trim();
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(trimmed) || /^[0-9a-f]{7,32}$/i.test(trimmed);
+  };
+  if (raw && !isUuidOrHexHash(raw)) {
+    const isRawSlugId = /^[a-z0-9]+(?:[_-][a-z0-9]+)+$/i.test(raw);
+    if (!isRawSlugId) {
+      const shortened = raw.replace(/\s+(IC|Circuit|Block|Module)$/i, '').trim();
+      if (shortened) return shortened;
+    }
   }
-  return humanizeComponentId(definitionId || raw);
+  const cleanDefId = cleanGateOrIcDisplayName(definitionId || '');
+  if (cleanDefId && !isUuidOrHexHash(cleanDefId)) {
+    return humanizeComponentId(cleanDefId);
+  }
+  return 'IC';
 }
 
 /**
@@ -1092,17 +1081,33 @@ export function renderGenericIcBoxSvg(ports: readonly IcRawPinInput[]): string {
 /**
  * Derives a concise chip badge dynamically from an IC's display name or ID.
  */
-export function getIcThumbnailBadge(definitionId: string, displayName?: string): string {
-  const title = getShortIcTitle(displayName, definitionId);
-  const words = title.split(/[\s_-]+/).filter(Boolean);
-  if (words.length >= 2) {
-    const initials = words.map((w) => w[0].toUpperCase()).join('');
-    if (initials.length >= 2 && initials.length <= 4) {
-      return initials;
+export function getIcThumbnailBadge(definitionId: string, displayName?: string, partNumber?: string): string {
+  const isUuidOrHexHash = (s: string) => {
+    const trimmed = String(s || '').trim();
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(trimmed) || /^[0-9a-f]{7,32}$/i.test(trimmed);
+  };
+  const cleanPart = String(partNumber || '').trim();
+  if (cleanPart && !isUuidOrHexHash(cleanPart)) {
+    return cleanPart.toUpperCase();
+  }
+  const cleanName = String(displayName || '').trim();
+  if (cleanName && !isUuidOrHexHash(cleanName)) {
+    const match = cleanName.match(/\b([A-Z0-9_-]{3,12})\b/i);
+    if (match && !isUuidOrHexHash(match[1])) {
+      const token = match[1].toUpperCase();
+      if (/^(74|CD|LM|NE|TLC|ULN|L2|SN|MC|IC)[A-Z0-9_-]*$/i.test(token) || token.length <= 6) {
+        return token;
+      }
     }
   }
-  const short = title.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  return short.slice(0, 4) || 'IC';
+  const cleanId = String(definitionId || '').trim();
+  if (cleanId && !isUuidOrHexHash(cleanId)) {
+    const matchId = cleanId.match(/\b([A-Z0-9_-]{3,12})\b/i);
+    if (matchId && !isUuidOrHexHash(matchId[1])) {
+      return matchId[1].toUpperCase();
+    }
+  }
+  return 'IC';
 }
 
 /**
@@ -1110,152 +1115,10 @@ export function getIcThumbnailBadge(definitionId: string, displayName?: string):
  * Keeps the outer `#CBD5E1` rectangle border (`vector-effect="non-scaling-stroke"`) and leads
  * clearly visible regardless of how many pins the full schematic IC contains.
  */
-export type GateKind = 'and' | 'or' | 'nand' | 'nor' | 'xor' | 'xnor' | 'not' | 'buffer';
-
-/**
- * Single shared helper resolving any component / catalog item to its IEEE gate kind.
- * Normalizes id/slug/name (lowercase, strips `cmos_`, `cmos `, `_gate`, ` gate`).
- * Never matches multi-gate DIP packages (SN74HC00/02/04/08/32/86, CD40xx) or tri-state buffers.
- */
-export function resolveGateKind(item: {
-  id?: string | null;
-  definitionId?: string | null;
-  icId?: string | null;
-  refSlug?: string | null;
-  slug?: string | null;
-  name?: string | null;
-  displayName?: string | null;
-  schematic?: { shape?: string | null; gateType?: string | null } | null;
-  metadata?: { icId?: string | null; refSlug?: string | null; schematic?: { shape?: string | null; gateType?: string | null } | null } | null;
-} | string | null | undefined): GateKind | null {
-  if (!item) return null;
-  const obj = typeof item === 'string' ? { id: item } : item;
-  const candidates = [
-    obj.id,
-    obj.definitionId,
-    obj.icId,
-    obj.refSlug,
-    obj.metadata?.icId,
-    obj.metadata?.refSlug,
-    obj.slug,
-    obj.schematic?.gateType,
-    obj.metadata?.schematic?.gateType,
-    obj.name,
-    obj.displayName,
-  ]
-    .map((v) => String(v || '').trim())
-    .filter(Boolean);
-
-  for (const raw of candidates) {
-    const low = raw.toLowerCase();
-    // Explicitly skip multi-gate DIP-14 packages and tri-state buffer
-    if (MULTI_GATE_DIP_RE.test(low) || low.includes('tri_state') || low.includes('tristate') || low.includes('tri-state')) {
-      return null;
-    }
-  }
-
-  for (const raw of candidates) {
-    const norm = raw
-      .toLowerCase()
-      .replace(/^cmos[_\s-]+/, '')
-      .replace(/[_\s-]+gate$/, '')
-      .replace(/[\s-]+/g, '_')
-      .trim();
-    if (norm === 'nand') return 'nand';
-    if (norm === 'nor') return 'nor';
-    if (norm === 'not' || norm === 'inverter' || norm === 'inv') return 'not';
-    if (norm === 'and') return 'and';
-    if (norm === 'or') return 'or';
-    if (norm === 'xor') return 'xor';
-    if (norm === 'xnor') return 'xnor';
-    if (norm === 'buffer' || norm === 'buf') return 'buffer';
-  }
-  return null;
-}
-
-/**
- * Generates a crisp IEEE logic gate SVG thumbnail (no VDD/VSS power stubs,
- * guaranteed body stroke, inversion bubble for NAND/NOR/NOT/XNOR).
- */
-export function buildGateThumbnailSvg(kind: GateKind): string {
-  const s = 'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"';
-  const bodyFill = `fill="${SCHEMATIC_THEME.colors.componentFill}"`;
-  const parts: string[] = [];
-
-  if (kind === 'not' || kind === 'buffer') {
-    parts.push(`<line x1="6" y1="20" x2="22" y2="20" ${s} />`);
-    parts.push(`<path d="M22,7 L50,20 L22,33 Z" ${bodyFill} ${s} />`);
-    if (kind === 'not') {
-      parts.push(`<circle cx="54.5" cy="20" r="4" ${bodyFill} ${s} />`);
-      parts.push(`<line x1="58.5" y1="20" x2="74" y2="20" ${s} />`);
-    } else {
-      parts.push(`<line x1="50" y1="20" x2="74" y2="20" ${s} />`);
-    }
-  } else {
-    const inverted = kind === 'nand' || kind === 'nor' || kind === 'xnor';
-    parts.push(`<line x1="6" y1="13" x2="24" y2="13" ${s} />`);
-    parts.push(`<line x1="6" y1="27" x2="24" y2="27" ${s} />`);
-    if (kind === 'and' || kind === 'nand') {
-      parts.push(`<path d="M22,7 L38,7 A13,13 0 0 1 38,33 L22,33 Z" ${bodyFill} ${s} />`);
-    } else {
-      if (kind === 'xor' || kind === 'xnor') {
-        parts.push(`<path d="M18,7 Q25,20 18,33" fill="none" ${s} />`);
-      }
-      parts.push(`<path d="M23,7 Q30,20 23,33 L32,33 Q45,33 52,20 Q45,7 32,7 Z" ${bodyFill} ${s} />`);
-    }
-    if (inverted) {
-      parts.push(`<circle cx="56" cy="20" r="4" ${bodyFill} ${s} />`);
-      parts.push(`<line x1="60" y1="20" x2="74" y2="20" ${s} />`);
-    } else {
-      parts.push(`<line x1="52" y1="20" x2="74" y2="20" ${s} />`);
-    }
-  }
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40" preserveAspectRatio="xMidYMid meet" fill="none">\n  ${parts.join('\n  ')}\n</svg>`;
-}
-
-const UUID_PATTERN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const REAL_PART_CODE_RE = /\b(?:SN)?(74[A-Z]*\d+|CD\d+[A-Z]*|LM\d+[A-Z]*|NE\d+|TL\d+|ULN\d+[A-Z]*|L293D?)\b/i;
-
-/**
- * Single shared silkscreen label helper for palette thumbnails and DIP/IC bodies.
- * 1) Uses explicit non-UUID partNumber if present.
- * 2) Regex-extracts a real part code from displayName/name (e.g. "74HC151", "CD4017B", "LM358").
- * 3) Falls back to first clean word of displayName (up to 6 chars) or "IC".
- * NEVER slices item.id (UUID) for display text.
- */
-export function getChipSilkscreenLabel(item: {
-  partNumber?: string | null;
-  displayName?: string | null;
-  name?: string | null;
-  metadata?: { partNumber?: string | null } | null;
-}): string {
-  const rawPart = String(item?.partNumber || item?.metadata?.partNumber || '').trim();
-  if (rawPart && !UUID_PATTERN_RE.test(rawPart)) {
-    return rawPart.replace(/^SN/i, '').toUpperCase().slice(0, 8);
-  }
-  const title = String(item?.displayName || item?.name || '').trim();
-  if (title && !UUID_PATTERN_RE.test(title)) {
-    const match = title.match(REAL_PART_CODE_RE);
-    if (match && match[1]) {
-      return match[1].toUpperCase().slice(0, 8);
-    }
-    const firstWord = title
-      .replace(/[^A-Za-z0-9]+/g, ' ')
-      .trim()
-      .split(/\s+/)[0];
-    if (firstWord && !/^[0-9a-f]{6,}$/i.test(firstWord)) {
-      return firstWord.toUpperCase().slice(0, 6);
-    }
-  }
-  return 'IC';
-}
-
 export function buildIcThumbnailSvg(
   pins: readonly IcRawPinInput[],
-  _definitionId: string,
-  displayName?: string,
-  partNumber?: string | null
+  definitionId: string,
+  displayName?: string
 ): string {
   const normSide = (p: IcRawPinInput): 'left' | 'right' | 'top' | 'bottom' => {
     const s = (p.side || '').toLowerCase();
@@ -1315,10 +1178,8 @@ export function buildIcThumbnailSvg(
     );
   }
 
-  const badge = escapeXml(
-    getChipSilkscreenLabel({ partNumber, displayName })
-  );
-  const badgeFontSize = badge.length >= 6 ? 7.5 : badge.length >= 5 ? 8.5 : 9.5;
+  const badge = escapeXml(getIcThumbnailBadge(definitionId, displayName));
+  const badgeFontSize = badge.length >= 5 ? 8.5 : 9.5;
   lines.push(
     `  <text x="${boxX + boxW / 2 + (hasClk ? 1.5 : 0)}" y="${boxY + boxH / 2}" font-family="${SCHEMATIC_THEME.labels.valueFontFamily}" font-size="${badgeFontSize}" font-weight="700" fill="currentColor" text-anchor="middle" dominant-baseline="central">${badge}</text>`
   );

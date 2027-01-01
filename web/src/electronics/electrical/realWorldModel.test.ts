@@ -17,11 +17,18 @@ import {
   parseCapacitanceF,
   parseInductanceH,
   parseResistanceOhms,
+  OSCILLATOR_XO4_PHYSICAL_PINS,
   resolveIcPartSpec,
   resolveLogicGateUnitSpec,
   SEVEN_SEGMENT_PHYSICAL_PINS,
   usesPhysicalDipLayout,
 } from './realWorldModel';
+import {
+  isInteractiveControlDefinitionId,
+  isSwitchClosed,
+  isSwitchDefinitionId,
+  toggleInteractiveComponent,
+} from './realWorldSpecs';
 import { buildLabPrimitiveDefinitions } from '../primitives/labPrimitives';
 import {
   getComponentWorkspaceBounds,
@@ -808,6 +815,112 @@ describe('physicalComponentSvg — Shared Pin Coordinate Rendering', () => {
       assert.ok(physSvg.includes(`>${p.pinNumber}</text>`), `Missing pin number ${p.pinNumber}`);
       assert.ok(physSvg.includes(`>${p.signal}</text>`), `Missing signal label ${p.signal}`);
     }
+  });
+
+  it('renders Oscillator Module (Y1) as metallic 4-pin XO-4 can instead of DIP-4', () => {
+    const oscComp: any = {
+      id: 'Y1',
+      definitionId: 'oscillator',
+      name: 'Oscillator Module',
+      transform: { position: { x: 200, y: 160 }, rotation: 0, scale: { x: 1, y: 1 } },
+      definition: {
+        id: 'oscillator',
+        categoryId: 'analog',
+        componentSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 50 50" width="50" height="50"></svg>',
+        pins: [
+          { id: 'oe', name: 'OE', position: { x: -20, y: 0 } },
+          { id: 'gnd', name: 'GND', position: { x: 0, y: 20 } },
+          { id: 'out', name: 'OUT', position: { x: 20, y: 0 } },
+          { id: 'vcc', name: 'VCC', position: { x: 0, y: -20 } },
+        ],
+        metadata: {
+          physical: {
+            package: 'DIP-4',
+            pinMap: [
+              { pin: 1, label: 'OE', portId: 'oe', role: 'input' },
+              { pin: 2, label: 'GND', portId: 'gnd', role: 'ground' },
+              { pin: 3, label: 'OUT', portId: 'out', role: 'output' },
+              { pin: 4, label: 'VCC', portId: 'vcc', role: 'power' },
+            ],
+          },
+        },
+      },
+      pins: [
+        { id: 'oe', name: 'OE' },
+        { id: 'gnd', name: 'GND' },
+        { id: 'out', name: 'OUT' },
+        { id: 'vcc', name: 'VCC' },
+      ],
+      properties: { frequency: 10_000_000 },
+    };
+
+    assert.equal(classifyPhysicalKind('oscillator', 'analog', 4, oscComp.definition.metadata.physical), 'oscillator');
+    assert.equal(classifyPhysicalKind('oscillator', 'analog', 4, null), 'oscillator');
+    assert.equal(getPhysicalPackageForComponent('oscillator', 'analog', 4, oscComp.definition.metadata.physical)?.label, 'XO-4');
+    assert.equal(getPhysicalPackageForComponent('oscillator', 'analog', 4, null)?.label, 'XO-4');
+    assert.equal(getPhysicalPackageForComponent('generic_4pin', 'analog', 4, null)?.label, 'DIP-8');
+    assert.equal(usesPhysicalDipLayout(oscComp), false);
+    assert.equal(canRenderPhysicalOverride(oscComp), true);
+
+    const svg = buildPhysicalComponentSvg(oscComp);
+    assert.ok(svg);
+    assert.ok(svg.includes('data-package="XO-4"'));
+    assert.ok(svg.includes('data-pin1-dot="true"'));
+    assert.ok(!svg.includes('DIP-4'));
+    assert.ok(svg.includes('>10MHz</text>'));
+    for (const p of OSCILLATOR_XO4_PHYSICAL_PINS) {
+      assert.ok(svg.includes(`>${p.pinNumber}</text>`), `Missing XO-4 pin number ${p.pinNumber}`);
+      assert.ok(svg.includes(`>${p.signal}</text>`), `Missing XO-4 signal label ${p.signal}`);
+    }
+
+    const oePos = getPinPosition(oscComp, 'OE', 'physical');
+    const gndPos = getPinPosition(oscComp, 'GND', 'physical');
+    const outPos = getPinPosition(oscComp, 'OUT', 'physical');
+    const vccPos = getPinPosition(oscComp, 'VCC', 'physical');
+    // Pin 1 OE: Bottom-Left; Pin 2 GND: Bottom-Right; Pin 3 OUT: Top-Right; Pin 4 VCC: Top-Left
+    assert.ok(oePos.x < gndPos.x && oePos.y === gndPos.y);
+    assert.ok(vccPos.x < outPos.x && vccPos.y === outPos.y);
+    assert.ok(oePos.y > vccPos.y && gndPos.y > outPos.y);
+    assert.ok(oePos.x === vccPos.x && gndPos.x === outPos.x);
+  });
+
+  it('toggles SPST switches, push buttons, logic toggles, and SPDT switches cleanly in simulation mode', () => {
+    assert.equal(isInteractiveControlDefinitionId('spst_switch'), true);
+    assert.equal(isInteractiveControlDefinitionId('push_button'), true);
+    assert.equal(isInteractiveControlDefinitionId('logic_toggle'), true);
+    assert.equal(isInteractiveControlDefinitionId('spdt_switch'), true);
+    assert.equal(isInteractiveControlDefinitionId('resistor'), false);
+
+    // Keep 2-pin MNA switch classification strictly for 2-pin switches
+    assert.equal(isSwitchDefinitionId('spst_switch'), true);
+    assert.equal(isSwitchDefinitionId('push_button'), true);
+    assert.equal(isSwitchDefinitionId('logic_toggle'), false);
+    assert.equal(isSwitchDefinitionId('spdt_switch'), false);
+
+    const spst: any = { definitionId: 'spst_switch', properties: { closed: false, state: 'open' } };
+    assert.equal(isSwitchClosed({ ...spst, properties: { closed: false, state: 'closed' } }), false);
+    assert.equal(toggleInteractiveComponent(spst), true);
+    assert.equal(isSwitchClosed(spst), true);
+    assert.equal(spst.properties.state, 'closed');
+    assert.equal(toggleInteractiveComponent(spst), false);
+    assert.equal(isSwitchClosed(spst), false);
+    assert.equal(spst.properties.state, 'open');
+
+    const btn: any = { definitionId: 'push_button', properties: {} };
+    assert.equal(toggleInteractiveComponent(btn), true);
+    assert.equal(isSwitchClosed(btn), true);
+
+    const toggle: any = { definitionId: 'logic_toggle', properties: { logicState: 0 } };
+    assert.equal(toggleInteractiveComponent(toggle), 1);
+    assert.equal(toggle.properties.logicState, 1);
+    assert.equal(toggleInteractiveComponent(toggle), 0);
+    assert.equal(toggle.properties.logicState, 0);
+
+    const spdt: any = { definitionId: 'spdt_switch', properties: { activeThrow: 'A' } };
+    assert.equal(toggleInteractiveComponent(spdt), 'B');
+    assert.equal(spdt.properties.activeThrow, 'B');
+    assert.equal(toggleInteractiveComponent(spdt), 'A');
+    assert.equal(spdt.properties.activeThrow, 'A');
   });
 });
 

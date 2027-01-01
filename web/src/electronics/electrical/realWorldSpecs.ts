@@ -255,6 +255,7 @@ export function formatResistance(ohms: number): string {
 
 export function formatCurrent(amps: number): string {
   const abs = Math.abs(amps);
+  if (!Number.isFinite(amps) || abs < 5e-7) return '0 µA';
   if (abs >= 1) return `${amps.toFixed(2)} A`;
   if (abs >= 1e-3) return `${(amps * 1000).toFixed(1)} mA`;
   return `${(amps * 1e6).toFixed(0)} µA`;
@@ -427,14 +428,13 @@ export function isSwitchDefinitionId(definitionId: string | undefined): boolean 
 export function isSwitchClosed(comp: any): boolean {
   const props = comp?.properties || {};
   if (props.closed !== undefined) {
-    if (props.closed === true || props.closed === 'true' || props.closed === 1 || props.closed === '1') {
-      return true;
-    }
-    if (props.closed === false || props.closed === 'false' || props.closed === 0 || props.closed === '0') {
-      // Only return false immediately if state isn't overriding it as explicitly closed
-      if (props.state !== 'closed' && props.state !== 'on' && props.state !== true && props.state !== 1 && props.state !== '1') {
-        return false;
-      }
+    const closed = props.closed;
+    if (closed === true || closed === 1 || closed === '1') return true;
+    if (closed === false || closed === 0 || closed === '0') return false;
+    if (typeof closed === 'string') {
+      const normalized = closed.toLowerCase();
+      if (normalized === 'true' || normalized === 'on' || normalized === 'closed') return true;
+      if (normalized === 'false' || normalized === 'off' || normalized === 'open') return false;
     }
   }
   const st = props.state;
@@ -452,6 +452,35 @@ export function toggleSwitchComponent(comp: any): boolean {
   const next = !isSwitchClosed(comp);
   setSwitchClosed(comp, next);
   return next;
+}
+
+export function isInteractiveControlDefinitionId(definitionId: string | undefined): boolean {
+  const id = (definitionId || '').toLowerCase();
+  return isSwitchDefinitionId(id) || id === 'logic_toggle' || id === 'spdt_switch';
+}
+
+export function toggleInteractiveComponent(comp: any): boolean | number | 'A' | 'B' | null {
+  if (!comp) return null;
+  const id = String(comp.definitionId || '').toLowerCase();
+  if (!comp.properties) comp.properties = {};
+
+  if (id === 'logic_toggle') {
+    const next: 0 | 1 = Number(comp.properties.logicState ?? 0) === 1 ? 0 : 1;
+    comp.properties.logicState = next;
+    return next;
+  }
+
+  if (id === 'spdt_switch') {
+    const next: 'A' | 'B' = String(comp.properties.activeThrow || 'A').toUpperCase() === 'B' ? 'A' : 'B';
+    comp.properties.activeThrow = next;
+    return next;
+  }
+
+  if (isSwitchDefinitionId(id)) {
+    return toggleSwitchComponent(comp);
+  }
+
+  return null;
 }
 
 function defaultBatteryInternalResistance(chemistry: string): number {

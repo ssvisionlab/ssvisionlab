@@ -118,7 +118,8 @@ const ColorCodedEquation: React.FC<{ equation: string }> = ({ equation }) => {
   );
 };
 
-export const DerivationBottomPlayer: React.FC<{ workspace?: any }> = ({ workspace }) => {
+export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom' | 'side' }> = ({ workspace, dock = 'bottom' }) => {
+  const isSideDock = dock === 'side';
   const session = useDerivationSession(workspace);
   const lab = useLabInstruments();
   const [isPlaying, setIsPlaying] = useState(false);
@@ -216,13 +217,17 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any }> = ({ workspac
       <FloatingDmmWidget workspace={workspace} />
 
       <section
-        data-testid="lab-bottom-dock"
+        data-testid={isSideDock ? 'lab-side-dock' : 'lab-bottom-dock'}
         aria-label="Virtual Lab Instruments Dock"
-        style={isDrawerOpen ? { height: lab.dockHeightPx } : undefined}
-        className="shrink-0 bg-[#080d18] border-t border-[#1d2840] flex flex-col select-none z-20"
+        style={!isSideDock && isDrawerOpen ? { height: lab.dockHeightPx } : undefined}
+        className={
+          isSideDock
+            ? 'shrink-0 bg-[#080d18] border-b border-[#1d2840] flex flex-col select-none'
+            : 'shrink-0 bg-[#080d18] border-t border-[#1d2840] flex flex-col select-none z-20'
+        }
       >
-        {/* Top Resize Handle when open */}
-        {isDrawerOpen && (
+        {/* Top Resize Handle when open (bottom dock only) */}
+        {!isSideDock && isDrawerOpen && (
           <div
             onPointerDown={(e) => {
               resizeStartRef.current = { startY: e.clientY, startH: lab.dockHeightPx };
@@ -232,8 +237,14 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any }> = ({ workspac
         )}
 
         {/* Unified Dock Tab Bar / Compact Bench Launcher */}
-        <div className="h-8 px-2 bg-[#060a13] border-b border-[#182235] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
+        <div
+          className={
+            isSideDock
+              ? 'px-2 py-1.5 bg-[#060a13] border-b border-[#182235] flex flex-wrap items-center justify-between gap-1 shrink-0'
+              : 'h-8 px-2 bg-[#060a13] border-b border-[#182235] flex items-center justify-between gap-2 shrink-0'
+          }
+        >
+          <div className={isSideDock ? 'flex flex-wrap items-center gap-1 min-w-0' : 'flex items-center gap-1 min-w-0 overflow-x-auto'}>
             <button
               type="button"
               onClick={() => openLabDock('cro')}
@@ -341,15 +352,21 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any }> = ({ workspac
 
         {/* Active Dock Body */}
         {isDrawerOpen && effectiveTab === 'cro' && (
-          <VirtualCroPanel workspace={workspace} mode="cro" />
+          <div className={isSideDock ? 'h-[250px] overflow-auto border-b border-[#182235]' : 'contents'}>
+            <VirtualCroPanel workspace={workspace} mode="cro" />
+          </div>
         )}
 
         {isDrawerOpen && effectiveTab === 'logic' && (
-          <VirtualCroPanel workspace={workspace} mode="logic" />
+          <div className={isSideDock ? 'h-[250px] overflow-auto border-b border-[#182235]' : 'contents'}>
+            <VirtualCroPanel workspace={workspace} mode="logic" />
+          </div>
         )}
 
         {isDrawerOpen && effectiveTab === 'diagnostics' && (
-          <DiagnosticsListPanel workspace={workspace} diagnostics={diagnostics} />
+          <div className={isSideDock ? 'max-h-[220px] overflow-auto border-b border-[#182235]' : 'contents'}>
+            <DiagnosticsListPanel workspace={workspace} diagnostics={diagnostics} />
+          </div>
         )}
 
         {isDrawerOpen && effectiveTab === 'derivation' && hasDerivation && activeScene && (

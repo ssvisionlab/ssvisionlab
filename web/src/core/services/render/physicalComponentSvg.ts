@@ -1,8 +1,11 @@
 import {
+  buildOscillatorXo4PhysicalPins,
   buildPhysicalDipLayout,
   buildSevenSegmentPhysicalPins,
   classifyPhysicalKind,
   encodeResistorBands,
+  formatOscillatorFrequencyLabel,
+  isOscillatorModuleComponent,
   isSevenSegmentDefinitionId,
   matchLedSpec,
   resolveCapacitorPhysicalState,
@@ -746,6 +749,67 @@ function renderDipIcBody(comp: Component): string {
   `;
 }
 
+function renderOscillatorXo4PhysicalBody(comp: Component): string {
+  const { physical } = getComponentCatalogMeta(comp);
+  const pins = buildOscillatorXo4PhysicalPins(physical);
+  const freqLabel = formatOscillatorFrequencyLabel(comp.properties?.frequency ?? comp.properties?.value);
+
+  const pinLeadsMarkup = pins
+    .map((pin) => {
+      const isVcc = pin.role === 'power';
+      const isGnd = pin.role === 'ground';
+      const leadStroke = isVcc ? '#F87171' : isGnd ? '#94A3B8' : '#CBD5E1';
+      const padFill = isVcc ? '#DC2626' : isGnd ? '#64748B' : '#CBD5E1';
+      const numFill = isVcc ? '#F87171' : isGnd ? '#94A3B8' : '#CBD5E1';
+      const padX = pin.leadEndX - 3;
+      const padY = pin.y - 4.5;
+
+      return `
+        <line x1="${pin.leadStartX}" y1="${pin.y}" x2="${pin.leadEndX}" y2="${pin.y}" stroke="${leadStroke}" stroke-width="2.2" stroke-linecap="round"/>
+        <rect x="${padX}" y="${padY}" width="6" height="9" rx="1.2" fill="${padFill}" stroke="#334155" stroke-width="0.9"/>
+        <text x="${pin.numX}" y="${pin.numY}" text-anchor="middle" dominant-baseline="auto" font-size="8" font-family="ui-monospace, monospace" font-weight="700" fill="${numFill}">${pin.pinNumber}</text>
+      `;
+    })
+    .join('');
+
+  const pinLabelsMarkup = pins
+    .map((pin) => {
+      const isVcc = pin.role === 'power';
+      const isGnd = pin.role === 'ground';
+      const labelFill = isVcc ? '#FCA5A5' : isGnd ? '#CBD5E1' : pin.signal.toUpperCase() === 'OUT' ? '#7DD3FC' : '#F8FAFC';
+      const labelX = pin.pinNumber === 1 ? -32 : pin.labelX;
+      return `<text x="${labelX}" y="${pin.labelY}" text-anchor="${pin.textAnchor}" dominant-baseline="central" font-size="7.8" font-family="ui-monospace, monospace" font-weight="700" fill="${labelFill}">${escapeXml(pin.signal)}</text>`;
+    })
+    .join('');
+
+  // Metallic XO-4 can with chamfered Bottom-Left corner (Pin 1) and raised steel lid
+  const outerCanPath =
+    'M -35 30 L 42 30 Q 46 30 46 26 L 46 -26 Q 46 -30 42 -30 L -42 -30 Q -46 -30 -46 -26 L -46 19 Z';
+  const innerLidPath =
+    'M -33 25 L 38 25 Q 41 25 41 22 L 41 -22 Q 41 -25 38 -25 L -38 -25 Q -41 -25 -41 -22 L -41 17 Z';
+
+  return `
+    <g data-package="XO-4">
+      ${pinLeadsMarkup}
+      <!-- Outer metallic flange / bezel -->
+      <path d="${outerCanPath}" fill="#64748B" stroke="#CBD5E1" stroke-width="1.5" stroke-linejoin="round"/>
+      <!-- Raised brushed-steel metal lid -->
+      <path d="${innerLidPath}" fill="#334155" stroke="#94A3B8" stroke-width="1"/>
+      <!-- Subtle top metallic sheen highlight -->
+      <rect x="-38" y="-23" width="76" height="10" rx="2" fill="#94A3B8" opacity="0.16"/>
+      <line x1="-38" y1="-8" x2="38" y2="-8" stroke="#CBD5E1" stroke-width="0.6" opacity="0.18"/>
+      <line x1="-38" y1="8" x2="38" y2="8" stroke="#CBD5E1" stroke-width="0.6" opacity="0.12"/>
+      <!-- Pin 1 chamfer bevel highlight & corner dot -->
+      <line x1="-45" y1="19" x2="-35" y2="29" stroke="#F8FAFC" stroke-width="1.4" opacity="0.8"/>
+      <circle cx="-39" cy="21" r="2.2" fill="#F8FAFC" stroke="#0F172A" stroke-width="0.7" data-pin1-dot="true"/>
+      <!-- Corner pin labels & center silkscreen -->
+      ${pinLabelsMarkup}
+      <text x="0" y="${freqLabel ? -3.5 : 0}" text-anchor="middle" dominant-baseline="central" font-size="8.5" font-family="ui-monospace, monospace" font-weight="800" fill="#E2E8F0" letter-spacing="0.5">XO-4</text>
+      ${freqLabel ? `<text x="0" y="6.5" text-anchor="middle" dominant-baseline="central" font-size="6.8" font-family="ui-monospace, monospace" font-weight="600" fill="#CBD5E1">${escapeXml(freqLabel)}</text>` : ''}
+    </g>
+  `;
+}
+
 function renderSourceBody(_comp: Component, pins: Array<{ name: string; x: number; y: number }>): string {
   const p1 = pins[0] || { name: 'V+', x: 0, y: -40 };
   const p2 = pins[1] || { name: 'V-', x: 0, y: 40 };
@@ -959,11 +1023,19 @@ function renderLabPrimitivePhysicalBody(comp: Component, simSummary?: any): stri
     }
     case 'multimeter_dmm': {
       return `
-        <line x1="-20" y1="10" x2="-20" y2="20" stroke="#EF4444" stroke-width="2.2"/>
-        <line x1="20" y1="10" x2="20" y2="20" stroke="#64748B" stroke-width="2.2"/>
-        <rect x="-24" y="-22" width="48" height="32" rx="4" fill="#B45309" stroke="#FBBF24" stroke-width="1.4"/>
-        <rect x="-18" y="-17" width="36" height="12" rx="2" fill="#0F2922" stroke="#1E3A34" stroke-width="1"/>
-        <text x="0" y="-8" text-anchor="middle" font-size="7" font-family="ui-monospace, monospace" font-weight="700" fill="#34D399">DMM</text>
+        <line x1="-20" y1="12" x2="-20" y2="20" stroke="#EF4444" stroke-width="2.2"/>
+        <line x1="20" y1="12" x2="20" y2="20" stroke="#64748B" stroke-width="2.2"/>
+        <rect x="-20" y="-24" width="40" height="40" rx="6" fill="#0d7758" stroke="#084f3a" stroke-width="1.3"/>
+        <rect x="-16.5" y="-20.5" width="33" height="33" rx="4" fill="#171b21" stroke="#090b0f" stroke-width="0.9"/>
+        <rect x="-12.5" y="-17.5" width="25" height="9" rx="1.6" fill="#8fa190" stroke="#a6b0ba" stroke-width="1"/>
+        <text x="0" y="-11" text-anchor="middle" font-size="5" font-family="ui-monospace, monospace" font-weight="800" fill="#111c16">830L</text>
+        <circle cx="-10" cy="-5.8" r="1.4" fill="#d8dde2"/>
+        <circle cx="10" cy="-5.8" r="1.4" fill="#eab308"/>
+        <circle cx="0" cy="2" r="7.2" fill="#252b34" stroke="#475569" stroke-width="0.9"/>
+        <line x1="0" y1="-4.5" x2="0" y2="8.5" stroke="#cbd5e1" stroke-width="1.8" stroke-linecap="round" transform="rotate(-35 0 2)"/>
+        <circle cx="-8.5" cy="10.2" r="1.5" fill="#0b0e12" stroke="#64748b" stroke-width="0.7"/>
+        <circle cx="0" cy="10.2" r="1.5" fill="#0b0e12" stroke="#94a3b8" stroke-width="0.7"/>
+        <circle cx="8.5" cy="10.2" r="1.5" fill="#0b0e12" stroke="#ef4444" stroke-width="0.7"/>
       `;
     }
     case 'logic_analyzer_probe': {
@@ -990,6 +1062,9 @@ function renderLabPrimitivePhysicalBody(comp: Component, simSummary?: any): stri
 export function canRenderPhysicalOverride(comp: Component): boolean {
   const defId = (comp.definitionId || '').toLowerCase();
   if (isSevenSegmentDefinitionId(defId) || isSevenSegmentPackageOrShape(comp)) {
+    return true;
+  }
+  if (isOscillatorModuleComponent(comp)) {
     return true;
   }
   if (
@@ -1033,6 +1108,11 @@ export function buildPhysicalComponentSvg(
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${dims.minX} ${dims.minY} ${dims.width} ${dims.height}" width="${dims.width}" height="${dims.height}" overflow="visible" data-render-mode="physical">${segBody}</svg>`;
   }
 
+  if (isOscillatorModuleComponent(comp)) {
+    const oscBody = renderOscillatorXo4PhysicalBody(comp);
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${dims.minX} ${dims.minY} ${dims.width} ${dims.height}" width="${dims.width}" height="${dims.height}" overflow="visible" data-render-mode="physical">${oscBody}</svg>`;
+  }
+
   const labBody = renderLabPrimitivePhysicalBody(comp, options.simSummary);
   if (labBody !== null) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${dims.minX} ${dims.minY} ${dims.width} ${dims.height}" width="${dims.width}" height="${dims.height}" overflow="visible" data-render-mode="physical">${labBody}</svg>`;
@@ -1066,6 +1146,9 @@ export function buildPhysicalComponentSvg(
       break;
     case 'transistor_fet':
       body = renderTransistorBody(comp, pins, true);
+      break;
+    case 'oscillator':
+      body = renderOscillatorXo4PhysicalBody(comp);
       break;
     case 'ic': {
       if (usesPhysicalDipLayout(comp) && Array.isArray(physical?.pinMap) && physical!.pinMap.length > 0) {
@@ -1123,7 +1206,10 @@ export function getPhysicalRenderKey(comp: Component): string {
     p.wiperPosition ?? '',
     p.logicState ?? '',
     p.activeThrow ?? '',
+    p.closed ?? '',
+    p.state ?? '',
     p.waveform ?? '',
+    p.frequency ?? '',
     p.channel ?? '',
     p.voltage ?? '',
     p.broken ? '1' : '0',

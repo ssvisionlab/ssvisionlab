@@ -186,9 +186,9 @@ function buildLabPrimitiveDefinitions(): LabPrimitiveDefinition[] {
         defaultProperties: { logicState: 0, logicHighV: 5 },
       },
       componentSvg: `<svg viewBox="-40 -22 80 44" width="80" height="44" xmlns="http://www.w3.org/2000/svg">
-        <rect x="-24" y="-16" width="38" height="32" rx="4" fill="#0B1120" stroke="${FG}" stroke-width="${S}"/>
+        <rect class="logic-toggle-box" x="-24" y="-16" width="38" height="32" rx="4" fill="#0B1120" stroke="${FG}" stroke-width="${S}"/>
         <line x1="14" y1="0" x2="40" y2="0" stroke="${FG}" stroke-width="${S}" stroke-linecap="round"/>
-        <text x="-5" y="1" text-anchor="middle" dominant-baseline="central" font-size="14" font-family="ui-monospace, monospace" font-weight="700" fill="${ACCENT}">0</text>
+        <text class="logic-toggle-text" x="-5" y="1" text-anchor="middle" dominant-baseline="central" font-size="14" font-family="ui-monospace, monospace" font-weight="700" fill="${ACCENT}">0</text>
       </svg>`,
       pins: [
         { id: 'OUT', name: 'OUT', position: { x: 40, y: 0 }, type: 'output', electricalType: 'output', side: 'right' } as any,
@@ -213,7 +213,7 @@ function buildLabPrimitiveDefinitions(): LabPrimitiveDefinition[] {
         <line x1="-40" y1="0" x2="-16" y2="0" stroke="${FG}" stroke-width="${S}" stroke-linecap="round"/>
         <line x1="16" y1="-20" x2="40" y2="-20" stroke="${FG}" stroke-width="${S}" stroke-linecap="round"/>
         <line x1="16" y1="20" x2="40" y2="20" stroke="${FG}" stroke-width="${S}" stroke-linecap="round"/>
-        <line x1="-12" y1="0" x2="14" y2="-17" stroke="${ACCENT}" stroke-width="${S + 0.2}" stroke-linecap="round"/>
+        <path class="spdt-lever" d="M -12 0 L 14 -17" fill="none" stroke="${ACCENT}" stroke-width="${S + 0.2}" stroke-linecap="round"/>
         <circle cx="-14" cy="0" r="3.5" fill="#0B1120" stroke="${FG}" stroke-width="1.6"/>
         <circle cx="14" cy="-20" r="3.5" fill="#0B1120" stroke="${FG}" stroke-width="1.6"/>
         <circle cx="14" cy="20" r="3.5" fill="#0B1120" stroke="${FG}" stroke-width="1.6"/>

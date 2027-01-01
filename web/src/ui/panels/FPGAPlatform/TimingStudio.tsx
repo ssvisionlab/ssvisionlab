@@ -44,7 +44,8 @@ export const TimingStudio: React.FC = () => {
     const ro = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry && entry.contentRect.height > 0) {
-        setListHeight(Math.ceil(entry.contentRect.height));
+        const nextH = Math.ceil(entry.contentRect.height);
+        setListHeight((prev) => (prev === nextH ? prev : nextH));
       }
     });
     ro.observe(el);

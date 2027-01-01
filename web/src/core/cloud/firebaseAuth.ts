@@ -2,9 +2,11 @@ import {
   GoogleAuthProvider,
   User,
   deleteUser,
+  getRedirectResult,
   onAuthStateChanged,
   signInAnonymously,
   signInWithPopup,
+  signInWithRedirect,
 } from 'firebase/auth';
 import { auth, authPersistenceReady } from '../services/firebase';
 import { DRIVE_SCOPE } from './driveManifest';
@@ -374,7 +376,20 @@ export async function signInWithGoogleDrive(
     await authPersistenceReady;
     const prevAnonUser = auth.currentUser?.isAnonymous ? auth.currentUser : null;
     const provider = buildGoogleProvider(options);
-    const result = await signInWithPopup(auth, provider);
+    let result;
+    try {
+      result = await signInWithPopup(auth, provider);
+    } catch (popupErr: any) {
+      if (
+        popupErr?.code === 'auth/popup-blocked' ||
+        popupErr?.code === 'auth/popup-closed-by-user' ||
+        popupErr?.code === 'auth/cancelled-popup-request'
+      ) {
+        await signInWithRedirect(auth, provider);
+        return new Promise(() => {});
+      }
+      throw popupErr;
+    }
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('Failed to obtain Google Drive access token from sign-in.');
@@ -463,4 +478,25 @@ export async function signOutGoogleDrive(): Promise<void> {
   clearAnonymousTracking();
   await auth.signOut();
   emitDriveAuthEvent({ type: 'signed_out' });
+}
+
+if (typeof window !== 'undefined') {
+  void getRedirectResult(auth)
+    .then((result) => {
+      if (result) {
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        if (credential?.accessToken) {
+          const mapped = mapFirebaseUser(result.user);
+          activeGoogleUid = mapped.uid;
+          markGoogleTabActive(mapped.uid);
+          cachedTokenEntry = saveDriveTokenToStorage(credential.accessToken, mapped.uid);
+          emitDriveAuthEvent({
+            type: 'token_refreshed',
+            user: mapped,
+            accessToken: cachedTokenEntry.accessToken,
+          });
+        }
+      }
+    })
+    .catch(() => {});
 }

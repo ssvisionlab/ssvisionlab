@@ -140,6 +140,7 @@ export interface WorkbenchLeftRailProps {
   circuitWorkspace?: Workspace;
   onWorkspaceUpdate?: () => void;
   circuitVerificationStatus?: CircuitVerificationStatus;
+  hasActiveProject?: boolean;
   showConsoleToggle?: boolean;
   isConsoleOpen?: boolean;
   onToggleConsole?: () => void;
@@ -155,6 +156,7 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
   circuitWorkspace,
   onWorkspaceUpdate,
   circuitVerificationStatus = 'unverified',
+  hasActiveProject = true,
   showConsoleToggle = false,
   isConsoleOpen = false,
   onToggleConsole,
@@ -600,10 +602,18 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
           {topTabs.map((studio) => {
             const Icon = studio.icon;
             const active = isTabActive(studio);
+            const isProjectLocked = !hasActiveProject && studio.view !== 'overview';
             const isSimLocked =
+              !isProjectLocked &&
               ((family === 'circuit' && studio.view === 'logic') ||
                 (family === 'microcontroller' && studio.view === 'sim')) &&
               circuitVerificationStatus !== 'verified';
+            const isLocked = isProjectLocked || isSimLocked;
+            const lockHint = isProjectLocked
+              ? 'Create or load a project first'
+              : isSimLocked
+                ? 'Verify first'
+                : undefined;
             const activeShortAction = isVerifyAction
               ? activeRunAction.shortLabel
               : activeRunAction.isStopAction
@@ -615,15 +625,15 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
               ? isVerifyAction
                 ? activeRunAction.shortLabel
                 : `${activeRunAction.isStopAction ? 'Stop' : 'Start'} ${studio.label}`
-              : isSimLocked
-                ? `${studio.label} (Verify first)`
+              : isLocked
+                ? `${studio.label} (${lockHint})`
                 : studio.label;
             const renderTabIcon = () => {
               if (!active) {
                 return (
                   <>
                     <Icon size={17} className="shrink-0" />
-                    {isSimLocked && (
+                    {isLocked && (
                       <span className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-[#090e1a] border border-amber-500/50 flex items-center justify-center text-amber-300">
                         <Lock size={8} />
                       </span>
@@ -654,6 +664,7 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                 type="button"
                 data-testid={`left-rail-studio-${studio.id}`}
                 data-active-run={active ? 'true' : undefined}
+                data-project-locked={isProjectLocked ? 'true' : undefined}
                 data-sim-locked={isSimLocked ? 'true' : undefined}
                 aria-label={buttonAria}
                 aria-pressed={active}
@@ -662,7 +673,7 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                 onMouseEnter={(e) =>
                   showTooltip(e, {
                     label: active ? activeShortAction : studio.label,
-                    hint: isSimLocked ? 'Verify first' : undefined,
+                    hint: lockHint,
                     tone: active
                       ? activeRunAction.isStopAction || (isVerifyAction && circuitVerificationStatus === 'failed')
                         ? 'rose'
@@ -671,7 +682,7 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                           : activeRunAction.isRunning
                             ? 'indigo'
                             : 'emerald'
-                      : isSimLocked
+                      : isLocked
                         ? 'amber'
                         : accentTone,
                   })
@@ -679,7 +690,7 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                 onFocus={(e) =>
                   showTooltip(e, {
                     label: active ? activeShortAction : studio.label,
-                    hint: isSimLocked ? 'Verify first' : undefined,
+                    hint: lockHint,
                     tone: active
                       ? activeRunAction.isStopAction || (isVerifyAction && circuitVerificationStatus === 'failed')
                         ? 'rose'
@@ -688,7 +699,7 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                           : activeRunAction.isRunning
                             ? 'indigo'
                             : 'emerald'
-                      : isSimLocked
+                      : isLocked
                         ? 'amber'
                         : accentTone,
                   })
@@ -698,7 +709,7 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                 className={`relative w-11 h-11 md:w-10 md:h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer border shrink-0 disabled:opacity-70 ${
                   active
                     ? activeRunClasses
-                    : isSimLocked
+                    : isLocked
                       ? 'bg-transparent border-transparent text-slate-500/75 hover:text-amber-300 hover:bg-[#121a2d]'
                       : 'bg-transparent border-transparent text-slate-400 hover:text-slate-100 hover:bg-[#121a2d]'
                 }`}

@@ -36,8 +36,13 @@ export class ComponentAppearanceEngine {
     // Automatically register standard default processors
     this.registerProcessor('resistor', new ResistorProcessor());
     this.registerProcessor('led', new LedProcessor());
-    this.registerProcessor('switch', new SwitchProcessor());
-    this.registerProcessor('switch_spst', new SwitchProcessor());
+    const switchProcessor = new SwitchProcessor();
+    this.registerProcessor('switch', switchProcessor);
+    this.registerProcessor('switch_spst', switchProcessor);
+    this.registerProcessor('spst_switch', switchProcessor);
+    this.registerProcessor('push_button', switchProcessor);
+    this.registerProcessor('logic_toggle', switchProcessor);
+    this.registerProcessor('spdt_switch', switchProcessor);
     this.registerProcessor('battery', new BatteryProcessor());
     this.registerProcessor('capacitor', new CapacitorProcessor());
     this.registerProcessor('diode', new DiodeProcessor());
@@ -72,7 +77,7 @@ export class ComponentAppearanceEngine {
    * Checks if a processor exists for a component definition.
    */
   public hasProcessor(definitionId: string): boolean {
-    return this.processors.has(definitionId);
+    return this.processors.has(definitionId) || this.processors.has((definitionId || '').toLowerCase());
   }
 
   /**
@@ -82,7 +87,9 @@ export class ComponentAppearanceEngine {
    * @param svg The root SVGElement to mutate.
    */
   public process(component: ComponentInstance, svg: SVGElement): void {
-    const processor = this.processors.get(component.definitionId);
+    const processor =
+      this.processors.get(component.definitionId) ||
+      this.processors.get((component.definitionId || '').toLowerCase());
     if (processor) {
       try {
         processor.process(svg, component);

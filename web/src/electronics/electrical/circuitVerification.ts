@@ -35,6 +35,7 @@ export function computeCircuitDesignSignature(components: readonly any[], wires:
       const rot = c.transform?.rotation || 0;
       const sx = c.transform?.scale?.x ?? 1;
       const sy = c.transform?.scale?.y ?? 1;
+      const defId = String(c.definitionId || '').toLowerCase();
       const props = c.properties ? { ...c.properties } : {};
       delete props.on;
       delete props.brightness;
@@ -46,6 +47,27 @@ export function computeCircuitDesignSignature(components: readonly any[], wires:
       delete props.faultCode;
       delete props.faultMessage;
       delete props._sim;
+      if (
+        isSwitchDefinitionId(defId) ||
+        defId === 'logic_toggle' ||
+        defId === 'spdt_switch'
+      ) {
+        delete props.closed;
+        delete props.isClosed;
+        delete props.state;
+        delete props.logicState;
+        delete props.activeThrow;
+      } else if (defId.includes('potentiometer')) {
+        delete props.wiperPosition;
+      } else if (defId === 'function_generator') {
+        delete props.waveform;
+        delete props.frequency;
+        delete props.frequencyUnit;
+        delete props.amplitudeVpp;
+        delete props.dcOffsetV;
+        delete props.phaseDeg;
+        delete props.dutyCyclePct;
+      }
       const propKeys = Object.keys(props).sort();
       const serializedProps = propKeys.map((k) => `${k}:${JSON.stringify(props[k])}`).join(',');
       return `${c.id}@${c.definitionId}(${Math.round(pos.x)},${Math.round(pos.y)},${rot},${sx},${sy})[${serializedProps}]`;

@@ -182,7 +182,7 @@ export interface FPGAWorkbenchState {
   handlePlaceAndRoute: () => Promise<void>;
   handleProgram: () => Promise<void>;
   handleSave: () => Promise<void>;
-  handleRename: (newName: string) => void;
+  handleRename: (newName: string) => boolean;
   syncWorkspaceFiles: () => Promise<void>;
 }
 
@@ -393,7 +393,8 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       }
       return next;
     });
-    setLastSavedSnapshot(buildSnapshot(project, projectMeta));
+    const nextSnap = buildSnapshot(project, projectMeta);
+    setLastSavedSnapshot((prev) => (prev === nextSnap ? prev : nextSnap));
   }, [project, projectMeta, preferences.autoSave, activeProjectSource, buildSnapshot]);
 
   useEffect(() => {
@@ -627,16 +628,16 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
   }, [handleDriveAuthExpired, loadDriveProjectList]);
 
   const handleRename = useCallback(
-    (newName: string) => {
+    (newName: string): boolean => {
       const trimmed = newName.trim();
-      if (!trimmed) return;
-      const otherNames =
-        authStatus === 'signed_in'
-          ? driveProjects.filter((d) => d.driveFolderId !== project?.id).map((d) => d.name)
-          : savedProjects.filter((s) => s.id !== project?.id).map((s) => s.project.name);
+      if (!trimmed) return false;
+      const otherNames = [
+        ...driveProjects.filter((d) => d.driveFolderId !== project?.id).map((d) => d.name),
+        ...savedProjects.filter((s) => s.id !== project?.id).map((s) => s.project.name),
+      ];
       if (isDuplicateProjectName(trimmed, otherNames)) {
         showToast(`A project named "${trimmed}" already exists. Choose a different name.`, 'warning');
-        return;
+        return false;
       }
       setProject((prev) => {
         if (!prev) return prev;
@@ -667,8 +668,9 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
       });
       setProjectName(trimmed);
       setProjectMeta((prev) => ({ ...prev, updatedAt: new Date().toISOString() }));
+      return true;
     },
-    [activeProjectSource, authStatus, driveProjects, handleDriveAuthExpired, project?.id, projectMeta, savedProjects, setProjectName, showToast]
+    [activeProjectSource, driveProjects, handleDriveAuthExpired, project?.id, projectMeta, savedProjects, setProjectName, showToast]
   );
 
   const persistList = useCallback((list: SavedFPGAProjectEntry[], activeId?: string) => {
@@ -686,10 +688,10 @@ export const FPGAWorkbenchProvider: React.FC<{ children: ReactNode }> = ({ child
     async (name: string, template: ProjectTemplateId = 'blank') => {
       if (blockProjectChangeWhileBusy()) return;
       const trimmedName = name.trim() || 'Untitled Project';
-      const existingNames =
-        authStatus === 'signed_in'
-          ? driveProjects.map((p) => p.name)
-          : savedProjects.map((p) => p.project.name);
+      const existingNames = [
+        ...driveProjects.map((p) => p.name),
+        ...savedProjects.map((p) => p.project.name),
+      ];
       if (isDuplicateProjectName(trimmedName, existingNames)) {
         const msg = `A project named "${trimmedName}" already exists. Choose a different name.`;
         setOperationProgress({

@@ -21,6 +21,7 @@ import {
   SIMULATOR_OPTIONS,
   formatFrequencyMHz,
 } from './workbenchHelpers';
+import { isDuplicateProjectName } from '../../../core/utils/projectFileTransfer';
 
 interface ProjectConfigSidebarProps {
   isOpen: boolean;
@@ -33,6 +34,8 @@ export const ProjectConfigSidebar: React.FC<ProjectConfigSidebarProps> = ({ isOp
     updateProjectMeta,
     updateFrequencyMHz,
     handleRename,
+    driveProjects,
+    savedProjects,
     showToast,
     authStatus,
     isDriveSyncing,
@@ -70,15 +73,35 @@ export const ProjectConfigSidebar: React.FC<ProjectConfigSidebarProps> = ({ isOp
 
   if (!project) return null;
 
+  const trimmedDraft = nameDraft.trim();
+  const otherProjectNames = [
+    ...driveProjects.filter((d) => d.driveFolderId !== project.id).map((d) => d.name),
+    ...savedProjects.filter((s) => s.id !== project.id).map((s) => s.project.name),
+  ];
+  const isDuplicateDraft =
+    trimmedDraft.length > 0 &&
+    trimmedDraft !== project.name &&
+    isDuplicateProjectName(trimmedDraft, otherProjectNames);
+
   const commitName = () => {
     const trimmed = nameDraft.trim();
     if (!trimmed) {
       setNameDraft(project.name);
       return;
     }
-    if (trimmed !== project.name) {
-      handleRename(trimmed);
+    if (trimmed === project.name) {
+      return;
+    }
+    if (isDuplicateProjectName(trimmed, otherProjectNames)) {
+      showToast(`A project named "${trimmed}" already exists. Choose a different name.`, 'warning');
+      setNameDraft(project.name);
+      return;
+    }
+    const renamed = handleRename(trimmed);
+    if (renamed) {
       showToast(`Renamed project to "${trimmed}".`, 'success');
+    } else {
+      setNameDraft(project.name);
     }
   };
 
@@ -144,15 +167,32 @@ export const ProjectConfigSidebar: React.FC<ProjectConfigSidebarProps> = ({ isOp
                 id="fpga-project-identity"
                 type="text"
                 value={nameDraft}
+                aria-invalid={isDuplicateDraft}
                 onChange={(e) => setNameDraft(e.target.value)}
                 onBlur={commitName}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                  if (e.key === 'Enter') {
+                    if (isDuplicateDraft) return;
+                    (e.target as HTMLInputElement).blur();
+                  }
+                  if (e.key === 'Escape') {
+                    setNameDraft(project.name);
+                    (e.target as HTMLInputElement).blur();
+                  }
                 }}
-                className="w-full h-9 pl-3 pr-8 rounded-lg bg-[#090e19] border border-[#222f4a] focus:border-indigo-500 focus:outline-none text-[12px] font-semibold text-white transition-colors"
+                className={`w-full h-9 pl-3 pr-8 rounded-lg bg-[#090e19] border focus:outline-none text-[12px] font-semibold text-white transition-colors ${
+                  isDuplicateDraft
+                    ? 'border-rose-500/70 focus:border-rose-400'
+                    : 'border-[#222f4a] focus:border-indigo-500'
+                }`}
               />
               <Edit3 size={12} className="text-slate-500 absolute right-2.5 pointer-events-none" />
             </div>
+            {isDuplicateDraft && (
+              <p className="text-[11px] text-rose-300 leading-snug">
+                A project named &ldquo;{trimmedDraft}&rdquo; already exists. Choose a different name.
+              </p>
+            )}
           </section>
 
           {/* Target Platform */}

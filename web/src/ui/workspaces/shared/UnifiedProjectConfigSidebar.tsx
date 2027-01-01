@@ -17,6 +17,7 @@ import {
 import { DEFAULT_DEVICES, DEFAULT_PROGRAMMERS } from '../../panels/EmbeddedPlatform/constants';
 import type { EmbeddedProject } from '../../panels/EmbeddedPlatform/types';
 import type { WorkspaceFamily } from '../../../core/services/workspaceRouting';
+import { isDuplicateProjectName } from '../../../core/utils/projectFileTransfer';
 
 interface UnifiedProjectConfigSidebarProps {
   isOpen: boolean;
@@ -24,9 +25,10 @@ interface UnifiedProjectConfigSidebarProps {
   workspaceLabel: string;
   targetLabel: string;
   projectName: string;
+  existingProjectNames?: string[];
   componentCount: number;
   wireCount: number;
-  onRenameProject: (nextName: string) => void;
+  onRenameProject: (nextName: string) => boolean | void;
   onNewProject: () => void;
   onOpenProject: () => void;
   onSaveProject: () => void;
@@ -48,6 +50,7 @@ export const UnifiedProjectConfigSidebar: React.FC<UnifiedProjectConfigSidebarPr
   workspaceLabel,
   targetLabel,
   projectName,
+  existingProjectNames = [],
   componentCount,
   wireCount,
   onRenameProject,
@@ -70,14 +73,29 @@ export const UnifiedProjectConfigSidebar: React.FC<UnifiedProjectConfigSidebarPr
     setNameDraft(projectName);
   }, [projectName]);
 
+  const trimmedDraft = nameDraft.trim();
+  const isDuplicateDraft =
+    trimmedDraft.length > 0 &&
+    trimmedDraft !== projectName &&
+    isDuplicateProjectName(trimmedDraft, existingProjectNames, projectName);
+
   const commitName = () => {
     const trimmed = nameDraft.trim();
     if (!trimmed) {
       setNameDraft(projectName);
       return;
     }
-    if (trimmed !== projectName) {
+    if (trimmed === projectName) {
+      return;
+    }
+    if (isDuplicateProjectName(trimmed, existingProjectNames, projectName)) {
       onRenameProject(trimmed);
+      setNameDraft(projectName);
+      return;
+    }
+    const ok = onRenameProject(trimmed);
+    if (ok === false) {
+      setNameDraft(projectName);
     }
   };
 
@@ -118,19 +136,32 @@ export const UnifiedProjectConfigSidebar: React.FC<UnifiedProjectConfigSidebarPr
                 id="unified-project-identity"
                 type="text"
                 value={nameDraft}
+                aria-invalid={isDuplicateDraft}
                 onChange={(e) => setNameDraft(e.target.value)}
                 onBlur={commitName}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                  if (e.key === 'Enter') {
+                    if (isDuplicateDraft) return;
+                    (e.target as HTMLInputElement).blur();
+                  }
                   if (e.key === 'Escape') {
                     setNameDraft(projectName);
                     (e.target as HTMLInputElement).blur();
                   }
                 }}
-                className={`w-full h-9 pl-3 pr-8 rounded-lg bg-[#090e19] border border-[#222f4a] ${focusBorder} focus:outline-none text-[12px] font-semibold text-white transition-colors`}
+                className={`w-full h-9 pl-3 pr-8 rounded-lg bg-[#090e19] border ${
+                  isDuplicateDraft
+                    ? 'border-rose-500/70 focus:border-rose-400'
+                    : `border-[#222f4a] ${focusBorder}`
+                } focus:outline-none text-[12px] font-semibold text-white transition-colors`}
               />
               <Edit3 size={12} className="text-slate-500 absolute right-2.5 pointer-events-none" />
             </div>
+            {isDuplicateDraft && (
+              <p className="text-[11px] text-rose-300 leading-snug">
+                A project named &ldquo;{trimmedDraft}&rdquo; already exists. Choose a different name.
+              </p>
+            )}
           </section>
 
           {/* 2. Target Platform */}

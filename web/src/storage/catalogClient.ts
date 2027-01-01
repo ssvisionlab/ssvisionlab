@@ -32,9 +32,16 @@ import {
 export type CatalogIcPort = CatalogShellPort;
 export type CatalogIcShell = CatalogShellRecord;
 
+export type CatalogItemSource = 'primitive' | 'officialIC';
+
 export interface CatalogIcPayloadItem extends CatalogIcShell {
   version?: number | string;
   params?: Record<string, any>;
+  paramSchema?: Record<string, any> | any[];
+  sortOrder?: number;
+  partNumber?: string;
+  catalogSource?: CatalogItemSource;
+  catalogCategory?: string;
   description?: string;
   tags?: string[];
   icPartNumber?: string;
@@ -42,6 +49,8 @@ export interface CatalogIcPayloadItem extends CatalogIcShell {
   dbId?: string;
   inspectable?: boolean;
   verified?: boolean;
+  isOfficial?: boolean;
+  authorId?: string;
   schematic?: CatalogSchematicMeta;
   physical?: CatalogPhysicalMeta;
   limits?: CatalogLimitsMeta;
@@ -67,6 +76,11 @@ export interface CatalogIcExtraMeta {
   ports?: CatalogIcPort[];
   version?: number | string;
   params?: Record<string, any>;
+  paramSchema?: Record<string, any> | any[];
+  sortOrder?: number;
+  partNumber?: string;
+  catalogSource?: CatalogItemSource;
+  catalogCategory?: string;
   description?: string;
   tags?: string[];
   icPartNumber?: string;
@@ -74,6 +88,8 @@ export interface CatalogIcExtraMeta {
   dbId?: string;
   inspectable?: boolean;
   verified?: boolean;
+  isOfficial?: boolean;
+  authorId?: string;
   schematic?: CatalogSchematicMeta;
   physical?: CatalogPhysicalMeta;
   limits?: CatalogLimitsMeta;
@@ -206,6 +222,15 @@ export function subscribeCatalogState(listener: (state: CatalogState) => void): 
   };
 }
 
+function humanizeCategoryLabel(raw: string): string {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return 'Other';
+  const words = cleaned.replace(/[_-]+/g, ' ').trim().split(/\s+/);
+  return words
+    .map((w) => (w.length <= 3 && w === w.toUpperCase() ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()))
+    .join(' ');
+}
+
 export function resolveCatalogCategory(rawCategory?: string): { id: string; displayName: string } {
   const cleaned = String(rawCategory || 'Sequential').trim();
   const norm = cleaned.toLowerCase().replace(/[\s-]+/g, '_');
@@ -219,7 +244,7 @@ export function resolveCatalogCategory(rawCategory?: string): { id: string; disp
   }
   return {
     id: norm,
-    displayName: cleaned || 'Integrated Circuits',
+    displayName: humanizeCategoryLabel(cleaned) || 'Integrated Circuits',
   };
 }
 
@@ -290,20 +315,7 @@ export function catalogPortsToRawIcPins(ports: readonly CatalogIcPort[]): IcRawP
 
 function buildCatalogIcDefinition(
   shell: CatalogIcShell,
-  extra?: {
-    version?: number | string;
-    params?: Record<string, any>;
-    description?: string;
-    tags?: string[];
-    icPartNumber?: string;
-    visibility?: string;
-    dbId?: string;
-    inspectable?: boolean;
-    verified?: boolean;
-    schematic?: CatalogSchematicMeta;
-    physical?: CatalogPhysicalMeta;
-    limits?: CatalogLimitsMeta;
-  }
+  extra?: CatalogIcExtraMeta
 ): any {
   const normalizedShell = normalizeCatalogShellRecord(shell);
   const resolvedDisplayName =
@@ -317,7 +329,14 @@ function buildCatalogIcDefinition(
         })
       : undefined;
   const effectiveRenderType = effectiveSchematic?.shape || normalizedShell.renderType || 'ic_box';
-  const cat = resolveCatalogCategory(normalizedShell.category);
+  const rawCatalogCategory = String(extra?.catalogCategory || normalizedShell.category || '').trim();
+  const cat = resolveCatalogCategory(rawCatalogCategory || normalizedShell.category);
+
+  const isPureGate =
+    String(effectiveSchematic?.shape || effectiveRenderType).toLowerCase() === 'gate' &&
+    !String(extra?.physical?.package || '').trim();
+  const isPrimitive = extra?.catalogSource === 'primitive' || (!extra?.catalogSource && String(effectiveSchematic?.shape || '').toLowerCase() === 'symbol');
+  const isPackagedOfficialIc = !isPrimitive && !isPureGate;
 
   let componentSvg: string;
   let iconSvg: string;
@@ -369,32 +388,64 @@ function buildCatalogIcDefinition(
     extra?.params && typeof extra.params === 'object' ? { ...extra.params } : {};
   const partNumber =
     extra?.physical?.partNumber ||
+    extra?.partNumber ||
     extra?.icPartNumber ||
     (typeof defaultParams.icPartNumber === 'string' ? defaultParams.icPartNumber : undefined);
   const visibility = typeof extra?.visibility === 'string' && extra.visibility.trim()
     ? extra.visibility.trim()
     : undefined;
 
+  const baseTags = isPackagedOfficialIc
+    ? ['ic', 'catalog_ic', cat.id.toLowerCase()]
+    : isPureGate
+      ? ['gate', 'logic', 'catalog_gate', cat.id.toLowerCase()]
+      : ['primitive', 'catalog_primitive', cat.id.toLowerCase()];
+
   const tags = Array.from(
     new Set([
-      'ic',
-      'catalog_ic',
-      cat.id.toLowerCase(),
+      ...baseTags,
       ...(Array.isArray(extra?.tags) ? extra!.tags.map((t) => String(t).toLowerCase()) : []),
     ])
   );
+
+  const description =
+    extra?.description ||
+    (isPackagedOfficialIc
+      ? `${resolvedDisplayName} integrated circuit`
+      : isPureGate
+        ? `${resolvedDisplayName} logic gate`
+        : resolvedDisplayName);
+
+  const resolvedSource: CatalogItemSource = isPrimitive ? 'primitive' : 'officialIC';
+  const resolvedAuthorId =
+    typeof extra?.authorId === 'string' && extra.authorId.trim()
+      ? extra.authorId.trim()
+      : undefined;
+  const resolvedIsOfficial =
+    typeof extra?.isOfficial === 'boolean'
+      ? extra.isOfficial
+      : resolvedSource === 'officialIC' &&
+        (!resolvedAuthorId || resolvedAuthorId === 'ssvisionlab-official');
 
   return {
     id: normalizedShell.id,
     displayName: resolvedDisplayName,
     categoryId: cat.id,
-    description: extra?.description || `${resolvedDisplayName} integrated circuit`,
+    description,
     svgPath: `virtual-catalog-ic://${normalizedShell.id}/component.svg`,
-    icon: 'Cpu',
+    icon: isPackagedOfficialIc ? 'Cpu' : 'CircuitBoard',
     simulationClass: class {},
     tags,
     metadata: {
-      catalogIc: true,
+      catalogIc: isPackagedOfficialIc,
+      catalogSource: resolvedSource,
+      isOfficial: resolvedIsOfficial,
+      ...(resolvedAuthorId ? { authorId: resolvedAuthorId } : {}),
+      ...(rawCatalogCategory ? { catalogCategory: rawCatalogCategory } : {}),
+      ...(typeof extra?.sortOrder === 'number' && Number.isFinite(extra.sortOrder)
+        ? { sortOrder: extra.sortOrder }
+        : {}),
+      ...(extra?.paramSchema !== undefined ? { paramSchema: extra.paramSchema } : {}),
       icId: normalizedShell.id,
       ...(extra?.dbId ? { dbId: extra.dbId, customIcId: extra.dbId } : {}),
       ...(extra?.inspectable !== undefined ? { inspectable: extra.inspectable } : {}),
@@ -407,9 +458,9 @@ function buildCatalogIcDefinition(
       ...(extra?.physical ? { physical: extra.physical } : {}),
       ...(extra?.limits ? { limits: extra.limits } : {}),
       defaultParams,
-      ...(partNumber ? { icPartNumber: partNumber } : {}),
+      ...(partNumber ? { icPartNumber: partNumber, partNumber } : {}),
       electrical: {
-        type: 'ic',
+        type: isPackagedOfficialIc ? 'ic' : isPureGate ? 'logic' : rawCatalogCategory.toLowerCase() || 'primitive',
       },
     },
     manifest: {
@@ -424,7 +475,7 @@ function buildCatalogIcDefinition(
     pins,
     packages: [],
     simulation: {
-      modelType: 'CATALOG_IC',
+      modelType: isPackagedOfficialIc ? 'CATALOG_IC' : isPureGate ? 'CATALOG_GATE' : 'CATALOG_PRIMITIVE',
       modelName: normalizedShell.id,
       parameters: defaultParams,
     },
@@ -436,80 +487,22 @@ function buildCatalogIcDefinition(
 }
 
 /**
- * Registers or updates a backend catalog IC definition inside ComponentRegistry
+ * Registers or updates a backend catalog component definition inside ComponentRegistry
  * using the generic metadata-driven renderer from `schematic` / `ports[]`.
  */
 export function registerCatalogIcInRegistry(
   registry: ComponentRegistry,
   shell: CatalogIcShell,
-  extra?: {
-    version?: number | string;
-    params?: Record<string, any>;
-    description?: string;
-    tags?: string[];
-    icPartNumber?: string;
-    visibility?: string;
-    dbId?: string;
-    inspectable?: boolean;
-    verified?: boolean;
-    schematic?: CatalogSchematicMeta;
-    physical?: CatalogPhysicalMeta;
-    limits?: CatalogLimitsMeta;
-  }
+  extra?: CatalogIcExtraMeta
 ): string {
   const normalized = normalizeCatalogShellRecord(shell);
   if (!normalized.id) {
     throw new Error('Catalog IC shell requires a non-empty id.');
   }
 
-  const cat = resolveCatalogCategory(normalized.category);
+  const cat = resolveCatalogCategory(extra?.catalogCategory || normalized.category);
   if (!registry.getCategory(cat.id)) {
     registry.registerCategory({ id: cat.id, displayName: cat.displayName });
-  }
-
-  const singleGateBaseMap: Record<string, string> = {
-    and_gate: 'and_gate',
-    or_gate: 'or_gate',
-    nand_gate: 'nand_gate',
-    nor_gate: 'nor_gate',
-    xor_gate: 'xor_gate',
-    xnor_gate: 'xnor_gate',
-    not_gate: 'not_gate',
-    buffer_gate: 'buffer_gate',
-    cmos_not: 'not_gate',
-    cmos_nand: 'nand_gate',
-    cmos_nor: 'nor_gate',
-  };
-  const baseGateId = singleGateBaseMap[normalized.id.toLowerCase()];
-  if (baseGateId) {
-    const existingGate = registry.getComponent(normalized.id) as any;
-    const templateGate = (existingGate || registry.getComponent(baseGateId)) as any;
-    if (templateGate && templateGate.componentSvg) {
-      // Preserve the exact built-in IEEE gate SVG symbol, pins, and bounds —
-      // only attach backend catalog/inspection metadata (never replace with ic_box).
-      const mergedMeta = {
-        ...(templateGate.metadata || {}),
-        catalogIc: true,
-        renderType: 'symbol',
-        schematic: { ...(templateGate.metadata?.schematic || {}), shape: 'gate' },
-        dbId: extra?.dbId || templateGate.metadata?.dbId,
-        visibility: extra?.visibility || templateGate.metadata?.visibility || 'public_open',
-        inspectable: true,
-      };
-      if (existingGate) {
-        existingGate.metadata = mergedMeta;
-        return normalized.id;
-      }
-      const clonedGate = {
-        ...templateGate,
-        id: normalized.id,
-        displayName: (normalized.displayName || '').trim() || templateGate.displayName,
-        metadata: mergedMeta,
-      };
-      registry.registerComponent(clonedGate);
-      registeredCatalogIds.add(normalized.id);
-      return normalized.id;
-    }
   }
 
   const def = buildCatalogIcDefinition(normalized, extra);
@@ -597,9 +590,19 @@ export function isExcludedCatalogBoardEntry(entry: { id?: string; displayName?: 
 }
 
 function parseCatalogResponsePayload(raw: any): CatalogIcPayloadItem[] {
-  const list: any[] = Array.isArray(raw)
-    ? raw
-    : Array.isArray(raw?.officialICs)
+  const taggedEntries: Array<{ item: any; source: CatalogItemSource }> = [];
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      taggedEntries.push({ item, source: 'officialIC' });
+    }
+  } else {
+    if (Array.isArray(raw?.primitives)) {
+      for (const item of raw.primitives) {
+        taggedEntries.push({ item, source: 'primitive' });
+      }
+    }
+    const icList = Array.isArray(raw?.officialICs)
       ? raw.officialICs
       : Array.isArray(raw?.items)
         ? raw.items
@@ -610,57 +613,104 @@ function parseCatalogResponsePayload(raw: any): CatalogIcPayloadItem[] {
             : Array.isArray(raw?.ics)
               ? raw.ics
               : [];
+    for (const item of icList) {
+      taggedEntries.push({ item, source: 'officialIC' });
+    }
+  }
 
-  return list
-    .filter((item) => item && typeof item === 'object' && String(item.id || '').trim().length > 0)
-    .filter((item) => !isExcludedCatalogBoardEntry({ id: item.id, displayName: item.displayName || item.name, category: item.category }))
-    .map((item) => {
-      const schematic = normalizeCatalogSchematicMeta(item);
-      const physical = normalizeCatalogPhysicalMeta(item);
-      const limits = normalizeCatalogLimitsMeta(item);
-      const shellSource =
-        schematic && (!Array.isArray(item.ports) || item.ports.length === 0)
-          ? {
-              ...item,
-              renderType: item.renderType || schematic.shape || 'ic_box',
-              ports: schematic.ports.map((p) => ({
-                id: p.id,
-                name: p.name,
-                side: p.side,
-                order: p.order,
-                ...(p.direction ? { direction: p.direction } : {}),
-                ...(p.type ? { type: p.type } : {}),
-                ...(p.clock ? { clock: p.clock } : {}),
-                ...(p.inverted ? { inverted: p.inverted } : {}),
-              })),
-            }
-          : item;
-      const shell = normalizeCatalogShellRecord(shellSource);
-      const rawParams =
-        item.params && typeof item.params === 'object'
-          ? item.params
-          : item.defaultParams && typeof item.defaultParams === 'object'
-            ? item.defaultParams
-            : undefined;
-      return {
-        ...shell,
-        version: item.version,
-        params: rawParams ? { ...rawParams } : undefined,
-        description: typeof item.description === 'string' ? item.description : undefined,
-        tags: Array.isArray(item.tags) ? item.tags.map(String) : undefined,
-        icPartNumber:
-          typeof item.icPartNumber === 'string'
-            ? item.icPartNumber
-            : physical?.partNumber,
-        visibility: typeof item.visibility === 'string' ? item.visibility : undefined,
-        dbId: typeof item.dbId === 'string' && item.dbId.trim() ? item.dbId.trim() : undefined,
-        inspectable: typeof item.inspectable === 'boolean' ? item.inspectable : undefined,
-        verified: typeof item.verified === 'boolean' ? item.verified : undefined,
-        ...(schematic ? { schematic } : {}),
-        ...(physical ? { physical } : {}),
-        ...(limits ? { limits } : {}),
-      };
+  const seenIds = new Set<string>();
+  const results: CatalogIcPayloadItem[] = [];
+
+  for (const { item, source } of taggedEntries) {
+    if (!item || typeof item !== 'object') continue;
+    const rawId = String(item.id || '').trim();
+    if (!rawId) continue;
+    if (seenIds.has(rawId)) continue;
+    if (isExcludedCatalogBoardEntry({ id: rawId, displayName: item.displayName || item.name, category: item.category })) {
+      continue;
+    }
+    seenIds.add(rawId);
+
+    const schematic = normalizeCatalogSchematicMeta(item);
+    const physical = normalizeCatalogPhysicalMeta(item);
+    const limits = normalizeCatalogLimitsMeta(item);
+    const shellSource =
+      schematic && (!Array.isArray(item.ports) || item.ports.length === 0)
+        ? {
+            ...item,
+            renderType: item.renderType || schematic.shape || (source === 'primitive' ? 'symbol' : 'ic_box'),
+            ports: schematic.ports.map((p) => ({
+              id: p.id,
+              name: p.name,
+              side: p.side,
+              order: p.order,
+              ...(p.direction ? { direction: p.direction } : {}),
+              ...(p.type ? { type: p.type } : {}),
+              ...(p.clock ? { clock: p.clock } : {}),
+              ...(p.inverted ? { inverted: p.inverted } : {}),
+            })),
+          }
+        : {
+            ...item,
+            renderType: item.renderType || schematic?.shape || (source === 'primitive' ? 'symbol' : 'ic_box'),
+          };
+    const shell = normalizeCatalogShellRecord(shellSource);
+    const rawParams =
+      item.params && typeof item.params === 'object'
+        ? item.params
+        : item.defaultParams && typeof item.defaultParams === 'object'
+          ? item.defaultParams
+          : undefined;
+    const sortOrder =
+      typeof item.sortOrder === 'number' && Number.isFinite(item.sortOrder)
+        ? item.sortOrder
+        : typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)
+          ? item.sort_order
+          : undefined;
+    const partNumber =
+      typeof item.partNumber === 'string' && item.partNumber.trim()
+        ? item.partNumber.trim()
+        : typeof item.icPartNumber === 'string' && item.icPartNumber.trim()
+          ? item.icPartNumber.trim()
+          : physical?.partNumber;
+    const paramSchema =
+      item.paramSchema && typeof item.paramSchema === 'object'
+        ? item.paramSchema
+        : item.param_schema && typeof item.param_schema === 'object'
+          ? item.param_schema
+          : undefined;
+    const catalogCategory =
+      typeof item.category === 'string' && item.category.trim() ? item.category.trim() : undefined;
+
+    results.push({
+      ...shell,
+      version: item.version,
+      params: rawParams ? { ...rawParams } : undefined,
+      ...(paramSchema !== undefined ? { paramSchema } : {}),
+      ...(sortOrder !== undefined ? { sortOrder } : {}),
+      ...(partNumber ? { partNumber } : {}),
+      catalogSource: source,
+      ...(catalogCategory ? { catalogCategory } : {}),
+      description: typeof item.description === 'string' ? item.description : undefined,
+      tags: Array.isArray(item.tags) ? item.tags.map(String) : undefined,
+      icPartNumber: partNumber,
+      visibility: typeof item.visibility === 'string' ? item.visibility : undefined,
+      dbId: typeof item.dbId === 'string' && item.dbId.trim() ? item.dbId.trim() : undefined,
+      inspectable: typeof item.inspectable === 'boolean' ? item.inspectable : undefined,
+      verified: typeof item.verified === 'boolean' ? item.verified : undefined,
+      ...(typeof item.isOfficial === 'boolean' ? { isOfficial: item.isOfficial } : {}),
+      ...(typeof item.authorId === 'string' && item.authorId.trim()
+        ? { authorId: item.authorId.trim() }
+        : typeof item.author_id === 'string' && item.author_id.trim()
+          ? { authorId: item.author_id.trim() }
+          : {}),
+      ...(schematic ? { schematic } : {}),
+      ...(physical ? { physical } : {}),
+      ...(limits ? { limits } : {}),
     });
+  }
+
+  return results;
 }
 
 function getDefaultCatalogEndpointUrl(explicitBaseUrl?: string): string {
@@ -820,6 +870,11 @@ export async function loadCatalogWithCache(
           ports: Array.isArray(item.ports) ? item.ports : undefined,
           version: item.version,
           params: item.params,
+          ...(item.paramSchema !== undefined ? { paramSchema: item.paramSchema } : {}),
+          ...(item.sortOrder !== undefined ? { sortOrder: item.sortOrder } : {}),
+          ...(item.partNumber ? { partNumber: item.partNumber } : {}),
+          ...(item.catalogSource ? { catalogSource: item.catalogSource } : {}),
+          ...(item.catalogCategory ? { catalogCategory: item.catalogCategory } : {}),
           description: item.description,
           tags: item.tags,
           icPartNumber: item.icPartNumber,
@@ -827,6 +882,8 @@ export async function loadCatalogWithCache(
           dbId: item.dbId,
           inspectable: item.inspectable,
           verified: item.verified,
+          ...(item.isOfficial !== undefined ? { isOfficial: item.isOfficial } : {}),
+          ...(item.authorId ? { authorId: item.authorId } : {}),
           ...(item.schematic ? { schematic: item.schematic } : {}),
           ...(item.physical ? { physical: item.physical } : {}),
           ...(item.limits ? { limits: item.limits } : {}),

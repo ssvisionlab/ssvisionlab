@@ -762,7 +762,210 @@ const schemaRegistry: Record<string, ComponentPropertySchema[]> = {
   ],
 };
 
-export function getComponentPropertySchemas(definitionId: string): ComponentPropertySchema[] {
+const KNOWN_PARAM_DISPLAY_HINTS: Record<
+  string,
+  {
+    displayName: string;
+    unit?: string;
+    type?: ComponentPropertySchema['type'];
+    minimum?: number;
+    maximum?: number;
+    step?: number;
+  }
+> = {
+  resistance: { displayName: 'Resistance', unit: 'Ω', type: 'resistance' },
+  capacitance: { displayName: 'Capacitance', unit: 'F', type: 'capacitance' },
+  inductance: { displayName: 'Inductance', unit: 'H', type: 'text' },
+  esr: { displayName: 'ESR', unit: 'Ω', type: 'resistance' },
+  dcResistance: { displayName: 'DC Resistance', unit: 'Ω', type: 'resistance' },
+  internalResistance: { displayName: 'Internal R', unit: 'Ω', type: 'resistance' },
+  powerRatingW: { displayName: 'Power Rating', unit: 'W', type: 'number', minimum: 0.01, step: 0.05 },
+  wiper: { displayName: 'Wiper Position', type: 'number', minimum: 0, maximum: 1, step: 0.05 },
+  wiperPosition: { displayName: 'Wiper Position', type: 'number', minimum: 0, maximum: 1, step: 0.05 },
+  vth: { displayName: 'Vgs(th)', unit: 'V', type: 'voltage' },
+  rdsOn: { displayName: 'Rds(on)', unit: 'Ω', type: 'resistance' },
+  rOn: { displayName: 'R(on)', unit: 'Ω', type: 'resistance' },
+  vf: { displayName: 'Forward V', unit: 'V', type: 'voltage' },
+  vz: { displayName: 'Zener V', unit: 'V', type: 'voltage' },
+  rating: { displayName: 'Rating', unit: 'A', type: 'current' },
+  voltage: { displayName: 'Voltage', unit: 'V', type: 'voltage' },
+  current: { displayName: 'Current', unit: 'A', type: 'current' },
+  amplitude: { displayName: 'Amplitude', unit: 'V', type: 'voltage' },
+  dc_offset: { displayName: 'DC Offset', unit: 'V', type: 'voltage' },
+  freq_hz: { displayName: 'Frequency', unit: 'Hz', type: 'frequency' },
+  frequency: { displayName: 'Frequency', unit: 'Hz', type: 'frequency' },
+  duty_cycle: { displayName: 'Duty Cycle', unit: '%', type: 'number', minimum: 0, maximum: 100, step: 1 },
+  phase_deg: { displayName: 'Phase', unit: '°', type: 'number', minimum: -360, maximum: 360, step: 5 },
+  v_high: { displayName: 'Logic High', unit: 'V', type: 'voltage' },
+  v_low: { displayName: 'Logic Low', unit: 'V', type: 'voltage' },
+  beta: { displayName: 'Gain (β / hFE)', type: 'number', minimum: 1, step: 10 },
+  hfe: { displayName: 'Gain (hFE)', type: 'number', minimum: 1, step: 10 },
+  closed: { displayName: 'Closed', type: 'boolean' },
+};
+
+const VALID_SCHEMA_TYPES = new Set<ComponentPropertySchema['type']>([
+  'text',
+  'number',
+  'boolean',
+  'enum',
+  'color',
+  'angle',
+  'length',
+  'voltage',
+  'resistance',
+  'capacitance',
+  'frequency',
+  'current',
+]);
+
+function humanizeParamKey(key: string): string {
+  const hint = KNOWN_PARAM_DISPLAY_HINTS[key];
+  if (hint) return hint.displayName;
+  return String(key || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .map((w) => (w.length <= 2 ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()))
+    .join(' ');
+}
+
+function normalizeSchemaType(rawType: unknown, defaultValue: unknown, key: string): ComponentPropertySchema['type'] {
+  const t = String(rawType || '').trim().toLowerCase();
+  if (VALID_SCHEMA_TYPES.has(t as ComponentPropertySchema['type'])) {
+    return t as ComponentPropertySchema['type'];
+  }
+  if (t === 'select' || t === 'choice' || t === 'dropdown') return 'enum';
+  if (t === 'bool' || t === 'toggle' || t === 'checkbox') return 'boolean';
+  if (t === 'float' || t === 'int' || t === 'integer' || t === 'slider') return 'number';
+  if (t === 'string') return 'text';
+  if (typeof defaultValue === 'boolean') return 'boolean';
+  const hint = KNOWN_PARAM_DISPLAY_HINTS[key];
+  if (hint?.type) return hint.type;
+  if (typeof defaultValue === 'number') return 'number';
+  return 'text';
+}
+
+function normalizeSchemaCategory(rawCategory: unknown): ComponentPropertySchema['category'] {
+  const c = String(rawCategory || '').trim().toLowerCase();
+  if (c === 'general') return 'General';
+  if (c === 'appearance') return 'Appearance';
+  if (c === 'simulation') return 'Simulation';
+  if (c === 'metadata') return 'Metadata';
+  return 'Electrical';
+}
+
+/**
+ * Derives Inspector property schemas directly from DB metadata (`paramSchema` first,
+ * then `defaultParams`). Supports both array and object-map `paramSchema` shapes.
+ */
+export function derivePropertySchemasFromDefinition(definition: any): ComponentPropertySchema[] {
+  const meta = definition?.metadata;
+  if (!meta || typeof meta !== 'object') return [];
+
+  const defaultParams: Record<string, any> =
+    meta.defaultParams && typeof meta.defaultParams === 'object' ? meta.defaultParams : {};
+
+  // 1. Explicit DB paramSchema (array or record map)
+  const rawSchema = meta.paramSchema;
+  if (rawSchema && typeof rawSchema === 'object') {
+    const entries: Array<{ key: string; spec: Record<string, any> }> = Array.isArray(rawSchema)
+      ? rawSchema
+          .filter((item) => item && typeof item === 'object' && typeof (item.key || item.name) === 'string')
+          .map((item) => ({ key: String(item.key || item.name).trim(), spec: item }))
+      : Object.entries(rawSchema)
+          .filter(([, spec]) => spec && typeof spec === 'object')
+          .map(([key, spec]) => ({ key: key.trim(), spec: spec as Record<string, any> }));
+
+    const derived: ComponentPropertySchema[] = [];
+    for (const { key, spec } of entries) {
+      if (!key) continue;
+      const defaultValue =
+        spec.defaultValue !== undefined
+          ? spec.defaultValue
+          : spec.default !== undefined
+            ? spec.default
+            : defaultParams[key];
+      const options = Array.isArray(spec.options) ? spec.options : undefined;
+      const type: ComponentPropertySchema['type'] = options
+        ? 'enum'
+        : normalizeSchemaType(spec.type, defaultValue, key);
+      const hint = KNOWN_PARAM_DISPLAY_HINTS[key];
+      const minimum =
+        typeof spec.minimum === 'number'
+          ? spec.minimum
+          : typeof spec.min === 'number'
+            ? spec.min
+            : hint?.minimum;
+      const maximum =
+        typeof spec.maximum === 'number'
+          ? spec.maximum
+          : typeof spec.max === 'number'
+            ? spec.max
+            : hint?.maximum;
+      const step = typeof spec.step === 'number' ? spec.step : hint?.step;
+
+      derived.push({
+        key,
+        displayName: String(spec.displayName || spec.label || humanizeParamKey(key)),
+        type,
+        defaultValue: defaultValue !== undefined ? defaultValue : type === 'boolean' ? false : type === 'number' ? 0 : '',
+        ...(spec.unit || hint?.unit ? { unit: String(spec.unit || hint?.unit) } : {}),
+        category: normalizeSchemaCategory(spec.category),
+        editable: spec.editable !== false,
+        ...(options ? { options } : {}),
+        ...(minimum !== undefined ? { minimum } : {}),
+        ...(maximum !== undefined ? { maximum } : {}),
+        ...(step !== undefined ? { step } : {}),
+        ...(typeof spec.description === 'string' ? { description: spec.description } : {}),
+        target: spec.target === 'METADATA' ? 'METADATA' : 'PROPERTY',
+      });
+    }
+    if (derived.length > 0) {
+      return derived;
+    }
+  }
+
+  // 2. Fallback derivation strictly from DB defaultParams when paramSchema is omitted
+  const paramEntries = Object.entries(defaultParams).filter(([key, value]) => {
+    if (!key || key.startsWith('_')) return false;
+    if (key === 'icPartNumber' || key === 'icGateUnit' || key === 'partNumber') return false;
+    if (value !== null && typeof value === 'object' && !('value' in value)) return false;
+    return true;
+  });
+
+  if (paramEntries.length > 0) {
+    return paramEntries.map(([key, rawVal]) => {
+      const value = rawVal && typeof rawVal === 'object' && 'value' in rawVal ? (rawVal as any).value : rawVal;
+      const hint = KNOWN_PARAM_DISPLAY_HINTS[key];
+      const type = normalizeSchemaType(undefined, value, key);
+      return {
+        key,
+        displayName: humanizeParamKey(key),
+        type,
+        defaultValue: value,
+        ...(hint?.unit ? { unit: hint.unit } : {}),
+        category: 'Electrical',
+        editable: true,
+        ...(hint?.minimum !== undefined ? { minimum: hint.minimum } : {}),
+        ...(hint?.maximum !== undefined ? { maximum: hint.maximum } : {}),
+        ...(hint?.step !== undefined ? { step: hint.step } : {}),
+        target: 'PROPERTY',
+      };
+    });
+  }
+
+  return [];
+}
+
+export function getComponentPropertySchemas(
+  definitionId: string,
+  definition?: any
+): ComponentPropertySchema[] {
+  const fromDb = derivePropertySchemasFromDefinition(definition);
+  if (fromDb.length > 0) {
+    return fromDb;
+  }
   const normalized = definitionId.toLowerCase().trim();
   return schemaRegistry[normalized] || [];
 }

@@ -135,8 +135,11 @@ export const ProjectsHubModal: React.FC = () => {
   }, [isSignedIn, driveProjects, savedProjects, query]);
 
   const allExistingNames = useMemo(
-    () => (isSignedIn ? driveProjects.map((e) => e.name) : savedProjects.map((e) => e.project.name)),
-    [isSignedIn, driveProjects, savedProjects]
+    () => [
+      ...driveProjects.map((e) => e.name),
+      ...savedProjects.map((e) => e.project.name),
+    ],
+    [driveProjects, savedProjects]
   );
 
   if (!showProjectsHub) return null;

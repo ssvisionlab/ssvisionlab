@@ -51,7 +51,7 @@ import {
 interface SaveLoadDialogProps {
   readonly workspace: Workspace;
   readonly isOpen: boolean;
-  readonly mode: 'save' | 'load' | 'new' | 'delete';
+  readonly mode: 'save' | 'load' | 'new' | 'delete' | 'share';
   readonly initialTab?: 'local' | 'drive' | 'share';
   readonly workspaceFamily?: WorkspaceFamily;
   readonly embeddedProject?: Record<string, unknown> | null;
@@ -63,6 +63,8 @@ interface SaveLoadDialogProps {
   readonly onUpdate: () => void;
   readonly projectName: string;
   readonly onProjectNameChange: (name: string) => void;
+  readonly onProjectLoaded?: (name: string) => void;
+  readonly onProjectReset?: () => void;
 }
 
 interface PendingDeleteTarget {
@@ -86,8 +88,15 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
   onUpdate,
   projectName: initialProjectName,
   onProjectNameChange,
+  onProjectLoaded,
+  onProjectReset,
 }) => {
-  const [activeTab, setActiveTab] = useState<'local' | 'drive' | 'share'>(initialTab);
+  const effectiveScope: 'local' | 'drive' | 'share' =
+    mode === 'share' || initialTab === 'share'
+      ? 'share'
+      : initialTab === 'local'
+        ? 'local'
+        : 'drive';
   const [projectName, setProjectName] = useState(initialProjectName);
   const [projectDesc, setProjectDesc] = useState('A project designed in SSVisionLab.');
 
@@ -130,7 +139,6 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
   useEffect(() => {
     if (isOpen) {
       setProjectName(initialProjectName);
-      setActiveTab(initialTab);
       setErrorMsg(null);
       setSuccessMsg(null);
       setPendingDelete(null);
@@ -142,7 +150,12 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
       refreshLocalProjects();
       const token = getDriveAccessToken();
       setHasDriveToken(Boolean(token));
-      if (token && (mode === 'load' || mode === 'save')) {
+      const needsDriveSync =
+        mode !== 'share' &&
+        mode !== 'new' &&
+        initialTab === 'drive' &&
+        (mode === 'load' || mode === 'save');
+      if (token && needsDriveSync) {
         void loadDriveList(token);
       }
     }
@@ -196,8 +209,11 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
     try {
       const { accessToken } = await signInWithGoogleDrive();
       setHasDriveToken(true);
-      if (mode === 'load') {
+      if (effectiveScope === 'drive' && (mode === 'load' || mode === 'save')) {
         await loadDriveList(accessToken);
+        if (mode === 'save') {
+          setSuccessMsg('Connected to Google Drive. Ready to save!');
+        }
       } else {
         setOperation({
           status: 'success',
@@ -356,6 +372,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
       }
       updateDriveFolderId(entry.driveFolderId);
       onProjectNameChange(entry.name);
+      onProjectLoaded?.(entry.name);
       onUpdate();
       setOperation({
         status: 'success',
@@ -722,6 +739,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
       }
       updateDriveFolderId(null);
       onProjectNameChange(bundle.name);
+      onProjectLoaded?.(bundle.name);
       onUpdate();
       setOperation({
         status: 'success',
@@ -793,6 +811,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
       workspace.reset();
       onResetEmbeddedProject?.();
       onProjectNameChange('Untitled Project');
+      onProjectReset?.();
       onUpdate();
       setOperation({
         status: 'success',
@@ -862,43 +881,135 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
         ? 'FPGA'
         : 'Circuit Simulation';
 
+  const dialogTitle =
+    mode === 'new'
+      ? 'Create New Project'
+      : mode === 'delete'
+        ? `Delete ${workspaceTitle} Project`
+        : effectiveScope === 'share'
+          ? `Share ${workspaceTitle} Project`
+          : effectiveScope === 'drive'
+            ? mode === 'save'
+              ? `Save ${workspaceTitle} Project to Drive`
+              : `Open ${workspaceTitle} Project from Drive`
+            : mode === 'save'
+              ? `Save ${workspaceTitle} Project Locally`
+              : `Import Local ${workspaceTitle} Project`;
+
+  const showPinnedStatusBar = mode !== 'new';
+  const idleStatusTitle =
+    mode === 'delete'
+      ? effectiveDriveFolderId
+        ? 'Google Drive project linked'
+        : 'Local workspace deletion'
+      : effectiveScope === 'drive'
+        ? hasDriveToken
+          ? `Google Drive synced · ${DRIVE_ROOT_FOLDER_NAME}`
+          : 'Google Drive not connected'
+        : effectiveScope === 'share'
+          ? 'Shareable link ready'
+          : 'Local storage ready';
+  const idleStatusDetail =
+    mode === 'delete'
+      ? 'Confirm below to permanently remove this project.'
+      : effectiveScope === 'drive'
+        ? hasDriveToken
+          ? isDriveBusy
+            ? 'Checking Drive project list...'
+            : `${driveProjects.length} ${workspaceTitle} project${driveProjects.length === 1 ? '' : 's'} indexed`
+          : `Sign in with Google to sync with ${DRIVE_ROOT_FOLDER_NAME}.`
+        : effectiveScope === 'share'
+          ? 'Encodes the current layout into a portable URL hash.'
+          : mode === 'save'
+            ? 'Stores in this browser or downloads a .ssvision.json backup.'
+            : 'Load a .json backup file or open a saved browser snapshot.';
+  const idleBarColor =
+    effectiveScope === 'drive' && hasDriveToken
+      ? 'bg-emerald-500/55'
+      : 'bg-[#1e293b]';
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={
-        mode === 'save'
-          ? 'Save or Export Project'
-          : mode === 'load'
-            ? 'Open or Import Project'
-            : mode === 'delete'
-              ? 'Delete Project'
-              : 'New Project'
-      }
+      aria-label={dialogTitle}
       className="fixed inset-0 bg-slate-950/85 flex items-center justify-center z-[100] p-4"
     >
       <div className="bg-[#0f1319] border border-[#1e293b] rounded-xl w-full max-w-xl shadow-2xl flex flex-col overflow-hidden text-slate-200 relative">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#1e293b] bg-[#0b0f19]">
-          <h2 className="text-sm font-semibold tracking-wide uppercase flex items-center gap-2">
-            {mode === 'save' && <Download className="w-4 h-4 text-sky-400" />}
-            {mode === 'load' && <Upload className="w-4 h-4 text-emerald-400" />}
-            {mode === 'new' && <FolderOpen className="w-4 h-4 text-amber-400" />}
-            {mode === 'delete' && <Trash2 className="w-4 h-4 text-rose-400" />}
-            {mode === 'save' && `Save / Export ${workspaceTitle} Project`}
-            {mode === 'load' && `Open / Import ${workspaceTitle} Project`}
-            {mode === 'new' && 'Create New Project'}
-            {mode === 'delete' && `Delete ${workspaceTitle} Project`}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#1e293b] bg-[#0b0f19] shrink-0">
+          <h2 className="text-sm font-semibold tracking-wide uppercase flex items-center gap-2 min-w-0 truncate">
+            {mode === 'new' && <FolderOpen className="w-4 h-4 text-amber-400 shrink-0" />}
+            {mode === 'delete' && <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />}
+            {mode !== 'new' && mode !== 'delete' && effectiveScope === 'share' && (
+              <Share2 className="w-4 h-4 text-cyan-400 shrink-0" />
+            )}
+            {mode !== 'new' && mode !== 'delete' && effectiveScope === 'drive' && (
+              <HardDrive className="w-4 h-4 text-sky-400 shrink-0" />
+            )}
+            {mode !== 'new' && mode !== 'delete' && effectiveScope === 'local' && mode === 'save' && (
+              <Save className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
+            {mode !== 'new' && mode !== 'delete' && effectiveScope === 'local' && mode === 'load' && (
+              <Upload className="w-4 h-4 text-cyan-400 shrink-0" />
+            )}
+            <span className="truncate">{dialogTitle}</span>
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="text-slate-400 hover:text-white hover:bg-[#1e293b] p-1.5 rounded-lg transition-colors bg-transparent border-none cursor-pointer min-w-[36px] min-h-[36px] flex items-center justify-center"
+            className="text-slate-400 hover:text-white hover:bg-[#1e293b] p-1.5 rounded-lg transition-colors bg-transparent border-none cursor-pointer min-w-[36px] min-h-[36px] flex items-center justify-center shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Always-Pinned Status / Progress Slot Directly Below Header */}
+        {showPinnedStatusBar && (
+          <div
+            data-testid="save-load-status-slot"
+            className="shrink-0 px-5 py-2.5 border-b border-[#1e293b] bg-[#0b1220] min-h-[60px] flex flex-col justify-center"
+          >
+            {operation.status !== 'idle' ? (
+              <OperationProgressBar
+                operation={operation}
+                onDismiss={() => setOperation(IDLE_PROJECT_OPERATION)}
+                compact
+              />
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {effectiveScope === 'drive' && hasDriveToken ? (
+                      <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    ) : effectiveScope === 'drive' ? (
+                      <HardDrive className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    ) : effectiveScope === 'share' ? (
+                      <Share2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    ) : mode === 'delete' ? (
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    ) : (
+                      <FileJson className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    )}
+                    <span className="text-[11.5px] font-semibold text-slate-200 truncate">
+                      {idleStatusTitle}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 shrink-0">
+                    {effectiveScope === 'drive' && hasDriveToken ? 'Synced' : 'Ready'}
+                  </span>
+                </div>
+                <div className="text-[10.5px] text-slate-400 truncate leading-snug">
+                  {idleStatusDetail}
+                </div>
+                <div className="w-full h-[3px] bg-[#141a2b]/95 rounded-full overflow-hidden">
+                  <div className={`h-full w-full transition-colors ${idleBarColor}`} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {mode === 'new' ? (
           <div className="p-5 flex flex-col gap-4">
@@ -920,6 +1031,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                   updateDriveFolderId(null);
                   onResetEmbeddedProject?.();
                   onProjectNameChange('Untitled Project');
+                  onProjectReset?.();
                   onUpdate();
                   onClose();
                 }}
@@ -931,10 +1043,6 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
           </div>
         ) : mode === 'delete' ? (
           <div className="p-5 flex flex-col gap-4">
-            <OperationProgressBar
-              operation={operation}
-              onDismiss={() => setOperation(IDLE_PROJECT_OPERATION)}
-            />
             {errorMsg && (
               <div className="flex items-start gap-2 bg-red-950/40 border border-red-800 text-red-200 px-3.5 py-2.5 rounded-lg text-xs">
                 <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
@@ -974,53 +1082,8 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
           </div>
         ) : (
           <>
-            {/* Tabs Bar */}
-            <div className="flex border-b border-[#1e293b] bg-[#0a0d14]">
-              <button
-                type="button"
-                onClick={() => setActiveTab('drive')}
-                className={`flex-1 py-2.5 text-[11px] font-semibold tracking-wider uppercase border-b-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer bg-transparent ${
-                  activeTab === 'drive'
-                    ? 'border-sky-400 text-sky-300 bg-[#0f1319]'
-                    : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#141b27]'
-                }`}
-              >
-                <HardDrive className="w-3.5 h-3.5" />
-                Google Drive
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('local')}
-                className={`flex-1 py-2.5 text-[11px] font-semibold tracking-wider uppercase border-b-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer bg-transparent ${
-                  activeTab === 'local'
-                    ? 'border-cyan-500 text-cyan-400 bg-[#0f1319]'
-                    : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#141b27]'
-                }`}
-              >
-                <FileJson className="w-3.5 h-3.5" />
-                {mode === 'load' ? 'Import / Local' : 'Local / Download'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('share')}
-                className={`flex-1 py-2.5 text-[11px] font-semibold tracking-wider uppercase border-b-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer bg-transparent ${
-                  activeTab === 'share'
-                    ? 'border-cyan-500 text-cyan-400 bg-[#0f1319]'
-                    : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#141b27]'
-                }`}
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                Share Link
-              </button>
-            </div>
-
             {/* Body */}
             <div className="p-5 flex-1 max-h-[430px] overflow-y-auto scrollbar-thin flex flex-col gap-4">
-              <OperationProgressBar
-                operation={operation}
-                onDismiss={() => setOperation(IDLE_PROJECT_OPERATION)}
-              />
-
               {errorMsg && (
                 <div className="flex items-start gap-2 bg-red-950/40 border border-red-800 text-red-200 px-3.5 py-2.5 rounded-lg text-xs">
                   <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
@@ -1034,8 +1097,8 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                 </div>
               )}
 
-              {/* GOOGLE DRIVE TAB */}
-              {activeTab === 'drive' && (
+              {/* GOOGLE DRIVE VIEW (SEPARATE) */}
+              {effectiveScope === 'drive' && (
                 mode === 'save' ? (
                   <div className="flex flex-col gap-3">
                     <p className="text-[11.5px] text-slate-400 leading-relaxed">
@@ -1099,7 +1162,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                     {!hasDriveToken && (
                       <div className="rounded-lg bg-[#0b1526] border border-sky-500/25 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <span className="text-[11px] text-slate-300">
-                          Sign in with Google for Drive sync. Local file operations are available below.
+                          Sign in with Google to save this project to your Drive.
                         </span>
                         <GoogleSignInButton
                           onClick={() => void handleConnectDrive()}
@@ -1220,8 +1283,8 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                 )
               )}
 
-              {/* LOCAL FILE / IMPORT & EXPORT TAB */}
-              {activeTab === 'local' && (
+              {/* LOCAL FILE / IMPORT & SAVE VIEW (SEPARATE) */}
+              {effectiveScope === 'local' && (
                 mode === 'save' ? (
                   <div className="flex flex-col gap-3">
                     <p className="text-[11.5px] text-slate-400 leading-relaxed">
@@ -1387,8 +1450,8 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                 )
               )}
 
-              {/* SHARE TAB */}
-              {activeTab === 'share' && (
+              {/* SHARE VIEW (SEPARATE) */}
+              {effectiveScope === 'share' && (
                 <div className="flex flex-col gap-3">
                   <p className="text-[11px] text-slate-400 leading-relaxed">
                     Generate a direct shareable link encoding this layout inside the URL hash.
@@ -1437,7 +1500,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
               >
                 Close
               </button>
-              {activeTab === 'drive' && mode === 'save' && (
+              {effectiveScope === 'drive' && mode === 'save' && (
                 <button
                   type="button"
                   onClick={() => void handleSaveToDrive()}
@@ -1448,7 +1511,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                   Save to Google Drive
                 </button>
               )}
-              {activeTab === 'local' && (
+              {effectiveScope === 'local' && (
                 mode === 'save' ? (
                   <>
                     <button

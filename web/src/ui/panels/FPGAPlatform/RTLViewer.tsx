@@ -58,10 +58,11 @@ export const RTLViewer: React.FC = () => {
     const ro = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) {
-        setViewportSize({
-          width: Math.floor(entry.contentRect.width),
-          height: Math.floor(entry.contentRect.height)
-        });
+        const nextW = Math.floor(entry.contentRect.width);
+        const nextH = Math.floor(entry.contentRect.height);
+        setViewportSize((prev) =>
+          prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+        );
       }
     });
     ro.observe(el);

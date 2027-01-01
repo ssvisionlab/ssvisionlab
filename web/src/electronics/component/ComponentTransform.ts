@@ -1,7 +1,10 @@
 import { isMultiPinIcDefinition, resolveComponentRenderScale } from '../../editor/workspace/schematicTheme';
 import {
   buildPhysicalDipLayout,
+  isOscillatorModuleComponent,
   isSevenSegmentDefinitionId,
+  OSCILLATOR_XO4_PHYSICAL_BOUNDS,
+  resolveOscillatorXo4PinLocalPosition,
   resolvePhysicalDipPinLocalPosition,
   resolveSevenSegmentPhysicalPinLocalPosition,
   SEVEN_SEGMENT_PHYSICAL_BOUNDS,
@@ -85,6 +88,17 @@ export function getComponentSvgDimensions(
       minY: SEVEN_SEGMENT_PHYSICAL_BOUNDS.minY,
       width: SEVEN_SEGMENT_PHYSICAL_BOUNDS.width,
       height: SEVEN_SEGMENT_PHYSICAL_BOUNDS.height,
+      centerX: 0,
+      centerY: 0,
+    };
+  }
+
+  if (viewMode === 'physical' && isOscillatorModuleComponent(comp)) {
+    return {
+      minX: OSCILLATOR_XO4_PHYSICAL_BOUNDS.minX,
+      minY: OSCILLATOR_XO4_PHYSICAL_BOUNDS.minY,
+      width: OSCILLATOR_XO4_PHYSICAL_BOUNDS.width,
+      height: OSCILLATOR_XO4_PHYSICAL_BOUNDS.height,
       centerX: 0,
       centerY: 0,
     };
@@ -185,6 +199,15 @@ export function getVisibleArtworkBounds(
       y: SEVEN_SEGMENT_PHYSICAL_BOUNDS.bodyY,
       width: SEVEN_SEGMENT_PHYSICAL_BOUNDS.bodyWidth,
       height: SEVEN_SEGMENT_PHYSICAL_BOUNDS.bodyHeight,
+    };
+  }
+
+  if (viewMode === 'physical' && isOscillatorModuleComponent(comp)) {
+    return {
+      x: OSCILLATOR_XO4_PHYSICAL_BOUNDS.bodyX,
+      y: OSCILLATOR_XO4_PHYSICAL_BOUNDS.bodyY,
+      width: OSCILLATOR_XO4_PHYSICAL_BOUNDS.bodyWidth,
+      height: OSCILLATOR_XO4_PHYSICAL_BOUNDS.bodyHeight,
     };
   }
 
@@ -553,19 +576,73 @@ export function resolvePinWorldPosition(
     viewMode === 'physical'
       ? isSevenSegmentDefinitionId(defId) || isSevenSegmentPackageOrShape(comp)
         ? resolveSevenSegmentPhysicalPinLocalPosition(pin.name || pin.id || '', getComponentCatalogMeta(comp).physical)
-        : resolvePhysicalDipPinLocalPosition(comp, pin.name || pin.id || '')
+        : isOscillatorModuleComponent(comp)
+          ? resolveOscillatorXo4PinLocalPosition(comp, pin.name || pin.id || '')
+          : resolvePhysicalDipPinLocalPosition(comp, pin.name || pin.id || '')
       : null;
 
   if (dipLocal) {
     relX = dipLocal.x;
     relY = dipLocal.y;
   } else {
-    const relativePins = (isIc && defPins.length > 0)
-      ? defPins
-      : (assetPins.length > 0 ? assetPins : defPins);
-    const relativeMatch = relativePins.find(
-      (p: any) => p.name === pin.name || p.id === pin.name || (pin.id && (p.id === pin.id || p.name === pin.id))
-    );
+    const candidatePinLists = (isIc && defPins.length > 0)
+      ? [defPins, assetPins]
+      : [assetPins, defPins];
+
+    const norm = (v: unknown): string => String(v ?? '').trim().toLowerCase();
+    const targetName = norm(pin.name);
+    const targetId = norm(pin.id);
+
+    const findMatch = (list: any[]): any | undefined => {
+      if (!Array.isArray(list) || list.length === 0) return undefined;
+
+      // 1. Exact match
+      const exact = list.find(
+        (p: any) =>
+          p.name === pin.name ||
+          p.id === pin.name ||
+          (pin.id && (p.id === pin.id || p.name === pin.id))
+      );
+      if (exact) return exact;
+
+      // 2. Case-insensitive trimmed match against name/id/label/pinNumber
+      const ci = list.find((p: any) => {
+        const pn = norm(p.name);
+        const pid = norm(p.id);
+        const pl = norm(p.label);
+        const pnum = norm(p.pinNumber);
+        return (
+          (targetName && (pn === targetName || pid === targetName || pl === targetName || pnum === targetName)) ||
+          (targetId && (pn === targetId || pid === targetId || pl === targetId || pnum === targetId))
+        );
+      });
+      if (ci) return ci;
+
+      // 3. Polarity / index alias matching for 2-terminal components (e.g. V1 +/POS/1, -/NEG/2/COM/GND)
+      if (list.length === 2) {
+        const POS_ALIASES = new Set(['+', 'pos', 'positive', 'plus', 'v+', 'p', 'a', 'anode', '1', 'pin1', 'pin_1', 'top', 'left']);
+        const NEG_ALIASES = new Set(['-', 'neg', 'negative', 'minus', 'v-', 'n', 'com', 'gnd', 'vss', 'b', 'cathode', 'k', '2', 'pin2', 'pin_2', 'bottom', 'right']);
+        const isPosTarget = POS_ALIASES.has(targetName) || (targetId !== '' && POS_ALIASES.has(targetId));
+        const isNegTarget = NEG_ALIASES.has(targetName) || (targetId !== '' && NEG_ALIASES.has(targetId));
+
+        if (isPosTarget) {
+          const aliasHit = list.find((p: any) => POS_ALIASES.has(norm(p.name)) || POS_ALIASES.has(norm(p.id)) || POS_ALIASES.has(norm(p.label)));
+          if (aliasHit) return aliasHit;
+        }
+        if (isNegTarget) {
+          const aliasHit = list.find((p: any) => NEG_ALIASES.has(norm(p.name)) || NEG_ALIASES.has(norm(p.id)) || NEG_ALIASES.has(norm(p.label)));
+          if (aliasHit) return aliasHit;
+        }
+      }
+
+      return undefined;
+    };
+
+    let relativeMatch: any | undefined;
+    for (const list of candidatePinLists) {
+      relativeMatch = findMatch(list);
+      if (relativeMatch) break;
+    }
 
     relX = relativeMatch ? relativeMatch.position?.x ?? relativeMatch.x ?? 0 : 0;
     relY = relativeMatch ? relativeMatch.position?.y ?? relativeMatch.y ?? 0 : 0;

@@ -293,7 +293,12 @@ test('catalogClient parses officialICs envelope, attaches Bearer token, and retr
 
   assert.deepEqual(seenAuths, ['Bearer tok-1', 'Bearer tok-2']);
   assert.equal(state.status, 'ready');
-  assert.equal(state.count, 2);
+  assert.equal(state.count, 3);
+
+  const resistor = registry.getComponent('resistor') as any;
+  assert.ok(resistor);
+  assert.equal(resistor.metadata.catalogSource, 'primitive');
+  assert.equal(resistor.metadata.catalogIc, false);
 
   const dLatch = registry.getComponent('d_latch') as any;
   assert.ok(dLatch);

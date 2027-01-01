@@ -1227,7 +1227,7 @@ export function getRoutedWirePoints(
   pinKeepouts: readonly PinKeepoutInfo[] = [],
   headerKeepouts: readonly Rect2D[] = []
 ): Point2D[] {
-  const paddedBodies = buildPaddedBodyObstacles(obstacles, start, end, 6);
+  const paddedBodies = buildPaddedBodyObstacles(obstacles, start, end, Math.max(12, Math.min(clearance, 16)));
   const interiorObstacles = obstacles
     .map((r) => shrinkRect(r, 1))
     .filter((r): r is Rect2D => r !== null);
@@ -1276,33 +1276,25 @@ export function getRoutedWirePoints(
     pts.push({ x: end.x, y: end.y });
     const simplified = simplifyWireVertices(pts);
 
+    // Respect explicit user-dragged bend points (even when turning perpendicular to a pin exit
+    // or running close to a body margin), while still auto-rerouting stale bend points that cut
+    // directly across another component body or sibling IC pins.
     const blocked =
       simplified.length >= 2 &&
-      (obstacles.length > 0 || pinAndLeadRects.length > 0) &&
-      (
-        !segmentExitsCleanly(simplified[0], simplified[1], startPk?.outward) ||
-        !segmentExitsCleanly(
-          simplified[simplified.length - 1],
-          simplified[simplified.length - 2],
-          endPk?.outward
-        ) ||
-        simplified.some((segA, idx) => {
-          if (idx >= simplified.length - 1) return false;
-          const segB = simplified[idx + 1];
-          if (pinAndLeadRects.some((pinRect) => segmentIntersectsRect(segA, segB, pinRect))) {
-            return true;
-          }
-          if (nonEndObstacles.some((obs) => segmentIntersectsRect(segA, segB, obs))) {
-            return true;
-          }
-          if (paddedBodies.some((obs) => segmentIntersectsRect(segA, segB, obs))) {
-            return true;
-          }
-          return false;
-        })
-      );
+      (nonEndObstacles.length > 0 || pinAndLeadRects.length > 0) &&
+      simplified.some((segA, idx) => {
+        if (idx >= simplified.length - 1) return false;
+        const segB = simplified[idx + 1];
+        if (pinAndLeadRects.some((pinRect) => segmentIntersectsRect(segA, segB, pinRect))) {
+          return true;
+        }
+        if (nonEndObstacles.some((obs) => segmentIntersectsRect(segA, segB, obs))) {
+          return true;
+        }
+        return false;
+      });
 
-    if (!blocked) {
+    if (simplified.length >= 2 && !blocked) {
       return simplified;
     }
   }
@@ -1808,8 +1800,7 @@ export function computeNonOverlappingWirePolylines(
     );
 
     const hasManualBends = Boolean(w.bendPoints && w.bendPoints.length > 0);
-    const isManualValid =
-      hasManualBends && !polylineHasTrackOverlap(w.id, netKey, basePoly, fullTrackGap);
+    const isManualValid = hasManualBends;
 
     const startX = startStub.x;
     const startY = startStub.y;

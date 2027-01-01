@@ -13,13 +13,10 @@ import {
 } from '../../symbols';
 import {
   SCHEMATIC_THEME,
-  buildGateThumbnailSvg,
   isIcBoxRenderType,
-  isSingleLogicGateDefinition,
   normalizeSymbolSvgMarkup,
   renderGenericIcBoxSvg,
   resolveComponentRenderScale,
-  resolveGateKind,
 } from '../../../editor/workspace/schematicTheme';
 import {
   buildPhysicalComponentSvg,
@@ -63,39 +60,17 @@ export class SVGRenderer implements Renderer {
         (this.component.definition as any)?.metadata?.renderType ||
         ''
     );
-    const schematicShape = String(
-      (this.component.metadata as any)?.schematic?.shape ||
-        (this.component.definition as any)?.metadata?.schematic?.shape ||
-        ''
+    const isCustomIc = Boolean(
+      (this.component.metadata as any)?.isCustomIc ||
+        (this.component.definition as any)?.metadata?.isCustomIc ||
+        String(this.component.definitionId || '').toLowerCase().startsWith('custom_ic')
     );
-    const gateKind = resolveGateKind({
-      id: this.component.definitionId,
-      definitionId: this.component.definitionId,
-      name: this.component.name,
-      displayName: this.component.definition?.displayName,
-      schematic: (this.component.metadata as any)?.schematic || (this.component.definition as any)?.metadata?.schematic,
-      metadata: this.component.metadata as any,
-    });
-    const isSingleGate =
-      Boolean(gateKind) ||
-      isSingleLogicGateDefinition(this.component.definitionId, schematicShape);
-    const isCustomIc =
-      !isSingleGate &&
-      Boolean(
-        (this.component.metadata as any)?.isCustomIc ||
-          (this.component.definition as any)?.metadata?.isCustomIc ||
-          String(this.component.definitionId || '').toLowerCase().startsWith('custom_ic')
-      );
     const rawSvg =
-      gateKind
-        ? this.component.assetReference?.schematicSvgContent ||
-          (this.component.definition as any).componentSvg ||
-          buildGateThumbnailSvg(gateKind)
-        : this.component.assetReference?.schematicSvgContent ||
-          (this.component.definition as any).componentSvg ||
-          (!isSingleGate && (isIcBoxRenderType(renderType) || isCustomIc)
-            ? renderGenericIcBoxSvg((this.component.metadata as any)?.ports || this.component.pins || [])
-            : '');
+      this.component.assetReference?.schematicSvgContent ||
+      (this.component.definition as any).componentSvg ||
+      (isIcBoxRenderType(renderType) || isCustomIc
+        ? renderGenericIcBoxSvg((this.component.metadata as any)?.ports || this.component.pins || [])
+        : '');
     if (!usePhysical && !rawSvg) {
       return;
     }

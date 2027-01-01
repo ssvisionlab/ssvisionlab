@@ -20,6 +20,7 @@ import {
   validateCustomIcPorts,
 } from './customIcSchema';
 import { isCatalogIcComponent } from '../../storage/catalogClient';
+import { normalizeSingleLogicGateKey } from '../electrical/realWorldModel';
 import { ResolveCustomIcFn, verifyCustomIcSubcircuit } from './subcircuitFlattener';
 import { ComponentRegistry } from '../component/ComponentRegistry';
 import type {
@@ -538,11 +539,12 @@ export function formatXRayBreadcrumbLabel(
   fallbackId?: string
 ): string {
   const rawTitle = String(displayName || '').trim();
-  const safeTitle = rawTitle && !isRawUuid(rawTitle) ? rawTitle : '';
-  const safeFallback = fallbackId && !isRawUuid(fallbackId) ? fallbackId : '';
+  const isCustomIcStr = /^custom[_-]ic$/i.test(rawTitle);
+  const safeTitle = rawTitle && !isRawUuid(rawTitle) && !isCustomIcStr ? rawTitle : '';
+  const safeFallback = fallbackId && !isRawUuid(fallbackId) && !/^custom[_-]ic$/i.test(fallbackId) ? fallbackId : '';
   const title = safeTitle || humanizeFallbackTitle(safeFallback);
   const rawRef = String(reference || '').trim();
-  const ref = rawRef && !isRawUuid(rawRef) ? rawRef : '';
+  const ref = rawRef && !isRawUuid(rawRef) && !/^custom[_-]ic$/i.test(rawRef) ? rawRef : '';
   if (!ref) return title;
   if (title.toLowerCase().startsWith(`${ref.toLowerCase()} ·`)) {
     return title;
@@ -886,6 +888,9 @@ const ATOMIC_XRAY_PRIMITIVES = new Set<string>([
 ]);
 
 export function isAtomicXRayPrimitiveType(defId?: string): boolean {
+  if (normalizeSingleLogicGateKey(String(defId || ''))) {
+    return false;
+  }
   const norm = normalizeInternalComponentType({ definitionId: defId });
   return ATOMIC_XRAY_PRIMITIVES.has(norm.toLowerCase());
 }

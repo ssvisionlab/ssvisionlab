@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  evaluateWorkspaceTabAccess,
   getWorkspaceFamily,
   getWorkspaceFamilyLabel,
   isFpgaProjectId,
@@ -40,5 +41,85 @@ describe('workspaceRouting', () => {
     assert.equal(isFpgaProjectId('blinky_uno'), false);
     assert.equal(getWorkspaceFamily('microcontroller'), 'microcontroller');
     assert.equal(getWorkspaceFamilyLabel('microcontroller'), 'Microcontroller');
+  });
+
+  it('enforces Overview -> Project -> Design -> Verify -> Sim order across all families', () => {
+    // Overview is always accessible
+    for (const family of ['circuit', 'microcontroller', 'fpga'] as const) {
+      assert.deepEqual(
+        evaluateWorkspaceTabAccess({ family, targetTab: 'overview', hasActiveProject: false }),
+        { allowed: true }
+      );
+    }
+
+    // Without an active project, Design/Studio/Sim tabs are all locked
+    assert.equal(
+      evaluateWorkspaceTabAccess({ family: 'circuit', targetTab: 'schematic', hasActiveProject: false }).reason,
+      'project_required'
+    );
+    assert.equal(
+      evaluateWorkspaceTabAccess({ family: 'circuit', targetTab: 'logic', hasActiveProject: false, verificationStatus: 'verified' }).reason,
+      'project_required'
+    );
+    assert.equal(
+      evaluateWorkspaceTabAccess({ family: 'microcontroller', targetTab: 'board', hasActiveProject: false }).reason,
+      'project_required'
+    );
+    assert.equal(
+      evaluateWorkspaceTabAccess({ family: 'microcontroller', targetTab: 'firmware', hasActiveProject: false }).reason,
+      'project_required'
+    );
+    assert.equal(
+      evaluateWorkspaceTabAccess({ family: 'fpga', targetTab: 'monaco', hasActiveProject: false }).reason,
+      'project_required'
+    );
+
+    // Once a project is active, design tabs unlock while simulation remains gated by verification
+    assert.equal(
+      evaluateWorkspaceTabAccess({ family: 'circuit', targetTab: 'schematic', hasActiveProject: true }).allowed,
+      true
+    );
+    assert.equal(
+      evaluateWorkspaceTabAccess({ family: 'circuit', targetTab: 'logic', hasActiveProject: true, verificationStatus: 'unverified' }).reason,
+      'verify_required'
+    );
+    assert.equal(
+      evaluateWorkspaceTabAccess({ family: 'circuit', targetTab: 'logic', hasActiveProject: true, verificationStatus: 'verified' }).allowed,
+      true
+    );
+    assert.equal(
+      evaluateWorkspaceTabAccess({
+        family: 'microcontroller',
+        targetTab: 'sim',
+        hasActiveProject: true,
+        componentCount: 2,
+        verificationStatus: 'unverified',
+      }).reason,
+      'verify_required'
+    );
+    assert.equal(
+      evaluateWorkspaceTabAccess({
+        family: 'microcontroller',
+        targetTab: 'sim',
+        hasActiveProject: true,
+        componentCount: 2,
+        verificationStatus: 'verified',
+      }).allowed,
+      true
+    );
+    assert.equal(
+      evaluateWorkspaceTabAccess({
+        family: 'microcontroller',
+        targetTab: 'sim',
+        hasActiveProject: true,
+        componentCount: 0,
+        verificationStatus: 'unverified',
+      }).allowed,
+      true
+    );
+    assert.equal(
+      evaluateWorkspaceTabAccess({ family: 'fpga', targetTab: 'monaco', hasActiveProject: true }).allowed,
+      true
+    );
   });
 });

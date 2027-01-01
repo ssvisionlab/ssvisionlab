@@ -49,7 +49,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       adjustedY = Math.max(10, viewportHeight - rect.height - 10);
     }
 
-    setCoords({ left: adjustedX, top: adjustedY });
+    setCoords((prev) =>
+      prev.left === adjustedX && prev.top === adjustedY
+        ? prev
+        : { left: adjustedX, top: adjustedY }
+    );
   }, [x, y, items]);
 
   // Close context menu on clicking outside

@@ -1252,14 +1252,17 @@ export function solveRealWorldCircuit(
       }
     }
 
+    const cleanCurrentA = Math.abs(currentA) < 5e-7 ? 0 : currentA;
+    const cleanPowerW = cleanCurrentA === 0 && Math.abs(powerW) < 1e-6 ? 0 : powerW;
+
     const telemetry: ComponentSimTelemetry = {
       componentId: comp.id,
       definitionId: comp.definitionId,
       voltageAcrossV: vDiff,
       nodeAVoltageV: vA,
       nodeBVoltageV: vB,
-      currentMa: currentA * 1000,
-      powerMw: powerW * 1000,
+      currentMa: cleanCurrentA * 1000,
+      powerMw: cleanPowerW * 1000,
       conducting,
       on: spec.family === 'led' ? ledOn : undefined,
       brightness: spec.family === 'led' ? ledBrightness : undefined,
@@ -1309,7 +1312,8 @@ export function solveRealWorldCircuit(
     let faultCode = w.faultCode as ComponentFaultCode | undefined;
     let faultMessage = w.faultMessage;
 
-    const signedCurrentA = broken || !wn || wn.nodeA === wn.nodeB ? 0 : (vStart - vEnd) / rStamp;
+    const rawSignedCurrentA = broken || !wn || wn.nodeA === wn.nodeB ? 0 : (vStart - vEnd) / rStamp;
+    const signedCurrentA = Math.abs(rawSignedCurrentA) < 5e-7 ? 0 : rawSignedCurrentA;
     const currentA = Math.abs(signedCurrentA);
     const actualDropV = currentA * wSpec.resistanceOhm;
     const powerLossW = currentA * currentA * wSpec.resistanceOhm;

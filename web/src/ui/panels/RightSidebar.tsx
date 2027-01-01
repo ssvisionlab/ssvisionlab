@@ -64,7 +64,6 @@ import {
   classifyNetWireRole,
   getWireRoleColor,
   getWireRoleLabel,
-  isSingleLogicGateDefinition,
 } from '../../editor/workspace/schematicTheme';
 import { PhysicalTwinCard } from './PhysicalTwinCard';
 import { FunctionGeneratorCard } from './FunctionGeneratorCard';
@@ -118,6 +117,7 @@ interface RightSidebarProps {
   readonly onClose?: () => void;
   readonly width: number;
   readonly hideDelete?: boolean;
+  readonly readOnlySim?: boolean;
 }
 
 export const RightSidebar: React.FC<RightSidebarProps> = ({
@@ -128,6 +128,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onClose,
   width,
   hideDelete = false,
+  readOnlySim = false,
 }) => {
   const selectedComponents = workspace.selection.selectedComponents;
   const [newParamKey, setNewParamKey] = useState('');
@@ -328,7 +329,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     return (
       <div
         id="wire-inspector"
-        className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full text-slate-200 overflow-y-auto select-none"
+        className={
+          readOnlySim
+            ? 'bg-[#0f172a] flex flex-col max-h-full min-h-0 text-slate-200 overflow-hidden select-none'
+            : 'bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full text-slate-200 overflow-y-auto select-none'
+        }
         style={{ width }}
       >
         <div className="px-3.5 py-2.5 border-b border-[#1e293b] flex items-center justify-between bg-[#0b0f19] shrink-0">
@@ -339,7 +344,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-1">
-            {!hideDelete && (
+            {!hideDelete && !readOnlySim && (
               <button
                 id="delete-wire-btn"
                 onClick={handleDeleteWire}
@@ -364,28 +369,30 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           </div>
         </div>
 
-        <div className="p-3.5 space-y-3">
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={handleSplitWireWithJunction}
-              className="h-9 rounded-lg bg-amber-950/50 hover:bg-amber-900/60 border border-amber-500/40 text-amber-200 flex items-center justify-center transition-colors cursor-pointer"
-              title="Add Junction"
-              aria-label="Add Junction"
-            >
-              <CircleDot className="w-4 h-4 shrink-0" />
-            </button>
-            <button
-              type="button"
-              disabled={(selectedWire.bendPoints?.length || 0) === 0}
-              onClick={handleAutoRouteWire}
-              className="h-9 rounded-lg bg-[#111b2f] hover:bg-cyan-950/60 disabled:opacity-40 border border-[#1e293b] hover:border-cyan-500/40 text-cyan-200 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
-              title="Auto Route"
-              aria-label="Auto Route"
-            >
-              <Wand2 className="w-4 h-4 shrink-0" />
-            </button>
-          </div>
+        <div className="p-3.5 space-y-3 overflow-y-auto flex-1 min-h-0">
+          {!readOnlySim && (
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={handleSplitWireWithJunction}
+                className="h-9 rounded-lg bg-amber-950/50 hover:bg-amber-900/60 border border-amber-500/40 text-amber-200 flex items-center justify-center transition-colors cursor-pointer"
+                title="Add Junction"
+                aria-label="Add Junction"
+              >
+                <CircleDot className="w-4 h-4 shrink-0" />
+              </button>
+              <button
+                type="button"
+                disabled={(selectedWire.bendPoints?.length || 0) === 0}
+                onClick={handleAutoRouteWire}
+                className="h-9 rounded-lg bg-[#111b2f] hover:bg-cyan-950/60 disabled:opacity-40 border border-[#1e293b] hover:border-cyan-500/40 text-cyan-200 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                title="Auto Route"
+                aria-label="Auto Route"
+              >
+                <Wand2 className="w-4 h-4 shrink-0" />
+              </button>
+            </div>
+          )}
 
           <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 px-3 py-2.5 flex items-center justify-between">
             <span className="text-[10px] uppercase tracking-wider text-slate-400">Len</span>
@@ -453,141 +460,158 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               Conductor Specs
             </div>
 
-            <div className="space-y-1">
-              <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
-                Gauge (AWG)
-              </label>
-              <select
-                aria-label="Wire Gauge AWG"
-                value={wireSpec.awg}
-                onChange={(e) => handleAwgChange(Number(e.target.value))}
-                className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1.5 text-xs font-mono outline-none focus:border-cyan-500 cursor-pointer"
-              >
-                {WIRE_AWG_TABLE.map((entry) => (
-                  <option key={entry.awg} value={entry.awg} className="bg-[#0f172a]">
-                    {entry.label} · {entry.diameterMm}mm
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
-                Material
-              </label>
-              <select
-                aria-label="Wire Material"
-                value={wireSpec.material}
-                onChange={(e) => handleMaterialChange(e.target.value as WireMaterial)}
-                className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1.5 text-xs font-mono outline-none focus:border-cyan-500 cursor-pointer"
-              >
-                {Object.values(WIRE_MATERIALS).map((mat) => (
-                  <option key={mat.id} value={mat.id} className="bg-[#0f172a]">
-                    {mat.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
-                  Length (m)
-                </label>
-                <input
-                  type="number"
-                  min="0.01"
-                  step="0.1"
-                  placeholder={wireSpec.lengthMeters.toFixed(2)}
-                  value={selectedWire.lengthMeters ?? ''}
-                  onChange={(e) => handleLengthOverrideChange(e.target.value)}
-                  className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1 text-xs font-mono tabular-nums outline-none focus:border-cyan-500"
-                />
+            {readOnlySim ? (
+              <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono tabular-nums">
+                <div className="text-slate-400">Gauge: <span className="text-slate-100">{wireSpec.awg} AWG</span></div>
+                <div className="text-slate-400">Role: <span className="text-slate-100">{getWireRoleLabel(wireRole)}</span></div>
+                <div className="text-slate-400">Mat: <span className="text-slate-100">{WIRE_MATERIALS[wireSpec.material]?.label || wireSpec.material}</span></div>
+                <div className="text-slate-400">Len: <span className="text-slate-100">{(selectedWire.lengthMeters ?? wireSpec.lengthMeters).toFixed(2)} m</span></div>
+                <div className="text-slate-400">Ins: <span className="text-slate-100">{selectedWire.insulationV ?? wireSpec.insulationV} V</span></div>
+                <div className="text-slate-400">R: <span className="text-cyan-300 font-semibold">{formatResistance(wireSpec.resistanceOhm)}</span></div>
+                <div className="text-slate-400">Ø: <span className="text-slate-200">{wireSpec.diameterMm} mm</span></div>
+                <div className="text-slate-400">Max: <span className="text-emerald-300">{formatCurrent(wireSpec.ampacityA)}</span></div>
               </div>
-              <div className="space-y-1">
-                <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
-                  Insulation (V)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  step="10"
-                  value={selectedWire.insulationV ?? wireSpec.insulationV}
-                  onChange={(e) => handleInsulationChange(e.target.value)}
-                  className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1 text-xs font-mono tabular-nums outline-none focus:border-cyan-500"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800 text-[10px] font-mono tabular-nums">
-              <div className="text-slate-400">R: <span className="text-cyan-300 font-semibold">{formatResistance(wireSpec.resistanceOhm)}</span></div>
-              <div className="text-slate-400">Ø: <span className="text-slate-200">{wireSpec.diameterMm} mm</span></div>
-              <div className="text-slate-400">Max: <span className="text-emerald-300">{formatCurrent(wireSpec.ampacityA)}</span></div>
-              <div className="text-slate-400">Melt: <span className="text-rose-300">{formatCurrent(wireSpec.meltCurrentA)}</span></div>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-3">
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-400">
-                  <span>Color</span>
-                  <span
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 normal-case tracking-normal text-[9px] font-mono border border-slate-700/80 bg-slate-900/80 text-slate-300"
-                    title={isManualColor ? 'Manual color override active' : 'Auto-assigned from connected net role'}
+            ) : (
+              <>
+                <div className="space-y-1">
+                  <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                    Gauge (AWG)
+                  </label>
+                  <select
+                    aria-label="Wire Gauge AWG"
+                    value={wireSpec.awg}
+                    onChange={(e) => handleAwgChange(Number(e.target.value))}
+                    className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1.5 text-xs font-mono outline-none focus:border-cyan-500 cursor-pointer"
                   >
-                    <span
-                      className="w-1.5 h-1.5 rounded-full"
-                      style={{ backgroundColor: autoRoleColor }}
-                    />
-                    {getWireRoleLabel(wireRole)}
-                  </span>
+                    {WIRE_AWG_TABLE.map((entry) => (
+                      <option key={entry.awg} value={entry.awg} className="bg-[#0f172a]">
+                        {entry.label} · {entry.diameterMm}mm
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                {isManualColor && (
-                  <button
-                    type="button"
-                    onClick={handleResetColorToAuto}
-                    className="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer transition-colors"
-                    title="Reset wire color to automatic role color"
-                  >
-                    Auto
-                  </button>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  id="wire-color-picker"
-                  type="color"
-                  value={wireColor}
-                  onChange={(e) => handleColorChange(e.target.value)}
-                  className="w-7 h-7 rounded border border-slate-700 bg-transparent cursor-pointer"
-                />
-                <input
-                  id="wire-color-text"
-                  type="text"
-                  value={wireColor}
-                  onChange={(e) => handleColorChange(e.target.value)}
-                  className="flex-1 min-w-0 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-            </div>
 
-            <div>
-              <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">
-                <span>Width</span>
-                <span className="font-mono tabular-nums text-slate-200">{wireThickness}px</span>
-              </div>
-              <input
-                id="wire-thickness-slider"
-                type="range"
-                min="1"
-                max="10"
-                value={wireThickness}
-                onChange={handleThicknessChange}
-                className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-              />
-            </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                    Material
+                  </label>
+                  <select
+                    aria-label="Wire Material"
+                    value={wireSpec.material}
+                    onChange={(e) => handleMaterialChange(e.target.value as WireMaterial)}
+                    className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1.5 text-xs font-mono outline-none focus:border-cyan-500 cursor-pointer"
+                  >
+                    {Object.values(WIRE_MATERIALS).map((mat) => (
+                      <option key={mat.id} value={mat.id} className="bg-[#0f172a]">
+                        {mat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                      Length (m)
+                    </label>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.1"
+                      placeholder={wireSpec.lengthMeters.toFixed(2)}
+                      value={selectedWire.lengthMeters ?? ''}
+                      onChange={(e) => handleLengthOverrideChange(e.target.value)}
+                      className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1 text-xs font-mono tabular-nums outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                      Insulation (V)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="10"
+                      value={selectedWire.insulationV ?? wireSpec.insulationV}
+                      onChange={(e) => handleInsulationChange(e.target.value)}
+                      className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1 text-xs font-mono tabular-nums outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800 text-[10px] font-mono tabular-nums">
+                  <div className="text-slate-400">R: <span className="text-cyan-300 font-semibold">{formatResistance(wireSpec.resistanceOhm)}</span></div>
+                  <div className="text-slate-400">Ø: <span className="text-slate-200">{wireSpec.diameterMm} mm</span></div>
+                  <div className="text-slate-400">Max: <span className="text-emerald-300">{formatCurrent(wireSpec.ampacityA)}</span></div>
+                  <div className="text-slate-400">Melt: <span className="text-rose-300">{formatCurrent(wireSpec.meltCurrentA)}</span></div>
+                </div>
+              </>
+            )}
           </div>
+
+          {!readOnlySim && (
+            <div className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-3">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-400">
+                    <span>Color</span>
+                    <span
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 normal-case tracking-normal text-[9px] font-mono border border-slate-700/80 bg-slate-900/80 text-slate-300"
+                      title={isManualColor ? 'Manual color override active' : 'Auto-assigned from connected net role'}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: autoRoleColor }}
+                      />
+                      {getWireRoleLabel(wireRole)}
+                    </span>
+                  </div>
+                  {isManualColor && (
+                    <button
+                      type="button"
+                      onClick={handleResetColorToAuto}
+                      className="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer transition-colors"
+                      title="Reset wire color to automatic role color"
+                    >
+                      Auto
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="wire-color-picker"
+                    type="color"
+                    value={wireColor}
+                    onChange={(e) => handleColorChange(e.target.value)}
+                    className="w-7 h-7 rounded border border-slate-700 bg-transparent cursor-pointer"
+                  />
+                  <input
+                    id="wire-color-text"
+                    type="text"
+                    value={wireColor}
+                    onChange={(e) => handleColorChange(e.target.value)}
+                    className="flex-1 min-w-0 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">
+                  <span>Width</span>
+                  <span className="font-mono tabular-nums text-slate-200">{wireThickness}px</span>
+                </div>
+                <input
+                  id="wire-thickness-slider"
+                  type="range"
+                  min="1"
+                  max="10"
+                  value={wireThickness}
+                  onChange={handleThicknessChange}
+                  className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -733,7 +757,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       workspace.commandManager.execute(new UpdateComponentPropertiesCommand(workspace, [delta], onUpdate));
     };
 
-    const schemas = getComponentPropertySchemas(activeComp.definitionId);
+    const schemas = getComponentPropertySchemas(activeComp.definitionId, activeComp.definition);
     const schemaKeys = new Set(schemas.map((s) => s.key));
     const parameterSchemas = filterVisibleInspectorSchemas(schemas, workspace.viewMode);
 
@@ -1087,6 +1111,13 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         'renderType',
         'ports',
         'defaultParams',
+        'paramSchema',
+        'schematic',
+        'limits',
+        'catalogSource',
+        'catalogCategory',
+        'sortOrder',
+        'partNumber',
         'isCustomIc',
         'customIcId',
         'customIcVersion',
@@ -1146,30 +1177,28 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       metadata.customIcVisibility ?? metadata.visibility ?? defMeta.customIcVisibility ?? defMeta.visibility ?? 'public_open'
     );
     const catalogInspectable = metadata.inspectable ?? defMeta.inspectable;
-    const isSingleGate = isSingleLogicGateDefinition(
-      activeComp.definitionId,
-      String(metadata.schematic?.shape || defMeta.schematic?.shape || '')
-    );
     const isLockedCatalogIc =
-      !isSingleGate &&
       Boolean(metadata.catalogIc || defMeta.catalogIc) &&
       (catalogInspectable === false || catalogVisibility === 'public_locked');
     const isLockedBlackBox =
-      !isSingleGate &&
-      (isLockedCatalogIc ||
-        (isCustomIc &&
-          !canPeekCustomIc(customIcMeta, getCurrentAuthorId(), getCurrentAuthorName())));
+      isLockedCatalogIc ||
+      (isCustomIc &&
+        !canPeekCustomIc(customIcMeta, getCurrentAuthorId(), getCurrentAuthorName()));
 
     return (
       <div
-        className="bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full select-none text-xs text-slate-300 overflow-hidden font-sans"
+        className={
+          readOnlySim
+            ? 'bg-[#0f172a] flex flex-col max-h-full min-h-0 select-none text-xs text-slate-300 overflow-hidden font-sans'
+            : 'bg-[#0f172a] border-l border-[#1e293b] flex flex-col h-full select-none text-xs text-slate-300 overflow-hidden font-sans'
+        }
         style={{ width }}
       >
         {/* Clean Single Header */}
         <div className="px-3.5 py-2.5 border-b border-[#1e293b] flex items-center justify-between shrink-0 bg-[#0b0f19]">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-mono font-bold text-cyan-300 text-xs shrink-0">{reference}</span>
-            {icPartSpec && !isSingleGate && (
+            {icPartSpec && (
               <span className="font-mono font-semibold text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-sky-300 shrink-0">
                 {icPartSpec.partNumber}
               </span>
@@ -1180,17 +1209,31 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             </span>
           </div>
 
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer bg-transparent border-none shrink-0"
-              title="Close Inspector (Esc)"
-              aria-label="Close Inspector"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+          <div className="flex items-center gap-1 shrink-0">
+            {readOnlySim && (
+              <button
+                type="button"
+                disabled={isLockedBlackBox}
+                onClick={() => workspace.emit('openInternalStructure' as any, { componentId: activeComp.id, dock: 'right' })}
+                className="p-1.5 rounded hover:bg-sky-950/60 disabled:opacity-40 disabled:cursor-not-allowed text-slate-300 hover:text-sky-300 transition-colors cursor-pointer bg-transparent border-none shrink-0"
+                title={isLockedBlackBox ? 'Protected Black-Box IC' : 'Inspect internal structure'}
+                aria-label={isLockedBlackBox ? 'Protected Black-Box IC' : 'Inspect internal structure'}
+              >
+                <Layers className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer bg-transparent border-none shrink-0"
+                title="Close Inspector (Esc)"
+                aria-label="Close Inspector"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         {isLockedBlackBox && (
@@ -1200,69 +1243,71 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           </div>
         )}
 
-        {/* Canonical Component Quick Actions (Icon-Only; Delete hidden inside simulation inspect modal) */}
-        <div className={`px-3 py-2 border-b border-[#1e293b]/70 bg-[#0b1220] grid ${hideDelete ? 'grid-cols-3' : 'grid-cols-4'} gap-1.5 shrink-0`}>
-          <button
-            type="button"
-            disabled={isLockedBlackBox}
-            onClick={() => workspace.emit('openInternalStructure' as any, { componentId: activeComp.id, dock: 'right' })}
-            className="h-9 rounded-lg bg-[#111b2f] hover:bg-sky-950/60 disabled:opacity-40 disabled:cursor-not-allowed border border-[#1e293b] hover:border-sky-400/45 text-slate-200 hover:text-sky-300 flex items-center justify-center transition-colors cursor-pointer"
-            title={isLockedBlackBox ? 'Protected Black-Box IC' : 'Inspect internal structure'}
-            aria-label={isLockedBlackBox ? 'Protected Black-Box IC' : 'Inspect internal structure'}
-          >
-            <Layers className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleRotationChange(((activeComp.transform.rotation || 0) + 90) % 360)}
-            className="h-9 rounded-lg bg-[#111b2f] hover:bg-cyan-950/60 border border-[#1e293b] hover:border-cyan-500/40 text-slate-200 hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer"
-            title="Rotate 90° (R)"
-            aria-label="Rotate"
-          >
-            <RotateCw className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const dupId = `${activeComp.definitionId}_${Date.now()}`;
-              const dupPos = workspace.grid.snapPosition(
-                activeComp.transform.position.x + 60,
-                activeComp.transform.position.y + 40
-              );
-              const cmd = new PlaceComponentCommand(
-                workspace,
-                dupId,
-                activeComp.definitionId,
-                {
-                  position: dupPos,
-                  rotation: activeComp.transform.rotation || 0,
-                  scale: { ...(activeComp.transform.scale || { x: 1, y: 1 }) },
-                },
-                { ...activeComp.properties },
-                { ...activeComp.metadata },
-                () => {},
-                onUpdate
-              );
-              void workspace.commandManager.execute(cmd);
-            }}
-            className="h-9 rounded-lg bg-[#111b2f] hover:bg-indigo-950/60 border border-[#1e293b] hover:border-indigo-400/40 text-slate-200 hover:text-indigo-200 flex items-center justify-center transition-colors cursor-pointer"
-            title="Copy"
-            aria-label="Copy"
-          >
-            <Copy className="w-4 h-4" />
-          </button>
-          {!hideDelete && (
+        {/* Canonical Component Quick Actions (hidden in read-only Simulation mode) */}
+        {!readOnlySim && (
+          <div className={`px-3 py-2 border-b border-[#1e293b]/70 bg-[#0b1220] grid ${hideDelete ? 'grid-cols-3' : 'grid-cols-4'} gap-1.5 shrink-0`}>
             <button
               type="button"
-              onClick={() => onDeleteComponent(activeComp.id)}
-              className="h-9 rounded-lg bg-[#1a1017] hover:bg-rose-950/70 border border-rose-500/25 hover:border-rose-400/50 text-rose-300 hover:text-rose-200 flex items-center justify-center transition-colors cursor-pointer"
-              title="Delete (Del)"
-              aria-label="Delete"
+              disabled={isLockedBlackBox}
+              onClick={() => workspace.emit('openInternalStructure' as any, { componentId: activeComp.id, dock: 'right' })}
+              className="h-9 rounded-lg bg-[#111b2f] hover:bg-sky-950/60 disabled:opacity-40 disabled:cursor-not-allowed border border-[#1e293b] hover:border-sky-400/45 text-slate-200 hover:text-sky-300 flex items-center justify-center transition-colors cursor-pointer"
+              title={isLockedBlackBox ? 'Protected Black-Box IC' : 'Inspect internal structure'}
+              aria-label={isLockedBlackBox ? 'Protected Black-Box IC' : 'Inspect internal structure'}
             >
-              <Trash2 className="w-4 h-4" />
+              <Layers className="w-4 h-4" />
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={() => handleRotationChange(((activeComp.transform.rotation || 0) + 90) % 360)}
+              className="h-9 rounded-lg bg-[#111b2f] hover:bg-cyan-950/60 border border-[#1e293b] hover:border-cyan-500/40 text-slate-200 hover:text-cyan-300 flex items-center justify-center transition-colors cursor-pointer"
+              title="Rotate 90° (R)"
+              aria-label="Rotate"
+            >
+              <RotateCw className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const dupId = `${activeComp.definitionId}_${Date.now()}`;
+                const dupPos = workspace.grid.snapPosition(
+                  activeComp.transform.position.x + 60,
+                  activeComp.transform.position.y + 40
+                );
+                const cmd = new PlaceComponentCommand(
+                  workspace,
+                  dupId,
+                  activeComp.definitionId,
+                  {
+                    position: dupPos,
+                    rotation: activeComp.transform.rotation || 0,
+                    scale: { ...(activeComp.transform.scale || { x: 1, y: 1 }) },
+                  },
+                  { ...activeComp.properties },
+                  { ...activeComp.metadata },
+                  () => {},
+                  onUpdate
+                );
+                void workspace.commandManager.execute(cmd);
+              }}
+              className="h-9 rounded-lg bg-[#111b2f] hover:bg-indigo-950/60 border border-[#1e293b] hover:border-indigo-400/40 text-slate-200 hover:text-indigo-200 flex items-center justify-center transition-colors cursor-pointer"
+              title="Copy"
+              aria-label="Copy"
+            >
+              <Copy className="w-4 h-4" />
+            </button>
+            {!hideDelete && (
+              <button
+                type="button"
+                onClick={() => onDeleteComponent(activeComp.id)}
+                className="h-9 rounded-lg bg-[#1a1017] hover:bg-rose-950/70 border border-rose-500/25 hover:border-rose-400/50 text-rose-300 hover:text-rose-200 flex items-center justify-center transition-colors cursor-pointer"
+                title="Delete (Del)"
+                aria-label="Delete"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Focused Scrollable Body (Direct parameters — no multi-accordion clutter) */}
         <div className="flex-1 overflow-y-auto p-3.5 space-y-4 scrollbar-thin scrollbar-thumb-slate-800">
@@ -1537,137 +1582,141 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             );
           })()}
 
-          {/* Display Label & Orientation */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="comp-display-label" className="text-[11px] text-slate-400 w-20 shrink-0">
-                Label
-              </label>
-              <input
-                id="comp-display-label"
-                type="text"
-                value={activeComp.name}
-                onChange={(e) => handleNameChange(e.target.value)}
-                className="flex-1 min-w-0 bg-[#0f1319] text-slate-100 border border-[#1e293b] rounded px-2.5 py-1.5 text-xs outline-none focus:border-cyan-500/50"
-              />
-            </div>
+          {!readOnlySim && (
+            <>
+              {/* Display Label & Orientation */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="comp-display-label" className="text-[11px] text-slate-400 w-20 shrink-0">
+                    Label
+                  </label>
+                  <input
+                    id="comp-display-label"
+                    type="text"
+                    value={activeComp.name}
+                    onChange={(e) => handleNameChange(e.target.value)}
+                    className="flex-1 min-w-0 bg-[#0f1319] text-slate-100 border border-[#1e293b] rounded px-2.5 py-1.5 text-xs outline-none focus:border-cyan-500/50"
+                  />
+                </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-slate-400 w-20 shrink-0">Angle</span>
-              <div className="flex-1 grid grid-cols-4 gap-1">
-                {[0, 90, 180, 270].map((deg) => (
-                  <button
-                    key={deg}
-                    type="button"
-                    onClick={() => handleRotationChange(deg)}
-                    className={`h-7 rounded text-[11px] font-mono border transition-colors cursor-pointer tabular-nums ${
-                      activeComp.transform.rotation === deg
-                        ? 'bg-cyan-500/15 border-cyan-500/45 text-cyan-300 font-semibold'
-                        : 'bg-[#0b0f19] border-[#1e293b] text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {deg}°
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="h-px bg-[#1e293b]/70" />
-
-          {/* Electrical & Device Values */}
-          <div className="space-y-2.5">
-            <div className="text-[11px] font-semibold text-slate-300">Params</div>
-
-            {parameterSchemas.map((schema) => (
-              <div key={schema.key} className="grid grid-cols-3 gap-2 items-center">
-                <span className="text-[11px] text-slate-400 col-span-1 truncate" title={schema.description}>
-                  {schema.displayName}
-                </span>
-                <div className="col-span-2 flex items-center">{renderSchemaPropertyField(schema)}</div>
-              </div>
-            ))}
-
-            {fallbackKeys.map((key) => {
-              const val = properties[key] !== undefined ? properties[key] : metadata[key];
-              const adhocSchema: ComponentPropertySchema = {
-                key,
-                displayName: key,
-                type: typeof val === 'number' ? 'number' : typeof val === 'boolean' ? 'boolean' : 'text',
-                defaultValue: val,
-                category: 'Electrical',
-                editable: true,
-                target: properties[key] !== undefined ? 'PROPERTY' : 'METADATA',
-              };
-              return (
-                <div key={key} className="grid grid-cols-3 gap-2 items-center">
-                  <span className="text-[11px] text-slate-400 col-span-1 truncate" title={key}>
-                    {key}
-                  </span>
-                  <div className="col-span-2 flex items-center gap-1">
-                    {renderSchemaPropertyField(adhocSchema)}
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteParam(key, metadata[key] !== undefined)}
-                      className="text-rose-400 hover:text-rose-300 px-1 text-xs font-bold cursor-pointer bg-transparent border-none"
-                      title="Delete Parameter"
-                    >
-                      ×
-                    </button>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-400 w-20 shrink-0">Angle</span>
+                  <div className="flex-1 grid grid-cols-4 gap-1">
+                    {[0, 90, 180, 270].map((deg) => (
+                      <button
+                        key={deg}
+                        type="button"
+                        onClick={() => handleRotationChange(deg)}
+                        className={`h-7 rounded text-[11px] font-mono border transition-colors cursor-pointer tabular-nums ${
+                          activeComp.transform.rotation === deg
+                            ? 'bg-cyan-500/15 border-cyan-500/45 text-cyan-300 font-semibold'
+                            : 'bg-[#0b0f19] border-[#1e293b] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {deg}°
+                      </button>
+                    ))}
                   </div>
                 </div>
-              );
-            })}
-
-            {showAddParam ? (
-              <div className="p-2 border border-[#1e293b] rounded-lg space-y-2 bg-[#0b0f19]/60">
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input
-                    type="text"
-                    placeholder="Name"
-                    value={newParamKey}
-                    onChange={(e) => setNewParamKey(e.target.value)}
-                    className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2 py-1 text-[11px] outline-none font-mono"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Value"
-                    value={newParamVal}
-                    onChange={(e) => setNewParamVal(e.target.value)}
-                    className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2 py-1 text-[11px] outline-none font-mono"
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddParam(false)}
-                    className="text-[11px] px-2 py-1 text-slate-400 hover:text-slate-200 bg-transparent border-none cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleAddParam}
-                    className="text-[11px] px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded border-none cursor-pointer font-semibold"
-                  >
-                    Add
-                  </button>
-                </div>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowAddParam(true)}
-                title="Add Param"
-                aria-label="Add Param"
-                className="w-full h-8 border border-dashed border-[#1e293b] hover:border-cyan-500/40 rounded text-slate-400 hover:text-cyan-300 flex items-center justify-center transition-colors bg-transparent cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
 
-          <div className="h-px bg-[#1e293b]/70" />
+              <div className="h-px bg-[#1e293b]/70" />
+
+              {/* Electrical & Device Values */}
+              <div className="space-y-2.5">
+                <div className="text-[11px] font-semibold text-slate-300">Params</div>
+
+                {parameterSchemas.map((schema) => (
+                  <div key={schema.key} className="grid grid-cols-3 gap-2 items-center">
+                    <span className="text-[11px] text-slate-400 col-span-1 truncate" title={schema.description}>
+                      {schema.displayName}
+                    </span>
+                    <div className="col-span-2 flex items-center">{renderSchemaPropertyField(schema)}</div>
+                  </div>
+                ))}
+
+                {fallbackKeys.map((key) => {
+                  const val = properties[key] !== undefined ? properties[key] : metadata[key];
+                  const adhocSchema: ComponentPropertySchema = {
+                    key,
+                    displayName: key,
+                    type: typeof val === 'number' ? 'number' : typeof val === 'boolean' ? 'boolean' : 'text',
+                    defaultValue: val,
+                    category: 'Electrical',
+                    editable: true,
+                    target: properties[key] !== undefined ? 'PROPERTY' : 'METADATA',
+                  };
+                  return (
+                    <div key={key} className="grid grid-cols-3 gap-2 items-center">
+                      <span className="text-[11px] text-slate-400 col-span-1 truncate" title={key}>
+                        {key}
+                      </span>
+                      <div className="col-span-2 flex items-center gap-1">
+                        {renderSchemaPropertyField(adhocSchema)}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteParam(key, metadata[key] !== undefined)}
+                          className="text-rose-400 hover:text-rose-300 px-1 text-xs font-bold cursor-pointer bg-transparent border-none"
+                          title="Delete Parameter"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {showAddParam ? (
+                  <div className="p-2 border border-[#1e293b] rounded-lg space-y-2 bg-[#0b0f19]/60">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="Name"
+                        value={newParamKey}
+                        onChange={(e) => setNewParamKey(e.target.value)}
+                        className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2 py-1 text-[11px] outline-none font-mono"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Value"
+                        value={newParamVal}
+                        onChange={(e) => setNewParamVal(e.target.value)}
+                        className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2 py-1 text-[11px] outline-none font-mono"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddParam(false)}
+                        className="text-[11px] px-2 py-1 text-slate-400 hover:text-slate-200 bg-transparent border-none cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAddParam}
+                        className="text-[11px] px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded border-none cursor-pointer font-semibold"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddParam(true)}
+                    title="Add Param"
+                    aria-label="Add Param"
+                    className="w-full h-8 border border-dashed border-[#1e293b] hover:border-cyan-500/40 rounded text-slate-400 hover:text-cyan-300 flex items-center justify-center transition-colors bg-transparent cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="h-px bg-[#1e293b]/70" />
+            </>
+          )}
 
           {/* Clean Pins Status */}
           <div className="space-y-2">
@@ -1693,7 +1742,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                     </span>
                   </div>
 
-                  {showProgrammablePinOptions && (
+                  {!readOnlySim && showProgrammablePinOptions && (
                     <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#1e293b]/50 text-[10px]">
                       <div className="relative flex items-center">
                         <input
@@ -1752,15 +1801,17 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           {selectedComponents.length} Selected
         </span>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => onDeleteComponent(selectedComponents[0].id)}
-            className="p-1.5 rounded hover:bg-rose-950/60 text-rose-400 transition-colors cursor-pointer bg-transparent border-none"
-            title="Delete Selected Components"
-            aria-label="Delete Selected Components"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+          {!readOnlySim && !hideDelete && (
+            <button
+              type="button"
+              onClick={() => onDeleteComponent(selectedComponents[0].id)}
+              className="p-1.5 rounded hover:bg-rose-950/60 text-rose-400 transition-colors cursor-pointer bg-transparent border-none"
+              title="Delete Selected Components"
+              aria-label="Delete Selected Components"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
           {onClose && (
             <button
               type="button"
@@ -1776,91 +1827,95 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
-        <div className="space-y-2">
-          <span className="text-[11px] font-semibold text-slate-300 block">Align</span>
-          <div className="grid grid-cols-6 gap-1">
-            <button
-              type="button"
-              onClick={() => workspace.selection.alignSelected('left')}
-              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
-              title="Align Left"
-            >
-              <AlignLeft className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => workspace.selection.alignSelected('center-h')}
-              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
-              title="Align Center Horizontally"
-            >
-              <AlignCenter className="w-3.5 h-3.5 rotate-90" />
-            </button>
-            <button
-              type="button"
-              onClick={() => workspace.selection.alignSelected('right')}
-              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
-              title="Align Right"
-            >
-              <AlignRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => workspace.selection.alignSelected('top')}
-              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
-              title="Align Top"
-            >
-              <AlignLeft className="w-3.5 h-3.5 rotate-90" />
-            </button>
-            <button
-              type="button"
-              onClick={() => workspace.selection.alignSelected('center-v')}
-              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
-              title="Align Center Vertically"
-            >
-              <AlignCenter className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => workspace.selection.alignSelected('bottom')}
-              className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
-              title="Align Bottom"
-            >
-              <AlignRight className="w-3.5 h-3.5 rotate-90" />
-            </button>
-          </div>
+        {!readOnlySim && (
+          <>
+            <div className="space-y-2">
+              <span className="text-[11px] font-semibold text-slate-300 block">Align</span>
+              <div className="grid grid-cols-6 gap-1">
+                <button
+                  type="button"
+                  onClick={() => workspace.selection.alignSelected('left')}
+                  className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+                  title="Align Left"
+                >
+                  <AlignLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => workspace.selection.alignSelected('center-h')}
+                  className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+                  title="Align Center Horizontally"
+                >
+                  <AlignCenter className="w-3.5 h-3.5 rotate-90" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => workspace.selection.alignSelected('right')}
+                  className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+                  title="Align Right"
+                >
+                  <AlignRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => workspace.selection.alignSelected('top')}
+                  className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+                  title="Align Top"
+                >
+                  <AlignLeft className="w-3.5 h-3.5 rotate-90" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => workspace.selection.alignSelected('center-v')}
+                  className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+                  title="Align Center Vertically"
+                >
+                  <AlignCenter className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => workspace.selection.alignSelected('bottom')}
+                  className="flex items-center justify-center p-1.5 bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] rounded text-slate-300 cursor-pointer"
+                  title="Align Bottom"
+                >
+                  <AlignRight className="w-3.5 h-3.5 rotate-90" />
+                </button>
+              </div>
 
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              onClick={() => workspace.selection.distributeSelected('horizontal')}
-              title="Distribute H"
-              aria-label="Distribute H"
-              className="h-8 flex items-center justify-center bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] text-slate-300 rounded cursor-pointer"
-            >
-              <AlignHorizontalSpaceAround className="w-3.5 h-3.5 text-cyan-400" />
-            </button>
-            <button
-              type="button"
-              onClick={() => workspace.selection.distributeSelected('vertical')}
-              title="Distribute V"
-              aria-label="Distribute V"
-              className="h-8 flex items-center justify-center bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] text-slate-300 rounded cursor-pointer"
-            >
-              <AlignVerticalSpaceAround className="w-3.5 h-3.5 text-cyan-400" />
-            </button>
-            <button
-              type="button"
-              onClick={() => workspace.selection.groupSelected()}
-              title="Group"
-              aria-label="Group"
-              className="h-8 flex items-center justify-center bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] text-slate-300 rounded cursor-pointer"
-            >
-              <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
-            </button>
-          </div>
-        </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => workspace.selection.distributeSelected('horizontal')}
+                  title="Distribute H"
+                  aria-label="Distribute H"
+                  className="h-8 flex items-center justify-center bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] text-slate-300 rounded cursor-pointer"
+                >
+                  <AlignHorizontalSpaceAround className="w-3.5 h-3.5 text-cyan-400" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => workspace.selection.distributeSelected('vertical')}
+                  title="Distribute V"
+                  aria-label="Distribute V"
+                  className="h-8 flex items-center justify-center bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] text-slate-300 rounded cursor-pointer"
+                >
+                  <AlignVerticalSpaceAround className="w-3.5 h-3.5 text-cyan-400" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => workspace.selection.groupSelected()}
+                  title="Group"
+                  aria-label="Group"
+                  className="h-8 flex items-center justify-center bg-[#0b0f19] hover:bg-slate-800 border border-[#1e293b] text-slate-300 rounded cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
+                </button>
+              </div>
+            </div>
 
-        <div className="h-px bg-[#1e293b]/70" />
+            <div className="h-px bg-[#1e293b]/70" />
+          </>
+        )}
 
         <div className="space-y-1.5">
           <span className="text-[11px] font-semibold text-slate-300 block">Parts</span>

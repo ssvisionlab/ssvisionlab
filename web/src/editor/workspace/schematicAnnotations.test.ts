@@ -952,6 +952,80 @@ describe('schematicAnnotations', () => {
       'Different-net crossing must never produce a junction dot'
     );
   });
+
+  it('preserves user-dragged bendPoints when moving a straight wire perpendicular to pin outward directions', () => {
+    const start = { x: 100, y: 100 };
+    const end = { x: 220, y: 100 };
+    const pinKeepouts = [
+      { tip: start, anchor: { x: 80, y: 100 }, outward: { x: 1, y: 0 } },
+      { tip: end, anchor: { x: 240, y: 100 }, outward: { x: -1, y: 0 } },
+    ];
+    const obstacles = [
+      { x: 40, y: 80, width: 40, height: 40 },
+      { x: 240, y: 80, width: 40, height: 40 },
+    ];
+
+    const bendPoints = computeMovedSegmentBendPoints([start, end], 0, { x: 160, y: 160 });
+    assert.deepEqual(bendPoints, [
+      { x: 100, y: 160 },
+      { x: 220, y: 160 },
+    ]);
+
+    const routed = getRoutedWirePoints(start, end, bendPoints, obstacles, 14, [], pinKeepouts);
+    assert.deepEqual(routed, [
+      { x: 100, y: 100 },
+      { x: 100, y: 160 },
+      { x: 220, y: 160 },
+      { x: 220, y: 100 },
+    ]);
+
+    const nonOverlap = computeNonOverlappingWirePolylines(
+      [
+        {
+          id: 'w_dragged',
+          netKey: 'n1',
+          start,
+          end,
+          bendPoints,
+        },
+        {
+          id: 'w_neighbor',
+          netKey: 'n2',
+          start: { x: 100, y: 164 },
+          end: { x: 220, y: 164 },
+          bendPoints: [],
+        },
+      ],
+      obstacles,
+      14,
+      16,
+      [],
+      pinKeepouts
+    );
+    assert.deepEqual(nonOverlap.w_dragged, [
+      { x: 100, y: 100 },
+      { x: 100, y: 160 },
+      { x: 220, y: 160 },
+      { x: 220, y: 100 },
+    ]);
+  });
+
+  it('preserves user-dragged corner bendPoints through routing', () => {
+    const poly = [
+      { x: 100, y: 100 },
+      { x: 160, y: 100 },
+      { x: 160, y: 200 },
+      { x: 240, y: 200 },
+    ];
+    const bendPoints = computeMovedCornerBendPoints(poly, 1, { x: 180, y: 100 });
+    const routed = getRoutedWirePoints(poly[0], poly[3], bendPoints, [], 14);
+    assert.deepEqual(routed, [
+      { x: 100, y: 100 },
+      { x: 180, y: 100 },
+      { x: 180, y: 200 },
+      { x: 240, y: 200 },
+    ]);
+  });
 });
 
 

@@ -27,7 +27,7 @@ import {
 } from '../../electronics/customIc/customIcService';
 import { getCatalogIcExtras, isCatalogIcComponent } from '../../storage/catalogClient';
 import { resolveCustomIcSnapshot } from '../../electronics/customIc/subcircuitFlattener';
-import { resolveIcPartSpec } from '../../electronics/electrical/realWorldModel';
+import { resolveIcPartSpec, normalizeSingleLogicGateKey } from '../../electronics/electrical/realWorldModel';
 
 export interface InternalStructureModalProps {
   readonly component: Component;
@@ -62,7 +62,8 @@ export const InternalStructureModal: React.FC<InternalStructureModalProps> = ({
 
   const isCustom = isCustomIcComponent(component);
   const isCatalog = isCatalogIcComponent(component);
-  const isAtomic = !isCustom && !isCatalog && isAtomicXRayPrimitiveType(component.definitionId);
+  const singleGateKey = normalizeSingleLogicGateKey(component.definitionId);
+  const isAtomic = !isCustom && !isCatalog && !singleGateKey && isAtomicXRayPrimitiveType(component.definitionId);
 
   const icMeta = useMemo(() => {
     const meta = component.metadata || {};
@@ -82,32 +83,20 @@ export const InternalStructureModal: React.FC<InternalStructureModalProps> = ({
       partProp === 'lm741';
     const isSevenSegAlias =
       defLower === 'seven_segment' || defLower === '7seg' || defLower === 'sevensegment';
-    const SINGLE_GATE_INTERNAL_SLUG_MAP: Record<string, string> = {
+    const gateSlugMap: Record<string, string> = {
       nand: 'cmos_nand',
-      nand_gate: 'cmos_nand',
-      cmos_nand: 'cmos_nand',
       nor: 'cmos_nor',
-      nor_gate: 'cmos_nor',
-      cmos_nor: 'cmos_nor',
       not: 'cmos_not',
-      not_gate: 'cmos_not',
-      inverter: 'cmos_not',
-      inv: 'cmos_not',
-      cmos_not: 'cmos_not',
       and: 'and_gate',
-      and_gate: 'and_gate',
       or: 'or_gate',
-      or_gate: 'or_gate',
       xor: 'xor_gate',
-      xor_gate: 'xor_gate',
       xnor: 'xnor_gate',
-      xnor_gate: 'xnor_gate',
       buffer: 'buffer_gate',
-      buffer_gate: 'buffer_gate',
-      buf: 'buffer_gate',
+      tri_state_buffer: 'tristate_buffer',
+      tristate_buffer: 'tristate_buffer',
     };
-    const canonicalFallbackIcId = SINGLE_GATE_INTERNAL_SLUG_MAP[defLower]
-      ? SINGLE_GATE_INTERNAL_SLUG_MAP[defLower]
+    const canonicalFallbackIcId = singleGateKey
+      ? gateSlugMap[singleGateKey] || `${singleGateKey}_gate`
       : isLm741Alias
         ? 'lm741'
         : isSevenSegAlias
@@ -127,7 +116,7 @@ export const InternalStructureModal: React.FC<InternalStructureModalProps> = ({
       canonicalFallbackIcId;
 
     const inspectableFlag =
-      meta.inspectable ?? regMeta.inspectable ?? extras?.inspectable;
+      meta.inspectable ?? regMeta.inspectable ?? extras?.inspectable ?? (singleGateKey ? true : undefined);
 
     const visibility = normalizeCustomIcVisibility(
       ref?.visibility ??

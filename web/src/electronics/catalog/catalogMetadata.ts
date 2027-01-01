@@ -4,6 +4,10 @@ import {
   renderStandardIcBlockSvg,
   type IcRawPinInput,
 } from '../../editor/workspace/schematicTheme';
+import {
+  buildCustomSvgPathSchematic,
+  buildGenericSymbolSchematic,
+} from './symbolShapes';
 
 export type CatalogPinRole =
   | 'power'
@@ -35,6 +39,7 @@ export interface CatalogSchematicPort {
 export interface CatalogSchematicMeta {
   readonly shape: CatalogSchematicShape;
   readonly gateType?: string;
+  readonly svgPath?: string;
   readonly ports: CatalogSchematicPort[];
 }
 
@@ -44,6 +49,8 @@ export type CatalogPhysicalPackage =
   | 'DIP-16'
   | 'DIP-20'
   | 'DIP-10-7SEG'
+  | 'XO-4'
+  | 'SMD-4'
   | 'TO-92'
   | 'TO-220'
   | (string & {});
@@ -190,14 +197,29 @@ export function normalizeCatalogSchematicMeta(rawItem: any): CatalogSchematicMet
   if (!rawSchematic && rawPorts.length === 0) return undefined;
 
   const shapeRaw = String(rawSchematic?.shape || rawItem.renderType || 'ic_box').trim().toLowerCase();
+  const gk = resolveGateKind(rawItem);
   const shape: CatalogSchematicShape = shapeRaw || 'ic_box';
   const gateType =
     typeof rawSchematic?.gateType === 'string' && rawSchematic.gateType.trim()
       ? rawSchematic.gateType.trim().toLowerCase()
+      : (gk || undefined);
+  const svgPath =
+    typeof rawSchematic?.svgPath === 'string' && rawSchematic.svgPath.trim()
+      ? rawSchematic.svgPath.trim()
       : undefined;
 
   const ports: CatalogSchematicPort[] = rawPorts
     .filter((p) => p && typeof p === 'object')
+    .filter((p) => {
+      if (shape === 'gate') {
+        const pName = String(p.name || p.id || '').trim().toLowerCase();
+        const pRole = String(p.role || '').trim().toLowerCase();
+        if (['vdd', 'vcc', 'vss', 'gnd', '+v', '-v'].includes(pName) || pRole === 'power' || pRole === 'ground') {
+          return false;
+        }
+      }
+      return true;
+    })
     .map((p, idx) => {
       const id = String(p.id || p.name || p.label || `P${idx + 1}`).trim();
       const name = String(p.name || p.label || p.id || id).trim();
@@ -221,6 +243,7 @@ export function normalizeCatalogSchematicMeta(rawItem: any): CatalogSchematicMet
   return {
     shape,
     ...(gateType ? { gateType } : {}),
+    ...(svgPath ? { svgPath } : {}),
     ports,
   };
 }
@@ -329,7 +352,19 @@ export function isSevenSegmentPackageOrShape(comp: any): boolean {
 export function isKnownCatalogPhysicalPackage(pkg?: string): boolean {
   const upper = String(pkg || '').trim().toUpperCase();
   if (!upper) return false;
-  if (upper === 'DIP-10-7SEG' || upper === 'TO-92' || upper === 'TO-220') return true;
+  if (
+    upper === 'DIP-10-7SEG' ||
+    upper === 'TO-92' ||
+    upper === 'TO-220' ||
+    upper === 'XO-4' ||
+    upper === 'XO4' ||
+    upper === 'SMD-4' ||
+    upper === 'SMD4' ||
+    upper === 'OSC-4' ||
+    upper === 'OSC4'
+  ) {
+    return true;
+  }
   return parseDipPackagePinCount(upper) !== null;
 }
 
@@ -399,20 +434,64 @@ export function sortSchematicPortsBySide(
   return bySide;
 }
 
-function resolveGateKind(gateType?: string, id?: string, displayName?: string): string {
-  const candidates = [gateType, id, displayName].filter(Boolean).map((s) => String(s).trim().toLowerCase());
-  for (const c of candidates) {
-    if (c.includes('xnor')) return 'xnor';
-    if (c.includes('xor')) return 'xor';
-    if (c.includes('nand')) return 'nand';
-    if (c.includes('nor')) return 'nor';
-    if (c.includes('tri_state') || c.includes('tristate') || c.includes('3state')) return 'tri_state_buffer';
-    if (c.includes('buffer') || c === 'buf') return 'buffer';
-    if (c.includes('not') || c.includes('inverter') || c === 'inv') return 'not';
-    if (c.includes('and')) return 'and';
-    if (c.includes('or')) return 'or';
+export function resolveGateKind(
+  gateTypeOrItem?: string | any,
+  id?: string,
+  displayName?: string
+): string | null {
+  const allowedSlugs = new Set([
+    'and_gate', 'or_gate', 'cmos_not', 'cmos_nand', 'cmos_nor',
+    'xor_gate', 'xnor_gate', 'buffer_gate', 'tristate_buffer', 'tri_state_buffer',
+    'and', 'or', 'not', 'nand', 'nor', 'xor', 'xnor', 'buffer'
+  ]);
+  const allowedNames = new Set([
+    'and', 'or', 'not', 'nand', 'nor', 'xor', 'xnor', 'buffer',
+    'and gate', 'or gate', 'not gate', 'nand gate', 'nor gate', 'xor gate', 'xnor gate', 'buffer gate',
+    'tristate buffer', 'tri state buffer', 'tri-state buffer'
+  ]);
+
+  let checkId = '';
+  let checkName = '';
+  let checkType = '';
+
+  if (gateTypeOrItem && typeof gateTypeOrItem === 'object') {
+    const item = gateTypeOrItem;
+    checkId = String(item.id || item.definitionId || '').trim().toLowerCase();
+    checkName = String(item.displayName || item.name || '').trim().toLowerCase();
+    checkType = String(item.gateType || item.schematic?.gateType || '').trim().toLowerCase();
+  } else {
+    checkType = String(gateTypeOrItem || '').trim().toLowerCase();
+    checkId = String(id || '').trim().toLowerCase();
+    checkName = String(displayName || '').trim().toLowerCase();
   }
-  return 'and';
+
+  const multiPinKeywords = ['74hc', '74ls', 'cd40', 'lm', 'ne555', 'uln', 'l293', 'dip', 'quad', 'hex', 'dual'];
+  const fullText = `${checkId} ${checkName} ${checkType}`;
+  if (multiPinKeywords.some((kw) => fullText.includes(kw))) {
+    return null;
+  }
+
+  const testValues = [checkId, checkName, checkType].filter(Boolean);
+  for (const val of testValues) {
+    const normVal = val.replace(/[\s-]+/g, '_');
+    const cleanName = val.replace(/[\s_-]+/g, ' ');
+
+    if (allowedSlugs.has(normVal) || allowedNames.has(cleanName)) {
+      let kind: string | null = null;
+      if (normVal.includes('xnor')) kind = 'xnor';
+      else if (normVal.includes('xor')) kind = 'xor';
+      else if (normVal.includes('nand')) kind = 'nand';
+      else if (normVal.includes('nor')) kind = 'nor';
+      else if (normVal.includes('tri_state') || normVal.includes('tristate') || normVal.includes('3state')) kind = 'tri_state_buffer';
+      else if (normVal.includes('buffer') || normVal.includes('buf')) kind = 'buffer';
+      else if (normVal.includes('not') || normVal.includes('inverter')) kind = 'not';
+      else if (normVal.includes('and')) kind = 'and';
+      else if (normVal.includes('or')) kind = 'or';
+      if (kind) return kind;
+    }
+  }
+
+  return null;
 }
 
 function buildOpAmpTriangleSchematic(
@@ -781,6 +860,9 @@ export function buildDynamicSchematic(
 ): DynamicSchematicResult {
   const shape = String(schematic.shape || 'ic_box').trim().toLowerCase();
 
+  if (schematic.svgPath && schematic.svgPath.trim()) {
+    return buildCustomSvgPathSchematic(schematic, displayName);
+  }
   if (shape === 'opamp_triangle') {
     return buildOpAmpTriangleSchematic(schematic, displayName);
   }
@@ -789,6 +871,9 @@ export function buildDynamicSchematic(
   }
   if (shape === 'gate') {
     return buildGateSchematic(schematic, displayName, id);
+  }
+  if (shape !== 'ic_box') {
+    return buildGenericSymbolSchematic(schematic, displayName, id);
   }
 
   // Default: dynamic ic_box respecting schematic.ports (side, order, role)

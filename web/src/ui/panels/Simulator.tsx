@@ -15,9 +15,7 @@ import { StatusBar } from '../components/StatusBar';
 import { SaveLoadDialog } from '../dialogs/SaveLoadDialog';
 import { EmbeddedPlatformIDE } from './EmbeddedPlatform/EmbeddedPlatformIDE';
 
-import { GenericComponentDefinitionLoader } from '../../core/registry/GenericComponentDefinitionLoader';
 import { registerPortPrimitive } from '../../electronics/customIc/customIcSchema';
-import { registerLabPrimitives } from '../../electronics/primitives/labPrimitives';
 import { preloadLocalCustomIcs } from '../../electronics/customIc/customIcService';
 import { loadCatalogWithCache } from '../../storage/catalogClient';
 import { saveProjectRecord } from '../../storage/localVault';
@@ -61,30 +59,15 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
     const nl = new NetlistGraph();
     const sched = new Scheduler(nl);
 
-    // Register categories & standard definitions
-    reg.registerCategory({ id: 'passives', displayName: 'Passive' });
-    reg.registerCategory({ id: 'logic', displayName: 'Logic' });
-    reg.registerCategory({ id: 'mcus', displayName: 'MCU' });
-    reg.registerCategory({ id: 'fpgas', displayName: 'FPGA' });
-    reg.registerCategory({ id: 'sensors', displayName: 'Sensors' });
-    reg.registerCategory({ id: 'displays', displayName: 'Displays' });
-    reg.registerCategory({ id: 'comm', displayName: 'Communication' });
-    reg.registerCategory({ id: 'power', displayName: 'Power' });
-    reg.registerCategory({ id: 'arithmetic', displayName: 'Arithmetic' });
-    reg.registerCategory({ id: 'sequential', displayName: 'Sequential' });
-    reg.registerCategory({ id: 'memory', displayName: 'Memory' });
-    reg.registerCategory({ id: 'sources', displayName: 'Sources' });
-    reg.registerCategory({ id: 'semiconductors', displayName: 'Semiconductors' });
-    reg.registerCategory({ id: 'transistors', displayName: 'Transistors' });
-    reg.registerCategory({ id: 'analogICs', displayName: 'Analog ICs' });
-    reg.registerCategory({ id: 'mixedSignal', displayName: 'Mixed-Signal' });
-    reg.registerCategory({ id: 'instruments', displayName: 'Instruments' });
+    // Register only essential editor infrastructure nodes; all components come from GET /api/catalog
+    reg.registerCategory({ id: 'internal', displayName: 'Internal' });
+    reg.registerCategory({ id: 'custom_ics', displayName: 'Custom ICs' });
 
     if (!reg.getComponent('wire_junction')) {
       reg.registerComponent({
         id: 'wire_junction',
         displayName: 'Junction',
-        categoryId: 'passives',
+        categoryId: 'internal',
         description: 'Solder-dot wire branch junction node',
         svgPath: '',
         icon: '',
@@ -98,9 +81,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
       } as any);
     }
 
-    reg.registerCategory({ id: 'custom_ics', displayName: 'Custom ICs' });
     registerPortPrimitive(reg);
-    registerLabPrimitives(reg);
     preloadLocalCustomIcs(reg);
 
     return {
@@ -119,13 +100,10 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
   const [updateTrigger, setUpdateTrigger] = useState(0);
   const triggerUpdate = React.useCallback(() => setUpdateTrigger(prev => prev + 1), []);
 
-  // Load parallel generic components from component-library & dynamic IC catalog from /api/catalog
+  // Hydrate entire component palette dynamically from GET /api/catalog (no static hardcoded fallback)
   useEffect(() => {
     let cancelled = false;
-    Promise.allSettled([
-      GenericComponentDefinitionLoader.getInstance().loadAndRegisterAll(registry),
-      loadCatalogWithCache(registry),
-    ]).then(() => {
+    loadCatalogWithCache(registry).finally(() => {
       if (!cancelled) {
         triggerUpdate();
       }
@@ -152,9 +130,11 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
   // App Shell / Project States (Part 1)
   const [projectName, setProjectName] = useState('Untitled Project');
   const [saveLoadOpen, setSaveLoadOpen] = useState(false);
-  const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | 'new' | 'delete'>('save');
+  const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | 'new' | 'delete' | 'share'>('save');
   const [saveLoadInitialTab, setSaveLoadInitialTab] = useState<'local' | 'drive' | 'share'>('drive');
   const [activeDriveFolderId, setActiveDriveFolderId] = useState<string | null>(null);
+  const [loadedProjectTick, setLoadedProjectTick] = useState<number>(0);
+  const [resetProjectTick, setResetProjectTick] = useState<number>(0);
   const [circuitOperationProgress, setCircuitOperationProgress] = useState<ProjectOperationState>(IDLE_PROJECT_OPERATION);
   const [embeddedProject, setEmbeddedProject] = useState<EmbeddedProject>(() =>
     createInitialEmbeddedProject('Untitled Project', activeProjectId)
@@ -520,10 +500,14 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
           onSaveCircuitToDrive={() => { setSaveLoadInitialTab('drive'); setSaveLoadMode('save'); setSaveLoadOpen(true); }}
           onImportCircuitProject={() => { setSaveLoadInitialTab('local'); setSaveLoadMode('load'); setSaveLoadOpen(true); }}
           onExportCircuitProject={() => void handleDirectExportProject()}
+          onShareCircuitProject={() => { setSaveLoadInitialTab('share'); setSaveLoadMode('share'); setSaveLoadOpen(true); }}
           onDeleteCircuitProject={() => { setSaveLoadInitialTab('drive'); setSaveLoadMode('delete'); setSaveLoadOpen(true); }}
           externalOperationProgress={circuitOperationProgress}
           onClearExternalOperationProgress={() => setCircuitOperationProgress(IDLE_PROJECT_OPERATION)}
           hasExternalUnsavedChanges={hasUnsavedCircuitChanges}
+          loadedProjectTick={loadedProjectTick}
+          resetProjectTick={resetProjectTick}
+          onActiveDriveFolderIdChange={setActiveDriveFolderId}
           onSaveBeforeLeave={handleSaveBeforeLeave}
           onConfirmLeaveWorkspace={handleConfirmLeaveWorkspace}
           exitGuardRef={exitGuardRef}
@@ -564,6 +548,8 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
         }}
         projectName={projectName}
         onProjectNameChange={setProjectName}
+        onProjectLoaded={() => setLoadedProjectTick((t) => t + 1)}
+        onProjectReset={() => setResetProjectTick((t) => t + 1)}
       />
 
       {/* Embedded Platform Workspace overlay */}

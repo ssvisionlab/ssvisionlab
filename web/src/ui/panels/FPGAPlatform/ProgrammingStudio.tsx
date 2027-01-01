@@ -111,7 +111,19 @@ export const ProgrammingStudio: React.FC = () => {
       port: d.serialNumber,
       status: isProgramming ? 'programming' : 'connected'
     }));
-    setConnectedBoards(mapped);
+    const currentBoards = useBoardStore.getState().connectedBoards;
+    const isSame =
+      currentBoards.length === mapped.length &&
+      currentBoards.every(
+        (b, idx) =>
+          b.id === mapped[idx].id &&
+          b.name === mapped[idx].name &&
+          b.port === mapped[idx].port &&
+          b.status === mapped[idx].status
+      );
+    if (!isSame) {
+      setConnectedBoards(mapped);
+    }
     if (mapped.length > 0 && !activeBoardId) {
       setActiveBoardId(mapped[0].id);
     }

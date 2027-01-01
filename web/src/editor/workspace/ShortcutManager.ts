@@ -6,9 +6,11 @@ import {
   DuplicateComponentCommand,
   MoveComponentCommand,
   PasteClipboardCommand,
+  RemoveAndBridgeCommand,
   UpdateComponentPropertiesCommand,
 } from '../commands/Command';
 import { Component } from '../../electronics/component/Component';
+import { canHealInlineComponent, WIRE_VISUAL_STANDARD } from './wireRouter';
 
 // Shared in-memory clipboard so Copy/Cut/Paste works reliably without browser permission prompts
 let sharedClipboard: ClipboardSnapshot | null = null;
@@ -16,6 +18,8 @@ let sharedPasteCount = 0;
 
 export class ShortcutManager {
   private escapeInterceptors: (() => boolean)[] = [];
+  private rotateInterceptors: (() => boolean)[] = [];
+  private backspaceInterceptors: (() => boolean)[] = [];
 
   constructor(private readonly workspace: Workspace) {
     // Bind the event handler to this instance
@@ -34,6 +38,26 @@ export class ShortcutManager {
     this.escapeInterceptors.push(interceptor);
     return () => {
       this.escapeInterceptors = this.escapeInterceptors.filter(i => i !== interceptor);
+    };
+  }
+
+  /**
+   * Registers a callback to intercept R (rotate) while dragging/placing a component ghost.
+   */
+  public registerRotateInterceptor(interceptor: () => boolean): () => void {
+    this.rotateInterceptors.push(interceptor);
+    return () => {
+      this.rotateInterceptors = this.rotateInterceptors.filter(i => i !== interceptor);
+    };
+  }
+
+  /**
+   * Registers a callback to intercept Backspace while actively drawing a wire (undo last corner).
+   */
+  public registerBackspaceInterceptor(interceptor: () => boolean): () => void {
+    this.backspaceInterceptors.push(interceptor);
+    return () => {
+      this.backspaceInterceptors = this.backspaceInterceptors.filter(i => i !== interceptor);
     };
   }
 
@@ -71,7 +95,7 @@ export class ShortcutManager {
         fromPin: w.fromPin,
         toSourceId: w.to,
         toPin: w.toPin,
-        color: w.color || '#34D399',
+        color: w.color || WIRE_VISUAL_STANDARD.idleColor,
         bendPoints: w.bendPoints ? w.bendPoints.map(pt => ({ x: pt.x, y: pt.y })) : [],
       }));
 
@@ -202,8 +226,19 @@ export class ShortcutManager {
       return;
     }
 
-    // R -> Rotate selected components 90° clockwise
+    // R -> Rotate active placement ghost OR selected components 90° clockwise
     if (keyLower === 'r' && !isCtrlOrMeta && !e.altKey) {
+      let intercepted = false;
+      for (const interceptor of this.rotateInterceptors) {
+        if (interceptor()) {
+          intercepted = true;
+          break;
+        }
+      }
+      if (intercepted) {
+        e.preventDefault();
+        return;
+      }
       const selectedComps = this.workspace.selection.selectedComponents;
       if (selectedComps.length > 0) {
         e.preventDefault();
@@ -274,8 +309,22 @@ export class ShortcutManager {
       return;
     }
 
-    // Delete / Backspace -> Delete selected components or selected wire
+    // Delete / Backspace -> Undo last wire corner (if intercepted), Heal-on-Delete (Shift+Delete), or delete selected
     if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (e.key === 'Backspace') {
+        let intercepted = false;
+        for (const interceptor of this.backspaceInterceptors) {
+          if (interceptor()) {
+            intercepted = true;
+            break;
+          }
+        }
+        if (intercepted) {
+          e.preventDefault();
+          return;
+        }
+      }
+
       const selectedWireId = this.workspace.selectedWireId;
       if (selectedWireId && this.workspace.wireManager) {
         e.preventDefault();
@@ -293,6 +342,17 @@ export class ShortcutManager {
       const selectedIds = this.workspace.selection.selectedComponentIds;
       if (selectedIds.length > 0) {
         e.preventDefault();
+        if (e.shiftKey && selectedIds.length === 1 && this.workspace.wireManager) {
+          const comp = this.workspace.componentManager.getComponent(selectedIds[0]);
+          const healPlan = canHealInlineComponent(comp, this.workspace.wireManager.getWires());
+          if (healPlan) {
+            const cmd = new RemoveAndBridgeCommand(this.workspace, healPlan, undefined, () => {
+              this.notifyCanvasUpdate();
+            });
+            this.workspace.commandManager.execute(cmd);
+            return;
+          }
+        }
         const compsToDelete = selectedIds
           .map(id => this.workspace.componentManager.getComponent(id))
           .filter((c): c is Component => !!c);
@@ -331,11 +391,12 @@ export class ShortcutManager {
       return;
     }
 
-    // W -> Set tool to wire
+    // W -> Toggle Wire tool
     if (keyLower === 'w' && !isCtrlOrMeta && !e.altKey) {
       e.preventDefault();
-      (this.workspace as any).currentTool = 'wire';
-      this.workspace.emit('toolChange' as any, { tool: 'wire' });
+      const nextTool = (this.workspace as any).currentTool === 'wire' ? null : 'wire';
+      (this.workspace as any).currentTool = nextTool;
+      this.workspace.emit('toolChange' as any, { tool: nextTool });
       return;
     }
 

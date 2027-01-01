@@ -3,6 +3,7 @@ import { Component } from '../../electronics/component/Component';
 import { Workspace } from '../../editor/workspace/Workspace';
 import { UpdateComponentPropertiesCommand } from '../../editor/commands/Command';
 import {
+  buildOscillatorXo4PhysicalPins,
   buildPhysicalDipLayout,
   classifyPhysicalKind,
   computeInductanceFromGeometry,
@@ -12,6 +13,7 @@ import {
   encodeResistorBands,
   FIRST_DIGIT_BAND_OPTIONS,
   formatInductanceValue,
+  formatOscillatorFrequencyLabel,
   getPhysicalPackageForComponent,
   IEC_RESISTOR_COLORS,
   INDUCTOR_CORES,
@@ -706,6 +708,131 @@ export const PhysicalTwinCard: React.FC<PhysicalTwinCardProps> = ({
   }
 
   // ---------------------------------------------------------------------------
+  // OSCILLATOR MODULE (XO-4 / SMD-4 metallic 4-pin can)
+  // ---------------------------------------------------------------------------
+  if (kind === 'oscillator') {
+    const pins = buildOscillatorXo4PhysicalPins(physical);
+    const freqLabel = formatOscillatorFrequencyLabel(props.frequency ?? props.value);
+    const canPath = 'M 74 84 L 172 84 Q 178 84 178 78 L 178 24 Q 178 18 172 18 L 68 18 Q 62 18 62 24 L 62 72 Z';
+    const lidPath = 'M 77 79 L 167 79 Q 172 79 172 74 L 172 28 Q 172 23 167 23 L 73 23 Q 68 23 68 28 L 68 70 Z';
+    const pinSummary = pins.map((p) => `${p.pinNumber}:${p.signal}`).join(' · ');
+
+    const previewCoords: Record<1 | 2 | 3 | 4, { x1: number; x2: number; y: number; padX: number; numX: number; numY: number; lblX: number; lblY: number; anchor: 'start' | 'end' }> = {
+      1: { x1: 38, x2: 62, y: 70, padX: 58, numX: 31, numY: 70, lblX: 76, lblY: 69, anchor: 'start' },
+      2: { x1: 178, x2: 202, y: 70, padX: 174, numX: 209, numY: 70, lblX: 168, lblY: 69, anchor: 'end' },
+      3: { x1: 178, x2: 202, y: 32, padX: 174, numX: 209, numY: 32, lblX: 168, lblY: 33, anchor: 'end' },
+      4: { x1: 38, x2: 62, y: 32, padX: 58, numX: 31, numY: 32, lblX: 72, lblY: 33, anchor: 'start' },
+    };
+
+    return (
+      <div
+        className="rounded-xl border border-slate-500/40 bg-[#090e1a] p-3 space-y-2"
+        data-testid="physical-twin-card"
+      >
+        <div className="flex items-center justify-between gap-2 text-[10px]">
+          <span className="font-semibold uppercase tracking-wider text-slate-300">Physical Twin</span>
+          <span className="font-mono text-sky-300 font-semibold truncate">
+            {freqLabel ? `${freqLabel} · XO-4` : 'XO-4 · SMD-4'}
+          </span>
+        </div>
+
+        <svg viewBox="0 0 240 102" className="w-full h-[102px] rounded-lg bg-[#050811] border border-[#1e293b]/80">
+          {pins.map((pin) => {
+            const c = previewCoords[pin.pinNumber];
+            const isVcc = pin.role === 'power';
+            const isGnd = pin.role === 'ground';
+            const leadStroke = isVcc ? '#F87171' : isGnd ? '#94A3B8' : '#CBD5E1';
+            const padFill = isVcc ? '#DC2626' : isGnd ? '#64748B' : '#CBD5E1';
+            const numFill = isVcc ? '#F87171' : isGnd ? '#94A3B8' : '#CBD5E1';
+            return (
+              <g key={pin.pinNumber} data-xo4-pin={pin.pinNumber}>
+                <line x1={c.x1} y1={c.y} x2={c.x2} y2={c.y} stroke={leadStroke} strokeWidth="2.6" strokeLinecap="round" />
+                <rect x={c.padX} y={c.y - 6} width="8" height="12" rx="1.5" fill={padFill} stroke="#334155" strokeWidth="1" />
+                <text
+                  x={c.numX}
+                  y={c.numY}
+                  textAnchor={pin.side === 'left' ? 'end' : 'start'}
+                  dominantBaseline="central"
+                  fontSize="9"
+                  fontWeight="700"
+                  fontFamily="ui-monospace, monospace"
+                  fill={numFill}
+                >
+                  {pin.pinNumber}
+                </text>
+              </g>
+            );
+          })}
+          {/* Metallic XO-4 can outer bezel with chamfered Pin 1 bottom-left corner */}
+          <path d={canPath} fill="#64748B" stroke="#CBD5E1" strokeWidth="1.6" strokeLinejoin="round" />
+          {/* Raised brushed-steel lid */}
+          <path d={lidPath} fill="#334155" stroke="#94A3B8" strokeWidth="1.1" />
+          {/* Top metallic sheen */}
+          <rect x="72" y="25" width="96" height="12" rx="2" fill="#94A3B8" opacity="0.16" />
+          <line x1="72" y1="44" x2="168" y2="44" stroke="#CBD5E1" strokeWidth="0.6" opacity="0.18" />
+          <line x1="72" y1="58" x2="168" y2="58" stroke="#CBD5E1" strokeWidth="0.6" opacity="0.12" />
+          {/* Pin 1 chamfer bevel & indicator dot */}
+          <line x1="63" y1="72" x2="74" y2="83" stroke="#F8FAFC" strokeWidth="1.5" opacity="0.85" />
+          <circle cx="71" cy="73" r="2.5" fill="#F8FAFC" stroke="#0F172A" strokeWidth="0.8" data-pin1-dot="true" />
+          {/* Re-draw corner labels cleanly over the lid */}
+          {pins.map((pin) => {
+            const c = previewCoords[pin.pinNumber];
+            const isVcc = pin.role === 'power';
+            const isGnd = pin.role === 'ground';
+            const lblFill = isVcc ? '#FCA5A5' : isGnd ? '#CBD5E1' : pin.signal.toUpperCase() === 'OUT' ? '#7DD3FC' : '#F8FAFC';
+            return (
+              <text
+                key={`lbl-${pin.pinNumber}`}
+                x={pin.pinNumber === 1 ? 77 : c.lblX}
+                y={c.lblY}
+                textAnchor={c.anchor}
+                dominantBaseline="central"
+                fontSize="8.5"
+                fontWeight="700"
+                fontFamily="ui-monospace, monospace"
+                fill={lblFill}
+              >
+                {pin.signal}
+              </text>
+            );
+          })}
+          <text
+            x="120"
+            y={freqLabel ? 47 : 51}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize="10"
+            fontWeight="800"
+            fontFamily="ui-monospace, monospace"
+            fill="#E2E8F0"
+            letterSpacing="0.5"
+          >
+            XO-4
+          </text>
+          {freqLabel && (
+            <text
+              x="120"
+              y="59"
+              textAnchor="middle"
+              dominantBaseline="central"
+              fontSize="8"
+              fontWeight="600"
+              fontFamily="ui-monospace, monospace"
+              fill="#CBD5E1"
+            >
+              {freqLabel}
+            </text>
+          )}
+        </svg>
+
+        <div className="text-[10px] text-slate-400 font-mono">
+          Pin 1 chamfered corner: {pinSummary}
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // TRANSISTOR (TO-92 / TO-220) & IC (Single Gate DIP-14 / Full Dual-Inline DIP)
   // ---------------------------------------------------------------------------
   if (kind === 'transistor_bjt' || kind === 'transistor_fet' || kind === 'ic') {
@@ -727,8 +854,20 @@ export const PhysicalTwinCard: React.FC<PhysicalTwinCardProps> = ({
         ? dipLayout.packageCode
         : icSpec?.packageLabel || pkgInfo?.label || (isFet ? 'TO-220' : isIc ? 'DIP-8' : 'TO-92');
     const pinOrder = pkgInfo?.pinOrder || (isFet ? ['G', 'D', 'S'] : ['E', 'B', 'C']);
+    const gateChipMap: Record<string, { part: string; count: number; name: string }> = {
+      and: { part: 'SN74HC08', count: 4, name: 'AND' },
+      or: { part: 'SN74HC32', count: 4, name: 'OR' },
+      nand: { part: 'SN74HC00', count: 4, name: 'NAND' },
+      nor: { part: 'SN74HC02', count: 4, name: 'NOR' },
+      xor: { part: 'SN74HC86', count: 4, name: 'XOR' },
+      xnor: { part: 'CD4077', count: 4, name: 'XNOR' },
+      not: { part: 'SN74HC04', count: 6, name: 'Inverter' },
+      buffer: { part: '74HC125', count: 4, name: 'Buffer' },
+      tri_state_buffer: { part: '74HC125', count: 4, name: 'Tri-State Buffer' },
+    };
+    const gateInfo = gateChipMap[singleGateKey || 'and'] || { part: 'SN74HC08', count: 4, name: 'AND' };
     const note = isSingleGate
-      ? `Pure logic gate symbol (${singleGateKey!.toUpperCase().replace(/_/g, ' ')}) — use SN74HCxx from ICs for full DIP-14 packages.`
+      ? `Single ${gateInfo.name} gate — use ${gateInfo.part} (DIP-14, ${gateInfo.count}× ${gateInfo.name}) from ICs for a real physical package`
       : dipLayout
         ? dipLayout.slots
             .map((s) => `${s.pinNumber}:${s.signalLabel}`)
@@ -758,8 +897,9 @@ export const PhysicalTwinCard: React.FC<PhysicalTwinCardProps> = ({
         </div>
 
         {isSingleGate ? (
-          <svg viewBox="0 0 240 84" className="w-full h-[84px] rounded-lg bg-[#050811] border border-[#1e293b]/80">
-            <g transform="translate(120, 42)" stroke="#CBD5E1" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <div className="space-y-1.5">
+            <svg viewBox="0 0 240 84" className="w-full h-[84px] rounded-lg bg-[#050811] border border-[#1e293b]/80">
+              <g transform="translate(120, 42)" stroke="#CBD5E1" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               {singleGateKey === 'not' || singleGateKey === 'buffer' || singleGateKey === 'tri_state_buffer' ? (
                 <>
                   <line x1="-54" y1="0" x2="-22" y2="0" />
@@ -810,7 +950,11 @@ export const PhysicalTwinCard: React.FC<PhysicalTwinCardProps> = ({
               )}
             </g>
           </svg>
-        ) : dipLayout ? (() => {
+          <div className="text-[10px] text-slate-400 leading-tight">
+            {note}
+          </div>
+        </div>
+      ) : dipLayout ? (() => {
           const perSide = dipLayout.dipPinCount / 2;
           const svgH = Math.max(96, perSide * 15 + 24);
           const bodyTop = 10;

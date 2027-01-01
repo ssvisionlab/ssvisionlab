@@ -14,6 +14,7 @@ import {
   type SimulationDiagnostic,
   applyChannelCoupling,
   computeWaveformMetrics,
+  findCroTriggerStartIndex,
   formatEngineeringValue,
 } from '../../core/api/simulateClient';
 import {
@@ -54,6 +55,13 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
   const traces = response?.croTraces || [];
   const logicTracks = response?.logicTracks || [];
   const dtSec = response?.dtSec || (lab.cro.timePerDivSec * 10) / 239;
+  const visibleSampleCount = Math.max(
+    2,
+    Math.min(
+      response?.sampleCount || 240,
+      Math.round((lab.cro.timePerDivSec * 10) / dtSec) + 1
+    )
+  );
 
   // Trigger initial capture or refresh when timebase changes while running
   useEffect(() => {
@@ -68,29 +76,31 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
   const triggerStartIndex = useMemo(() => {
     const srcTrace = traces.find((t) => t.channel === lab.cro.triggerSource) || traces[0];
     if (!srcTrace || srcTrace.samples.length < 4) return 0;
-    const coupled = applyChannelCoupling(srcTrace.samples, lab.cro.channels[srcTrace.channel].coupling);
-    const level = lab.cro.triggerLevelV;
-    const maxSearch = Math.floor(coupled.length * 0.45);
-    for (let i = 1; i < maxSearch; i++) {
-      const prev = coupled[i - 1];
-      const curr = coupled[i];
-      if (lab.cro.triggerEdge === 'rising' && prev < level && curr >= level) return i;
-      if (lab.cro.triggerEdge === 'falling' && prev > level && curr <= level) return i;
-    }
-    return 0;
-  }, [traces, lab.cro.triggerSource, lab.cro.triggerLevelV, lab.cro.triggerEdge, lab.cro.channels]);
+    const coupled = applyChannelCoupling(
+      srcTrace.samples,
+      lab.cro.channels[srcTrace.channel].coupling,
+      dtSec
+    );
+    return findCroTriggerStartIndex(
+      coupled,
+      lab.cro.triggerLevelV,
+      lab.cro.triggerEdge,
+      visibleSampleCount
+    );
+  }, [traces, lab.cro.triggerSource, lab.cro.triggerLevelV, lab.cro.triggerEdge, lab.cro.channels, dtSec, visibleSampleCount]);
 
   const activeMetrics = useMemo(() => {
     const tr = traces.find((t) => t.channel === lab.cro.triggerSource && lab.cro.channels[t.channel].enabled)
       || traces.find((t) => lab.cro.channels[t.channel].enabled);
     if (!tr) return null;
-    const coupled = applyChannelCoupling(tr.samples, lab.cro.channels[tr.channel].coupling);
+    const coupled = applyChannelCoupling(tr.samples, lab.cro.channels[tr.channel].coupling, dtSec)
+      .slice(triggerStartIndex, triggerStartIndex + visibleSampleCount);
     return {
       channel: tr.channel,
       color: tr.color,
       metrics: computeWaveformMetrics(coupled, dtSec),
     };
-  }, [traces, lab.cro.triggerSource, lab.cro.channels, dtSec]);
+  }, [traces, lab.cro.triggerSource, lab.cro.channels, dtSec, triggerStartIndex, visibleSampleCount]);
 
   // Draw High-DPI Virtual CRO CRT/DSO Canvas
   useEffect(() => {
@@ -152,8 +162,10 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
       const ch1 = traces.find((t) => t.channel === 'CH1');
       const ch2 = traces.find((t) => t.channel === 'CH2');
       if (ch1 && ch2) {
-        const s1 = applyChannelCoupling(ch1.samples, lab.cro.channels.CH1.coupling);
-        const s2 = applyChannelCoupling(ch2.samples, lab.cro.channels.CH2.coupling);
+        const s1 = applyChannelCoupling(ch1.samples, lab.cro.channels.CH1.coupling, dtSec)
+          .slice(triggerStartIndex, triggerStartIndex + visibleSampleCount);
+        const s2 = applyChannelCoupling(ch2.samples, lab.cro.channels.CH2.coupling, dtSec)
+          .slice(triggerStartIndex, triggerStartIndex + visibleSampleCount);
         const vDivX = lab.cro.channels.CH1.voltsPerDiv;
         const vDivY = lab.cro.channels.CH2.voltsPerDiv;
         const n = Math.min(s1.length, s2.length);
@@ -195,9 +207,10 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
     for (const tr of traces) {
       const chCfg = lab.cro.channels[tr.channel];
       if (!chCfg.enabled || tr.samples.length === 0) continue;
-      const coupled = applyChannelCoupling(tr.samples, chCfg.coupling);
-      const start = triggerStartIndex;
-      const count = Math.max(2, coupled.length - start);
+      const coupled = applyChannelCoupling(tr.samples, chCfg.coupling, dtSec)
+        .slice(triggerStartIndex, triggerStartIndex + visibleSampleCount);
+      const count = coupled.length;
+      if (count < 2) continue;
 
       ctx.strokeStyle = tr.color;
       ctx.lineWidth = 2;
@@ -205,7 +218,7 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
       ctx.lineCap = 'round';
       ctx.beginPath();
       for (let i = 0; i < count; i++) {
-        const sample = coupled[start + i];
+        const sample = coupled[i];
         const x = (i / (count - 1)) * w;
         const y = midY - (sample / chCfg.voltsPerDiv + chCfg.offsetDiv) * pxPerDivY;
         if (i === 0) ctx.moveTo(x, y);
@@ -213,7 +226,7 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
       }
       ctx.stroke();
     }
-  }, [mode, traces, lab.cro, triggerStartIndex, lab.dockHeightPx]);
+  }, [mode, traces, lab.cro, triggerStartIndex, visibleSampleCount, dtSec, lab.dockHeightPx]);
 
   // Draw High-DPI Logic Analyzer Canvas
   useEffect(() => {
@@ -274,7 +287,10 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
       ctx.textAlign = 'left';
       ctx.fillText(track.label.slice(0, 13), 8, yMid);
 
-      const states = track.states;
+      const start = traces.length > 0
+        ? triggerStartIndex
+        : Math.max(0, track.states.length - visibleSampleCount);
+      const states = track.states.slice(start, start + visibleSampleCount);
       if (states.length === 0) return;
 
       ctx.strokeStyle = track.color;
@@ -304,7 +320,7 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
       ctx.textAlign = 'center';
       ctx.fillText('Place Logic Analyzer Probes or Digital Sources to capture timing tracks', labelColW + plotW / 2, h / 2);
     }
-  }, [mode, logicTracks, lab.dockHeightPx, lab.cro.timePerDivSec]);
+  }, [mode, logicTracks, traces.length, triggerStartIndex, visibleSampleCount, lab.dockHeightPx, lab.cro.timePerDivSec]);
 
   if (mode === 'logic') {
     return (

@@ -13,13 +13,7 @@ import {
   Lock,
   Loader2,
   AlertCircle,
-  Maximize2,
-  Minimize2,
 } from 'lucide-react';
-import {
-  ExpandedIcEntry,
-  expandXRayCircuitInPlace,
-} from '../../electronics/customIc/xrayExpand';
 import {
   CustomIcDefinition,
   MAX_XRAY_DRILL_DEPTH,
@@ -35,6 +29,7 @@ import {
   XRAY_VIEWPORT_PADDING_PX,
   computeXRayCameraViewBox,
   fetchUnifiedIcInternals,
+  getCachedCustomIcInternals,
   formatXRayBreadcrumbLabel,
   getCurrentAuthorId,
   getCurrentAuthorName,
@@ -48,24 +43,30 @@ import {
   getCatalogIcExtras,
   isCatalogIcComponent,
 } from '../../storage/catalogClient';
-import { resolveCustomIcSnapshot } from '../../electronics/customIc/subcircuitFlattener';
+import { resolveCustomIcSnapshot, ResolveCustomIcFn } from '../../electronics/customIc/subcircuitFlattener';
+import {
+  computeXRayDepthLayerLabel,
+  expandXRayCircuitAtDepth,
+  isPmosDefinitionId,
+  resolveMosfetPinLocalPosition,
+} from '../../electronics/customIc/xrayExpansion';
 import {
   SCHEMATIC_LABEL_HALO_STYLE,
   SCHEMATIC_THEME,
   buildStandardIcBlockLayout,
   getShortIcTitle,
-  resolveGateKind,
 } from '../../editor/workspace/schematicTheme';
+import { resolveGateKind } from '../../electronics/catalog/catalogMetadata';
 import {
-  PinKeepoutInfo,
-  Point2D,
-  Rect2D,
-  assignConnectedWireNetKeys,
-  buildSvgPathWithJumps,
-  computeNonOverlappingWirePolylines,
-  computeWireJunctionDots,
-  simplifyOverlappingBusSegments,
-} from '../../editor/workspace/schematicAnnotations';
+  BRIDGE_HOP_RADIUS_PX,
+  OBSTACLE_PADDING_PX,
+  WIRE_GRID_SIZE,
+  WIRE_VISUAL_STANDARD,
+  routeSchematicWires,
+  type PinKeepoutInfo,
+  type Point2D,
+  type Rect2D,
+} from '../../editor/workspace/wireRouter';
 import { ComponentRegistry } from '../../electronics/component/ComponentRegistry';
 
 export {
@@ -128,9 +129,6 @@ const XRAY_DIRECT_GATE_MAP: Readonly<Record<string, XRayGateKind>> = {
   xnor_gate: 'xnor',
   not: 'not',
   not_gate: 'not',
-  cmos_not: 'not',
-  cmos_nand: 'nand',
-  cmos_nor: 'nor',
   inverter: 'not',
   inv: 'not',
   buffer: 'buffer',
@@ -167,21 +165,23 @@ function inferXRayGateKindFromText(text: string): XRayGateKind | null {
 
 function resolveXRaySingleGateKind(comp: any, registry?: ComponentRegistry): XRayGateKind | null {
   if (!comp) return null;
+  const gk = resolveGateKind(comp);
+  if (gk) {
+    return gk as XRayGateKind;
+  }
+  const regDef = resolveRegistryDefForNestedComp(comp, registry);
+  const gkReg = resolveGateKind(regDef);
+  if (gkReg) {
+    return gkReg as XRayGateKind;
+  }
   const defLower = String(comp?.definitionId || '').trim().toLowerCase();
-  const refLower = String(comp?.icId || comp?.refSlug || comp?.metadata?.icId || comp?.metadata?.refSlug || '')
-    .trim()
-    .toLowerCase();
   // Never collapse full multi-gate DIP IC packages into a single gate symbol
-  if (/(?:sn)?74(?:hc|ls)?(?:00|02|04|08|32|86|266)|cd40\d+/i.test(defLower) || /(?:sn)?74(?:hc|ls)?(?:00|02|04|08|32|86|266)|cd40\d+/i.test(refLower)) {
+  if (/(?:sn)?74(?:hc|ls)?(?:00|02|04|08|32|86|266)|cd40\d+/i.test(defLower)) {
     return null;
   }
-  const direct = XRAY_DIRECT_GATE_MAP[defLower] || XRAY_DIRECT_GATE_MAP[refLower];
+  const direct = XRAY_DIRECT_GATE_MAP[defLower];
   if (direct) return direct;
 
-  const sharedKind = resolveGateKind(comp);
-  if (sharedKind) return sharedKind;
-
-  const regDef = resolveRegistryDefForNestedComp(comp, registry);
   const schematic =
     comp?.schematic ||
     comp?.metadata?.schematic ||
@@ -532,13 +532,7 @@ function resolveXRayPinWorldPos(
     defLower === 'n_mosfet_dep' ||
     defLower === 'p_mosfet_dep'
   ) {
-    if (pin === 'D' || pin === 'DRAIN' || pin === '1') {
-      local = { x: 20, y: -20 };
-    } else if (pin === 'S' || pin === 'SOURCE' || pin === '3') {
-      local = { x: 20, y: 20 };
-    } else {
-      local = { x: -20, y: 0 };
-    }
+    local = resolveMosfetPinLocalPosition(defLower, pin);
   } else if (defLower === 'op_amp' || defLower === 'comparator') {
     if (pin === 'OUT' || pin === 'Y' || pin === 'VO' || pin === '6') {
       local = { x: 40, y: 0 };
@@ -1103,7 +1097,7 @@ function renderXRaySymbolArtwork(
     defLower === 'n_mosfet_dep' ||
     defLower === 'p_mosfet_dep'
   ) {
-    const isPmos = defLower === 'p_mosfet_enh' || defLower === 'p_mosfet_dep';
+    const isPmos = isPmosDefinitionId(defLower);
     return (
       <g stroke={stroke} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" fill="none">
         {/* Gate lead & oxide bar */}
@@ -1113,13 +1107,13 @@ function renderXRaySymbolArtwork(
         <line x1={-1} y1={-11} x2={-1} y2={-5} />
         <line x1={-1} y1={-3} x2={-1} y2={3} />
         <line x1={-1} y1={5} x2={-1} y2={11} />
-        {/* Drain */}
+        {/* Top terminal: Source (S) for PMOS, Drain (D) for NMOS */}
         <polyline points="-1,-8 12,-8 12,-20 20,-20" />
-        {/* Source */}
+        {/* Bottom terminal: Drain (D) for PMOS, Source (S) for NMOS */}
         <polyline points="-1,8 12,8 12,20 20,20" />
-        {/* Body arrow */}
+        {/* Body tie to Source (upward for PMOS, downward for NMOS) */}
         <line x1={-1} y1={0} x2={12} y2={0} />
-        <line x1={12} y1={0} x2={12} y2={8} />
+        <line x1={12} y1={0} x2={12} y2={isPmos ? -8 : 8} />
         {isPmos ? (
           <polygon points="7,0 2,-3 2,3" fill={stroke} stroke="none" />
         ) : (
@@ -1315,10 +1309,8 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
   onClose,
 }) => {
   const [stack, setStack] = useState<XRayStackFrame[]>([rootFrame]);
-  const [expandedMap, setExpandedMap] = useState<Map<string, ExpandedIcEntry>>(() => new Map());
-  const [expandingAll, setExpandingAll] = useState(false);
   const [drillingLabel, setDrillingLabel] = useState<string | null>(null);
-  const [drillNotice, setDrillNotice] = useState<{ kind: 'error' | 'locked'; message: string; retryComp?: any } | null>(null);
+  const [drillNotice, setDrillNotice] = useState<{ kind: 'error' | 'locked'; message: string; retryExpand?: boolean } | null>(null);
   const drillRequestIdRef = useRef<number>(0);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
@@ -1336,8 +1328,6 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
     startDy: number;
     captured: boolean;
   } | null>(null);
-  const lastClickRef = useRef<{ compId: string; at: number } | null>(null);
-  const lastDrillAtRef = useRef<number>(0);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -1345,7 +1335,11 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setViewportSize({ width: rect.width, height: rect.height });
+        const nextW = Math.floor(rect.width);
+        const nextH = Math.floor(rect.height);
+        setViewportSize((prev) =>
+          prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+        );
       }
     };
     updateSize();
@@ -1355,25 +1349,99 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
   }, []);
 
   const activeFrame = stack[stack.length - 1];
+  const [expansionDepth, setExpansionDepth] = useState<number>(1);
+  const [cacheVersion, setCacheVersion] = useState<number>(0);
 
   useEffect(() => {
     setUserZoom(1);
     setPanOffset({ dx: 0, dy: 0 });
     setDrillNotice(null);
-    setExpandedMap(new Map());
+    setExpansionDepth(1);
   }, [activeFrame.instanceId, stack.length]);
 
-  const normalizedInternal = useMemo(
-    () => normalizeInternalCircuit(activeFrame.icDef.internal),
-    [activeFrame.icDef.internal]
+  const resolveDef: ResolveCustomIcFn = (defId, comp) => {
+    const candidates: string[] = [];
+    if (defId) candidates.push(String(defId));
+    const regDef = comp ? resolveRegistryDefForNestedComp(comp, registry) : (registry.getComponent(defId) as any);
+    if (regDef?.id) candidates.push(String(regDef.id));
+    if (comp?.icId) candidates.push(String(comp.icId));
+    if (comp?.componentId) candidates.push(String(comp.componentId));
+    if (comp?.definitionId) candidates.push(String(comp.definitionId));
+    const catalogMatch =
+      findCatalogIcInfo(regDef?.id || '') ||
+      findCatalogIcInfo(comp?.icId || '') ||
+      findCatalogIcInfo(comp?.componentId || '') ||
+      findCatalogIcInfo(comp?.definitionId || '') ||
+      findCatalogIcInfo(defId || '');
+    if (catalogMatch?.id) candidates.push(catalogMatch.id);
+    if (catalogMatch?.dbId) candidates.push(catalogMatch.dbId);
+
+    for (const candidate of candidates) {
+      const cached = getCachedCustomIcInternals(candidate);
+      if (cached?.internal && Array.isArray(cached.internal.components) && cached.internal.components.length > 0) {
+        return cached;
+      }
+    }
+    const snap = resolveCustomIcSnapshot(comp, (id) => {
+      const rd = registry.getComponent(id) as any;
+      return (rd?.metadata?.customIcSnapshot || rd || null) as any;
+    });
+    if (snap?.internal && Array.isArray(snap.internal.components) && snap.internal.components.length > 0) {
+      return snap;
+    }
+    if (regDef?.metadata?.customIcSnapshot?.internal) return regDef.metadata.customIcSnapshot;
+    if (regDef?.internal) return regDef as any;
+    return null;
+  };
+
+  const isExpandableComp = (comp: any): boolean =>
+    isInspectableXRayComponent(comp, registry) && !isNestedIcWithLock(comp, registry);
+
+  const flattenedResult = useMemo(() => {
+    const baseNorm = normalizeInternalCircuit(activeFrame.icDef.internal);
+    if (expansionDepth <= 1) {
+      return {
+        components: baseNorm.components,
+        wires: baseNorm.wires,
+        hierarchyMap: new Map<string, string[]>(),
+        parentLabelById: new Map<string, string>(),
+        expandedParentIds: new Set<string>(),
+        maxDepthReached: 1,
+      };
+    }
+    return expandXRayCircuitAtDepth(baseNorm.components, baseNorm.wires, resolveDef, {
+      maxDepth: expansionDepth,
+      isExpandable: (c) => isInspectableXRayComponent(c, registry),
+      isLocked: (c) => isNestedIcWithLock(c, registry),
+      formatParentLabel: (c) => {
+        const rd = resolveRegistryDefForNestedComp(c, registry);
+        const rawTitle =
+          c.metadata?.customIcRef?.displayName ||
+          c.metadata?.customIcSnapshot?.displayName ||
+          c.metadata?.displayName ||
+          rd?.displayName ||
+          c.name ||
+          c.definitionId ||
+          c.id;
+        return formatXRayBreadcrumbLabel(String(rawTitle), '', String(c.id || c.definitionId || ''));
+      },
+    });
+  }, [activeFrame.icDef.internal, expansionDepth, registry, cacheVersion]);
+
+  const internalComps = flattenedResult.components;
+  const internalWires = flattenedResult.wires;
+  const hierarchyMap = flattenedResult.hierarchyMap;
+  const parentLabelById = flattenedResult.parentLabelById;
+
+  const hasExpandableInCurrentView = useMemo(
+    () => internalComps.some((c) => isExpandableComp(c)),
+    [internalComps, registry]
   );
-  const expandedView = useMemo(
-    () => expandXRayCircuitInPlace(normalizedInternal.components, normalizedInternal.wires, expandedMap),
-    [normalizedInternal.components, normalizedInternal.wires, expandedMap]
+
+  const depthLayerLabel = useMemo(
+    () => computeXRayDepthLayerLabel(internalComps, expansionDepth, (c) => isExpandableComp(c)),
+    [internalComps, expansionDepth, registry]
   );
-  const internalComps = expandedView.components;
-  const internalWires = expandedView.wires;
-  const groupBoxes = expandedView.groupBoxes;
 
   const compById = useMemo(() => {
     const map = new Map<string, any>();
@@ -1382,6 +1450,50 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
     }
     return map;
   }, [internalComps]);
+
+  const containerFrames = useMemo(() => {
+    if (expansionDepth <= 1) return [];
+    const groupMap = new Map<string, any[]>();
+    for (const c of internalComps) {
+      const path = hierarchyMap.get(c.id);
+      if (path && path.length > 0) {
+        const topParentId = path[0];
+        if (!groupMap.has(topParentId)) groupMap.set(topParentId, []);
+        groupMap.get(topParentId)?.push(c);
+      }
+    }
+    const frames: Array<{ id: string; label: string; minX: number; minY: number; width: number; height: number }> = [];
+    groupMap.forEach((comps, parentId) => {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const c of comps) {
+        const px = c.transform?.position?.x ?? 0;
+        const py = c.transform?.position?.y ?? 0;
+        minX = Math.min(minX, px - 42);
+        minY = Math.min(minY, py - 34);
+        maxX = Math.max(maxX, px + 42);
+        maxY = Math.max(maxY, py + 34);
+      }
+      if (minX < maxX && minY < maxY) {
+        const storedLabel = parentLabelById.get(parentId);
+        const parentComp = compById.get(parentId);
+        const label =
+          storedLabel ||
+          (parentComp ? parentComp.name || parentComp.definitionId || parentId : parentId);
+        frames.push({
+          id: parentId,
+          label: formatXRayBreadcrumbLabel(label, '', parentId),
+          minX: minX - 16,
+          minY: minY - 26,
+          width: maxX - minX + 32,
+          height: maxY - minY + 46,
+        });
+      }
+    });
+    return frames;
+  }, [internalComps, hierarchyMap, parentLabelById, expansionDepth, compById]);
 
   const wirePaths = useMemo(() => {
     const { obstacles, avoidPins, pinKeepouts } = collectXRayRoutingGeometry(
@@ -1407,55 +1519,29 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
-    const netByWireId = assignConnectedWireNetKeys(validWires);
-    const routedPolys = computeNonOverlappingWirePolylines(
-      validWires.map((w) => ({
-        ...w,
-        netKey: netByWireId[w.id],
-      })),
-      obstacles,
-      14,
-      SCHEMATIC_THEME.grid.minParallelWireSpacingPx,
-      avoidPins,
-      pinKeepouts,
-      []
-    );
-
-    const routedEntries = validWires.map((w) => {
-      const rawPoly = routedPolys[w.id] || [w.start, w.end];
-      const poly = simplifyOverlappingBusSegments(rawPoly);
-      return {
-        id: w.id,
-        netKey: netByWireId[w.id],
-        poly,
-      };
-    });
-
     const wireJunctionAnchors: Point2D[] = internalComps
       .filter((c) => String(c.definitionId || '').toLowerCase() === 'wire_junction')
       .map((c) => ({ x: c.transform?.position?.x ?? 0, y: c.transform?.position?.y ?? 0 }));
 
-    const junctions = computeWireJunctionDots(
-      routedEntries.map((e) => e.poly),
-      wireJunctionAnchors,
-      2.5,
-      routedEntries.map((e) => e.netKey)
-    );
-
-    const paths = routedEntries.map((entry, idx) => {
-      const otherDiffNetPolys = routedEntries
-        .filter((other, oIdx) => oIdx !== idx && other.id !== entry.id && other.netKey !== entry.netKey)
-        .map((other) => other.poly);
-      const d = buildSvgPathWithJumps(
-        entry.poly,
-        otherDiffNetPolys,
-        SCHEMATIC_THEME.markers.jumpArcRadiusPx,
-        junctions
-      );
-      return { id: entry.id, d, poly: entry.poly };
+    const routed = routeSchematicWires(validWires, obstacles, {
+      gridSize: WIRE_GRID_SIZE,
+      obstaclePadding: OBSTACLE_PADDING_PX,
+      laneSpacing: WIRE_GRID_SIZE,
+      jumpRadius: BRIDGE_HOP_RADIUS_PX,
+      junctionAnchors: wireJunctionAnchors,
+      junctionTolerance: 2.5,
+      avoidPins,
+      pinKeepouts,
+      headerKeepouts: [],
     });
 
-    return { paths, junctions };
+    const paths = routed.orderedEntries.map((entry) => ({
+      id: entry.id,
+      d: entry.pathD,
+      poly: entry.poly,
+    }));
+
+    return { paths, junctions: routed.junctionDots };
   }, [internalComps, internalWires, compById, registry]);
 
   const cameraViewBox = useMemo(() => {
@@ -1490,316 +1576,153 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
         }
       }
     }
-    for (const b of groupBoxes) {
-      minX = Math.min(minX, b.x - 12);
-      minY = Math.min(minY, b.y - 16);
-      maxX = Math.max(maxX, b.x + b.width + 12);
-      maxY = Math.max(maxY, b.y + b.height + 12);
-    }
     return computeXRayCameraViewBox({ minX, minY, maxX, maxY }, viewportSize);
-  }, [internalComps, internalWires, wirePaths.paths, groupBoxes, viewportSize, registry]);
+  }, [internalComps, internalWires, wirePaths.paths, viewportSize, registry]);
 
-  const fetchIcDefForComponent = async (comp: any): Promise<{ icDef: CustomIcDefinition; label: string } | { locked: true; message: string }> => {
-    const meta = comp.metadata || {};
-    const regDef = resolveRegistryDefForNestedComp(comp, registry);
-    const regMeta = regDef?.metadata || {};
-    const extras = getCatalogIcExtras(regDef?.id || comp.definitionId);
-    const isLocked = isNestedIcWithLock(comp, registry);
-    const nestedTitle =
-      [
-        meta.customIcRef?.displayName,
-        meta.customIcSnapshot?.displayName,
-        meta.displayName,
-        regDef?.displayName,
-        comp.displayName,
-        comp.properties?.displayName,
-        comp.name && String(comp.name).toLowerCase() !== String(comp.definitionId || '').toLowerCase()
-          ? comp.name
-          : '',
-        comp.definitionId,
-      ]
-        .map((v) => String(v || '').trim())
-        .find((v) => v.length > 0 && !isRawUuid(v)) || 'Subcircuit';
-    const nestedRef = [
-      comp.properties?.reference,
-      comp.properties?.designator,
-      comp.name && !isRawUuid(comp.name) && comp.name.toLowerCase() !== nestedTitle.toLowerCase()
-        ? comp.name
-        : undefined,
-    ]
-      .map((v) => String(v || '').trim())
-      .find((v) => v.length > 0 && !isRawUuid(v));
+  const expandAllAtNextDepth = async () => {
+    const MAX_EXPAND_DEPTH = 3;
+    if (expansionDepth >= MAX_EXPAND_DEPTH) return;
 
-    if (isLocked) {
-      return {
-        locked: true,
-        message: `${nestedTitle} is a Protected Black-Box IC — internal schematic cannot be inspected.`,
-      };
-    }
+    const expandableComps = internalComps.filter((c) => isExpandableComp(c));
+    if (expandableComps.length === 0) return;
 
-    if (isCustomIcComponent(comp)) {
-      const embedded = resolveCustomIcSnapshot(comp, (defId) => {
-        const rd = registry.getComponent(defId) as any;
-        return rd?.metadata?.customIcSnapshot || null;
-      });
-      if (embedded?.internal && Array.isArray(embedded.internal.components)) {
-        if (!canPeekCustomIc(embedded, getCurrentAuthorId(), getCurrentAuthorName())) {
-          return {
-            locked: true,
-            message: `${nestedTitle} is a Protected Black-Box IC — internal schematic cannot be inspected.`,
-          };
-        }
-        return {
-          icDef: embedded,
-          label: formatXRayBreadcrumbLabel(
-            embedded.displayName && !isRawUuid(embedded.displayName) ? embedded.displayName : nestedTitle,
-            nestedRef,
-            !isRawUuid(embedded.id) ? embedded.id : comp.definitionId
-          ),
-        };
+    // Collect unique uncached child definitions (e.g., 6 NOT gates -> 1 fetch).
+    const pendingByKey = new Map<string, any>();
+    for (const comp of expandableComps) {
+      if (resolveDef(comp.definitionId, comp)) continue;
+      const key = String(comp.icId || comp.componentId || comp.definitionId || '').toLowerCase();
+      if (key && !pendingByKey.has(key)) {
+        pendingByKey.set(key, comp);
       }
     }
 
-    const catalogMatch =
-      findCatalogIcInfo(regDef?.id || '') ||
-      findCatalogIcInfo(comp.icId || '') ||
-      findCatalogIcInfo(comp.componentId || '') ||
-      findCatalogIcInfo(comp.definitionId || '') ||
-      findCatalogIcInfo(nestedTitle);
-    const idCandidates = [
-      regDef?.id,
-      comp.icId,
-      comp.componentId,
-      meta.icId,
-      meta.componentId,
-      catalogMatch?.id,
-      meta.customIcRef?.icId,
-      meta.customIcSnapshot?.id,
-      meta.dbId,
-      regMeta.dbId,
-      meta.customIcId,
-      regMeta.customIcId,
-      extras?.dbId,
-      catalogMatch?.dbId,
-      comp.definitionId,
-    ].filter((v): v is string => isValidInternalsEndpointId(v));
-    const uniqueIds = Array.from(new Set(idCandidates));
-    const targetId = uniqueIds[0] || String(comp.definitionId || '').trim();
-    const fallbackId = uniqueIds.find((candidate) => candidate !== targetId);
-    const isCatalogSource = Boolean(
-      isCatalogIcComponent(comp) || regDef?.metadata?.catalogIc || catalogMatch
-    );
-    const isCustom = !isCatalogSource && (isCustomIcComponent(comp) || isRawUuid(targetId));
-    const visibility = normalizeCustomIcVisibility(
-      meta.customIcRef?.visibility ??
-        meta.customIcSnapshot?.visibility ??
-        meta.customIcVisibility ??
-        meta.visibility ??
-        regMeta.customIcVisibility ??
-        regMeta.visibility ??
-        extras?.visibility ??
-        catalogMatch?.visibility ??
-        'public_open'
-    );
+    if (pendingByKey.size === 0) {
+      setDrillNotice(null);
+      setExpansionDepth((d) => Math.min(MAX_EXPAND_DEPTH, d + 1));
+      return;
+    }
 
-    const hydrated = await fetchUnifiedIcInternals({
-      id: targetId,
-      fallbackId,
-      displayName: nestedTitle,
-      source: isCustom ? 'custom' : 'catalog',
-      visibility,
-      inspectable: meta.inspectable ?? regMeta.inspectable ?? extras?.inspectable ?? catalogMatch?.inspectable,
-      author:
-        meta.customIcRef?.author ||
-        meta.customIcSnapshot?.author ||
-        meta.customIcAuthor ||
-        regMeta.customIcAuthor ||
-        'SSVISIONLAB Official',
-      authorId:
-        meta.customIcRef?.authorId ||
-        meta.customIcSnapshot?.authorId ||
-        meta.customIcAuthorId ||
-        regMeta.customIcAuthorId,
-      ports: getNestedCompRawPorts(comp, registry, internalWires),
-    });
-    return {
-      icDef: hydrated,
-      label: formatXRayBreadcrumbLabel(
-        hydrated.displayName && !isRawUuid(hydrated.displayName) ? hydrated.displayName : nestedTitle,
-        nestedRef,
-        !isRawUuid(hydrated.id) ? hydrated.id : comp.definitionId
-      ),
-    };
-  };
-
-  const handleDecodeFull = async () => {
-    if (expandingAll) return;
     const requestId = ++drillRequestIdRef.current;
-    setExpandingAll(true);
     setDrillNotice(null);
-    setDrillingLabel('all subcircuits');
+    setDrillingLabel(
+      pendingByKey.size === 1
+        ? String(Array.from(pendingByKey.values())[0]?.name || Array.from(pendingByKey.keys())[0])
+        : `${pendingByKey.size} sub-blocks`
+    );
+
+    let loadedCount = 0;
+    let firstError = '';
     try {
-      const nextMap = new Map<string, ExpandedIcEntry>(expandedMap);
-      const expandRecursively = async (comps: readonly any[], prefix: string, depth: number, visited: Set<string>) => {
-        if (depth >= 4) return;
-        for (const c of comps) {
-          if (drillRequestIdRef.current !== requestId) return;
-          if (!c || isPortComponent(c) || !isInspectableXRayComponent(c, registry)) continue;
-          const fullId = prefix ? `${prefix}${c.id}` : String(c.id);
-          if (visited.has(fullId)) continue;
-          let entry = nextMap.get(fullId);
-          if (!entry) {
-            try {
-              const res = await fetchIcDefForComponent(c);
-              if ('locked' in res) continue;
-              const inner = normalizeInternalCircuit(res.icDef.internal).components.filter((ic) => !isPortComponent(ic));
-              if (inner.length === 0) continue;
-              entry = { icDef: res.icDef, label: res.label };
-              nextMap.set(fullId, entry);
-            } catch {
-              continue;
+      await Promise.all(
+        Array.from(pendingByKey.values()).map(async (comp) => {
+          const meta = comp.metadata || {};
+          const regDef = resolveRegistryDefForNestedComp(comp, registry);
+          const regMeta = regDef?.metadata || {};
+          const extras = getCatalogIcExtras(regDef?.id || comp.definitionId);
+          const nestedTitle =
+            [
+              meta.customIcRef?.displayName,
+              meta.customIcSnapshot?.displayName,
+              meta.displayName,
+              regDef?.displayName,
+              comp.displayName,
+              comp.properties?.displayName,
+              comp.name && String(comp.name).toLowerCase() !== String(comp.definitionId || '').toLowerCase()
+                ? comp.name
+                : '',
+              comp.definitionId,
+            ]
+              .map((v) => String(v || '').trim())
+              .find((v) => v.length > 0 && !isRawUuid(v)) || 'Subcircuit';
+          const catalogMatch =
+            findCatalogIcInfo(regDef?.id || '') ||
+            findCatalogIcInfo(comp.icId || '') ||
+            findCatalogIcInfo(comp.componentId || '') ||
+            findCatalogIcInfo(comp.definitionId || '') ||
+            findCatalogIcInfo(nestedTitle);
+          const idCandidates = [
+            regDef?.id,
+            comp.icId,
+            comp.componentId,
+            meta.icId,
+            meta.componentId,
+            catalogMatch?.id,
+            meta.customIcRef?.icId,
+            meta.customIcSnapshot?.id,
+            meta.dbId,
+            regMeta.dbId,
+            meta.customIcId,
+            regMeta.customIcId,
+            extras?.dbId,
+            catalogMatch?.dbId,
+            comp.definitionId,
+          ].filter((v): v is string => isValidInternalsEndpointId(v));
+          const uniqueIds = Array.from(new Set(idCandidates));
+          const targetId = uniqueIds[0] || String(comp.definitionId || '').trim();
+          const fallbackId = uniqueIds.find((candidate) => candidate !== targetId);
+          const isCatalogSource = Boolean(
+            isCatalogIcComponent(comp) || regDef?.metadata?.catalogIc || catalogMatch
+          );
+          const isCustom = !isCatalogSource && (isCustomIcComponent(comp) || isRawUuid(targetId));
+          const visibility = normalizeCustomIcVisibility(
+            meta.customIcRef?.visibility ??
+              meta.customIcSnapshot?.visibility ??
+              meta.customIcVisibility ??
+              meta.visibility ??
+              regMeta.customIcVisibility ??
+              regMeta.visibility ??
+              extras?.visibility ??
+              catalogMatch?.visibility ??
+              'public_open'
+          );
+
+          try {
+            const hydrated = await fetchUnifiedIcInternals({
+              id: targetId,
+              fallbackId,
+              displayName: nestedTitle,
+              source: isCustom ? 'custom' : 'catalog',
+              visibility,
+              inspectable:
+                meta.inspectable ?? regMeta.inspectable ?? extras?.inspectable ?? catalogMatch?.inspectable,
+              author:
+                meta.customIcRef?.author ||
+                meta.customIcSnapshot?.author ||
+                meta.customIcAuthor ||
+                regMeta.customIcAuthor ||
+                'SSVISIONLAB Official',
+              authorId:
+                meta.customIcRef?.authorId ||
+                meta.customIcSnapshot?.authorId ||
+                meta.customIcAuthorId ||
+                regMeta.customIcAuthorId,
+              ports: getNestedCompRawPorts(comp, registry, internalWires),
+            });
+            if (hydrated?.internal?.components?.length) {
+              loadedCount += 1;
+            }
+          } catch (err: any) {
+            if (!firstError) {
+              firstError = err?.message || `Internal schematic unavailable for "${nestedTitle}".`;
             }
           }
-          visited.add(fullId);
-          const normInner = normalizeInternalCircuit(entry.icDef.internal);
-          await expandRecursively(normInner.components, `${fullId}__`, depth + 1, visited);
-        }
-      };
-      await expandRecursively(normalizedInternal.components, '', 0, new Set<string>());
+        })
+      );
+
       if (drillRequestIdRef.current !== requestId) return;
-      setExpandedMap(nextMap);
-      setUserZoom(1);
-      setPanOffset({ dx: 0, dy: 0 });
-    } finally {
-      if (drillRequestIdRef.current === requestId) {
-        setExpandingAll(false);
-        setDrillingLabel(null);
-      }
-    }
-  };
 
-  const handleCollapseBox = (boxId: string) => {
-    setExpandedMap((prev) => {
-      const next = new Map(prev);
-      for (const k of Array.from(next.keys())) {
-        if (k === boxId || k.startsWith(`${boxId}__`)) {
-          next.delete(k);
-        }
-      }
-      return next;
-    });
-  };
-
-  const handleDrillDown = async (comp: any) => {
-    if (stack.length >= MAX_XRAY_DRILL_DEPTH) {
-      setDrillNotice({
-        kind: 'error',
-        message: `Maximum X-Ray hierarchy depth (${MAX_XRAY_DRILL_DEPTH}) reached.`,
-      });
-      return;
-    }
-    if (!isInspectableXRayComponent(comp, registry)) return;
-
-    const meta = comp.metadata || {};
-    const regDef = resolveRegistryDefForNestedComp(comp, registry);
-
-    const isLocked = isNestedIcWithLock(comp, registry);
-    const nestedTitle =
-      [
-        meta.customIcRef?.displayName,
-        meta.customIcSnapshot?.displayName,
-        meta.displayName,
-        regDef?.displayName,
-        comp.displayName,
-        comp.properties?.displayName,
-        comp.name && String(comp.name).toLowerCase() !== String(comp.definitionId || '').toLowerCase()
-          ? comp.name
-          : '',
-        comp.definitionId,
-      ]
-        .map((v) => String(v || '').trim())
-        .find((v) => v.length > 0 && !isRawUuid(v)) || 'Subcircuit';
-    const nestedRef = [
-      comp.properties?.reference,
-      comp.properties?.designator,
-      comp.name && !isRawUuid(comp.name) && comp.name.toLowerCase() !== nestedTitle.toLowerCase()
-        ? comp.name
-        : undefined,
-    ]
-      .map((v) => String(v || '').trim())
-      .find((v) => v.length > 0 && !isRawUuid(v));
-
-    if (isLocked) {
-      setDrillNotice({
-        kind: 'locked',
-        message: `${nestedTitle} is a Protected Black-Box IC — internal schematic cannot be inspected.`,
-      });
-      return;
-    }
-
-    // Check embedded/local snapshot first (instant drill-down for custom ICs)
-    if (isCustomIcComponent(comp)) {
-      const embedded = resolveCustomIcSnapshot(comp, (defId) => {
-        const regDef = registry.getComponent(defId) as any;
-        return regDef?.metadata?.customIcSnapshot || null;
-      });
-      if (embedded?.internal && Array.isArray(embedded.internal.components)) {
-        if (!canPeekCustomIc(embedded, getCurrentAuthorId(), getCurrentAuthorName())) {
-          setDrillNotice({
-            kind: 'locked',
-            message: `${nestedTitle} is a Protected Black-Box IC — internal schematic cannot be inspected.`,
-          });
-          return;
-        }
-        setDrillNotice(null);
-        setExpandedMap((prev) => {
-          const next = new Map(prev);
-          next.set(String(comp.id), {
-            icDef: embedded,
-            label: formatXRayBreadcrumbLabel(
-              embedded.displayName && !isRawUuid(embedded.displayName)
-                ? embedded.displayName
-                : nestedTitle,
-              nestedRef,
-              !isRawUuid(embedded.id) ? embedded.id : comp.definitionId
-            ),
-          });
-          return next;
+      if (loadedCount > 0) {
+        setCacheVersion((v) => v + 1);
+        setExpansionDepth((d) => Math.min(MAX_EXPAND_DEPTH, d + 1));
+      } else if (firstError) {
+        const lowerErr = firstError.toLowerCase();
+        const lockedErr = lowerErr.includes('black-box') || lowerErr.includes('locked');
+        setDrillNotice({
+          kind: lockedErr ? 'locked' : 'error',
+          message: firstError,
+          retryExpand: !lockedErr,
         });
-        return;
       }
-    }
-
-    const requestId = ++drillRequestIdRef.current;
-    setDrillNotice(null);
-    setDrillingLabel(nestedTitle);
-    try {
-      const res = await fetchIcDefForComponent(comp);
-      if (drillRequestIdRef.current !== requestId) return;
-      if ('locked' in res) {
-        setDrillNotice({ kind: 'locked', message: res.message });
-        return;
-      }
-      const innerCount = normalizeInternalCircuit(res.icDef.internal).components.filter((ic) => !isPortComponent(ic)).length;
-      if (innerCount === 0) {
-        setDrillNotice({ kind: 'error', message: `No internal components found for "${nestedTitle}".` });
-        return;
-      }
-      // Expand IN-PLACE so siblings and outer wires remain visible!
-      setExpandedMap((prev) => {
-        const next = new Map(prev);
-        next.set(String(comp.id), { icDef: res.icDef, label: res.label });
-        return next;
-      });
-    } catch (err: any) {
-      if (drillRequestIdRef.current !== requestId) return;
-      const msg = err?.message || `Internal schematic unavailable for "${nestedTitle}".`;
-      const lockedErr = msg.toLowerCase().includes('black-box') || msg.toLowerCase().includes('locked');
-      setDrillNotice({
-        kind: lockedErr ? 'locked' : 'error',
-        message: msg,
-        retryComp: lockedErr ? undefined : comp,
-      });
     } finally {
       if (drillRequestIdRef.current === requestId) {
         setDrillingLabel(null);
@@ -1838,13 +1761,6 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
     setUserZoom((prev) => clampUserZoom(prev * factor));
-  };
-
-  const triggerDrillDownOnce = (comp: any) => {
-    const now = Date.now();
-    if (now - lastDrillAtRef.current < 220) return;
-    lastDrillAtRef.current = now;
-    void handleDrillDown(comp);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1943,6 +1859,30 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#11192b] border border-[#22304a] text-xs">
+              <span className="text-slate-400 font-medium">Depth {expansionDepth}:</span>
+              <span className="text-[#38BDF8] font-semibold">
+                {depthLayerLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => setExpansionDepth((d) => Math.max(1, d - 1))}
+                disabled={expansionDepth <= 1}
+                className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 cursor-pointer"
+                title="Collapse all to previous depth"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                onClick={() => void expandAllAtNextDepth()}
+                disabled={expansionDepth >= 3 || !hasExpandableInCurrentView || Boolean(drillingLabel)}
+                className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 cursor-pointer"
+                title="Expand all sub-components in-place"
+              >
+                +
+              </button>
+            </div>
             <div className="flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-[#11192b] border border-[#22304a]">
               <button
                 type="button"
@@ -1978,30 +1918,6 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleDecodeFull()}
-              disabled={expandingAll}
-              title="Recursively expand all sub-ICs in place to show the full decoded schematic"
-              className="h-7 px-2.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-[11px] font-semibold text-sky-200 flex items-center gap-1 cursor-pointer disabled:opacity-50"
-            >
-              {expandingAll ? <Loader2 className="w-3 h-3 animate-spin" /> : <Maximize2 className="w-3 h-3" />}
-              Decode Full
-            </button>
-            {expandedMap.size > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setExpandedMap(new Map());
-                  setUserZoom(1);
-                  setPanOffset({ dx: 0, dy: 0 });
-                }}
-                title="Collapse all expanded sub-ICs back to block view"
-                className="h-7 px-2.5 rounded-md bg-[#11192b] hover:bg-[#19253f] border border-[#22304a] text-[11px] text-slate-200 flex items-center gap-1 cursor-pointer"
-              >
-                <Minimize2 className="w-3 h-3" /> Collapse
-              </button>
-            )}
             {stack.length > 1 && (
               <button
                 type="button"
@@ -2048,10 +1964,10 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
               <span className="truncate">{drillNotice.message}</span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              {drillNotice.retryComp && (
+              {drillNotice.retryExpand && (
                 <button
                   type="button"
-                  onClick={() => void handleDrillDown(drillNotice.retryComp)}
+                  onClick={() => void expandAllAtNextDepth()}
                   className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-[10.5px] font-semibold cursor-pointer shrink-0"
                 >
                   Retry
@@ -2091,71 +2007,58 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
             className="w-full h-full"
             preserveAspectRatio="xMidYMid meet"
           >
-            {/* Expanded Sub-IC Hierarchy Group Boxes */}
-            {groupBoxes.map((box) => (
-              <g key={`xray-grp-${box.id}`}>
+            {/* Container Frames for Expanded Sub-Blocks */}
+            {containerFrames.map((frame) => (
+              <g key={`container-frame-${frame.id}`}>
                 <rect
-                  x={box.x}
-                  y={box.y}
-                  width={box.width}
-                  height={box.height}
+                  x={frame.minX}
+                  y={frame.minY}
+                  width={frame.width}
+                  height={frame.height}
                   rx={8}
-                  fill="#0c1526"
-                  fillOpacity={box.depth === 0 ? 0.55 : 0.35}
+                  fill="rgba(56, 189, 248, 0.03)"
                   stroke="#38BDF8"
-                  strokeOpacity={Math.max(0.35, 0.75 - box.depth * 0.15)}
-                  strokeWidth={1.25}
-                  strokeDasharray="6 4"
+                  strokeWidth={1.2}
+                  strokeDasharray="4 4"
+                  strokeOpacity={0.6}
                 />
                 <text
-                  x={box.x + 10}
-                  y={box.y + 16}
-                  fontSize="10"
+                  x={frame.minX + 12}
+                  y={frame.minY + 14}
+                  fontSize={10}
                   fontWeight="700"
-                  fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
                   fill="#38BDF8"
+                  fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
                 >
-                  {box.label}
+                  {frame.label}
                 </text>
-                {box.canCollapse && (
-                  <g
-                    transform={`translate(${box.x + box.width - 14}, ${box.y + 13})`}
-                    style={{ cursor: 'pointer' }}
-                    pointerEvents="all"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleCollapseBox(box.id);
-                    }}
-                  >
-                    <rect x={-9} y={-9} width={18} height={18} rx={4} fill="#111d33" stroke="#38BDF8" strokeOpacity={0.5} strokeWidth={1} />
-                    <text x={0} y={3.5} textAnchor="middle" fontSize="12" fontWeight="700" fill="#cbd5e1">−</text>
-                  </g>
-                )}
               </g>
             ))}
 
-            {/* Internal Wires */}
+            {/* Internal Wires (unified CAD wire standard) */}
             {wirePaths.paths.map((wp) => (
               <path
                 key={wp.id}
                 d={wp.d}
                 fill="none"
-                stroke={SCHEMATIC_THEME.colors.idleWire}
-                strokeOpacity={SCHEMATIC_THEME.colors.idleWireOpacity}
-                strokeWidth={SCHEMATIC_THEME.stroke.wireWidthPx}
-                strokeLinecap="round"
-                strokeLinejoin="round"
+                stroke={WIRE_VISUAL_STANDARD.idleColor}
+                strokeOpacity={WIRE_VISUAL_STANDARD.idleOpacity}
+                strokeWidth={WIRE_VISUAL_STANDARD.idleWidth}
+                strokeLinecap={WIRE_VISUAL_STANDARD.lineCap}
+                strokeLinejoin={WIRE_VISUAL_STANDARD.lineJoin}
               />
             ))}
 
-            {/* Junction Dots */}
+            {/* Junction Dots (strictly 3+ same-net wire directions) */}
             {wirePaths.junctions.map((j, idx) => (
               <circle
                 key={`xray-junc-${idx}`}
                 cx={j.x}
                 cy={j.y}
-                r={SCHEMATIC_THEME.markers.junctionDotRadiusPx}
-                fill={SCHEMATIC_THEME.colors.idleWire}
+                r={WIRE_VISUAL_STANDARD.junctionRadius}
+                fill={WIRE_VISUAL_STANDARD.idleColor}
+                stroke={SCHEMATIC_THEME.colors.canvasBg}
+                strokeWidth={1}
               />
             ))}
 
@@ -2272,11 +2175,16 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
                     : defLower === 'dc_voltage' || defLower === 'dc_current' || defLower === 'ac_source'
                       ? -24
                       : -22;
+              const isPmos = defLower.includes('p_mosfet') || defLower === 'pmos';
+              const isNmos = defLower.includes('n_mosfet') || defLower === 'nmos';
+              const mosfetShort = isPmos ? 'PMOS' : isNmos ? 'NMOS' : '';
               const topCaptionText = compGateKind
                 ? XRAY_GATE_DISPLAY_LABELS[compGateKind]
-                : isTitleInsideBox
-                  ? nestedDesignator
-                  : shortLabel.slice(0, 18);
+                : mosfetShort
+                  ? (nestedDesignator ? `${nestedDesignator} · ${mosfetShort}` : mosfetShort)
+                  : isTitleInsideBox
+                    ? nestedDesignator
+                    : shortLabel.slice(0, 18);
               const hitX = nestedLayout ? nestedLayout.leftEdge - 14 : isNestedIc ? -52 : -44;
               const hitW = nestedLayout ? nestedLayout.width + 28 : isNestedIc ? 104 : 88;
               const hitTop = labelY - (isDrillable ? 22 : 10);
@@ -2287,29 +2195,12 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
                   key={c.id || `xray-comp-${idx}`}
                   transform={`translate(${px}, ${py})`}
                   pointerEvents="all"
-                  onClick={(e) => {
-                    if (!isDrillable) return;
-                    e.stopPropagation();
-                    const compKey = String(c.id || `xray-comp-${idx}`);
-                    const now = Date.now();
-                    if (
-                      lastClickRef.current &&
-                      lastClickRef.current.compId === compKey &&
-                      now - lastClickRef.current.at <= 380
-                    ) {
-                      lastClickRef.current = null;
-                      triggerDrillDownOnce(c);
-                    } else {
-                      lastClickRef.current = { compId: compKey, at: now };
-                    }
-                  }}
                   onDoubleClick={(e) => {
-                    if (!isDrillable) return;
+                    if (!isDrillable || isLocked) return;
                     e.stopPropagation();
-                    lastClickRef.current = null;
-                    triggerDrillDownOnce(c);
+                    void expandAllAtNextDepth();
                   }}
-                  style={{ cursor: isDrillable ? 'pointer' : 'default' }}
+                  style={{ cursor: isDrillable && !isLocked ? 'pointer' : 'default' }}
                 >
                   {isDrillable && (
                     <rect
@@ -2370,7 +2261,7 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
                       fill={isLocked ? '#FBBF24' : SCHEMATIC_THEME.colors.accent}
                       style={SCHEMATIC_LABEL_HALO_STYLE}
                     >
-                      {isLocked ? 'Locked' : 'Double-click to peek'}
+                      {isLocked ? 'Locked' : 'Double-click to expand all'}
                     </text>
                   )}
                 </g>

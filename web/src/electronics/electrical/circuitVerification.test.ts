@@ -95,6 +95,43 @@ describe('circuitVerification', () => {
 
     const sigThinWire = computeCircuitDesignSignature([comp], [{ ...w1, awg: 36, material: 'nichrome', lengthMeters: 2 }]);
     assert.notEqual(sigA, sigThinWire);
+
+    // Live interactive control states (toggled during simulation) must NOT invalidate verification
+    const swOpen = {
+      id: 'sw1',
+      definitionId: 'spst_switch',
+      transform: { position: { x: 20, y: 20 }, rotation: 0, scale: { x: 1, y: 1 } },
+      properties: { closed: false, state: 'open' },
+    };
+    const swClosed = { ...swOpen, properties: { closed: true, state: 'closed' } };
+    assert.equal(
+      computeCircuitDesignSignature([swOpen], []),
+      computeCircuitDesignSignature([swClosed], [])
+    );
+
+    const toggle0 = {
+      id: 'tg1',
+      definitionId: 'logic_toggle',
+      transform: { position: { x: 40, y: 20 }, rotation: 0, scale: { x: 1, y: 1 } },
+      properties: { logicState: 0 },
+    };
+    const toggle1 = { ...toggle0, properties: { logicState: 1 } };
+    assert.equal(
+      computeCircuitDesignSignature([toggle0], []),
+      computeCircuitDesignSignature([toggle1], [])
+    );
+
+    const spdtA = {
+      id: 'sw2',
+      definitionId: 'spdt_switch',
+      transform: { position: { x: 60, y: 20 }, rotation: 0, scale: { x: 1, y: 1 } },
+      properties: { activeThrow: 'A' },
+    };
+    const spdtB = { ...spdtA, properties: { activeThrow: 'B' } };
+    assert.equal(
+      computeCircuitDesignSignature([spdtA], []),
+      computeCircuitDesignSignature([spdtB], [])
+    );
   });
 
   it('models finite wire resistance, voltage drop through thin wires, and thin-wire burnout', async () => {
@@ -257,5 +294,59 @@ describe('circuitVerification', () => {
     assert.equal(closedRes.componentMetrics.f1.faultCode, 'BLOWN');
     assert.equal(closedRes.componentMetrics.r_burn.broken, true);
     assert.equal(closedRes.componentMetrics.r_burn.faultCode, 'OP');
+  });
+
+  it('keeps an LED off when a switch is explicitly open despite stale closed state', async () => {
+    const { solveRealWorldCircuit } = await import('../simulation/RealWorldCircuitSolver');
+    const components = [
+      {
+        id: 'bat',
+        definitionId: 'battery',
+        pins: [
+          { id: 'pos', name: '+', electricalType: 'power' },
+          { id: 'neg', name: '-', electricalType: 'ground' },
+        ],
+        properties: { voltage: '9', internalResistance: '0.2' },
+      },
+      {
+        id: 'sw',
+        definitionId: 'spst_switch',
+        pins: [
+          { id: '1', name: '1', electricalType: 'passive' },
+          { id: '2', name: '2', electricalType: 'passive' },
+        ],
+        properties: { closed: false, state: 'closed' },
+      },
+      {
+        id: 'r',
+        definitionId: 'resistor',
+        pins: [
+          { id: '1', name: '1', electricalType: 'passive' },
+          { id: '2', name: '2', electricalType: 'passive' },
+        ],
+        properties: { resistance: '330' },
+      },
+      {
+        id: 'led',
+        definitionId: 'led',
+        pins: [
+          { id: 'a', name: 'A', electricalType: 'passive' },
+          { id: 'k', name: 'K', electricalType: 'passive' },
+        ],
+        properties: { forwardVoltage: '2.0', maxCurrent: '0.03', on: true },
+      },
+    ];
+    const wires = [
+      { id: 'w1', from: 'bat', fromPin: '+', to: 'sw', toPin: '1' },
+      { id: 'w2', from: 'sw', fromPin: '2', to: 'r', toPin: '1' },
+      { id: 'w3', from: 'r', fromPin: '2', to: 'led', toPin: 'A' },
+      { id: 'w4', from: 'led', fromPin: 'K', to: 'bat', toPin: '-' },
+    ];
+
+    const result = solveRealWorldCircuit(components, wires, { mutateComponents: false });
+    assert.equal(result.componentMetrics.led.on, false);
+    assert.equal(result.activeLedsCount, 0);
+    assert.ok(Math.abs(result.componentMetrics.led.currentMa) < 0.01);
+    assert.equal(components[3].properties.on, true);
   });
 });

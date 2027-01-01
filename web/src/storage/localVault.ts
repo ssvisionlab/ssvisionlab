@@ -409,9 +409,11 @@ function normalizeCatalogShellPort(raw: any): CatalogShellPort {
 }
 
 export function normalizeCatalogShellRecord(raw: any): CatalogShellRecord {
+  const rawName = String(raw?.displayName || raw?.name || raw?.id || '').trim();
+  const cleanName = rawName.replace(/^cmos\s+/i, '');
   return {
     id: String(raw?.id || '').trim(),
-    displayName: String(raw?.displayName || raw?.name || raw?.id || '').trim(),
+    displayName: cleanName,
     category: String(raw?.category || raw?.categoryId || 'Sequential').trim(),
     renderType: String(raw?.renderType || 'ic_box').trim() || 'ic_box',
     ports: Array.isArray(raw?.ports) ? raw.ports.map(normalizeCatalogShellPort) : [],

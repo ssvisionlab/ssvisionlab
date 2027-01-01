@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState, ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState, ReactNode } from 'react';
 import {
   defaultWorkbenchLayout,
   useWorkbenchStore,
@@ -28,10 +28,10 @@ export const WorkspaceProvider: React.FC<{ readonly children: ReactNode }> = ({ 
   }, []);
 
   const setWorkspace = useCallback((type: WorkspaceType, _workspaceInstance?: any) => {
-    setActiveWorkspaceInternal(type);
+    setActiveWorkspaceInternal((prev) => (prev === type ? prev : type));
   }, []);
 
-  const getWorkspaceLabel = (type: WorkspaceType): string => {
+  const getWorkspaceLabel = useCallback((type: WorkspaceType): string => {
     switch (type) {
       case 'fpga_development':
         return 'FPGA';
@@ -42,16 +42,21 @@ export const WorkspaceProvider: React.FC<{ readonly children: ReactNode }> = ({ 
       default:
         return 'Circuit Simulation';
     }
-  };
+  }, []);
+
+  const value = useMemo<WorkspaceContextProps>(
+    () => ({
+      activeWorkspace: activeWorkspaceInternal,
+      setWorkspace,
+      layout: currentLayout,
+      updateLayout,
+      getWorkspaceLabel,
+    }),
+    [activeWorkspaceInternal, setWorkspace, currentLayout, updateLayout, getWorkspaceLabel]
+  );
 
   return (
-    <WorkspaceContext.Provider value={{ 
-      activeWorkspace: activeWorkspaceInternal, 
-      setWorkspace, 
-      layout: currentLayout, 
-      updateLayout, 
-      getWorkspaceLabel 
-    }}>
+    <WorkspaceContext.Provider value={value}>
       {children}
     </WorkspaceContext.Provider>
   );

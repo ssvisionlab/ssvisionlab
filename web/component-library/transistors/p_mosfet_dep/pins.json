@@ -21,12 +21,12 @@
     "electrical type": "passive",
     "direction": [
       0,
-      -1
+      1
     ],
-    "side": "top",
+    "side": "bottom",
     "position": {
       "x": 10,
-      "y": -20
+      "y": 20
     }
   },
   {
@@ -36,12 +36,12 @@
     "electrical type": "passive",
     "direction": [
       0,
-      1
+      -1
     ],
-    "side": "bottom",
+    "side": "top",
     "position": {
       "x": 10,
-      "y": 20
+      "y": -20
     }
   }
 ]

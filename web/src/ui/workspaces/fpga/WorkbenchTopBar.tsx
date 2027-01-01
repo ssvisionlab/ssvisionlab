@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Menu,
   Upload,
@@ -11,6 +11,8 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
+  MoreVertical,
+  Share2,
 } from 'lucide-react';
 import { useFPGAContext } from './FPGAWorkbenchContext';
 import { useWorkbenchStore } from '../../../core/state/useWorkbenchStore';
@@ -32,6 +34,7 @@ interface WorkbenchTopBarProps {
   onSaveToDrive?: () => void;
   onImportProject?: () => void;
   onExportProject?: () => void;
+  onShareProject?: () => void;
   isExternalDriveSyncing?: boolean;
   onRequestLeaveWorkspace?: () => void;
   onRequestSignOut?: () => void;
@@ -63,6 +66,7 @@ export const WorkbenchTopBar: React.FC<WorkbenchTopBarProps> = ({
   onSaveToDrive,
   onImportProject,
   onExportProject,
+  onShareProject,
   isExternalDriveSyncing = false,
   onRequestLeaveWorkspace,
   onRequestSignOut,
@@ -86,7 +90,27 @@ export const WorkbenchTopBar: React.FC<WorkbenchTopBarProps> = ({
   const { activeWorkspace, getWorkspaceLabel } = useWorkspaceManager();
   const { activeCanvasView, setActivePerspective, setActiveCanvasView } = usePerspectiveStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const driveSync = useDriveSync();
+
+  useEffect(() => {
+    if (!actionsMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setActionsMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActionsMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [actionsMenuOpen]);
 
   const isFpga = activeWorkspace === 'fpga_development';
   const busyDrive = (isFpga ? isDriveSyncing : isExternalDriveSyncing) || driveSync.status === 'syncing';
@@ -162,7 +186,7 @@ export const WorkbenchTopBar: React.FC<WorkbenchTopBarProps> = ({
   const activityPct = activity ? Math.max(0, Math.min(100, Math.round(activity.progress))) : 0;
 
   return (
-    <header className="relative h-14 shrink-0 bg-[#080d18] border-b border-[#1b2438] px-2 sm:px-4 flex items-center justify-between gap-1 sm:gap-3 select-none z-20 overflow-hidden">
+    <header className="relative h-14 shrink-0 bg-[#080d18] border-b border-[#1b2438] px-2 sm:px-4 flex items-center justify-between gap-1 sm:gap-3 select-none z-20 overflow-visible">
       {/* Left: Burger Config Toggle, Brand & Unified Workspace > Inner Tab Breadcrumb */}
       <div className="flex items-center gap-1 sm:gap-3 min-w-0">
         {showSidebarToggle && (
@@ -289,41 +313,91 @@ export const WorkbenchTopBar: React.FC<WorkbenchTopBarProps> = ({
           <Save size={15} />
         </button>
 
-        <button
-          type="button"
-          data-testid="topbar-save-drive-btn"
-          onClick={handleDriveClick}
-          disabled={busyDrive}
-          aria-label="Save to Google Drive"
-          title={
-            authStatus === 'signed_in'
-              ? `Save to Google Drive (${authUser?.email || 'Engineering Karnal'})`
-              : 'Connect & Save to Google Drive'
-          }
-          className="w-10 h-10 md:w-8 md:h-8 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 hover:border-sky-300/60 text-sky-300 hover:text-sky-200 flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-60"
-        >
-          {busyDrive ? <Loader2 size={15} className="animate-spin" /> : <HardDrive size={15} />}
-        </button>
+        <div ref={actionsMenuRef} className="relative shrink-0">
+          <button
+            type="button"
+            data-testid="topbar-more-actions-btn"
+            aria-label="More project actions"
+            aria-expanded={actionsMenuOpen}
+            title="More project actions (Drive, Import, Export)"
+            onClick={() => setActionsMenuOpen((prev) => !prev)}
+            className={`w-10 h-10 md:w-8 md:h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+              actionsMenuOpen
+                ? 'bg-[#162038] border-sky-400/45 text-white'
+                : 'bg-[#0f1626] hover:bg-[#17223a] border-[#1f2a42] hover:border-[#334668] text-slate-300 hover:text-white'
+            }`}
+          >
+            {busyDrive ? <Loader2 size={15} className="animate-spin text-sky-300" /> : <MoreVertical size={15} />}
+          </button>
 
-        <button
-          type="button"
-          onClick={handleImportClick}
-          aria-label="Import project"
-          title={`Import ${workspaceLabel} project (.json / .ssvision.json)`}
-          className="w-10 h-10 md:w-8 md:h-8 rounded-lg bg-[#0d1626] hover:bg-[#132138] border border-[#1e3148] hover:border-[#2c4b6e] text-[#2dd4bf] hover:text-teal-200 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-        >
-          <Upload size={15} />
-        </button>
+          {actionsMenuOpen && (
+            <div
+              role="menu"
+              data-testid="topbar-more-actions-menu"
+              className="absolute right-0 mt-1.5 w-52 rounded-xl bg-[#0b111e] border border-[#22304a] shadow-[0_14px_38px_rgba(0,0,0,0.65)] p-1.5 z-50 flex flex-col gap-0.5"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="topbar-save-drive-btn"
+                disabled={busyDrive}
+                onClick={() => {
+                  setActionsMenuOpen(false);
+                  handleDriveClick();
+                }}
+                className="w-full px-2.5 py-2 rounded-lg text-left text-[12px] font-medium text-sky-200 hover:bg-sky-500/15 flex items-center gap-2.5 cursor-pointer bg-transparent border-none disabled:opacity-50"
+              >
+                <HardDrive size={14} className="text-sky-400 shrink-0" />
+                <span>{authStatus === 'signed_in' ? 'Save to Google Drive' : 'Connect & Save to Drive'}</span>
+              </button>
 
-        <button
-          type="button"
-          onClick={handleExportClick}
-          aria-label="Download project JSON"
-          title={`Download / Export ${workspaceLabel} project (.ssvision.json)`}
-          className="w-10 h-10 md:w-8 md:h-8 rounded-lg bg-[#0f1728] hover:bg-[#17223a] border border-[#24324e] hover:border-[#374c74] text-[#38bdf8] hover:text-sky-200 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-        >
-          <Download size={15} />
-        </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActionsMenuOpen(false);
+                  handleImportClick();
+                }}
+                className="w-full px-2.5 py-2 rounded-lg text-left text-[12px] font-medium text-slate-200 hover:bg-slate-800/80 flex items-center gap-2.5 cursor-pointer bg-transparent border-none"
+              >
+                <Upload size={14} className="text-teal-400 shrink-0" />
+                <span>Import Project (.json)</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActionsMenuOpen(false);
+                  handleExportClick();
+                }}
+                className="w-full px-2.5 py-2 rounded-lg text-left text-[12px] font-medium text-slate-200 hover:bg-slate-800/80 flex items-center gap-2.5 cursor-pointer bg-transparent border-none"
+              >
+                <Download size={14} className="text-sky-400 shrink-0" />
+                <span>Export Project (.json)</span>
+              </button>
+
+              {!isFpga && onShareProject && (
+                <>
+                  <div className="my-1 h-px bg-[#1b2438]" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="topbar-share-link-btn"
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      onShareProject();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg text-left text-[12px] font-medium text-cyan-200 hover:bg-cyan-500/15 flex items-center gap-2.5 cursor-pointer bg-transparent border-none"
+                  >
+                    <Share2 size={14} className="text-cyan-400 shrink-0" />
+                    <span>Share Link</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
 
         <div className="h-5 w-px bg-[#1f2a42] mx-0.5 hidden sm:block" />
 

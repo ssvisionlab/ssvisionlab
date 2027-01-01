@@ -900,14 +900,70 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({ workspace, r
 
             {activeTab === 'repository' && (
               <>
-                {totalMatched === 0 && catalogState.status !== 'offline' && catalogState.status !== 'loading' ? (
+                {totalMatched === 0 && catalogState.status === 'loading' && (
+                  <div
+                    className="flex flex-col gap-3"
+                    data-testid="catalog-loading-section"
+                    aria-busy="true"
+                    aria-label="Loading component catalog"
+                  >
+                    {[0, 1, 2].map((sectionIdx) => (
+                      <div key={sectionIdx} className="flex flex-col gap-1.5 animate-pulse">
+                        <div className="h-3 w-20 rounded bg-[#162038] mx-1" />
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {[0, 1, 2, 3].map((cardIdx) => (
+                            <div
+                              key={cardIdx}
+                              className="h-16 rounded-lg border border-[#182235] bg-[#0d1424] p-2 flex flex-col items-center justify-center gap-2"
+                            >
+                              <div className="h-6 w-10 rounded bg-[#162038]" />
+                              <div className="h-2 w-14 rounded bg-[#162038]" />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {totalMatched === 0 && catalogState.status === 'offline' && (
+                  <div
+                    className="flex flex-col items-center justify-center text-center gap-3 rounded-lg border border-amber-500/30 bg-[#0d1424] p-4 my-1"
+                    data-testid="catalog-offline-section"
+                  >
+                    <WifiOff className="w-6 h-6 text-amber-400 shrink-0" />
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[11.5px] font-semibold text-amber-200">
+                        Catalog Unavailable
+                      </span>
+                      <span className="text-[10.5px] text-slate-400 leading-relaxed">
+                        {catalogState.lastError
+                          ? `Could not reach the catalog server (${catalogState.lastError}).`
+                          : 'Could not reach the catalog server. Check your connection and try again.'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="catalog-retry-btn"
+                      onClick={() => void retryLoadCatalog(registry)}
+                      className="w-full h-8 px-3 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                {totalMatched === 0 && catalogState.status !== 'offline' && catalogState.status !== 'loading' && (
                   <div className="flex flex-col items-center justify-center p-6 text-center select-none">
                     <Info className="w-6 h-6 text-slate-600 mb-2" />
                     <span className="text-[11px] text-slate-500">
                       No components available.
                     </span>
                   </div>
-                ) : (
+                )}
+
+                {totalMatched > 0 &&
                   categories.map(cat => (
                     <CategorySection
                       key={cat.id}
@@ -920,45 +976,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({ workspace, r
                       favorites={favorites}
                       onToggleFavorite={toggleFavorite}
                     />
-                  ))
-                )}
-
-                {catalogState.count === 0 && catalogState.status === 'offline' && (
-                  <div
-                    className="flex flex-col gap-1.5"
-                    data-testid="catalog-offline-section"
-                  >
-                    <div className="px-1 py-0.5 text-[9.5px] font-bold text-slate-400 uppercase tracking-[0.08em]">
-                      ICs
-                    </div>
-                    <div className="rounded-lg border border-amber-500/30 bg-[#0d1424] p-3 flex flex-col gap-2">
-                      <div className="flex items-center gap-2 text-amber-300 text-[11px] font-semibold">
-                        <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                        <span>Backend Offline — Retry</span>
-                      </div>
-                      <button
-                        type="button"
-                        data-testid="catalog-retry-btn"
-                        onClick={() => void retryLoadCatalog(registry)}
-                        className="w-full h-7 px-2.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 text-[10.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <RefreshCw className="w-3 h-3" />
-                        Retry
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {catalogState.count === 0 && catalogState.status === 'loading' && (
-                  <div className="flex flex-col gap-1.5" data-testid="catalog-loading-section">
-                    <div className="px-1 py-0.5 text-[9.5px] font-bold text-slate-400 uppercase tracking-[0.08em]">
-                      ICs
-                    </div>
-                    <div className="rounded-lg border border-[#1d2840] bg-[#0d1424] px-3 py-2.5 text-[11px] text-slate-400">
-                      Loading IC catalog...
-                    </div>
-                  </div>
-                )}
+                  ))}
               </>
             )}
           </>

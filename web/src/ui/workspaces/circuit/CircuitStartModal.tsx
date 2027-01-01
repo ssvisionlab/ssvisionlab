@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FolderPlus, FolderOpen, ArrowLeft, Cpu } from 'lucide-react';
 import { isDuplicateProjectName } from '../../../core/utils/projectFileTransfer';
 
@@ -22,6 +22,12 @@ export const CircuitStartModal: React.FC<CircuitStartModalProps> = ({
   onGoHome,
 }) => {
   const [name, setName] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setName('');
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

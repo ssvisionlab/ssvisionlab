@@ -14,6 +14,10 @@ import {
   Check,
   ArrowRight,
   FileText,
+  Lock,
+  Loader2,
+  HardDrive,
+  Upload,
 } from 'lucide-react';
 import type { WorkspaceFamily } from '../../../core/services/workspaceRouting';
 import type { CircuitVerificationStatus } from '../../../electronics/electrical/circuitVerification';
@@ -40,6 +44,7 @@ export interface WorkspaceOverviewSavedProject {
   id: string;
   name: string;
   subtitle: string;
+  source?: 'drive' | 'local';
 }
 
 export interface WorkspaceOverviewProps {
@@ -52,8 +57,12 @@ export interface WorkspaceOverviewProps {
   firmwareFileCount?: number;
   loadedFiles?: WorkspaceOverviewFileItem[];
   savedProjects?: WorkspaceOverviewSavedProject[];
-  onOpenSavedProject?: (id: string) => void;
+  isLoadingSavedProjects?: boolean;
+  isDriveConnected?: boolean;
+  onOpenSavedProject?: (id: string, source?: 'drive' | 'local') => void;
+  onImportProject?: () => void;
   verificationStatus: CircuitVerificationStatus;
+  hasActiveProject?: boolean;
   isSimulating: boolean;
   onSelectTab: (tabView: string) => void;
   onVerifyDesign: () => boolean | void;
@@ -85,8 +94,12 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
   firmwareFileCount = 0,
   loadedFiles = [],
   savedProjects = [],
+  isLoadingSavedProjects = false,
+  isDriveConnected = false,
   onOpenSavedProject,
+  onImportProject,
   verificationStatus,
+  hasActiveProject,
   isSimulating,
   onSelectTab,
   onVerifyDesign,
@@ -94,10 +107,23 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
   onOpenProject,
   onPrimaryAction,
 }) => {
+  const savedSectionRef = React.useRef<HTMLElement>(null);
+  const [highlightSavedSection, setHighlightSavedSection] = React.useState(false);
+  const [showSavedEmptyState, setShowSavedEmptyState] = React.useState(false);
   const isMcu = workspaceFamily === 'microcontroller';
   const isDefaultName = !projectName || projectName === 'Untitled Project';
   const hasLoadedProject =
-    !isDefaultName || componentCount > 0 || wireCount > 0 || loadedFiles.length > 0;
+    hasActiveProject !== undefined
+      ? hasActiveProject
+      : !isDefaultName || componentCount > 0 || wireCount > 0;
+
+  const focusSavedProjectsInline = () => {
+    setShowSavedEmptyState(true);
+    setHighlightSavedSection(true);
+    onOpenProject();
+    savedSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    window.setTimeout(() => setHighlightSavedSection(false), 1200);
+  };
   const verificationLabel =
     verificationStatus === 'verified'
       ? 'Verified'
@@ -189,26 +215,10 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
           id: 'logic',
           stepNumber: 3,
           title: 'Live Simulation',
-          subtitle: componentCount === 0
-            ? 'Add parts in the schematic to begin'
-            : verificationStatus === 'verified'
-              ? isSimulating ? 'Simulation running' : 'Interactive probes & loads'
-              : 'Circuit rules are checked on entry',
-          status: componentCount === 0
-            ? 'pending'
-            : verificationStatus === 'verified'
-              ? 'ready'
-              : verificationStatus === 'failed'
-                ? 'failed'
-                : 'pending',
-          statusLabel: componentCount === 0
-            ? 'Add Parts'
-            : isSimulating
-              ? 'Running'
-              : verificationStatus === 'verified'
-                ? 'Ready'
-                : 'Verify & Run',
-          targetTab: componentCount === 0 ? 'schematic' : 'logic',
+          subtitle: isSimulating ? 'Simulation running' : 'Interactive probes & loads',
+          status: verificationStatus === 'verified' ? 'ready' : 'pending',
+          statusLabel: isSimulating ? 'Running' : verificationStatus === 'verified' ? 'Ready' : 'Locked',
+          targetTab: verificationStatus === 'verified' ? 'logic' : 'schematic',
         },
         {
           id: 'analysis',
@@ -276,63 +286,70 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
               <>
                 <button
                   type="button"
-                  onClick={onOpenProject}
+                  onClick={focusSavedProjectsInline}
                   className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-[#0e1525] hover:bg-[#162038] border-[#23304c] hover:border-[#34466c] text-slate-200"
                 >
                   <FolderOpen size={14} className="text-slate-300" />
                   <span>Switch Project</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={onPrimaryAction}
-                  className={`h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    isMcu
-                      ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-100'
-                      : 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-100'
-                  }`}
-                >
-                  {isMcu ? (
-                    <>
-                      <span>Continue to Bench</span>
-                      <ArrowRight size={14} className="text-amber-300" />
-                    </>
-                  ) : (
-                    <>
-                      <Play size={14} className="text-emerald-300" />
-                      <span>{verificationStatus === 'verified' ? 'Start Simulation' : 'Verify & Start Simulation'}</span>
-                    </>
-                  )}
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={onCreateProject}
-                  className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-[#0e1525] hover:bg-[#162038] border-[#23304c] hover:border-[#34466c] text-slate-100"
-                >
-                  <Plus size={14} className={isMcu ? 'text-amber-300' : 'text-cyan-300'} />
-                  <span>Create / Open Project</span>
-                </button>
-
-                {isMcu && (
+                {!isMcu && verificationStatus !== 'verified' ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('schematic')}
+                    className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-400/50 text-cyan-100"
+                  >
+                    <span>Continue to Design</span>
+                    <ArrowRight size={14} className="text-cyan-300" />
+                  </button>
+                ) : (
                   <button
                     type="button"
                     onClick={onPrimaryAction}
-                    className="h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-100"
+                    className={`h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      isMcu
+                        ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-100'
+                        : 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-100'
+                    }`}
                   >
-                    <Play size={14} className="text-amber-300" />
-                    <span>Open Digital Twin</span>
+                    {isMcu ? (
+                      <>
+                        <span>Continue to Bench</span>
+                        <ArrowRight size={14} className="text-amber-300" />
+                      </>
+                    ) : (
+                      <>
+                        <Play size={14} className="text-emerald-300" />
+                        <span>Start Simulation</span>
+                      </>
+                    )}
                   </button>
                 )}
               </>
+            ) : (
+              <button
+                type="button"
+                onClick={onCreateProject}
+                className={`h-10 px-4 rounded-xl border text-[11px] font-bold uppercase tracking-[0.08em] flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isMcu
+                    ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-100'
+                    : 'bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-400/50 text-cyan-100'
+                }`}
+              >
+                <Plus size={14} className={isMcu ? 'text-amber-300' : 'text-cyan-300'} />
+                <span>Create Project</span>
+              </button>
             )}
           </div>
         </section>
 
         {/* Loaded Files & Saved Projects Card */}
-        <section className="rounded-2xl bg-[#0b111f] border border-[#1d2942] p-5 flex flex-col gap-4">
+        <section
+          ref={savedSectionRef}
+          className={`rounded-2xl bg-[#0b111f] border p-5 flex flex-col gap-4 transition-colors ${
+            highlightSavedSection ? 'border-sky-400/65' : 'border-[#1d2942]'
+          }`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <FolderOpen size={16} className="text-sky-400 shrink-0" />
@@ -343,34 +360,39 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
                 <span className="text-[12px] text-slate-400 truncate">
                   {hasLoadedProject
                     ? 'Click any loaded file below to open it directly, or switch to another saved project.'
-                    : isMcu
-                      ? 'Open or create a project to access its firmware and simulation tools.'
-                      : 'Create a named schematic or open a saved circuit before verifying and simulating.'}
+                    : 'Create a named project or load a saved project below to unlock the design canvas and simulation.'}
                 </span>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
-              <button
-                type="button"
-                onClick={onCreateProject}
-                className="px-3.5 py-2 rounded-lg bg-[#141d33] hover:bg-[#1d2947] border border-[#2a3b61] text-[11.5px] font-semibold text-slate-100 cursor-pointer flex items-center gap-1.5"
-              >
-                <Plus size={13} />
-                <span>New Project</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenProject}
-                className="px-3.5 py-2 rounded-lg bg-[#0e1526] hover:bg-[#17233d] border border-[#23314f] text-[11.5px] font-semibold text-slate-200 cursor-pointer flex items-center gap-1.5"
-              >
-                <FolderOpen size={13} className="text-sky-400" />
-                <span>Load Saved</span>
-              </button>
+              {hasLoadedProject ? (
+                <button
+                  type="button"
+                  onClick={onCreateProject}
+                  className="px-3.5 py-2 rounded-lg bg-[#141d33] hover:bg-[#1d2947] border border-[#2a3b61] text-[11.5px] font-semibold text-slate-100 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Plus size={13} />
+                  <span>New Project</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={focusSavedProjectsInline}
+                  className="px-3.5 py-2 rounded-lg bg-[#0e1526] hover:bg-[#17233d] border border-[#23314f] text-[11.5px] font-semibold text-slate-200 cursor-pointer flex items-center gap-1.5"
+                >
+                  {isLoadingSavedProjects ? (
+                    <Loader2 size={13} className="animate-spin text-sky-400" />
+                  ) : (
+                    <FolderOpen size={13} className="text-sky-400" />
+                  )}
+                  <span>{isLoadingSavedProjects ? 'Loading...' : 'Load Saved'}</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {loadedFiles.length > 0 && (
+          {hasLoadedProject && loadedFiles.length > 0 && (
             <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[1020px]:grid-cols-3 gap-2.5">
               {loadedFiles.map((file) => (
                 <button
@@ -405,53 +427,91 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
             </div>
           )}
 
-          {savedProjects.length > 0 && (
-            <div className="flex flex-col gap-2 pt-3 border-t border-[#182235]">
-              <span className="text-[10px] font-bold uppercase tracking-[0.09em] text-slate-400">
-                Saved in This Browser
-              </span>
-              <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[1020px]:grid-cols-3 gap-2.5">
-                {savedProjects.slice(0, 6).map((item) => {
-                  const isCurrent =
-                    Boolean(projectName) &&
-                    item.name.trim().toLowerCase() === projectName.trim().toLowerCase();
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        if (isCurrent) {
-                          onSelectTab(forwardTab);
-                        } else {
-                          onOpenSavedProject?.(item.id);
-                        }
-                      }}
-                      className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-pointer min-w-0 ${
-                        isCurrent
-                          ? 'bg-[#122036] border-emerald-400/50 text-white'
-                          : 'bg-[#0e1526] hover:bg-[#131d34] border-[#1f2c48] hover:border-sky-400/40 text-slate-200'
-                      }`}
-                    >
-                      <div className="flex flex-col min-w-0">
-                        <span className="text-[12px] font-semibold truncate">{item.name}</span>
-                        <span className="text-[10.5px] font-mono text-slate-400 truncate">
-                          {item.subtitle}
-                        </span>
-                      </div>
-                      {isCurrent ? (
-                        <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.07em] text-emerald-300 shrink-0">
-                          Continue
-                          <ArrowRight size={10} />
-                        </span>
-                      ) : (
-                        <span className="text-[9.5px] font-bold uppercase tracking-[0.07em] text-sky-300 shrink-0">
-                          Load
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+          {(isDriveConnected || savedProjects.length > 0 || isLoadingSavedProjects || showSavedEmptyState) && (
+            <div className="flex flex-col gap-2.5 pt-3 border-t border-[#182235]">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[10px] font-bold uppercase tracking-[0.09em] text-slate-400">
+                  {isDriveConnected ? 'Saved Projects (Drive & Local)' : 'Saved in This Browser'}
+                </span>
+                {onImportProject && (
+                  <button
+                    type="button"
+                    onClick={onImportProject}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 hover:text-cyan-300 bg-transparent border-none cursor-pointer transition-colors"
+                  >
+                    <Upload size={11} />
+                    <span>Import File</span>
+                  </button>
+                )}
               </div>
+
+              {isLoadingSavedProjects && savedProjects.length === 0 ? (
+                <div className="flex items-center gap-2 text-[12px] text-slate-400 py-2">
+                  <Loader2 size={14} className="animate-spin text-sky-400" />
+                  <span>Loading saved projects...</span>
+                </div>
+              ) : savedProjects.length === 0 ? (
+                <div className="text-[12px] text-slate-400 py-1">
+                  No saved projects found yet. Create a project or import a file.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[1020px]:grid-cols-3 gap-2.5">
+                  {savedProjects.map((item) => {
+                    const isCurrent =
+                      hasLoadedProject &&
+                      Boolean(projectName) &&
+                      item.name.trim().toLowerCase() === projectName.trim().toLowerCase();
+                    const isDrive = item.source === 'drive';
+                    return (
+                      <button
+                        key={`${item.source ?? 'local'}-${item.id}`}
+                        type="button"
+                        onClick={() => {
+                          if (isCurrent) {
+                            onSelectTab(forwardTab);
+                          } else {
+                            onOpenSavedProject?.(item.id, item.source);
+                          }
+                        }}
+                        className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition-colors cursor-pointer min-w-0 ${
+                          isCurrent
+                            ? 'bg-[#122036] border-emerald-400/50 text-white'
+                            : 'bg-[#0e1526] hover:bg-[#131d34] border-[#1f2c48] hover:border-sky-400/40 text-slate-200'
+                        }`}
+                      >
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-[12px] font-semibold truncate">{item.name}</span>
+                            {isDrive ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-[9px] font-bold uppercase tracking-[0.06em] text-sky-300 shrink-0">
+                                <HardDrive size={9} />
+                                Drive
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[9px] font-bold uppercase tracking-[0.06em] text-slate-400 shrink-0">
+                                Local
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10.5px] font-mono text-slate-400 truncate">
+                            {item.subtitle}
+                          </span>
+                        </div>
+                        {isCurrent ? (
+                          <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.07em] text-emerald-300 shrink-0">
+                            Continue
+                            <ArrowRight size={10} />
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-md border border-sky-400/35 bg-sky-500/10 text-[9.5px] font-bold uppercase tracking-[0.07em] text-sky-300 shrink-0">
+                            Open
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -531,55 +591,79 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 @[600px]:grid-cols-2 @[1220px]:grid-cols-4 gap-4">
-            {steps.map((step, index) => (
-              <button
-                key={step.id}
-                type="button"
-                onClick={() => {
-                  if (step.targetTab === '__verify__') {
-                    onVerifyDesign();
-                  } else {
-                    onSelectTab(step.targetTab);
-                  }
-                }}
-                className="group text-left rounded-xl bg-[#0e1526] hover:bg-[#131d34] border border-[#1f2c48] hover:border-sky-400/50 px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer min-w-0"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className={`w-8 h-8 rounded-full border flex items-center justify-center text-[11px] font-mono font-bold shrink-0 ${getStepBadgeTone(
-                      index
-                    )}`}
-                  >
-                    {step.stepNumber}
+            {steps.map((step, index) => {
+              const isStepLocked = !hasLoadedProject;
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  data-step-locked={isStepLocked ? 'true' : undefined}
+                  title={isStepLocked ? 'Create or load a project first' : undefined}
+                  onClick={() => {
+                    if (isStepLocked) {
+                      onCreateProject();
+                      return;
+                    }
+                    if (step.targetTab === '__verify__') {
+                      onVerifyDesign();
+                    } else {
+                      onSelectTab(step.targetTab);
+                    }
+                  }}
+                  className={`group text-left rounded-xl border px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer min-w-0 ${
+                    isStepLocked
+                      ? 'bg-[#0a101d] border-[#182235] opacity-75 hover:border-amber-400/45'
+                      : 'bg-[#0e1526] hover:bg-[#131d34] border-[#1f2c48] hover:border-sky-400/50'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-full border flex items-center justify-center text-[11px] font-mono font-bold shrink-0 ${
+                        isStepLocked
+                          ? 'bg-[#0f172a] text-slate-500 border-[#24324a]'
+                          : getStepBadgeTone(index)
+                      }`}
+                    >
+                      {isStepLocked ? <Lock size={12} /> : step.stepNumber}
+                    </div>
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span
+                        className={`text-[12.5px] font-bold truncate ${
+                          isStepLocked ? 'text-slate-400 group-hover:text-slate-200' : 'text-white group-hover:text-sky-100'
+                        }`}
+                      >
+                        {step.title}
+                      </span>
+                      <span className="text-[11px] text-slate-500 truncate">
+                        {isStepLocked ? 'Create or load a project first' : step.subtitle}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-[12.5px] font-bold text-white group-hover:text-sky-100 truncate">
-                      {step.title}
-                    </span>
-                    <span className="text-[11px] text-slate-400 truncate">
-                      {step.subtitle}
-                    </span>
-                  </div>
-                </div>
 
-                {step.status === 'ready' ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.06em] text-emerald-400 uppercase whitespace-nowrap shrink-0">
-                    <Check size={11} strokeWidth={2.5} />
-                    {step.statusLabel}
-                  </span>
-                ) : step.status === 'failed' ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.06em] text-rose-400 uppercase whitespace-nowrap shrink-0">
-                    <AlertCircle size={11} />
-                    {step.statusLabel}
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 text-[10px] font-bold tracking-[0.06em] text-slate-400 uppercase whitespace-nowrap shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
-                    {step.statusLabel}
-                  </span>
-                )}
-              </button>
-            ))}
+                  {isStepLocked ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.06em] text-amber-300/80 uppercase whitespace-nowrap shrink-0">
+                      <Lock size={10} />
+                      Locked
+                    </span>
+                  ) : step.status === 'ready' ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.06em] text-emerald-400 uppercase whitespace-nowrap shrink-0">
+                      <Check size={11} strokeWidth={2.5} />
+                      {step.statusLabel}
+                    </span>
+                  ) : step.status === 'failed' ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.06em] text-rose-400 uppercase whitespace-nowrap shrink-0">
+                      <AlertCircle size={11} />
+                      {step.statusLabel}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold tracking-[0.06em] text-slate-400 uppercase whitespace-nowrap shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
+                      {step.statusLabel}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </section>
       </div>

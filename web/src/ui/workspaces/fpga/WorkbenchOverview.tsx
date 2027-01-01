@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Plus,
   ArrowRight,
+  Lock,
 } from 'lucide-react';
 import { useFPGAContext } from './FPGAWorkbenchContext';
 import { usePerspectiveStore } from '../../../core/state/usePerspectiveStore';
@@ -89,10 +90,23 @@ export const WorkbenchOverview: React.FC = () => {
     savedProjects,
     isDriveLoading,
     switchProject,
+    showToast,
   } = useFPGAContext();
   const { setActivePerspective, setActiveCanvasView } = usePerspectiveStore();
 
+  const isDefaultPlaceholder =
+    !project ||
+    (activeProjectSource !== 'drive' &&
+      project.id === 'fpga_default_basys3' &&
+      project.name === 'Untitled Project');
+  const isProjectReady = !isDefaultPlaceholder;
+
   const openEditorForFile = (filePath?: string) => {
+    if (!isProjectReady) {
+      showToast('Create or load a project in Overview first.', 'warning');
+      openProjectsHub();
+      return;
+    }
     if (filePath && project?.files?.[filePath]) {
       setProject((prev) => {
         if (!prev) return prev;
@@ -111,12 +125,6 @@ export const WorkbenchOverview: React.FC = () => {
   const metrics = computeDashboardMetrics(project, flowStates);
   const flowSteps = deriveFlowSteps(project, flowStates, projectMeta);
 
-  const isDefaultPlaceholder =
-    !project ||
-    (activeProjectSource !== 'drive' &&
-      project.id === 'fpga_default_basys3' &&
-      project.name === 'Untitled Project');
-  const isProjectReady = !isDefaultPlaceholder;
   const isWorkspaceOperationActive =
     isAutoFlowRunning || activeJob.status === 'running' || isDriveSyncing;
 
@@ -469,40 +477,67 @@ export const WorkbenchOverview: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 @[600px]:grid-cols-2 @[1220px]:grid-cols-4 gap-4">
-            {flowSteps.map((step, index) => (
-              <button
-                key={step.id}
-                type="button"
-                onClick={() => {
-                  setActivePerspective(step.targetPerspective);
-                  setActiveCanvasView(step.targetView);
-                }}
-                className="group text-left rounded-xl bg-[#0e1526] hover:bg-[#131d34] border border-[#1f2c48] hover:border-indigo-400/50 px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer min-w-0"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className={`w-8 h-8 rounded-full border flex items-center justify-center text-[11px] font-mono font-bold shrink-0 ${getStepBadgeTone(
-                      index
-                    )}`}
-                  >
-                    {step.stepNumber}
+            {flowSteps.map((step, index) => {
+              const isStepLocked = !isProjectReady;
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  data-step-locked={isStepLocked ? 'true' : undefined}
+                  title={isStepLocked ? 'Create or open a project first' : undefined}
+                  onClick={() => {
+                    if (isStepLocked) {
+                      showToast('Create or load a project in Overview first.', 'warning');
+                      openProjectsHub();
+                      return;
+                    }
+                    setActivePerspective(step.targetPerspective);
+                    setActiveCanvasView(step.targetView);
+                  }}
+                  className={`group text-left rounded-xl border px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer min-w-0 ${
+                    isStepLocked
+                      ? 'bg-[#0a101d] border-[#182235] opacity-75 hover:border-amber-400/45'
+                      : 'bg-[#0e1526] hover:bg-[#131d34] border-[#1f2c48] hover:border-indigo-400/50'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-full border flex items-center justify-center text-[11px] font-mono font-bold shrink-0 ${
+                        isStepLocked
+                          ? 'bg-[#0f172a] text-slate-500 border-[#24324a]'
+                          : getStepBadgeTone(index)
+                      }`}
+                    >
+                      {isStepLocked ? <Lock size={12} /> : step.stepNumber}
+                    </div>
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span
+                        className={`text-[12.5px] font-bold truncate ${
+                          isStepLocked ? 'text-slate-400 group-hover:text-slate-200' : 'text-white group-hover:text-indigo-100'
+                        }`}
+                      >
+                        {step.title}
+                      </span>
+                      <span className="text-[11px] text-slate-500 truncate">
+                        {isStepLocked ? 'Create or open a project first' : step.subtitle}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-[12.5px] font-bold text-white group-hover:text-indigo-100 truncate">
-                      {step.title}
-                    </span>
-                    <span className="text-[11px] text-slate-400 truncate">
-                      {step.subtitle}
-                    </span>
-                  </div>
-                </div>
 
-                {renderStepStatus(step.status, step.statusLabel)}
-              </button>
-            ))}
+                  {isStepLocked ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.06em] text-amber-300/80 uppercase whitespace-nowrap shrink-0">
+                      <Lock size={10} />
+                      Locked
+                    </span>
+                  ) : (
+                    renderStepStatus(step.status, step.statusLabel)
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          {latestFlowError && (
+          {latestFlowError && isProjectReady && (
             <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 flex items-center justify-between gap-3 text-[12px] text-rose-200">
               <div className="flex items-center gap-2 min-w-0">
                 <AlertTriangle size={14} className="text-rose-400 shrink-0" />
@@ -510,10 +545,7 @@ export const WorkbenchOverview: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setActivePerspective('hdl');
-                  setActiveCanvasView('monaco');
-                }}
+                onClick={() => openEditorForFile(project?.activeFilePath || undefined)}
                 className="text-[11px] font-bold text-rose-300 hover:text-white underline whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-none"
               >
                 Open RTL Editor
