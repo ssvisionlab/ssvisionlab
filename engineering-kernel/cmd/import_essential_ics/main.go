@@ -460,12 +460,12 @@ func makeQuad2In74HC(id, part, name, gateSlug string) essentialEntry {
 
 func makeRegulator(id, pdfSlug, part, name, desc string, vRef float64) essentialEntry {
 	ports := []icimport.ManifestPort{
-		p("IN", "in", "left", 0, 1), p("ADJ_GND", "inout", "bottom", 0, 2), p("OUT", "out", "right", 0, 3),
+		p("IN", "in", "left", 0, 1), p("GND", "inout", "bottom", 0, 2), p("OUT", "out", "right", 0, 3),
 	}
 	comps := addPortsForManifest(ports)
 	comps = append(comps,
 		prim("DZ1", "zener_diode", 180, 240, map[string]any{"vz": vRef}),
-		sub("EA1", "lm741_opamp", 300, 160, map[string]string{"IN+": "V_REF", "IN-": "V_FB", "V+": "IN", "V-": "ADJ_GND", "OUT": "V_DRV"}),
+		sub("EA1", "lm741_opamp", 300, 160, map[string]string{"IN+": "V_REF", "IN-": "V_FB", "V+": "IN", "V-": "GND", "OUT": "V_DRV"}),
 		prim("Q_PASS", "bjt_npn", 440, 120, map[string]any{"active": true}),
 		prim("R_FB1", "resistor", 440, 220, map[string]any{"resistance": 1000.0}),
 		prim("R_FB2", "resistor", 440, 320, map[string]any{"resistance": 2200.0}),
@@ -473,9 +473,9 @@ func makeRegulator(id, pdfSlug, part, name, desc string, vRef float64) essential
 	wires := []map[string]any{
 		ew("w_in_vp", "p_IN", "1", "EA1", "V+"),
 		ew("w_in_q", "p_IN", "1", "Q_PASS", "C"),
-		ew("w_gnd_dz", "p_ADJ_GND", "1", "DZ1", "A"),
-		ew("w_gnd_ea", "p_ADJ_GND", "1", "EA1", "V-"),
-		ew("w_gnd_fb2", "p_ADJ_GND", "1", "R_FB2", "2"),
+		ew("w_gnd_dz", "p_GND", "1", "DZ1", "A"),
+		ew("w_gnd_ea", "p_GND", "1", "EA1", "V-"),
+		ew("w_gnd_fb2", "p_GND", "1", "R_FB2", "2"),
 		ew("w_ref", "DZ1", "K", "EA1", "IN+"),
 		ew("w_drv", "EA1", "OUT", "Q_PASS", "B"),
 		ew("w_out", "Q_PASS", "E", "p_OUT", "1"),
@@ -494,7 +494,7 @@ func makeRegulator(id, pdfSlug, part, name, desc string, vRef float64) essential
 			Physical: icimport.PhysicalSpec{
 				Package: "TO-220", PinCount: 3,
 				PinMap: []icimport.PinMapping{
-					pm(1, "IN", "IN", "power"), pm(2, "ADJ_GND", "GND/ADJ", "ground"), pm(3, "OUT", "OUT", "output"),
+					pm(1, "IN", "IN", "power"), pm(2, "GND", "GND", "ground"), pm(3, "OUT", "OUT", "output"),
 				},
 			},
 			Limits: icimport.LimitsSpec{VccMin: 7, VccMax: 35, MaxPinCurrentMa: 1500, MaxPowerMw: 15000},
