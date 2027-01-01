@@ -11,7 +11,7 @@ import { normalizeSymbolSvgMarkup } from '../editor/workspace/schematicTheme';
 import { buildPhysicalComponentSvg } from '../core/services/render/physicalComponentSvg';
 import type { SimulateResponsePayload } from '../core/api/simulateClient';
 import type { LabDut, LabFault } from './labTestBenchBuilder';
-import { getLabVisualFamily, resolveLabLedState } from './labDutVisualModel';
+import { buildLabWireAppearanceSvg, getLabVisualFamily, resolveLabLedState } from './labDutVisualModel';
 
 interface LabDutAppearanceProps {
   dut: LabDut;
@@ -37,7 +37,13 @@ function buildRenderModel(
   result: SimulateResponsePayload | null,
 ): { schematicSvg: string; physicalSvg: string } {
   const family = getLabVisualFamily(dut);
-  const inferredRenderType = family === 'ic' ? 'ic_box' : family === 'wire' ? 'generic_symbol' : dut.id;
+  if (family === 'wire') {
+    return {
+      schematicSvg: buildLabWireAppearanceSvg(properties, fault, 'schematic'),
+      physicalSvg: buildLabWireAppearanceSvg(properties, fault, 'physical'),
+    };
+  }
+  const inferredRenderType = family === 'ic' ? 'ic_box' : dut.id;
   const schematic = normalizeCatalogSchematicMeta({
     id: dut.id,
     displayName: dut.displayName,
@@ -170,7 +176,7 @@ export function LabDutAppearance({ dut, properties, fault, result }: LabDutAppea
         </div>
       )}
       <p className="mb-0 mt-2 text-[10px] text-slate-500">
-        Uses the same catalog schematic and physical renderer as the circuit workspace. Property edits update the preview; solver state updates after Run Test.
+        Reuses the circuit workspace renderers for components; wire is shown as a conductor, with appearance tied to its properties. Solver state updates after Run Test.
       </p>
       {propertySummary && <p className="mb-0 mt-1 break-words font-mono text-[10px] text-slate-400">{propertySummary}</p>}
     </section>

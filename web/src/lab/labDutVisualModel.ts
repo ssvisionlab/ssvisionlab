@@ -7,6 +7,50 @@ export interface LabLedState {
   currentMa: number | null;
 }
 
+export function buildLabWireAppearanceSvg(
+  properties: Record<string, unknown>,
+  fault: LabFault,
+  view: 'schematic' | 'physical',
+): string {
+  const rawAwg = Number(properties.awg ?? 22);
+  const awg = Number.isFinite(rawAwg) ? Math.min(36, Math.max(10, rawAwg)) : 22;
+  const thickness = Math.max(3, 12 - (awg - 10) * 0.36);
+  const requestedMaterial = String(properties.material ?? 'copper').toLowerCase();
+  const conductorColor: Record<string, string> = {
+    silver: '#E2E8F0',
+    copper: '#C77B36',
+    tinned_copper: '#CBD5E1',
+    aluminum: '#AEB8C4',
+    brass: '#C9A34E',
+    steel: '#8E9AA8',
+    nichrome: '#9A8170',
+  };
+  const material = Object.hasOwn(conductorColor, requestedMaterial) ? requestedMaterial : 'copper';
+  const metal = conductorColor[material] || conductorColor.copper;
+  const rawLength = Number(properties.lengthMeters ?? 1);
+  const lengthMeters = Number.isFinite(rawLength) && rawLength > 0 ? rawLength : 1;
+  const broken = fault === 'open';
+  const corroded = fault === 'corroded';
+  const parts = broken
+    ? [[42, 144], [176, 278]]
+    : [[42, 278]];
+  const renderedWire = parts.map(([start, end]) =>
+    view === 'schematic'
+      ? `<line x1="${start}" y1="55" x2="${end}" y2="55" stroke="${broken ? '#CBD5E1' : metal}" stroke-width="4" stroke-linecap="round"/>`
+      : `<line x1="${start}" y1="55" x2="${end}" y2="55" stroke="#334155" stroke-width="${thickness + 3}" stroke-linecap="round"/><line x1="${start}" y1="54" x2="${end}" y2="54" stroke="${metal}" stroke-width="${thickness}" stroke-linecap="round"/><line x1="${start}" y1="52.5" x2="${end}" y2="52.5" stroke="#FFFFFF" stroke-opacity=".35" stroke-width="1" stroke-linecap="round"/>`
+  ).join('');
+  const terminalColor = corroded ? '#8A6A3F' : metal;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 110" width="320" height="110" role="img">
+    ${renderedWire}
+    <circle cx="42" cy="55" r="5" fill="${terminalColor}" stroke="#E2E8F0" stroke-width="1.5"/>
+    <circle cx="278" cy="55" r="5" fill="${terminalColor}" stroke="#E2E8F0" stroke-width="1.5"/>
+    ${broken ? '<path d="M151 45l8 8-7 5 8 7" fill="none" stroke="#F87171" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>' : ''}
+    <text x="42" y="82" text-anchor="middle" fill="#94A3B8" font-size="9" font-family="ui-monospace, monospace">A</text>
+    <text x="278" y="82" text-anchor="middle" fill="#94A3B8" font-size="9" font-family="ui-monospace, monospace">B</text>
+    ${view === 'physical' ? `<text x="160" y="25" text-anchor="middle" fill="#CBD5E1" font-size="9" font-family="ui-monospace, monospace">${Math.round(awg)} AWG · ${material.replaceAll('_', ' ').toUpperCase()}</text><text x="160" y="101" text-anchor="middle" fill="#64748B" font-size="8" font-family="ui-monospace, monospace">${Number(lengthMeters.toFixed(3))} m</text>` : ''}
+  </svg>`;
+}
+
 export function resolveLabLedState(
   result: SimulateResponsePayload | null,
   fault: LabFault,

@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SimulateResponsePayload } from '../core/api/simulateClient';
-import { getLabVisualFamily, resolveLabLedState } from './labDutVisualModel';
+import { buildLabWireAppearanceSvg, getLabVisualFamily, resolveLabLedState } from './labDutVisualModel';
 
 describe('Component Lab visual model', () => {
   it('uses the editor component family for renderer selection', () => {
@@ -39,5 +39,17 @@ describe('Component Lab visual model', () => {
     } as SimulateResponsePayload;
     assert.deepEqual(resolveLabLedState(solved, 'none'), { on: true, broken: false, currentMa: 8 });
     assert.deepEqual(resolveLabLedState(solved, 'open'), { on: false, broken: true, currentMa: 8 });
+  });
+
+  it('renders a wire as a conductor and responds to gauge and open faults', () => {
+    const thinWire = buildLabWireAppearanceSvg({ awg: 36, material: 'nichrome', lengthMeters: 2 }, 'none', 'physical');
+    const thickWire = buildLabWireAppearanceSvg({ awg: 10, material: 'copper' }, 'none', 'physical');
+    const openWire = buildLabWireAppearanceSvg({ awg: 22 }, 'open', 'physical');
+
+    assert.match(thinWire, /36 AWG · NICHROME/);
+    assert.match(thinWire, /2 m/);
+    assert.doesNotMatch(thinWire, /WIRE \(/);
+    assert.match(thickWire, /stroke-width="12"/);
+    assert.match(openWire, /M151 45l8 8-7 5 8 7/);
   });
 });
