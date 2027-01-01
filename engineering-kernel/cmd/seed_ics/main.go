@@ -71,6 +71,7 @@ func main() {
 		if req.Slug == "" {
 			req.Slug = slugMap[req.DisplayName]
 		}
+		populateOfficialMetadata(&req)
 		lvl := levelMap[req.DisplayName]
 		// Match by canonical (author_id, slug) first, then fall back to display_name (and legacy CMOS names).
 		var existingID string
@@ -127,16 +128,26 @@ func main() {
 	}
 
 	if *cleanStale {
-		legacyNames := map[string]bool{"CMOS NOT": true, "CMOS NAND": true, "CMOS NOR": true}
+		staleNames := map[string]bool{
+			"CMOS NOT":                       true,
+			"CMOS NAND":                      true,
+			"CMOS NOR":                       true,
+			"CD4017B Decade Counter":         true,
+			"L293D Quadruple Half-H Driver":  true,
+			"SN74HC138 3-to-8 Decoder":       true,
+			"SN74HC151 8-to-1 Multiplexer":   true,
+			"SN74HC595 8-Bit Shift Register": true,
+		}
 		if items, err := store.List(ctx, "mine", "", officialAuthorID); err == nil {
 			for _, it := range items {
-				if keepIDs[it.ID] {
+				if staleNames[it.DisplayName] || it.Slug == "timer_555" || it.DisplayName == "555 Timer" {
+					if dErr := store.DeleteByID(ctx, it.ID); dErr == nil {
+						results = append(results, seedResult{it.DisplayName, "STALE", it.Visibility, false, "DELETED", it.ID})
+					}
 					continue
 				}
-				if legacyNames[it.DisplayName] {
-					if dErr := store.DeleteByID(ctx, it.ID); dErr == nil {
-						results = append(results, seedResult{it.DisplayName, "LEGACY", it.Visibility, false, "DELETED", it.ID})
-					}
+				if keepIDs[it.ID] {
+					continue
 				}
 			}
 		}
@@ -253,6 +264,77 @@ func buildInternal(comps, wires []map[string]any) api.CustomICInternal {
 	return api.CustomICInternal{
 		Components: mustJSON(comps),
 		Wires:      mustJSON(wires),
+	}
+}
+
+func populateOfficialMetadata(req *api.PublishCustomICRequest) {
+	switch req.Slug {
+	case "cmos_not", "cmos_nand", "cmos_nor", "and_gate", "or_gate", "xor_gate", "xnor_gate", "buffer_gate", "tristate_buffer":
+		req.PartNumber = ""
+		req.Schematic = mustJSON(map[string]any{"shape": "gate"})
+		req.Physical = json.RawMessage(`{}`)
+		req.Limits = mustJSON(map[string]any{"vccMin": 2, "vccMax": 6, "maxPinCurrentMa": 25, "maxPowerMw": 500})
+	case "lm741_opamp":
+		req.PartNumber = "LM741"
+		req.Schematic = mustJSON(map[string]any{"shape": "opamp_triangle"})
+		req.Physical = mustJSON(map[string]any{
+			"package": "DIP-8", "pinCount": 8,
+			"pinMap": []map[string]any{
+				{"pin": 1, "portId": "NC", "label": "OS1", "role": "nc"},
+				{"pin": 2, "portId": "IN-", "label": "IN-", "role": "input"},
+				{"pin": 3, "portId": "IN+", "label": "IN+", "role": "input"},
+				{"pin": 4, "portId": "V-", "label": "V-", "role": "power"},
+				{"pin": 5, "portId": "NC", "label": "OS2", "role": "nc"},
+				{"pin": 6, "portId": "OUT", "label": "OUT", "role": "output"},
+				{"pin": 7, "portId": "V+", "label": "V+", "role": "power"},
+				{"pin": 8, "portId": "NC", "label": "NC", "role": "nc"},
+			},
+		})
+		req.Limits = mustJSON(map[string]any{"vccMin": 5, "vccMax": 18, "maxPinCurrentMa": 25, "maxPowerMw": 500})
+	case "seven_segment_cc", "seven_segment_ca":
+		if req.Slug == "seven_segment_cc" {
+			req.PartNumber = "5161AS"
+		} else {
+			req.PartNumber = "5161BS"
+		}
+		req.Schematic = mustJSON(map[string]any{"shape": "seven_segment"})
+		req.Physical = mustJSON(map[string]any{
+			"package": "DIP-10-7SEG", "pinCount": 10,
+			"pinMap": []map[string]any{
+				{"pin": 1, "portId": "e", "label": "e", "role": "input"},
+				{"pin": 2, "portId": "d", "label": "d", "role": "input"},
+				{"pin": 3, "portId": "COM", "label": "COM", "role": "power"},
+				{"pin": 4, "portId": "c", "label": "c", "role": "input"},
+				{"pin": 5, "portId": "dp", "label": "dp", "role": "input"},
+				{"pin": 6, "portId": "b", "label": "b", "role": "input"},
+				{"pin": 7, "portId": "a", "label": "a", "role": "input"},
+				{"pin": 8, "portId": "COM", "label": "COM", "role": "power"},
+				{"pin": 9, "portId": "f", "label": "f", "role": "input"},
+				{"pin": 10, "portId": "g", "label": "g", "role": "input"},
+			},
+		})
+		req.Limits = mustJSON(map[string]any{"vccMin": 1.8, "vccMax": 5, "maxPinCurrentMa": 20, "maxPowerMw": 300})
+	case "sn74hc00", "sn74hc02", "sn74hc04", "sn74hc08", "sn74hc32", "sn74hc86":
+		req.PartNumber = strings.ToUpper(req.Slug)
+		req.Schematic = mustJSON(map[string]any{"shape": "ic_box"})
+		pinMap := make([]map[string]any, 0, len(req.Ports))
+		for i, p := range req.Ports {
+			role := "input"
+			if p.Direction == "out" {
+				role = "output"
+			} else if p.Name == "VCC" {
+				role = "power"
+			} else if p.Name == "GND" {
+				role = "ground"
+			}
+			pinMap = append(pinMap, map[string]any{"pin": i + 1, "portId": p.Name, "label": p.Name, "role": role})
+		}
+		req.Physical = mustJSON(map[string]any{"package": "DIP-14", "pinCount": 14, "pinMap": pinMap})
+		req.Limits = mustJSON(map[string]any{"vccMin": 2, "vccMax": 6, "maxPinCurrentMa": 25, "maxPowerMw": 500})
+	default:
+		req.Schematic = mustJSON(map[string]any{"shape": "ic_box"})
+		req.Physical = mustJSON(map[string]any{"package": "MODULE", "pinCount": len(req.Ports)})
+		req.Limits = mustJSON(map[string]any{"vccMin": 0, "vccMax": 15, "maxPinCurrentMa": 25, "maxPowerMw": 500})
 	}
 }
 

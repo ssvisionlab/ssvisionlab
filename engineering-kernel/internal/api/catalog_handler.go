@@ -775,6 +775,8 @@ func officialICDisplayNameBySlug(slug string) string {
 		return "Buffer Gate"
 	case "tristate", "tristate_buffer", "tri_state_buffer":
 		return "Tri-State Buffer"
+	case "timer_555", "ne555", "555":
+		return "NE555 Precision Timer"
 	}
 	for _, ic := range builtinOfficialICs() {
 		if strings.ToLower(ic.ID) == raw || normalizeICKey(ic.ID) == norm ||
