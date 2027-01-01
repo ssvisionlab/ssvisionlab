@@ -10,12 +10,26 @@ export interface LabDut {
   id: string;
   displayName: string;
   category: string;
+  description?: string;
+  renderType?: string;
   ports: LabDutPort[];
   defaultParams: Record<string, unknown>;
   paramSchema?: Record<string, { type?: string; min?: number; max?: number; unit?: string }>;
+  schematic?: Record<string, unknown>;
+  physical?: Record<string, unknown>;
+  limits?: Record<string, unknown>;
   isCustom?: boolean;
   internal?: { components: unknown[]; wires: unknown[] };
 }
+
+export type LabDutGroup =
+  | 'Wires'
+  | 'Passives'
+  | 'Sources'
+  | 'Semiconductors'
+  | 'Logic Gates'
+  | 'Standard ICs'
+  | 'My / Custom ICs';
 
 export type LabFault =
   | 'none'
@@ -67,6 +81,36 @@ function makeWire(id: string, from: string, fromPin: string, to: string, toPin: 
   return { id, from, fromPin, to, toPin, awg: 22, material: 'copper', lengthMeters: 0.05 };
 }
 
+export function getLabDutGroup(dut: LabDut): LabDutGroup {
+  const id = dut.id.toLowerCase();
+  const category = dut.category.toLowerCase();
+  const identity = `${id} ${category} ${dut.displayName.toLowerCase()}`;
+  if (id === 'wire' || /\bwire\b/.test(category)) return 'Wires';
+  if (dut.isCustom) return 'My / Custom ICs';
+  if (
+    /source|generator|supply|battery|voltage_source|current_source|digital_clock|ground/.test(identity)
+  ) return 'Sources';
+  if (/logic|gate|digital|sequential|sn74|74hc|74hct|cd4/.test(identity)) return 'Logic Gates';
+  if (/semiconductor|diode|led|zener|bjt|transistor|mosfet|jfet/.test(identity)) return 'Semiconductors';
+  if (/ic|timer|op.?amp|comparator|regulator|7805|741|358/.test(identity)) return 'Standard ICs';
+  return 'Passives';
+}
+
+export function isLabDigitalDut(dut: LabDut): boolean {
+  const id = dut.id.toLowerCase();
+  const identity = `${id} ${dut.category.toLowerCase()}`;
+  if (/logic|digital|sequential|sn74|74hc|74hct|cd4/.test(identity)) return true;
+  if (/^(and|nand|or|nor|xor|xnor|not|buffer|tri_state_buffer|logic_gate)$/.test(id)) return true;
+  if (!dut.isCustom) return false;
+  return dut.ports.some((port) => /^(in|input)$/i.test(port.direction || ''))
+    && dut.ports.some((port) => /^(out|output|bidir)$/i.test(port.direction || ''));
+}
+
+export function canTraceLabDut(dut: LabDut): boolean {
+  return dut.ports.length === 2
+    && ['Wires', 'Passives', 'Semiconductors'].includes(getLabDutGroup(dut));
+}
+
 export function buildLabTestBenchRequest(
   dut: LabDut,
   settings: LabTestBenchSettings,
@@ -77,6 +121,8 @@ export function buildLabTestBenchRequest(
   const ports = dut.ports;
   const redPin = ports.some((pin) => pin.name === settings.redPin) ? settings.redPin : ports[0].name;
   const blackPin = ports.some((pin) => pin.name === settings.blackPin) ? settings.blackPin : ports[1].name;
+  const group = getLabDutGroup(dut);
+  const isDigital = isLabDigitalDut(dut);
   const components: SimulateRequestPayload['components'] = [
     makeComponent(
       'DUT',
@@ -95,11 +141,13 @@ export function buildLabTestBenchRequest(
     makeComponent('GND', 'ground', {}, [{ id: 'GND', name: 'GND' }]),
   ];
   const wires = [];
-  const isIc = dut.isCustom || /ic|logic|digital|sequential|analog/i.test(dut.category);
   const powerPin = ports.find((pin) => /^(vcc|vdd|v\+|vs\+)$/i.test(pin.name));
   const groundPin = ports.find((pin) => /^(gnd|vss|0v|ground|v-)$/i.test(pin.name));
+  const needsBenchSupply = settings.mode === 'psu'
+    && group !== 'Sources'
+    && (!isDigital || !!powerPin || !!groundPin);
 
-  if (settings.mode === 'psu' || isIc) {
+  if (needsBenchSupply) {
     const powerTarget = powerPin?.name || redPin;
     components.push(
       makeComponent('PSU', 'dc_voltage', { voltage: settings.supplyVoltage }, [
@@ -130,7 +178,7 @@ export function buildLabTestBenchRequest(
     wires.push(makeWire('LAB_W_DUT_GND', 'DUT', blackPin, 'GND', 'GND'));
   }
 
-  if (isIc) {
+  if (isDigital) {
     for (const pin of ports) {
       if (!/^(in|input)/i.test(pin.direction || '') || pin.name === powerPin?.name || pin.name === groundPin?.name) continue;
       const state = settings.digitalInputs?.[pin.name] ?? 0;
@@ -157,7 +205,9 @@ export function buildLabTestBenchRequest(
         mode: settings.dmmMode,
         redNode: `DUT.${redPin}`,
         blackNode: `DUT.${blackPin}`,
-        wireId: settings.dmmMode === 'a' ? 'LAB_W_LIMIT_DUT' : undefined,
+        wireId: settings.dmmMode === 'a' && settings.mode === 'psu'
+          ? settings.seriesResistance > 0 ? 'LAB_W_LIMIT_DUT' : 'LAB_W_PSU_DUT'
+          : undefined,
       },
     },
   };
@@ -165,29 +215,44 @@ export function buildLabTestBenchRequest(
 
 export function getLabFaultOptions(dut: LabDut): Array<{ value: LabFault; label: string }> {
   const kind = `${dut.id} ${dut.category}`.toLowerCase();
-  const options: Array<{ value: LabFault; label: string }> = [
-    { value: 'none', label: 'Healthy' },
-    { value: 'open', label: 'Open circuit' },
-    { value: 'short', label: 'Dead short' },
-  ];
-  if (/wire/.test(kind)) options.push({ value: 'corroded', label: 'Corroded / high resistance' });
-  if (/capacitor/.test(kind)) options.push({ value: 'leaky', label: 'Leaky capacitor' });
-  if (/resistor|fuse/.test(kind)) options.push({ value: 'drifted', label: 'Drifted +25%' });
-  if (/bjt|transistor/.test(kind)) {
+  const options: Array<{ value: LabFault; label: string }> = [{ value: 'none', label: 'Healthy' }];
+  if (/wire/.test(kind)) {
+    options.push({ value: 'open', label: 'Open circuit' }, { value: 'corroded', label: 'Corroded / high resistance' });
+  } else if (/bjt|transistor/.test(kind) && !/mosfet|fet/.test(kind)) {
     options.push(
+      { value: 'open', label: 'Open circuit' },
       { value: 'be_open', label: 'B-E open' },
       { value: 'be_short', label: 'B-E short' },
       { value: 'bc_short', label: 'B-C short' },
       { value: 'ce_short', label: 'C-E short' },
     );
-  }
-  if (/mosfet/.test(kind)) {
+  } else if (/mosfet|fet/.test(kind)) {
     options.push(
+      { value: 'open', label: 'Open circuit' },
+      { value: 'short', label: 'Dead short' },
       { value: 'ds_short', label: 'D-S short' },
       { value: 'gate_short', label: 'Gate blown (G-S short)' },
     );
+  } else if (/diode|led|zener/.test(kind)) {
+    options.push(
+      { value: 'open', label: 'Open circuit' },
+      { value: 'short', label: 'Dead short' },
+      { value: 'leaky', label: 'Leaky junction' },
+    );
+  } else if (/capacitor/.test(kind)) {
+    options.push(
+      { value: 'open', label: 'Open circuit' },
+      { value: 'short', label: 'Dead short' },
+      { value: 'leaky', label: 'Leaky capacitor' },
+    );
+  } else if (/resistor|inductor|fuse/.test(kind)) {
+    options.push({ value: 'open', label: 'Open circuit' }, { value: 'short', label: 'Dead short' });
   }
-  if (/logic|digital|sequential|custom|ic/.test(kind)) {
+  if (/resistor|fuse/.test(kind)) options.push({ value: 'drifted', label: 'Drifted +25%' });
+  if (isLabDigitalDut(dut) || getLabDutGroup(dut) === 'Standard ICs') {
+    if (!options.some((option) => option.value === 'open')) {
+      options.push({ value: 'open', label: 'Output open / Hi-Z' });
+    }
     options.push(
       { value: 'stuck_high', label: 'Output stuck high' },
       { value: 'stuck_low', label: 'Output stuck low' },

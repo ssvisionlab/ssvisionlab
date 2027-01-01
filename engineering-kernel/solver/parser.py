@@ -99,9 +99,41 @@ def flatten_subcircuits(components, depth=0, active_stack=None, prefix=""):
             for x in inner_comps
         )
         if inner_comps and not has_flat_or_sub:
-            parsed_inner, inner_warns = parse_project_json(internal, include_real_world=False)
-            warnings.extend(inner_warns)
+            inner_aliases = {}
+            parsed_inner, inner_warns = parse_project_json(
+                internal,
+                include_real_world=False,
+                node_aliases=inner_aliases,
+            )
+            warnings.extend(
+                warning for warning in inner_warns
+                if not warning.startswith("Skipped 'port' ")
+            )
             inner_list = parsed_inner
+            for inner_port in inner_comps:
+                if str(inner_port.get("definitionId", "")).lower() != "port":
+                    continue
+                label = str(_props(inner_port).get("name") or inner_port.get("name") or "").strip()
+                if label not in port_map:
+                    continue
+                pin_names = [
+                    str(pin.get("name") or pin.get("id") or "").strip()
+                    for pin in inner_port.get("pins") or []
+                ]
+                pin_names.extend(
+                    str(wire.get("fromPin") or "").strip()
+                    for wire in internal.get("wires") or []
+                    if wire.get("from") == inner_port.get("id")
+                )
+                pin_names.extend(
+                    str(wire.get("toPin") or "").strip()
+                    for wire in internal.get("wires") or []
+                    if wire.get("to") == inner_port.get("id")
+                )
+                for pin_name in pin_names or ["1"]:
+                    alias = inner_aliases.get(f"{inner_port.get('id')}.{pin_name}")
+                    if alias:
+                        port_map[alias] = port_map[label]
         else:
             inner_list = inner_comps
 

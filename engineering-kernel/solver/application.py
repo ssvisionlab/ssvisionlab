@@ -352,6 +352,36 @@ def build_storyboard(analysis, out, gates=None, inputs=None):
     return scenes
 
 
+def apply_ac_function_generator_sources(components, waveform_sources, solve_freq, warnings):
+    if solve_freq <= 0.0:
+        return components
+    ac_components = [dict(component) for component in components]
+    for component in ac_components:
+        source = waveform_sources.get(str(component.get("id", "")))
+        if not source or str(source.get("kind", "")).lower() != "function_generator":
+            continue
+        source_freq = float(source.get("freq_hz", 0.0))
+        if not math.isclose(source_freq, solve_freq, rel_tol=1e-6, abs_tol=1e-9):
+            component["value"] = 0.0
+            warnings.append(
+                f"Function generator '{component.get('id')}' runs at {source_freq:g} Hz and was omitted from the {solve_freq:g} Hz AC solve."
+            )
+            continue
+        waveform = str(source.get("waveform", "sine")).lower()
+        amplitude = float(source.get("amplitude", 0.0))
+        duty = min(0.99, max(0.01, float(source.get("duty_cycle", 0.5))))
+        harmonic_scale = {
+            "square": 4.0 / math.pi,
+            "triangle": 8.0 / (math.pi ** 2),
+            "sawtooth": 2.0 / math.pi,
+            "pulse": 2.0 * abs(math.sin(math.pi * duty)) / math.pi,
+        }.get(waveform, 1.0)
+        component["value"] = amplitude * harmonic_scale
+        phase = float(source.get("phase_deg", 0.0))
+        component["phase_deg"] = phase - (180.0 * duty if waveform == "pulse" else 0.0)
+    return ac_components
+
+
 def main():
     payload = json.loads(sys.stdin.read())
     raw_analysis = payload.get("analysis", "mna")
@@ -420,18 +450,38 @@ def main():
                 for c in raw_comps
             )
             if has_custom:
-                flat, f_warns, f_err = flatten_subcircuits(raw_comps)
-                if f_err:
-                    return [], f_warns, f_err
-                # If already flat MNA components (have n1/n2/type/value), solve directly
-                if flat and all("n1" in x and "n2" in x and "type" in x for x in flat):
-                    return flat, f_warns, None
-                comps, warns = parse_project_json(
-                    {"components": flat, "wires": project.get("wires", [])},
+                outer_aliases = {}
+                outer_comps, outer_warns = parse_project_json(
+                    project,
                     include_real_world=include_real_world,
+                    node_aliases=outer_aliases,
                     ammeter_wire_id=ammeter_wire_id,
                 )
-                return comps, warns + f_warns, None
+                node_aliases.update(outer_aliases)
+                custom_instances = []
+                for component in raw_comps:
+                    is_custom = (
+                        str(component.get("type", "")).lower() == "custom_ic"
+                        or str(component.get("definitionId", "")).lower() == "custom_ic"
+                    ) and isinstance(component.get("internal"), dict)
+                    if not is_custom:
+                        continue
+                    instance = dict(component)
+                    bindings = component.get("portBindings")
+                    if isinstance(bindings, dict):
+                        instance["portBindings"] = {
+                            name: outer_aliases.get(str(node), node)
+                            for name, node in bindings.items()
+                        }
+                    custom_instances.append(instance)
+                flat, f_warns, f_err = flatten_subcircuits(custom_instances)
+                if f_err:
+                    return [], f_warns, f_err
+                outer_warns = [
+                    warning for warning in outer_warns
+                    if not warning.startswith("Skipped 'custom_ic' ")
+                ]
+                return outer_comps + flat, outer_warns + f_warns, None
             comps, warns = parse_project_json(
                 project,
                 include_real_world=include_real_world,
@@ -521,13 +571,14 @@ def main():
             return
         mna_comps, wf_sources, fuse_ratings, power_ratings, diode_specs = expand_primitives(raw_comps)
         solve_freq = freq_hz if analysis in ("ac", "mna", "thevenin", "superposition") else 0.0
+        solver_comps = apply_ac_function_generator_sources(mna_comps, wf_sources, solve_freq, warns)
         if analysis == "thevenin":
             pa, pb = payload.get("port", ["N001", "0"])
-            out = solve_thevenin(mna_comps, pa, pb, solve_freq)
+            out = solve_thevenin(solver_comps, pa, pb, solve_freq)
         elif analysis == "superposition":
-            out = solve_superposition(mna_comps, solve_freq)
+            out = solve_superposition(solver_comps, solve_freq)
         else:
-            out = solve_mna(mna_comps, solve_freq)
+            out = solve_mna(solver_comps, solve_freq)
             # Second pass: open any fuse whose |I| exceeded its rating.
             if out.get("valid") and fuse_ratings:
                 blown = set()
@@ -540,7 +591,8 @@ def main():
                             blown.add(fid)
                 if blown:
                     mna_comps, wf_sources, fuse_ratings, power_ratings, diode_specs = expand_primitives(raw_comps, blown_fuses=blown)
-                    out = solve_mna(mna_comps, solve_freq)
+                    solver_comps = apply_ac_function_generator_sources(mna_comps, wf_sources, solve_freq, warns)
+                    out = solve_mna(solver_comps, solve_freq)
                     out["blownFuses"] = sorted(blown)
         if want_transient:
             if dmm_cfg is not None and str(dmm_cfg.get("mode", "")).lower() in ("v_dc", "v_ac"):

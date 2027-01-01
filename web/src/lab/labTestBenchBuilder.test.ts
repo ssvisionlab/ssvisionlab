@@ -1,6 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLabTestBenchRequest, type LabDut } from './labTestBenchBuilder';
+import {
+  buildLabTestBenchRequest,
+  canTraceLabDut,
+  getLabDutGroup,
+  getLabFaultOptions,
+  isLabDigitalDut,
+  type LabDut,
+} from './labTestBenchBuilder';
 
 const settings = {
   properties: {},
@@ -78,5 +85,74 @@ describe('buildLabTestBenchRequest', () => {
     assert.equal(result.components[0].type, 'custom_ic');
     assert.deepEqual(result.components[0].portBindings, { A: 'DUT.A', SUM: 'DUT.SUM' });
     assert.deepEqual(result.components[0].internal, dut.internal);
+  });
+
+  it('classifies analog regulators and signal generators without exposing digital test controls', () => {
+    const regulator: LabDut = {
+      id: 'lm7805',
+      displayName: 'LM7805 Regulator',
+      category: 'analog IC',
+      ports: [{ id: 'IN', name: 'IN' }, { id: 'GND', name: 'GND' }, { id: 'OUT', name: 'OUT' }],
+      defaultParams: {},
+    };
+    const generator: LabDut = {
+      id: 'function_generator',
+      displayName: 'Function Generator',
+      category: 'sources',
+      ports: [{ id: 'OUT', name: 'OUT' }, { id: 'GND', name: 'GND' }],
+      defaultParams: {},
+    };
+
+    assert.equal(getLabDutGroup(regulator), 'Standard ICs');
+    assert.equal(isLabDigitalDut(regulator), false);
+    assert.equal(canTraceLabDut(regulator), false);
+    assert.equal(getLabDutGroup(generator), 'Sources');
+    assert.equal(isLabDigitalDut(generator), false);
+    assert.equal(buildLabTestBenchRequest(generator, settings).components.some((item) => item.id === 'PSU'), false);
+  });
+
+  it('limits I-V tracing to compatible two-terminal DUT families', () => {
+    const resistor: LabDut = {
+      id: 'resistor',
+      displayName: 'Resistor',
+      category: 'passives',
+      ports: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+      defaultParams: { resistance: 1000 },
+    };
+    const gate: LabDut = {
+      id: 'sn74hc08',
+      displayName: 'Quad AND',
+      category: 'logic IC',
+      ports: [{ id: 'A', name: 'A' }, { id: 'Y', name: 'Y' }],
+      defaultParams: {},
+    };
+
+    assert.equal(canTraceLabDut(resistor), true);
+    assert.equal(canTraceLabDut(gate), false);
+    assert.equal(isLabDigitalDut(gate), true);
+  });
+
+  it('uses a current-sense wire without adding current limiting when the PSU limit is zero', () => {
+    const request = buildLabTestBenchRequest({
+      id: 'resistor',
+      displayName: 'Resistor',
+      category: 'passives',
+      ports: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+      defaultParams: { resistance: 1000 },
+    }, { ...settings, dmmMode: 'a', seriesResistance: 0 });
+
+    assert.equal(request.probes.dmm.wireId, 'LAB_W_PSU_DUT');
+  });
+
+  it('offers fault modes supported by the selected device family only', () => {
+    const bjt: LabDut = {
+      id: 'bjt_npn',
+      displayName: 'NPN transistor',
+      category: 'semiconductor',
+      ports: [{ id: 'B', name: 'B' }, { id: 'C', name: 'C' }, { id: 'E', name: 'E' }],
+      defaultParams: {},
+    };
+    const faults = getLabFaultOptions(bjt).map((fault) => fault.value);
+    assert.deepEqual(faults, ['none', 'open', 'be_open', 'be_short', 'bc_short', 'ce_short']);
   });
 });

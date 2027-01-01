@@ -42,6 +42,7 @@ import {
   formatResistance,
   getAwgEntry,
   getWireRealWorldSpec,
+  normalizeDutyCyclePercent,
   isSwitchDefinitionId,
 } from '../../electronics/electrical/realWorldSpecs';
 import { parseResistanceOhms, resolveIcPartSpec } from '../../electronics/electrical/realWorldModel';
@@ -780,6 +781,9 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       if (rawVal && typeof rawVal === 'object' && 'value' in rawVal) {
         currentValue = rawVal.value !== undefined ? rawVal.value : '';
         isObjectStructure = true;
+      }
+      if (key === 'dutyCyclePct' && currentValue !== '') {
+        currentValue = normalizeDutyCyclePercent(currentValue);
       }
 
       const handleChange = (val: any) => {

@@ -1,13 +1,6 @@
 import type { LabDut, LabFault } from './labTestBenchBuilder';
 import type { SimulateResponsePayload } from '../core/api/simulateClient';
 
-export function getWireVisualThickness(awgValue: unknown): number {
-  const parsed = Number(awgValue);
-  const awg = Number.isFinite(parsed) ? Math.min(40, Math.max(8, parsed)) : 22;
-  const diameterMm = 0.127 * Math.pow(92, (36 - awg) / 39);
-  return Math.min(14, Math.max(2.5, 2.5 + diameterMm * 1.8));
-}
-
 export interface LabLedState {
   on: boolean;
   broken: boolean;

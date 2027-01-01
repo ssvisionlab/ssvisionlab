@@ -1,11 +1,17 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SimulateResponsePayload } from '../core/api/simulateClient';
-import { getWireVisualThickness, resolveLabLedState } from './labDutVisualModel';
+import { getLabVisualFamily, resolveLabLedState } from './labDutVisualModel';
 
 describe('Component Lab visual model', () => {
-  it('renders thicker wire for lower AWG values', () => {
-    assert.ok(getWireVisualThickness(10) > getWireVisualThickness(30));
+  it('uses the editor component family for renderer selection', () => {
+    assert.equal(getLabVisualFamily({
+      id: 'bjt_npn',
+      displayName: 'NPN transistor',
+      category: 'semiconductor',
+      ports: [],
+      defaultParams: {},
+    }), 'transistor');
   });
 
   it('lights an LED from solver current and shows open faults as broken', () => {
