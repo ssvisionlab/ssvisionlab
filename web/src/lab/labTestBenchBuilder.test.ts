@@ -27,6 +27,7 @@ describe('buildLabTestBenchRequest', () => {
     assert.equal(result.components[0].properties.fault, 'corroded');
     assert.ok(result.components.some((component) => component.definitionId === 'ground'));
     assert.ok(result.wires.some((wire) => wire.from === 'DUT' || wire.to === 'DUT'));
+    assert.ok(result.wires.some((wire) => wire.id === 'LAB_W_DUT_RETURN' && wire.from === 'DUT' && wire.fromPin === 'B'));
   });
 
   it('preserves a BJT fault and transistor pin names in the test fixture', () => {

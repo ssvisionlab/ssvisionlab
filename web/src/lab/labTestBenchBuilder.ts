@@ -121,6 +121,9 @@ export function buildLabTestBenchRequest(
     }
     if (groundPin) {
       wires.push(makeWire('LAB_W_DUT_GND', 'DUT', groundPin.name, 'GND', 'GND'));
+    } else if (ports.length === 2) {
+      const returnPin = blackPin === powerTarget ? ports.find((pin) => pin.name !== powerTarget)?.name : blackPin;
+      if (returnPin) wires.push(makeWire('LAB_W_DUT_RETURN', 'DUT', returnPin, 'GND', 'GND'));
     }
     wires.push(makeWire('LAB_W_PSU_GND', 'PSU', 'NEG', 'GND', 'GND'));
   } else {

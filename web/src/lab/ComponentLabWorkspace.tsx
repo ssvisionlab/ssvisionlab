@@ -4,6 +4,7 @@ import { apiClient } from '../core/api/ApiClient';
 import { fetchSimulate, type DmmMode, type SimulateResponsePayload } from '../core/api/simulateClient';
 import { fetchCustomIcInternals, listCustomIcs } from '../electronics/customIc/customIcService';
 import type { CustomIcDefinition } from '../electronics/customIc/customIcSchema';
+import { LabDutAppearance } from './LabDutAppearance';
 import {
   buildLabTestBenchRequest,
   getLabFaultOptions,
@@ -185,7 +186,17 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
     }]);
   }, [selectedDut]);
 
-  const updateProperty = (key: string, value: unknown) => setProperties((previous) => ({ ...previous, [key]: value }));
+  const invalidateResult = () => {
+    setResult(null);
+    setCurve([]);
+    setTruthTable([]);
+    setStatus('Settings changed. Run Test to refresh solver telemetry.');
+  };
+
+  const updateProperty = (key: string, value: unknown) => {
+    invalidateResult();
+    setProperties((previous) => ({ ...previous, [key]: value }));
+  };
 
   const getRequest = (
     overrides: Partial<{
@@ -414,11 +425,13 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
                 </div>
                 <p className="m-0 mt-1 text-[10px] text-slate-500">{selectedDut.category} · {selectedDut.ports.length} pins · {fault === 'none' ? 'Healthy DUT' : `Fault injected: ${fault}`}</p>
               </div>
-              <select aria-label="Fault injector" value={fault} onChange={(event) => setFault(event.target.value as LabFault)} className="max-w-[220px] rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs">
+              <select aria-label="Fault injector" value={fault} onChange={(event) => { invalidateResult(); setFault(event.target.value as LabFault); }} className="max-w-[220px] rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs">
                 {faultOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </div>
           </section>
+
+          <LabDutAppearance dut={selectedDut} properties={properties} fault={fault} result={result} />
 
           <section className="rounded-xl border border-[#1e293b] bg-[#0a101d] p-4">
             <h2 className="m-0 mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Physical Properties</h2>
@@ -457,24 +470,24 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
             <h2 className="m-0 mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Bench Setup</h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               <label className="flex flex-col gap-1 text-[10px] text-slate-400">Bench
-                <select value={mode} onChange={(event) => setMode(event.target.value as 'dmm' | 'psu')} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white"><option value="dmm">DMM test</option><option value="psu">DC bench PSU</option></select>
+                <select value={mode} onChange={(event) => { invalidateResult(); setMode(event.target.value as 'dmm' | 'psu'); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white"><option value="dmm">DMM test</option><option value="psu">DC bench PSU</option></select>
               </label>
               <label className="flex flex-col gap-1 text-[10px] text-slate-400">DMM mode
-                <select value={dmmMode} onChange={(event) => setDmmMode(event.target.value as Exclude<DmmMode, 'vac'>)} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white">
+                <select value={dmmMode} onChange={(event) => { invalidateResult(); setDmmMode(event.target.value as Exclude<DmmMode, 'vac'>); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white">
                   <option value="vdc">DC voltage</option><option value="a">DC current</option><option value="ohm">Resistance</option><option value="continuity">Continuity</option><option value="diode">Diode</option>
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-[10px] text-slate-400">Red probe
-                <select value={redPin} onChange={(event) => setRedPin(event.target.value)} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white">{selectedDut.ports.map((pin) => <option key={pin.name} value={pin.name}>{pin.name}</option>)}</select>
+                <select value={redPin} onChange={(event) => { invalidateResult(); setRedPin(event.target.value); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white">{selectedDut.ports.map((pin) => <option key={pin.name} value={pin.name}>{pin.name}</option>)}</select>
               </label>
               <label className="flex flex-col gap-1 text-[10px] text-slate-400">Black probe
-                <select value={blackPin} onChange={(event) => setBlackPin(event.target.value)} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white">{selectedDut.ports.map((pin) => <option key={pin.name} value={pin.name}>{pin.name}</option>)}</select>
+                <select value={blackPin} onChange={(event) => { invalidateResult(); setBlackPin(event.target.value); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white">{selectedDut.ports.map((pin) => <option key={pin.name} value={pin.name}>{pin.name}</option>)}</select>
               </label>
               <label className="flex flex-col gap-1 text-[10px] text-slate-400">PSU voltage (V)
-                <input type="number" min="0" max="24" step="0.1" value={supplyVoltage} onChange={(event) => setSupplyVoltage(Math.min(24, Math.max(0, Number(event.target.value))))} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white" />
+                <input type="number" min="0" max="24" step="0.1" value={supplyVoltage} onChange={(event) => { invalidateResult(); setSupplyVoltage(Math.min(24, Math.max(0, Number(event.target.value)))); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white" />
               </label>
               <label className="flex flex-col gap-1 text-[10px] text-slate-400">Series limit (Ω)
-                <input type="number" min="0" step="any" value={seriesResistance} onChange={(event) => setSeriesResistance(Math.max(0, Number(event.target.value)))} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white" />
+                <input type="number" min="0" step="any" value={seriesResistance} onChange={(event) => { invalidateResult(); setSeriesResistance(Math.max(0, Number(event.target.value))); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white" />
               </label>
             </div>
             {inputPins.length > 0 && (
@@ -483,7 +496,7 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
                 <div className="flex flex-wrap gap-2">
                   {inputPins.map((pin) => (
                     <button key={pin.name} type="button" aria-pressed={digitalInputs[pin.name] === 1}
-                      onClick={() => setDigitalInputs((previous) => ({ ...previous, [pin.name]: previous[pin.name] ? 0 : 1 }))}
+                      onClick={() => { invalidateResult(); setDigitalInputs((previous) => ({ ...previous, [pin.name]: previous[pin.name] ? 0 : 1 })); }}
                       className={`rounded-md border px-3 py-2 text-xs font-mono ${digitalInputs[pin.name] ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200' : 'border-slate-700 bg-slate-900 text-slate-300'}`}>
                       {pin.name}: {digitalInputs[pin.name] || 0}
                     </button>
