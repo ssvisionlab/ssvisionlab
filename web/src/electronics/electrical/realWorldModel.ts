@@ -557,7 +557,7 @@ export function matchLedSpec(rawColor?: string): LedColorSpec {
   return LED_COLOR_SPECS[0];
 }
 
-export type PhysicalPackageId = 'TO-92' | 'TO-220' | 'DIP-8' | 'DIP-10-7SEG' | 'DIP-N' | 'DO-41' | 'AXIAL' | 'DISC' | 'RADIAL' | 'T-1-3/4';
+export type PhysicalPackageId = 'TO-92' | 'TO-220' | 'DIP-8' | 'DIP-10-7SEG' | 'DIP-N' | 'XO-4' | 'DO-41' | 'AXIAL' | 'DISC' | 'RADIAL' | 'T-1-3/4';
 
 export interface PhysicalPackageInfo {
   readonly id: PhysicalPackageId;
@@ -566,7 +566,7 @@ export interface PhysicalPackageInfo {
   readonly note: string;
 }
 
-export const PHYSICAL_PACKAGES: Record<'TO-92' | 'TO-220' | 'DIP-8', PhysicalPackageInfo> = {
+export const PHYSICAL_PACKAGES: Record<'TO-92' | 'TO-220' | 'DIP-8' | 'XO-4', PhysicalPackageInfo> = {
   'TO-92': {
     id: 'TO-92',
     label: 'TO-92',
@@ -585,6 +585,12 @@ export const PHYSICAL_PACKAGES: Record<'TO-92' | 'TO-220' | 'DIP-8', PhysicalPac
     pinOrder: ['1', '2', '3', '4', '5', '6', '7', '8'],
     note: 'Pin 1 left of notch, counter-clockwise',
   },
+  'XO-4': {
+    id: 'XO-4',
+    label: 'XO-4',
+    pinOrder: ['OE', 'GND', 'OUT', 'VCC'],
+    note: 'Pin 1 chamfered corner: 1:OE · 2:GND · 3:OUT · 4:VCC',
+  },
 };
 
 export function getPhysicalPackageForComponent(
@@ -593,6 +599,21 @@ export function getPhysicalPackageForComponent(
   pinCount: number = 0,
   physicalMeta?: CatalogPhysicalMeta | null
 ): PhysicalPackageInfo | null {
+  if (isOscillatorModuleDefinitionId(defId, pinCount, physicalMeta)) {
+    const order =
+      Array.isArray(physicalMeta?.pinMap) && physicalMeta!.pinMap.length >= 4
+        ? [...physicalMeta!.pinMap]
+            .sort((a, b) => a.pin - b.pin)
+            .slice(0, 4)
+            .map((entry) => entry.label || String(entry.pin))
+        : PHYSICAL_PACKAGES['XO-4'].pinOrder;
+    return {
+      id: 'XO-4',
+      label: 'XO-4',
+      pinOrder: order,
+      note: `Pin 1 chamfered corner: ${order.map((p, i) => `${i + 1}:${p}`).join(' · ')}`,
+    };
+  }
   const pkgUpper = String(physicalMeta?.package || '').trim().toUpperCase();
   if (pkgUpper) {
     const sortedPinOrder =
@@ -677,10 +698,11 @@ export function getPhysicalPackageForComponent(
         note: 'Pin 1 marked by dot & notch (14-pin TTL/CMOS)',
       };
     }
+    const autoDipCount = Math.max(8, pinCount % 2 === 0 ? pinCount : pinCount + 1);
     return {
-      id: 'DIP-N',
-      label: `DIP-${Math.max(4, pinCount % 2 === 0 ? pinCount : pinCount + 1)}`,
-      pinOrder: Array.from({ length: Math.max(4, pinCount) }, (_, i) => String(i + 1)),
+      id: autoDipCount === 8 ? 'DIP-8' : 'DIP-N',
+      label: `DIP-${autoDipCount}`,
+      pinOrder: Array.from({ length: autoDipCount }, (_, i) => String(i + 1)),
       note: 'Pin 1 marked by dot & notch',
     };
   }
@@ -695,6 +717,7 @@ export type PhysicalKind =
   | 'diode'
   | 'transistor_bjt'
   | 'transistor_fet'
+  | 'oscillator'
   | 'ic'
   | 'source'
   | 'ground'
@@ -706,6 +729,7 @@ export function classifyPhysicalKind(
   pinCount: number = 0,
   physicalMeta?: CatalogPhysicalMeta | null
 ): PhysicalKind {
+  if (isOscillatorModuleDefinitionId(defId, pinCount, physicalMeta)) return 'oscillator';
   const pkgUpper = String(physicalMeta?.package || '').trim().toUpperCase();
   if (pkgUpper === 'TO-92') return 'transistor_bjt';
   if (pkgUpper === 'TO-220') return 'transistor_fet';
@@ -972,7 +996,7 @@ function normalizeIcLookupKey(defId: string): string {
   if (clean === 'shift_register' || clean.includes('shift_register_8') || clean.includes('74164') || clean.includes('74hc164') || clean.includes('74595') || clean.includes('74hc595')) {
     return 'shift_register';
   }
-  if (clean === 'op_amp' || clean === 'opamp' || clean === 'lm741' || clean === 'ua741' || clean === 'lm358') {
+  if (clean === 'op_amp' || clean === 'opamp' || clean === 'lm741' || clean === 'ua741') {
     return 'opamp';
   }
   if (clean === 'ms_d_flip_flop' || clean === 'd_flip_flop' || clean === '7474' || clean === '74hc74') {
@@ -1102,6 +1126,14 @@ const SINGLE_GATE_KEY_SET: ReadonlySet<string> = new Set([
 ]);
 
 export function normalizeSingleLogicGateKey(defId: string): SingleLogicGateKey | null {
+  const raw = String(defId || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const normalized = raw.replace(/_gate$/, '');
+  if (normalized === 'tri_state' || normalized === 'tristate' || normalized === 'tristate_buffer' || normalized === 'tri_state_buffer') {
+    return 'tri_state_buffer' as SingleLogicGateKey;
+  }
+  if (normalized === 'buffer' || normalized === 'buffer_gate' || normalized === 'buf') {
+    return 'buffer' as SingleLogicGateKey;
+  }
   const key = normalizeIcLookupKey(defId);
   return SINGLE_GATE_KEY_SET.has(key) ? (key as SingleLogicGateKey) : null;
 }
@@ -1652,8 +1684,13 @@ function getCompRawPins(comp: any): Array<{ id?: string; name: string; side?: st
  */
 export function usesPhysicalDipLayout(comp: any): boolean {
   if (!comp) return false;
+  if (isOscillatorModuleComponent(comp)) return false;
   const { physical, schematic } = getComponentCatalogMeta(comp);
-  if (String(schematic?.shape || '').trim().toLowerCase() === 'gate') {
+  const defId = String(comp.definitionId || comp.definition?.id || '');
+  if (
+    String(schematic?.shape || '').trim().toLowerCase() === 'gate' ||
+    normalizeSingleLogicGateKey(defId) !== null
+  ) {
     return false;
   }
   const pkgUpper = String(physical?.package || '').trim().toUpperCase();
@@ -1666,7 +1703,6 @@ export function usesPhysicalDipLayout(comp: any): boolean {
     }
   }
 
-  const defId = String(comp.definitionId || comp.definition?.id || '');
   const lowerDef = defId.toLowerCase();
   if (!lowerDef || lowerDef === 'port' || lowerDef === 'wire_junction') return false;
   if (resolveLogicGateUnitSpec(defId, comp.properties)) return false;
@@ -1767,7 +1803,7 @@ export function resolveOfficialDipSpec(comp: any): OfficialDipPinoutSpec | null 
   if (partProp.includes('358') || defId.includes('lm358')) {
     return OFFICIAL_DIP_SPECS.lm358;
   }
-  if (partProp.includes('741') || defId === 'opamp' || defId === 'op_amp' || defId.includes('741') || displayName.includes('op amp') || displayName.includes('op-amp')) {
+  if (partProp.includes('741') || defId === 'opamp' || defId === 'op_amp' || defId.includes('741')) {
     return OFFICIAL_DIP_SPECS.lm741;
   }
   if (/\b(?:sn)?74(?:hc|ls)?08\b/i.test(defId) || /\b(?:sn)?74(?:hc|ls)?08\b/i.test(partProp)) {
@@ -2240,7 +2276,208 @@ export function resolveSevenSegmentPhysicalPinLocalPosition(
     pins.find((p) => String(p.pinNumber) === norm);
   return match ? { x: match.x, y: match.leadStartY } : null;
 }
+export interface OscillatorXo4PhysicalPin {
+  readonly pinNumber: 1 | 2 | 3 | 4;
+  readonly signal: string;
+  readonly side: 'left' | 'right';
+  readonly corner: 'bottom-left' | 'bottom-right' | 'top-right' | 'top-left';
+  readonly leadStartX: number;
+  readonly leadEndX: number;
+  readonly y: number;
+  readonly numX: number;
+  readonly numY: number;
+  readonly labelX: number;
+  readonly labelY: number;
+  readonly textAnchor: 'start' | 'end';
+  readonly role: CanonicalPinVisualRole;
+  readonly aliases: readonly string[];
+}
 
+export const OSCILLATOR_XO4_PHYSICAL_BOUNDS = {
+  minX: -72,
+  minY: -42,
+  width: 144,
+  height: 84,
+  bodyX: -46,
+  bodyY: -30,
+  bodyWidth: 92,
+  bodyHeight: 60,
+} as const;
 
+/**
+ * Canonical 4-pin active crystal oscillator metal can (XO-4 / SMD-4) pinout:
+ *   Pin 1 (Bottom-Left, chamfered): OE
+ *   Pin 2 (Bottom-Right):           GND
+ *   Pin 3 (Top-Right):              OUT
+ *   Pin 4 (Top-Left):               VCC
+ */
+export const OSCILLATOR_XO4_PHYSICAL_PINS: readonly OscillatorXo4PhysicalPin[] = [
+  {
+    pinNumber: 1,
+    signal: 'OE',
+    side: 'left',
+    corner: 'bottom-left',
+    leadStartX: -60,
+    leadEndX: -46,
+    y: 20,
+    numX: -54,
+    numY: 11,
+    labelX: -37,
+    labelY: 19,
+    textAnchor: 'start',
+    role: 'signal',
+    aliases: ['OE', 'EN', 'ENABLE', 'ST', 'TRISTATE', 'INH', 'NC'],
+  },
+  {
+    pinNumber: 2,
+    signal: 'GND',
+    side: 'right',
+    corner: 'bottom-right',
+    leadStartX: 60,
+    leadEndX: 46,
+    y: 20,
+    numX: 54,
+    numY: 11,
+    labelX: 37,
+    labelY: 19,
+    textAnchor: 'end',
+    role: 'ground',
+    aliases: ['GND', 'VSS', '0V', 'GROUND'],
+  },
+  {
+    pinNumber: 3,
+    signal: 'OUT',
+    side: 'right',
+    corner: 'top-right',
+    leadStartX: 60,
+    leadEndX: 46,
+    y: -20,
+    numX: 54,
+    numY: -29,
+    labelX: 37,
+    labelY: -19,
+    textAnchor: 'end',
+    role: 'signal',
+    aliases: ['OUT', 'CLK', 'OUTPUT', 'Q', 'Y', 'FOUT'],
+  },
+  {
+    pinNumber: 4,
+    signal: 'VCC',
+    side: 'left',
+    corner: 'top-left',
+    leadStartX: -60,
+    leadEndX: -46,
+    y: -20,
+    numX: -54,
+    numY: -29,
+    labelX: -37,
+    labelY: -19,
+    textAnchor: 'start',
+    role: 'power',
+    aliases: ['VCC', 'VDD', 'V+', '+V', 'PWR', 'SUPPLY'],
+  },
+];
 
+const OSCILLATOR_PACKAGE_RE = /^(XO[-_]?4|SMD[-_]?4|OSC[-_]?4)$/i;
 
+export function isOscillatorPackage(pkg?: string): boolean {
+  return OSCILLATOR_PACKAGE_RE.test(String(pkg || '').trim());
+}
+
+export function isOscillatorModuleDefinitionId(
+  defId?: string,
+  pinCount: number = 0,
+  physicalMeta?: CatalogPhysicalMeta | null
+): boolean {
+  if (isOscillatorPackage(physicalMeta?.package)) return true;
+  const lower = String(defId || '').trim().toLowerCase();
+  if (!lower) return false;
+  if (lower.includes('ring_oscillator') || lower === 'function_generator') return false;
+  if (
+    lower === 'oscillator' ||
+    lower === 'oscillator_module' ||
+    lower === 'crystal_oscillator' ||
+    lower === 'xo4' ||
+    lower === 'xo_4' ||
+    lower === 'xo-4' ||
+    lower.includes('oscillator')
+  ) {
+    return pinCount === 0 || pinCount === 4;
+  }
+  return false;
+}
+
+export function isOscillatorModuleComponent(comp: any): boolean {
+  if (!comp) return false;
+  const defId = String(comp.definitionId || comp.definition?.id || '');
+  const pinCount =
+    (Array.isArray(comp.pins) && comp.pins.length > 0 ? comp.pins.length : 0) ||
+    (Array.isArray(comp.definition?.pins) && comp.definition.pins.length > 0 ? comp.definition.pins.length : 0) ||
+    0;
+  const { physical } = getComponentCatalogMeta(comp);
+  return isOscillatorModuleDefinitionId(defId, pinCount, physical);
+}
+
+export function buildOscillatorXo4PhysicalPins(
+  physicalMeta?: CatalogPhysicalMeta | null
+): readonly OscillatorXo4PhysicalPin[] {
+  const pinMap = physicalMeta?.pinMap;
+  if (!Array.isArray(pinMap) || pinMap.length === 0) {
+    return OSCILLATOR_XO4_PHYSICAL_PINS;
+  }
+  const byPin = new Map(pinMap.map((entry) => [entry.pin, entry]));
+  return OSCILLATOR_XO4_PHYSICAL_PINS.map((slot) => {
+    const entry = byPin.get(slot.pinNumber);
+    if (!entry) return slot;
+    const role = normalizeCanonicalPinRole(entry.role, entry.label || slot.signal) || slot.role;
+    return {
+      ...slot,
+      signal: entry.label || slot.signal,
+      role,
+    };
+  });
+}
+
+export function resolveOscillatorXo4PinLocalPosition(
+  comp: any,
+  pinNameOrId: string
+): { x: number; y: number } | null {
+  if (!isOscillatorModuleComponent(comp)) return null;
+  const { physical } = getComponentCatalogMeta(comp);
+  const pins = buildOscillatorXo4PhysicalPins(physical);
+  const norm = normalizePinToken(pinNameOrId);
+  if (!norm) return null;
+
+  const portMatch = physical?.pinMap?.find(
+    (entry) =>
+      (entry.portId && normalizePinToken(entry.portId) === norm) ||
+      normalizePinToken(entry.label) === norm ||
+      String(entry.pin) === norm
+  );
+  const slot =
+    (portMatch && pins.find((p) => p.pinNumber === portMatch.pin)) ||
+    pins.find((p) => normalizePinToken(p.signal) === norm) ||
+    pins.find((p) => String(p.pinNumber) === norm) ||
+    pins.find((p) => p.aliases.some((alias) => normalizePinToken(alias) === norm));
+
+  return slot ? { x: slot.leadStartX, y: slot.y } : null;
+}
+
+export function formatOscillatorFrequencyLabel(rawFreq?: unknown): string {
+  if (rawFreq === undefined || rawFreq === null || rawFreq === '') return '';
+  if (typeof rawFreq === 'string') {
+    const trimmed = rawFreq.trim();
+    if (!trimmed) return '';
+    if (/[a-zA-Z]/.test(trimmed)) return trimmed;
+    const parsed = parseFloat(trimmed);
+    if (!Number.isFinite(parsed) || parsed <= 0) return trimmed;
+    rawFreq = parsed;
+  }
+  const hz = Number(rawFreq);
+  if (!Number.isFinite(hz) || hz <= 0) return '';
+  const clean = (v: number) => parseFloat(v.toPrecision(3)).toString();
+  if (hz >= 1e9) return `${clean(hz / 1e9)}GHz`;
+  if (hz >= 1e6) return `${clean(hz / 1e6)}MHz`;
+  if (hz >= 1e3) return `${clean(hz / 1e3)}kHz`;
+  return `${clean(hz)}Hz`;
+}

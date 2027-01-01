@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyChannelCoupling,
+  buildBackendSimulationRequest,
   classifyDiagnosticSeverity,
   computeWaveformMetrics,
+  findCroTriggerStartIndex,
   formatDmmDisplay,
   normalizeFunctionGeneratorConfig,
+  serializeCircuitForSimulate,
   synthesizeFunctionGeneratorSample,
 } from './simulateClient';
 import { buildLabPrimitiveDefinitions } from '../../electronics/primitives/labPrimitives';
@@ -58,8 +61,21 @@ test('computes Vpp, Vrms, frequency, and period for a sine wave', () => {
   const acSamples = applyChannelCoupling(samples.map((v) => v + 5), 'AC');
   const mean = acSamples.reduce((a, b) => a + b, 0) / acSamples.length;
   assert.ok(Math.abs(mean) < 1e-6);
+  const dcInput = Array.from({ length: 20 }, () => 5);
+  const acCoupled = applyChannelCoupling(dcInput, 'AC', 0.001);
+  assert.ok(acCoupled.every((v) => v === 0));
   const gndSamples = applyChannelCoupling(samples, 'GND');
   assert.ok(gndSamples.every((v) => v === 0));
+});
+
+test('CRO trigger selects a fixed-width window with pretrigger samples', () => {
+  const samples = Array.from({ length: 40 }, (_, i) => i < 10 ? -1 : 1);
+  assert.equal(findCroTriggerStartIndex(samples, 0, 'rising', 20), 5);
+
+  const falling = Array.from({ length: 40 }, (_, i) => i < 10 ? 1 : -1);
+  assert.equal(findCroTriggerStartIndex(falling, 0, 'falling', 20), 5);
+
+  assert.equal(findCroTriggerStartIndex(Array(40).fill(1), 0, 'rising', 20), 20);
 });
 
 test('DMM continuity beep and diagnostic severity classification', () => {
@@ -70,11 +86,133 @@ test('DMM continuity beep and diagnostic severity classification', () => {
   const open = formatDmmDisplay('continuity', 1e7);
   assert.equal(open.continuityBeep, false);
   assert.equal(open.display, 'OPEN');
+  assert.equal(formatDmmDisplay('a', null).display, '--- A');
+  assert.equal(formatDmmDisplay('vac', null).display, '--- Vrms');
 
   assert.equal(classifyDiagnosticSeverity('short_circuit'), 'error');
   assert.equal(classifyDiagnosticSeverity('overcurrent'), 'error');
   assert.equal(classifyDiagnosticSeverity('floating_node'), 'warning');
   assert.equal(classifyDiagnosticSeverity('power_exceeded'), 'warning');
+});
+
+test('adapts instrument payloads to the backend transient solver contract', () => {
+  const payload = {
+    components: [
+      {
+        id: 'fg',
+        definitionId: 'function_generator',
+        properties: {
+          frequency: 1,
+          frequencyUnit: 'kHz',
+          amplitudeVpp: 10,
+          dcOffsetV: 2,
+          phaseDeg: 0,
+          waveform: 'sine',
+        },
+        pins: [{ id: 'out', name: 'OUT' }, { id: 'gnd', name: 'GND' }],
+      },
+      {
+        id: 'line',
+        definitionId: 'ac_voltage',
+        properties: { frequency: 60, amplitude: 120 },
+        pins: [{ id: 'pos', name: '+' }, { id: 'neg', name: '-' }],
+      },
+    ],
+    wires: [
+      {
+        id: 'w1',
+        from: 'fg',
+        fromPin: 'OUT',
+        to: 'r1',
+        toPin: '1',
+        awg: 22,
+        material: 'copper',
+        lengthMeters: 0.4,
+      },
+    ],
+    timebase: { durationSec: 0.005, sampleCount: 240 },
+    probes: {
+      croChannels: [{ channel: 'CH1' as const, nodeKey: 'fg.OUT' }],
+      logicChannels: [{ id: 'logic1', label: 'D0', nodeKey: 'r1.1' }],
+      dmm: { mode: 'vac' as const, redNode: 'r1.1', blackNode: 'fg.GND' },
+    },
+  };
+  const request = buildBackendSimulationRequest(payload);
+
+  assert.equal(request.analysis.mode, 'transient');
+  assert.equal(request.analysis.probes[0].id, 'cro_CH1');
+  assert.equal(request.analysis.probes[0].nodeId, 'fg.OUT');
+  assert.equal(request.project.components[0].properties.freq_hz, 1000);
+  assert.equal(request.project.components[0].properties.amplitude, 5);
+  assert.equal(request.project.components[1].properties.freq_hz, 60);
+  assert.equal(request.project.wires[0].lengthMeters, 0.4);
+  assert.equal(request.dmm?.mode, 'v_ac');
+  assert.equal(request.dmm?.posNodeId, 'r1.1');
+
+  const ammeterRequest = buildBackendSimulationRequest({
+    ...payload,
+    probes: {
+      ...payload.probes,
+      dmm: { mode: 'a', wireId: 'w1' },
+    },
+  });
+  assert.equal(ammeterRequest.dmm?.mode, 'i_dc');
+  assert.equal(ammeterRequest.dmm?.wireId, 'w1');
+});
+
+test('serializes pinned custom ICs as their connected internal components', () => {
+  const icSnapshot = {
+    id: 'custom_ic_test',
+    version: 1,
+    displayName: 'Test IC',
+    category: 'Custom ICs',
+    description: '',
+    author: 'Tester',
+    visibility: 'private' as const,
+    verified: true,
+    ports: [
+      { id: 'in', name: 'IN', direction: 'IN' as const, side: 'left' as const },
+      { id: 'out', name: 'OUT', direction: 'OUT' as const, side: 'right' as const },
+    ],
+    internal: {
+      components: [
+        { id: 'port_in', definitionId: 'port', name: 'IN', properties: { name: 'IN' } },
+        { id: 'r1', definitionId: 'resistor', properties: { resistance: 1000 } },
+        { id: 'port_out', definitionId: 'port', name: 'OUT', properties: { name: 'OUT' } },
+      ],
+      wires: [
+        { id: 'wi', from: 'port_in', fromPin: 'P1', to: 'r1', toPin: '1' },
+        { id: 'wo', from: 'r1', fromPin: '2', to: 'port_out', toPin: 'P1' },
+      ],
+    },
+  };
+  const components = [
+    { id: 'source', definitionId: 'battery', pins: [{ id: 'POS', name: 'POS' }] },
+    {
+      id: 'ic1',
+      definitionId: 'custom_ic_test',
+      pins: [{ id: 'IN', name: 'IN' }, { id: 'OUT', name: 'OUT' }],
+      metadata: { customIcSnapshot: icSnapshot },
+    },
+    { id: 'load', definitionId: 'resistor', pins: [{ id: '1', name: '1' }] },
+  ];
+  const wires = [
+    { id: 'w1', from: 'source', fromPin: 'POS', to: 'ic1', toPin: 'IN' },
+    { id: 'w2', from: 'ic1', fromPin: 'OUT', to: 'load', toPin: '1' },
+  ];
+  const payload = serializeCircuitForSimulate(
+    {
+      componentManager: { getAllComponents: () => components },
+      wireManager: { getWires: () => wires },
+    },
+    { durationSec: 0.01, sampleCount: 240, dmmMode: 'vdc' }
+  );
+
+  assert.ok(payload.components.some((component) => component.id === 'ic1__r1'));
+  assert.ok(payload.components.every((component) => component.id !== 'ic1'));
+  assert.ok(payload.wires.every((wire) => wire.from !== 'ic1' && wire.to !== 'ic1'));
+  assert.ok(payload.wires.some((wire) => wire.from === 'source' && wire.to === 'ic1__r1'));
+  assert.ok(payload.wires.some((wire) => wire.from === 'ic1__r1' && wire.to === 'load'));
 });
 
 test('registers required lab primitives without hardcoding catalog ICs', () => {

@@ -186,7 +186,6 @@ export class MoveComponentCommand implements Command {
     this.execute();
   }
 }
-
 export interface DeleteItem {
   id: string;
   definitionId: string;
@@ -442,25 +441,25 @@ export class UpdateWireCommand implements Command {
   ) {
     this.prevState = {
       bendPoints: (previousState.bendPoints || []).map(p => ({ ...p })),
-      color: previousState.color,
-      colorMode: previousState.colorMode,
-      thickness: previousState.thickness,
-      awg: previousState.awg,
-      material: previousState.material,
-      lengthMeters: previousState.lengthMeters,
-      insulationV: previousState.insulationV,
-      maxTempC: previousState.maxTempC,
+      ...('color' in previousState ? { color: previousState.color } : {}),
+      ...('colorMode' in previousState ? { colorMode: previousState.colorMode } : {}),
+      ...('thickness' in previousState ? { thickness: previousState.thickness } : {}),
+      ...('awg' in previousState ? { awg: previousState.awg } : {}),
+      ...('material' in previousState ? { material: previousState.material } : {}),
+      ...('lengthMeters' in previousState ? { lengthMeters: previousState.lengthMeters } : {}),
+      ...('insulationV' in previousState ? { insulationV: previousState.insulationV } : {}),
+      ...('maxTempC' in previousState ? { maxTempC: previousState.maxTempC } : {}),
     };
     this.nextState = {
       bendPoints: (nextState.bendPoints || []).map(p => ({ ...p })),
-      color: nextState.color,
-      colorMode: nextState.colorMode,
-      thickness: nextState.thickness,
-      awg: nextState.awg,
-      material: nextState.material,
-      lengthMeters: nextState.lengthMeters,
-      insulationV: nextState.insulationV,
-      maxTempC: nextState.maxTempC,
+      ...('color' in nextState ? { color: nextState.color } : {}),
+      ...('colorMode' in nextState ? { colorMode: nextState.colorMode } : {}),
+      ...('thickness' in nextState ? { thickness: nextState.thickness } : {}),
+      ...('awg' in nextState ? { awg: nextState.awg } : {}),
+      ...('material' in nextState ? { material: nextState.material } : {}),
+      ...('lengthMeters' in nextState ? { lengthMeters: nextState.lengthMeters } : {}),
+      ...('insulationV' in nextState ? { insulationV: nextState.insulationV } : {}),
+      ...('maxTempC' in nextState ? { maxTempC: nextState.maxTempC } : {}),
     };
   }
 
@@ -473,11 +472,11 @@ export class UpdateWireCommand implements Command {
     if (!wire) return;
     wire.bendPoints = snapshot.bendPoints.map(p => ({ ...p }));
     if (snapshot.color !== undefined) wire.color = snapshot.color;
-    wire.colorMode = snapshot.colorMode;
+    if ('colorMode' in snapshot && snapshot.colorMode !== undefined) wire.colorMode = snapshot.colorMode;
     if (snapshot.thickness !== undefined) wire.thickness = snapshot.thickness;
     if (snapshot.awg !== undefined) wire.awg = snapshot.awg;
     if (snapshot.material !== undefined) wire.material = snapshot.material;
-    wire.lengthMeters = snapshot.lengthMeters;
+    if ('lengthMeters' in snapshot) wire.lengthMeters = snapshot.lengthMeters;
     if (snapshot.insulationV !== undefined) wire.insulationV = snapshot.insulationV;
     if (snapshot.maxTempC !== undefined) wire.maxTempC = snapshot.maxTempC;
     this.workspace.emit('stateRestore', { reason: 'simulation' });
@@ -1275,5 +1274,373 @@ export class PasteClipboardCommand implements Command {
 
   public async redo(): Promise<void> {
     await this.execute();
+  }
+}
+
+export interface SpliceWirePlan {
+  originalWire: Wire;
+  componentId: string;
+  definitionId: string;
+  isNewComponent: boolean;
+  newTransform: ComponentTransform;
+  previousTransform?: ComponentTransform;
+  wireAPinName: string;
+  wireBPinName: string;
+  beforeBends: Array<{ x: number; y: number }>;
+  afterBends: Array<{ x: number; y: number }>;
+  properties?: ComponentProperties;
+  metadata?: Record<string, any>;
+}
+
+/**
+ * Inserts a 2-terminal component (either newly placed from the palette/tool or an
+ * existing unconnected component dragged from the canvas) inline onto an existing
+ * wire, splitting the wire cleanly into `origStart -> comp.pinA` and
+ * `comp.pinB -> origEnd`. Fully undoable and redoable.
+ */
+export class SpliceComponentOnWireCommand implements Command {
+  public readonly timestamp: number = Date.now();
+  private readonly wireA: Wire;
+  private readonly wireB: Wire;
+  private readonly originalWireSnapshot: Wire;
+  private readonly previousTransformSnapshot?: ComponentTransform;
+  private resolvedPinA?: string;
+  private resolvedPinB?: string;
+
+  constructor(
+    private readonly workspace: Workspace,
+    private readonly plan: SpliceWirePlan,
+    private readonly onSelectComponent?: (comp: Component | null) => void,
+    private readonly onUpdate?: () => void
+  ) {
+    this.originalWireSnapshot = {
+      ...plan.originalWire,
+      bendPoints: (plan.originalWire.bendPoints || []).map((p) => ({ ...p })),
+      segments: Array.isArray(plan.originalWire.segments) ? [...plan.originalWire.segments] : [],
+    };
+    if (plan.previousTransform) {
+      this.previousTransformSnapshot = JSON.parse(JSON.stringify(plan.previousTransform));
+    }
+
+    const baseColor = plan.originalWire.color || '#94a3b8';
+    const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    this.wireA = {
+      ...plan.originalWire,
+      id: `wire_${stamp}_sa`,
+      from: plan.originalWire.from,
+      fromPin: plan.originalWire.fromPin,
+      to: plan.componentId,
+      toPin: plan.wireAPinName,
+      startComponentId: plan.originalWire.from,
+      startPin: plan.originalWire.fromPin,
+      endComponentId: plan.componentId,
+      endPin: plan.wireAPinName,
+      color: baseColor,
+      colorMode: plan.originalWire.colorMode || 'auto',
+      segments: [],
+      bendPoints: plan.beforeBends.map((p) => ({ x: p.x, y: p.y })),
+    };
+    this.wireB = {
+      ...plan.originalWire,
+      id: `wire_${stamp}_sb`,
+      from: plan.componentId,
+      fromPin: plan.wireBPinName,
+      to: plan.originalWire.to,
+      toPin: plan.originalWire.toPin,
+      startComponentId: plan.componentId,
+      startPin: plan.wireBPinName,
+      endComponentId: plan.originalWire.to,
+      endPin: plan.originalWire.toPin,
+      color: baseColor,
+      colorMode: plan.originalWire.colorMode || 'auto',
+      segments: [],
+      bendPoints: plan.afterBends.map((p) => ({ x: p.x, y: p.y })),
+    };
+  }
+
+  public description(): string {
+    return `Insert ${this.plan.definitionId} inline on wire ${this.originalWireSnapshot.id}`;
+  }
+
+  public async execute(): Promise<void> {
+    let comp = this.workspace.componentManager.getComponent(this.plan.componentId);
+    const viewMode = this.workspace.viewMode || 'schematic';
+
+    if (this.plan.isNewComponent) {
+      if (!comp) {
+        comp = await this.workspace.componentManager.createComponent(
+          this.plan.componentId,
+          this.plan.definitionId,
+          JSON.parse(JSON.stringify(this.plan.newTransform)),
+          this.plan.properties,
+          this.plan.metadata
+        );
+      }
+    } else if (comp) {
+      const transform = comp.transform as any;
+      transform.position = {
+        x: this.plan.newTransform.position.x,
+        y: this.plan.newTransform.position.y,
+      };
+      transform.rotation = this.plan.newTransform.rotation;
+    }
+
+    if (!comp) {
+      throw new Error(`Failed to resolve component ${this.plan.componentId} for inline splice.`);
+    }
+
+    // Sync world pin positions cleanly after placement/rotation
+    comp.pins.forEach((pin) => {
+      const pinDef = pin.definition as any;
+      const worldPinPos = resolvePinWorldPosition(comp!, { name: pin.name }, viewMode);
+      pinDef.position = { x: worldPinPos.x, y: worldPinPos.y };
+    });
+
+    // Resolve actual pin names on the instantiated component (never guess if def uses P1/P2 or A/Y)
+    if (!this.resolvedPinA || !this.resolvedPinB) {
+      const names = comp.pins.map((p) => p.name);
+      if (names.includes(this.plan.wireAPinName) && names.includes(this.plan.wireBPinName)) {
+        this.resolvedPinA = this.plan.wireAPinName;
+        this.resolvedPinB = this.plan.wireBPinName;
+      } else if (names.length >= 2) {
+        const startPos = this.workspace.componentManager
+          .getComponent(this.originalWireSnapshot.from)
+          ?.pins.find((p) => p.name === this.originalWireSnapshot.fromPin)
+          ?.definition?.position;
+        const p0World = resolvePinWorldPosition(comp, { name: names[0] }, viewMode);
+        const p1World = resolvePinWorldPosition(comp, { name: names[1] }, viewMode);
+        if (startPos) {
+          const d0 = Math.hypot(p0World.x - startPos.x, p0World.y - startPos.y);
+          const d1 = Math.hypot(p1World.x - startPos.x, p1World.y - startPos.y);
+          this.resolvedPinA = d0 <= d1 ? names[0] : names[1];
+          this.resolvedPinB = d0 <= d1 ? names[1] : names[0];
+        } else {
+          this.resolvedPinA = names[0];
+          this.resolvedPinB = names[1];
+        }
+      } else {
+        this.resolvedPinA = this.plan.wireAPinName;
+        this.resolvedPinB = this.plan.wireBPinName;
+      }
+      this.wireA.toPin = this.resolvedPinA;
+      this.wireA.endPin = this.resolvedPinA;
+      this.wireB.fromPin = this.resolvedPinB;
+      this.wireB.startPin = this.resolvedPinB;
+    }
+
+    if (this.workspace.wireManager) {
+      const existing = this.workspace.wireManager.getWire(this.originalWireSnapshot.id);
+      if (existing) {
+        this.workspace.wireManager.unregisterWire(existing.id);
+        this.workspace.emit('WireDeleted', { wire: existing });
+      }
+      this.workspace.wireManager.registerWire(this.wireA);
+      this.workspace.wireManager.registerWire(this.wireB);
+      this.workspace.emit('WireCompleted', { wire: this.wireA });
+      this.workspace.emit('WireCompleted', { wire: this.wireB });
+    }
+
+    this.workspace.selectedWireId = null;
+    this.workspace.selection.clear();
+    this.workspace.selection.select(comp.id);
+    this.onSelectComponent?.(comp);
+    this.onUpdate?.();
+  }
+
+  public undo(): void {
+    if (this.workspace.wireManager) {
+      const a = this.workspace.wireManager.getWire(this.wireA.id);
+      const b = this.workspace.wireManager.getWire(this.wireB.id);
+      if (a) {
+        this.workspace.wireManager.unregisterWire(a.id);
+        this.workspace.emit('WireDeleted', { wire: a });
+      }
+      if (b) {
+        this.workspace.wireManager.unregisterWire(b.id);
+        this.workspace.emit('WireDeleted', { wire: b });
+      }
+      const restored: Wire = {
+        ...this.originalWireSnapshot,
+        bendPoints: (this.originalWireSnapshot.bendPoints || []).map((p) => ({ ...p })),
+      };
+      this.workspace.wireManager.registerWire(restored);
+      this.workspace.emit('WireCompleted', { wire: restored });
+    }
+
+    if (this.plan.isNewComponent) {
+      try {
+        this.workspace.componentManager.deleteComponent(this.plan.componentId);
+      } catch {
+        // ignore if already removed
+      }
+      this.workspace.selection.clear();
+      this.onSelectComponent?.(null);
+    } else if (this.previousTransformSnapshot) {
+      const comp = this.workspace.componentManager.getComponent(this.plan.componentId);
+      if (comp) {
+        const transform = comp.transform as any;
+        transform.position = { ...this.previousTransformSnapshot.position };
+        transform.rotation = this.previousTransformSnapshot.rotation;
+        const viewMode = this.workspace.viewMode || 'schematic';
+        comp.pins.forEach((pin) => {
+          const pinDef = pin.definition as any;
+          const worldPinPos = resolvePinWorldPosition(comp, { name: pin.name }, viewMode);
+          pinDef.position = { x: worldPinPos.x, y: worldPinPos.y };
+        });
+      }
+    }
+
+    this.onUpdate?.();
+  }
+
+  public async redo(): Promise<void> {
+    await this.execute();
+  }
+}
+
+export interface HealInlineDeletePlan {
+  component: Component;
+  wireA: Wire;
+  wireB: Wire;
+  mergedFrom: string;
+  mergedFromPin: string;
+  mergedTo: string;
+  mergedToPin: string;
+  mergedColor?: string;
+}
+
+/**
+ * Removes an inline 2-pin component and stitches its two attached wires back
+ * into a single clean orthogonal wire ("Heal-on-Delete"). Fully undoable.
+ */
+export class RemoveAndBridgeCommand implements Command {
+  public readonly timestamp: number = Date.now();
+  private readonly componentSnapshot: {
+    id: string;
+    definitionId: string;
+    transform: ComponentTransform;
+    properties: ComponentProperties;
+    metadata: Record<string, any>;
+  };
+  private readonly wireASnapshot: Wire;
+  private readonly wireBSnapshot: Wire;
+  private readonly mergedWire: Wire;
+
+  constructor(
+    private readonly workspace: Workspace,
+    plan: HealInlineDeletePlan,
+    private readonly onSelectComponent?: (comp: Component | null) => void,
+    private readonly onUpdate?: () => void
+  ) {
+    this.componentSnapshot = {
+      id: plan.component.id,
+      definitionId: plan.component.definitionId,
+      transform: JSON.parse(JSON.stringify(plan.component.transform)),
+      properties: JSON.parse(JSON.stringify(plan.component.properties || {})),
+      metadata: JSON.parse(JSON.stringify(plan.component.metadata || {})),
+    };
+    this.wireASnapshot = {
+      ...plan.wireA,
+      bendPoints: (plan.wireA.bendPoints || []).map((p) => ({ ...p })),
+      segments: Array.isArray(plan.wireA.segments) ? [...plan.wireA.segments] : [],
+    };
+    this.wireBSnapshot = {
+      ...plan.wireB,
+      bendPoints: (plan.wireB.bendPoints || []).map((p) => ({ ...p })),
+      segments: Array.isArray(plan.wireB.segments) ? [...plan.wireB.segments] : [],
+    };
+    const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    this.mergedWire = {
+      ...this.wireASnapshot,
+      id: `wire_${stamp}_heal`,
+      from: plan.mergedFrom,
+      fromPin: plan.mergedFromPin,
+      to: plan.mergedTo,
+      toPin: plan.mergedToPin,
+      startComponentId: plan.mergedFrom,
+      startPin: plan.mergedFromPin,
+      endComponentId: plan.mergedTo,
+      endPin: plan.mergedToPin,
+      color: plan.mergedColor || this.wireASnapshot.color || '#94a3b8',
+      colorMode: this.wireASnapshot.colorMode || 'auto',
+      segments: [],
+      bendPoints: [],
+    };
+  }
+
+  public description(): string {
+    return `Remove & Bridge ${this.componentSnapshot.id}`;
+  }
+
+  public execute(): void {
+    if (this.workspace.wireManager) {
+      const a = this.workspace.wireManager.getWire(this.wireASnapshot.id);
+      const b = this.workspace.wireManager.getWire(this.wireBSnapshot.id);
+      if (a) {
+        this.workspace.wireManager.unregisterWire(a.id);
+        this.workspace.emit('WireDeleted', { wire: a });
+      }
+      if (b) {
+        this.workspace.wireManager.unregisterWire(b.id);
+        this.workspace.emit('WireDeleted', { wire: b });
+      }
+    }
+
+    try {
+      this.workspace.componentManager.deleteComponent(this.componentSnapshot.id);
+    } catch {
+      // ignore if already removed
+    }
+
+    if (this.workspace.wireManager) {
+      this.workspace.wireManager.registerWire(this.mergedWire);
+      this.workspace.emit('WireCompleted', { wire: this.mergedWire });
+    }
+
+    this.workspace.selection.deselect(this.componentSnapshot.id);
+    this.workspace.selectedWireId = this.mergedWire.id;
+    this.onSelectComponent?.(null);
+    this.onUpdate?.();
+  }
+
+  public async undo(): Promise<void> {
+    if (this.workspace.wireManager) {
+      const healed = this.workspace.wireManager.getWire(this.mergedWire.id);
+      if (healed) {
+        this.workspace.wireManager.unregisterWire(healed.id);
+        this.workspace.emit('WireDeleted', { wire: healed });
+      }
+    }
+
+    const restored = await this.workspace.componentManager.createComponent(
+      this.componentSnapshot.id,
+      this.componentSnapshot.definitionId,
+      JSON.parse(JSON.stringify(this.componentSnapshot.transform)),
+      JSON.parse(JSON.stringify(this.componentSnapshot.properties)),
+      JSON.parse(JSON.stringify(this.componentSnapshot.metadata))
+    );
+
+    if (this.workspace.wireManager) {
+      this.workspace.wireManager.registerWire({
+        ...this.wireASnapshot,
+        bendPoints: (this.wireASnapshot.bendPoints || []).map((p) => ({ ...p })),
+      });
+      this.workspace.wireManager.registerWire({
+        ...this.wireBSnapshot,
+        bendPoints: (this.wireBSnapshot.bendPoints || []).map((p) => ({ ...p })),
+      });
+      this.workspace.emit('WireCompleted', { wire: this.wireASnapshot });
+      this.workspace.emit('WireCompleted', { wire: this.wireBSnapshot });
+    }
+
+    this.workspace.selectedWireId = null;
+    this.workspace.selection.clear();
+    this.workspace.selection.select(restored.id);
+    this.onSelectComponent?.(restored);
+    this.onUpdate?.();
+  }
+
+  public redo(): void {
+    this.execute();
   }
 }

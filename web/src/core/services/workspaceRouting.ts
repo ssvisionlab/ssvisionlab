@@ -68,3 +68,67 @@ export function getWorkspaceFamilyLabel(workspace: WorkspaceType | WorkspaceFami
 export function isFpgaProjectId(projectId: string | null | undefined): boolean {
   return resolveWorkspaceForProject(projectId) === 'fpga_development';
 }
+
+export type WorkspaceTabBlockReason = 'project_required' | 'verify_required';
+
+export interface WorkspaceTabAccessResult {
+  allowed: boolean;
+  reason?: WorkspaceTabBlockReason;
+  message?: string;
+}
+
+/**
+ * Enforces strict ordered workflow progression across FPGA, Circuit, and Microcontroller workspaces:
+ *   1. Overview (always accessible — create or load a project here)
+ *   2. Design / Canvas / RTL / Studio tabs (require an active created or loaded project)
+ *   3. Live Simulation ('logic' for Circuit, 'sim' for MCU with placed components) (requires verification)
+ */
+export function evaluateWorkspaceTabAccess(params: {
+  family: WorkspaceFamily;
+  targetTab: string;
+  hasActiveProject: boolean;
+  verificationStatus?: 'unverified' | 'verified' | 'failed';
+  componentCount?: number;
+}): WorkspaceTabAccessResult {
+  const {
+    family,
+    targetTab,
+    hasActiveProject,
+    verificationStatus = 'unverified',
+    componentCount = 0,
+  } = params;
+
+  if (targetTab === 'overview') {
+    return { allowed: true };
+  }
+  if (!hasActiveProject) {
+    return {
+      allowed: false,
+      reason: 'project_required',
+      message: 'Create or load a project in Overview first.',
+    };
+  }
+
+  if (family === 'circuit' && targetTab === 'logic' && verificationStatus !== 'verified') {
+    return {
+      allowed: false,
+      reason: 'verify_required',
+      message: 'Verify design first',
+    };
+  }
+
+  if (
+    family === 'microcontroller' &&
+    targetTab === 'sim' &&
+    componentCount > 0 &&
+    verificationStatus !== 'verified'
+  ) {
+    return {
+      allowed: false,
+      reason: 'verify_required',
+      message: 'Fix circuit issues or use Circuit & Digital Twin bench.',
+    };
+  }
+
+  return { allowed: true };
+}

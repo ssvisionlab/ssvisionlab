@@ -2,6 +2,8 @@ import { resolveApiBaseUrl } from './apiConfig';
 import { getFirebaseIdToken } from '../services/firebase';
 import { getClientIdentityHeaders } from '../../storage/deviceSync';
 import { solveRealWorldCircuit } from '../../electronics/simulation/RealWorldCircuitSolver';
+import { isCustomIcComponent } from '../../electronics/customIc/customIcSchema';
+import { flattenSubcircuits } from '../../electronics/customIc/subcircuitFlattener';
 
 export type WaveformType = 'sine' | 'square' | 'triangle' | 'sawtooth' | 'pulse';
 export type FrequencyUnit = 'Hz' | 'kHz' | 'MHz';
@@ -86,6 +88,10 @@ export interface SimulateRequestPayload {
     fromPin: string;
     to: string;
     toPin: string;
+    awg?: number;
+    material?: string;
+    lengthMeters?: number;
+    broken?: boolean;
   }>;
   timebase: {
     durationSec: number;
@@ -94,7 +100,7 @@ export interface SimulateRequestPayload {
   probes: {
     croChannels: Array<{ channel: CroChannelId; nodeKey: string }>;
     logicChannels: Array<{ id: string; label: string; nodeKey: string }>;
-    dmm: { mode: DmmMode; redNode?: string | null; blackNode?: string | null };
+    dmm: { mode: DmmMode; redNode?: string | null; blackNode?: string | null; wireId?: string | null };
   };
 }
 
@@ -114,6 +120,26 @@ export interface SimulateResponsePayload {
   timestampMs: number;
 }
 
+export interface SolverSimulationRequest {
+  analysis: {
+    mode: 'transient';
+    durationSec: number;
+    sampleCount: number;
+    probes: Array<{ id: string; nodeId: string }>;
+  };
+  include_real_world: true;
+  project: {
+    components: SimulateRequestPayload['components'];
+    wires: SimulateRequestPayload['wires'];
+  };
+  dmm?: {
+    mode: string;
+    posNodeId?: string | null;
+    negNodeId?: string | null;
+    wireId?: string | null;
+  };
+}
+
 export const CRO_CHANNEL_COLORS: Record<CroChannelId, string> = {
   CH1: '#FBBF24',
   CH2: '#38BDF8',
@@ -122,6 +148,19 @@ export const CRO_CHANNEL_COLORS: Record<CroChannelId, string> = {
 };
 
 export const LOGIC_TRACK_COLORS = ['#38BDF8', '#34D399', '#FBBF24', '#F472B6', '#A78BFA', '#FB923C'] as const;
+
+const AC_GENERATOR_WAVEFORMS: Record<string, WaveformType> = {
+  ac_voltage: 'sine',
+  sine_generator: 'sine',
+  square_generator: 'square',
+  triangle_generator: 'triangle',
+  pulse_generator: 'pulse',
+  function_generator_analog: 'sine',
+};
+
+function isFunctionGeneratorDefinition(definitionId: string): boolean {
+  return definitionId === 'function_generator' || definitionId === 'digital_clock' || Object.prototype.hasOwnProperty.call(AC_GENERATOR_WAVEFORMS, definitionId);
+}
 
 export function frequencyToHz(frequency: number, unit: FrequencyUnit = 'Hz'): number {
   const f = Number.isFinite(frequency) ? Math.max(0, frequency) : 0;
@@ -200,13 +239,59 @@ export interface WaveformMetrics {
   periodSec: number | null;
 }
 
-export function applyChannelCoupling(samples: number[], coupling: CroCoupling): number[] {
+export const CRO_PRETRIGGER_FRACTION = 0.25;
+export const CRO_VISIBLE_DIVISIONS = 10;
+
+export function applyChannelCoupling(
+  samples: number[],
+  coupling: CroCoupling,
+  dtSec?: number
+): number[] {
   if (coupling === 'GND') return samples.map(() => 0);
   if (coupling === 'AC' && samples.length > 0) {
-    const mean = samples.reduce((acc, v) => acc + v, 0) / samples.length;
-    return samples.map((v) => v - mean);
+    if (!Number.isFinite(dtSec) || !dtSec || dtSec <= 0) {
+      const mean = samples.reduce((acc, v) => acc + v, 0) / samples.length;
+      return samples.map((v) => v - mean);
+    }
+    const alpha = 1 / (1 + 2 * Math.PI * 10 * dtSec);
+    const filtered = Array.from({ length: samples.length }, () => 0);
+    for (let i = 1; i < samples.length; i++) {
+      filtered[i] = alpha * (filtered[i - 1] + samples[i] - samples[i - 1]);
+    }
+    return filtered;
   }
   return samples;
+}
+
+export function findCroTriggerStartIndex(
+  samples: number[],
+  levelV: number,
+  edge: TriggerEdge,
+  visibleSampleCount: number,
+  pretriggerFraction = CRO_PRETRIGGER_FRACTION
+): number {
+  const visibleCount = Math.max(2, Math.min(samples.length, Math.trunc(visibleSampleCount)));
+  if (samples.length <= visibleCount || !Number.isFinite(levelV)) return 0;
+  const pretriggerSamples = Math.round((visibleCount - 1) * Math.max(0, Math.min(0.5, pretriggerFraction)));
+  const posttriggerSamples = visibleCount - pretriggerSamples - 1;
+  const firstSearchIndex = Math.max(1, pretriggerSamples);
+  const lastSearchIndex = Math.min(samples.length - 1, samples.length - posttriggerSamples - 1);
+
+  for (let i = firstSearchIndex; i <= lastSearchIndex; i++) {
+    const previous = samples[i - 1];
+    const current = samples[i];
+    const crossed = edge === 'rising'
+      ? previous < levelV && current >= levelV
+      : previous > levelV && current <= levelV;
+    if (!crossed) continue;
+
+    const delta = current - previous;
+    const crossingFraction = delta === 0 ? 0 : Math.max(0, Math.min(1, (levelV - previous) / delta));
+    const crossingIndex = i - 1 + crossingFraction;
+    if (crossingIndex < pretriggerSamples || crossingIndex + posttriggerSamples > samples.length - 1) continue;
+    return Math.max(0, Math.min(samples.length - visibleCount, Math.round(crossingIndex - pretriggerSamples)));
+  }
+  return Math.max(0, samples.length - visibleCount);
 }
 
 export function computeWaveformMetrics(samples: number[], dtSec: number): WaveformMetrics {
@@ -301,7 +386,7 @@ export function formatDmmDisplay(mode: DmmMode, rawValue: number | null): { valu
     return {
       value: null,
       unit: fallbackUnit,
-      display: mode === 'ohm' || mode === 'continuity' || mode === 'diode' ? 'OL' : `0.000 ${fallbackUnit}`,
+      display: mode === 'ohm' || mode === 'continuity' || mode === 'diode' ? 'OL' : `--- ${fallbackUnit}`,
       continuityBeep: false,
     };
   }
@@ -340,22 +425,33 @@ export function serializeCircuitForSimulate(
     dmmMode: DmmMode;
     redNode?: string | null;
     blackNode?: string | null;
+    wireId?: string | null;
   }
 ): SimulateRequestPayload {
   const comps: any[] = workspace?.componentManager?.getAllComponents?.() || [];
   const wires: any[] = workspace?.wireManager?.getWires?.() || [];
+  let simulationComps = comps;
+  let simulationWires = wires;
+
+  if (comps.some(isCustomIcComponent)) {
+    const flattened = flattenSubcircuits(comps, wires);
+    if (flattened.errors.length === 0) {
+      simulationComps = flattened.components;
+      simulationWires = flattened.wires;
+    }
+  }
 
   const croChannels: Array<{ channel: CroChannelId; nodeKey: string }> = [];
   const logicChannels: Array<{ id: string; label: string; nodeKey: string }> = [];
 
-  for (const c of comps) {
+  for (const c of simulationComps) {
     const defId = String(c.definitionId || '').toLowerCase();
     const label = String(c.properties?.label || c.id);
     if (defId === 'cro_probe') {
       const chRaw = String(c.properties?.channel || 'CH1').toUpperCase();
       const channel: CroChannelId =
         chRaw === 'CH2' || chRaw === 'CH3' || chRaw === 'CH4' ? chRaw : 'CH1';
-      const w = wires.find((wire) => (wire.from === c.id && wire.fromPin === 'IN') || (wire.to === c.id && wire.toPin === 'IN'));
+      const w = simulationWires.find((wire) => (wire.from === c.id && wire.fromPin === 'IN') || (wire.to === c.id && wire.toPin === 'IN'));
       const nodeKey = w
         ? w.from === c.id
           ? `${w.to}.${w.toPin}`
@@ -364,7 +460,7 @@ export function serializeCircuitForSimulate(
       croChannels.push({ channel, nodeKey });
     } else if (defId === 'logic_analyzer_probe') {
       const chLabel = String(c.properties?.channel || label || 'D0');
-      const w = wires.find((wire) => wire.from === c.id || wire.to === c.id);
+      const w = simulationWires.find((wire) => wire.from === c.id || wire.to === c.id);
       const nodeKey = w
         ? w.from === c.id
           ? `${w.to}.${w.toPin}`
@@ -375,21 +471,23 @@ export function serializeCircuitForSimulate(
   }
 
   return {
-    components: comps
-      .filter((c) => String(c.definitionId || '').toLowerCase() !== 'wire_junction')
-      .map((c) => ({
-        id: c.id,
-        definitionId: c.definitionId,
-        label: c.properties?.label || c.id,
-        properties: { ...c.properties },
-        pins: (c.pins || []).map((p: any) => ({ id: p.id || p.name, name: p.name || p.id })),
-      })),
-    wires: wires.map((w) => ({
+    components: simulationComps.map((c) => ({
+      id: c.id,
+      definitionId: c.definitionId,
+      label: c.properties?.label || c.id,
+      properties: { ...c.properties },
+      pins: (c.pins || []).map((p: any) => ({ id: p.id || p.name, name: p.name || p.id })),
+    })),
+    wires: simulationWires.map((w) => ({
       id: w.id,
       from: w.from,
       fromPin: w.fromPin,
       to: w.to,
       toPin: w.toPin,
+      awg: Number.isFinite(Number(w.awg)) ? Number(w.awg) : undefined,
+      material: w.material,
+      lengthMeters: Number.isFinite(Number(w.lengthMeters)) ? Number(w.lengthMeters) : undefined,
+      broken: w.broken,
     })),
     timebase: {
       durationSec: Math.max(1e-6, options.durationSec),
@@ -402,6 +500,7 @@ export function serializeCircuitForSimulate(
         mode: options.dmmMode,
         redNode: options.redNode || null,
         blackNode: options.blackNode || null,
+        wireId: options.wireId || null,
       },
     },
   };
@@ -427,6 +526,8 @@ export function buildLocalSimulationSnapshot(
   let localNodeVoltages: Record<string, number> = {};
   let localPowerMap: Record<string, number> = {};
   let localCurrentMap: Record<string, number> = {};
+  let localWireCurrentMap: Record<string, number> = {};
+  let localSolveError: string | null = null;
   if (workspace && comps.length > 0) {
     try {
       const summary = solveRealWorldCircuit(comps, wires, { mutateComponents: false });
@@ -434,6 +535,10 @@ export function buildLocalSimulationSnapshot(
         for (const [wireId, flow] of Object.entries(summary.wireFlows)) {
           const w = wires.find((item) => item.id === wireId);
           const v = (flow as any)?.voltageV;
+          const currentA = (flow as any)?.signedCurrentA;
+          if (typeof currentA === 'number' && Number.isFinite(currentA)) {
+            localWireCurrentMap[wireId] = currentA;
+          }
           if (w && typeof v === 'number' && Number.isFinite(v)) {
             localNodeVoltages[`${w.from}.${w.fromPin}`] = v;
             localNodeVoltages[`${w.to}.${w.toPin}`] = v;
@@ -447,15 +552,15 @@ export function buildLocalSimulationSnapshot(
           if (typeof m?.currentMa === 'number') localCurrentMap[cid] = m.currentMa / 1000;
         }
       }
-    } catch {
-      // Solver fallback stays clean
+    } catch (error) {
+      localSolveError = error instanceof Error ? error.message : String(error);
     }
   }
 
   // Synthesize Function Generator / Clock / AC waveforms from placed components
   const fgComps = comps.filter((c) => {
     const id = String(c.definitionId || '').toLowerCase();
-    return id === 'function_generator' || id === 'digital_clock' || id === 'ac_voltage';
+    return isFunctionGeneratorDefinition(id);
   });
 
   const croTraces: CroChannelTrace[] = [];
@@ -463,15 +568,12 @@ export function buildLocalSimulationSnapshot(
 
   // 1) Explicit CRO probes first
   for (const probe of payload.probes.croChannels) {
-    const chIdx = orderedChannels.indexOf(probe.channel);
     const matchedComp = comps.find((c) => probe.nodeKey.startsWith(`${c.id}.`));
     const fgMatch =
       matchedComp &&
-      (String(matchedComp.definitionId || '').toLowerCase() === 'function_generator' ||
-        String(matchedComp.definitionId || '').toLowerCase() === 'digital_clock' ||
-        String(matchedComp.definitionId || '').toLowerCase() === 'ac_voltage')
+      isFunctionGeneratorDefinition(String(matchedComp.definitionId || '').toLowerCase())
         ? matchedComp
-        : fgComps[Math.max(0, chIdx) % Math.max(1, fgComps.length)];
+        : undefined;
 
     const samples = Array.from({ length: sampleCount }, () => 0);
     const baseV = localNodeVoltages[probe.nodeKey] ?? 0;
@@ -489,19 +591,22 @@ export function buildLocalSimulationSnapshot(
             dutyCyclePct: fgMatch.properties?.dutyCyclePct ?? 50,
           });
           samples[i] = synthesizeFunctionGeneratorSample(cfg, t);
-        } else {
+        } else if (Object.prototype.hasOwnProperty.call(AC_GENERATOR_WAVEFORMS, defId)) {
+          const props = fgMatch.properties || {};
           const cfg = normalizeFunctionGeneratorConfig(
-            defId === 'ac_voltage'
-              ? {
-                  waveform: 'sine',
-                  frequency: fgMatch.properties?.frequency ?? 1,
-                  frequencyUnit: fgMatch.properties?.frequencyUnit ?? 'kHz',
-                  amplitudeVpp: Number(fgMatch.properties?.amplitude ?? 5) * 2,
-                  dcOffsetV: 0,
-                  phaseDeg: Number(fgMatch.properties?.phase ?? 0),
-                }
-              : fgMatch.properties
+            {
+              waveform: props.waveform || props.shape || AC_GENERATOR_WAVEFORMS[defId],
+              frequency: props.frequency ?? 60,
+              frequencyUnit: props.frequencyUnit ?? 'Hz',
+              amplitudeVpp: Number(props.amplitude ?? 5) * 2,
+              dcOffsetV: Number(props.dcOffsetV ?? 0),
+              phaseDeg: Number(props.phaseDeg ?? props.phase ?? 0),
+              dutyCyclePct: props.dutyCyclePct ?? 50,
+            }
           );
+          samples[i] = synthesizeFunctionGeneratorSample(cfg, t);
+        } else {
+          const cfg = normalizeFunctionGeneratorConfig(fgMatch.properties);
           samples[i] = synthesizeFunctionGeneratorSample(cfg, t);
         }
       } else {
@@ -533,14 +638,15 @@ export function buildLocalSimulationSnapshot(
                 dcOffsetV: Number(src.properties?.logicHighV ?? 5) / 2,
                 dutyCyclePct: src.properties?.dutyCyclePct ?? 50,
               })
-            : defId === 'ac_voltage'
+            : Object.prototype.hasOwnProperty.call(AC_GENERATOR_WAVEFORMS, defId)
             ? normalizeFunctionGeneratorConfig({
-                waveform: 'sine',
-                frequency: src.properties?.frequency ?? 1,
-                frequencyUnit: src.properties?.frequencyUnit ?? 'kHz',
+                waveform: src.properties?.waveform || src.properties?.shape || AC_GENERATOR_WAVEFORMS[defId],
+                frequency: src.properties?.frequency ?? 60,
+                frequencyUnit: src.properties?.frequencyUnit ?? 'Hz',
                 amplitudeVpp: Number(src.properties?.amplitude ?? 5) * 2,
-                dcOffsetV: 0,
-                phaseDeg: Number(src.properties?.phase ?? 0),
+                dcOffsetV: Number(src.properties?.dcOffsetV ?? 0),
+                phaseDeg: Number(src.properties?.phaseDeg ?? src.properties?.phase ?? 0),
+                dutyCyclePct: src.properties?.dutyCyclePct ?? 50,
               })
             : normalizeFunctionGeneratorConfig(src.properties);
         const samples = Array.from({ length: sampleCount }, (_, i) =>
@@ -573,9 +679,9 @@ export function buildLocalSimulationSnapshot(
   const logicTracks: LogicTrackSeries[] = [];
   if (payload.probes.logicChannels.length > 0) {
     payload.probes.logicChannels.forEach((lc, idx) => {
-      const refTrace = croTraces[idx % Math.max(1, croTraces.length)];
+      const sourceTrace = croTraces.find((trace) => trace.nodeId === lc.nodeKey);
       const states: Array<'0' | '1' | 'Z'> = Array.from({ length: sampleCount }, (_, i) => {
-        const v = refTrace ? refTrace.samples[i] : localNodeVoltages[lc.nodeKey];
+        const v = sourceTrace ? sourceTrace.samples[i] : localNodeVoltages[lc.nodeKey];
         return v === undefined || Number.isNaN(v) ? 'Z' : v >= 2.0 ? '1' : '0';
       });
       logicTracks.push({
@@ -665,34 +771,21 @@ export function buildLocalSimulationSnapshot(
   // DMM live readout
   const redKey = payload.probes.dmm.redNode || '';
   const blackKey = payload.probes.dmm.blackNode || '';
-  const redTel = redKey ? nodeTelemetry[redKey] : undefined;
-  const blackTel = blackKey ? nodeTelemetry[blackKey] : undefined;
   let dmmRaw: number | null = null;
-  if (redKey && blackKey) {
-    const diffV = (redTel?.voltageV ?? 0) - (blackTel?.voltageV ?? 0);
-    const sameWire = wires.some(
-      (w) =>
-        (`${w.from}.${w.fromPin}` === redKey && `${w.to}.${w.toPin}` === blackKey) ||
-        (`${w.from}.${w.fromPin}` === blackKey && `${w.to}.${w.toPin}` === redKey)
-    );
+  if (payload.probes.dmm.mode === 'a') {
+    const wireId = payload.probes.dmm.wireId;
+    if (wireId) dmmRaw = localWireCurrentMap[wireId] ?? null;
+  } else if (redKey && blackKey) {
+    const redV = localNodeVoltages[redKey];
+    const blackV = localNodeVoltages[blackKey];
     switch (payload.probes.dmm.mode) {
       case 'vdc':
-        dmmRaw = diffV;
+        if (redV !== undefined && blackV !== undefined) dmmRaw = redV - blackV;
         break;
       case 'vac':
-        dmmRaw = Math.abs(diffV) / Math.SQRT2;
-        break;
-      case 'a':
-        dmmRaw = redTel?.currentA ?? 0;
-        break;
       case 'ohm':
-        dmmRaw = sameWire || redKey === blackKey ? 0.2 : 1e8;
-        break;
-      case 'continuity':
-        dmmRaw = sameWire || redKey === blackKey ? 0.2 : 1e7;
-        break;
       case 'diode':
-        dmmRaw = diffV > 0.2 ? Math.min(diffV, 0.72) : -1;
+      case 'continuity':
         break;
     }
   }
@@ -709,6 +802,14 @@ export function buildLocalSimulationSnapshot(
     const defId = String(c.definitionId || '').toLowerCase();
     if (defId === 'wire_junction' || defId === 'cro_probe' || defId === 'logic_probe' || defId === 'logic_analyzer_probe' || defId === 'multimeter_dmm') {
       continue;
+    }
+    if (localSolveError) {
+      diagnostics.push({
+        id: 'local-solver-failed',
+        code: 'local_solver_failed',
+        severity: 'warning',
+        message: `Local circuit preview could not solve this circuit: ${localSolveError}`,
+      });
     }
     const label = String(c.properties?.label || c.id);
     const powerW = localPowerMap[c.id] ?? 0;
@@ -755,7 +856,9 @@ export function buildLocalSimulationSnapshot(
       mode: payload.probes.dmm.mode,
       ...formattedDmm,
       redNodeLabel: redKey || 'Unassigned',
-      blackNodeLabel: blackKey || 'Unassigned',
+      blackNodeLabel: payload.probes.dmm.wireId
+        ? `Wire ${payload.probes.dmm.wireId}`
+        : blackKey || 'Unassigned',
     },
     nodeTelemetry,
     wireTelemetry,
@@ -769,7 +872,28 @@ function normalizeBackendResponse(
   payload: SimulateRequestPayload,
   fallback: SimulateResponsePayload
 ): SimulateResponsePayload {
-  if (!raw || typeof raw !== 'object') return fallback;
+  const withSolverError = (message: string): SimulateResponsePayload => ({
+    ...fallback,
+    diagnostics: [
+      ...fallback.diagnostics,
+      {
+        id: 'backend-solver-rejected',
+        code: 'backend_solver_rejected',
+        severity: 'error',
+        message,
+      },
+    ],
+  });
+  if (!raw || typeof raw !== 'object') return withSolverError('Backend returned an invalid simulation response.');
+  if (raw.valid !== true) {
+    return withSolverError(String(raw.error || 'Backend solver could not solve this circuit.'));
+  }
+  if (
+    (payload.probes.croChannels.length > 0 || payload.probes.logicChannels.length > 0) &&
+    (!raw.transient?.channels || typeof raw.transient.channels !== 'object')
+  ) {
+    return withSolverError('Backend response did not include the requested transient probe samples.');
+  }
 
   const durationSec = Number.isFinite(Number(raw.durationSec))
     ? Number(raw.durationSec)
@@ -783,7 +907,44 @@ function normalizeBackendResponse(
       : durationSec / Math.max(1, sampleCount - 1);
 
   const orderedChannels: CroChannelId[] = ['CH1', 'CH2', 'CH3', 'CH4'];
-  const croTraces: CroChannelTrace[] = Array.isArray(raw.croTraces)
+  const rawChannels = raw.transient?.channels && typeof raw.transient.channels === 'object'
+    ? raw.transient.channels
+    : {};
+  const backendCroTraces = payload.probes.croChannels
+    .map((probe) => {
+      const channelData = rawChannels[`cro_${probe.channel}`];
+      if (!Array.isArray(channelData?.voltages)) return null;
+      return {
+        channel: probe.channel,
+        label: probe.nodeKey,
+        color: CRO_CHANNEL_COLORS[probe.channel],
+        nodeId: probe.nodeKey,
+        samples: channelData.voltages.map((value: unknown) =>
+          Number.isFinite(Number(value)) ? Number(value) : 0
+        ),
+      } satisfies CroChannelTrace;
+    })
+    .filter((trace): trace is CroChannelTrace => trace !== null);
+  const backendAutoCroTraces = Object.entries(rawChannels)
+    .filter(([id, channelData]) => id.startsWith('CH_') && Array.isArray((channelData as any)?.voltages))
+    .slice(0, 4)
+    .map(([id, channelData], idx) => {
+      const channel = orderedChannels[idx];
+      return {
+        channel,
+        label: id.slice(3),
+        color: CRO_CHANNEL_COLORS[channel],
+        nodeId: id.slice(3),
+        samples: (channelData as any).voltages.map((value: unknown) =>
+          Number.isFinite(Number(value)) ? Number(value) : 0
+        ),
+      } satisfies CroChannelTrace;
+    });
+  const croTraces: CroChannelTrace[] = backendCroTraces.length > 0
+    ? backendCroTraces
+    : backendAutoCroTraces.length > 0
+    ? backendAutoCroTraces
+    : Array.isArray(raw.croTraces)
     ? raw.croTraces.slice(0, 4).map((tr: any, idx: number) => {
         const ch = (['CH1', 'CH2', 'CH3', 'CH4'].includes(String(tr.channel).toUpperCase())
           ? String(tr.channel).toUpperCase()
@@ -800,7 +961,34 @@ function normalizeBackendResponse(
       })
     : fallback.croTraces;
 
-  const logicTracks: LogicTrackSeries[] = Array.isArray(raw.logicTracks)
+  const backendLogicTracks = payload.probes.logicChannels
+    .map((probe, idx) => {
+      const channelData = rawChannels[probe.id];
+      if (!Array.isArray(channelData?.logicStates)) return null;
+      return {
+        id: probe.id,
+        label: probe.label,
+        color: String(LOGIC_TRACK_COLORS[idx % LOGIC_TRACK_COLORS.length]),
+        states: channelData.logicStates.map((value: unknown) => value === '1' ? '1' : value === '0' ? '0' : 'Z'),
+      } satisfies LogicTrackSeries;
+    })
+    .filter((track): track is LogicTrackSeries => track !== null);
+  const backendAutoLogicTracks: LogicTrackSeries[] = backendAutoCroTraces.map((trace) => {
+    const channelData = rawChannels[`CH_${trace.nodeId}`] as any;
+    return {
+      id: trace.channel,
+      label: `${trace.channel} (${trace.label})`,
+      color: trace.color,
+      states: Array.isArray(channelData?.logicStates)
+        ? channelData.logicStates.map((value: unknown) => value === '1' ? '1' : value === '0' ? '0' : 'Z')
+        : [],
+    };
+  });
+  const logicTracks: LogicTrackSeries[] = backendLogicTracks.length > 0
+    ? backendLogicTracks
+    : backendAutoLogicTracks.length > 0
+    ? backendAutoLogicTracks
+    : Array.isArray(raw.logicTracks)
     ? raw.logicTracks.map((tr: any, idx: number) => ({
         id: String(tr.id || `D${idx}`),
         label: String(tr.label || tr.id || `D${idx}`),
@@ -825,19 +1013,74 @@ function normalizeBackendResponse(
         };
       })
     : fallback.diagnostics;
+  if (Array.isArray(raw.warnings)) {
+    raw.warnings.forEach((warning: unknown, idx: number) => {
+      const message = String(warning);
+      diagnostics.push({
+        id: `solver-warning-${idx}`,
+        code: message.toLowerCase().startsWith('skipped') ? 'unsupported_component' : 'solver_warning',
+        severity: 'warning',
+        message,
+      });
+    });
+  }
 
-  const dmmRaw = raw.dmm;
+  const dmmRaw = raw.dmm || raw.dmmResult;
+  if (
+    (payload.probes.dmm.redNode || payload.probes.dmm.blackNode || payload.probes.dmm.wireId) &&
+    !dmmRaw
+  ) {
+    return withSolverError('Backend response did not include the requested multimeter measurement.');
+  }
   const dmm: DmmReadout = dmmRaw
     ? {
         mode: payload.probes.dmm.mode,
-        value: Number.isFinite(Number(dmmRaw.value)) ? Number(dmmRaw.value) : null,
+        value: dmmRaw.value !== null && Number.isFinite(Number(dmmRaw.value)) ? Number(dmmRaw.value) : null,
         unit: String(dmmRaw.unit || fallback.dmm.unit),
         display: String(dmmRaw.display || fallback.dmm.display),
         continuityBeep: Boolean(dmmRaw.continuityBeep),
         redNodeLabel: payload.probes.dmm.redNode || 'Unassigned',
-        blackNodeLabel: payload.probes.dmm.blackNode || 'Unassigned',
+        blackNodeLabel: payload.probes.dmm.wireId
+          ? `Wire ${payload.probes.dmm.wireId}`
+          : payload.probes.dmm.blackNode || 'Unassigned',
       }
     : fallback.dmm;
+
+  const nodeTelemetry: Record<string, NodeProbeTelemetry> = {};
+  const rawNodeVoltages = raw.nodeVoltages && typeof raw.nodeVoltages === 'object' ? raw.nodeVoltages : {};
+  const nodeAliases = raw.nodeAliases && typeof raw.nodeAliases === 'object' ? raw.nodeAliases : {};
+  for (const [nodeKey, nodeId] of Object.entries(nodeAliases)) {
+    const rawVoltage = rawNodeVoltages[String(nodeId)];
+    const rawValue = rawVoltage && typeof rawVoltage === 'object' && 'mag' in rawVoltage
+      ? (rawVoltage as { mag: unknown }).mag
+      : rawVoltage;
+    const voltageV = Number.isFinite(Number(rawValue)) ? Number(rawValue) : 0;
+    nodeTelemetry[nodeKey] = {
+      nodeKey,
+      voltageV,
+      currentA: 0,
+      digitalState: voltageV >= 2 ? 'HIGH' : voltageV <= 0.8 ? 'LOW' : 'HIGH-Z',
+    };
+  }
+  const wireTelemetry: Record<string, NodeProbeTelemetry> = {};
+  const rawBranches = raw.branches && typeof raw.branches === 'object' ? raw.branches : {};
+  for (const wire of payload.wires) {
+    const a = nodeTelemetry[`${wire.from}.${wire.fromPin}`];
+    const b = nodeTelemetry[`${wire.to}.${wire.toPin}`];
+    const selected = a || b;
+    if (selected) {
+      const branch = rawBranches[`W_${wire.id}`];
+      const rawCurrent = branch?.current_n1_to_n2 ?? branch?.i;
+      const currentValue = rawCurrent && typeof rawCurrent === 'object' && 'mag' in rawCurrent
+        ? (rawCurrent as { mag: unknown }).mag
+        : rawCurrent;
+      wireTelemetry[wire.id] = {
+        ...selected,
+        nodeKey: wire.id,
+        currentA: Number.isFinite(Number(currentValue)) ? Number(currentValue) : 0,
+      };
+    }
+  }
 
   return {
     source: 'backend',
@@ -847,12 +1090,92 @@ function normalizeBackendResponse(
     croTraces,
     logicTracks,
     dmm,
-    nodeTelemetry: raw.nodeTelemetry && typeof raw.nodeTelemetry === 'object' ? raw.nodeTelemetry : fallback.nodeTelemetry,
-    wireTelemetry: raw.wireTelemetry && typeof raw.wireTelemetry === 'object' ? raw.wireTelemetry : fallback.wireTelemetry,
+    nodeTelemetry: Object.keys(nodeTelemetry).length > 0 ? nodeTelemetry : fallback.nodeTelemetry,
+    wireTelemetry: Object.keys(wireTelemetry).length > 0 ? wireTelemetry : fallback.wireTelemetry,
     componentMetrics: raw.componentMetrics && typeof raw.componentMetrics === 'object' ? raw.componentMetrics : undefined,
     internalComponentMetrics: raw.internalComponentMetrics && typeof raw.internalComponentMetrics === 'object' ? raw.internalComponentMetrics : undefined,
     diagnostics,
     timestampMs: Date.now(),
+  };
+}
+
+export function buildBackendSimulationRequest(payload: SimulateRequestPayload): SolverSimulationRequest {
+  const solverComponents = payload.components.map((component) => {
+    const properties = { ...component.properties };
+    const definitionId = component.definitionId.toLowerCase();
+    const frequency = Number(properties.frequency ?? 1);
+    const frequencyUnit = properties.frequencyUnit === 'Hz' || properties.frequencyUnit === 'kHz' || properties.frequencyUnit === 'MHz'
+      ? properties.frequencyUnit
+      : definitionId === 'function_generator' || definitionId === 'digital_clock'
+        ? 'kHz'
+        : 'Hz';
+
+    const isAcGenerator = definitionId === 'function_generator' || Object.prototype.hasOwnProperty.call(AC_GENERATOR_WAVEFORMS, definitionId);
+    if (isAcGenerator) {
+      properties.freq_hz = frequencyToHz(frequency, frequencyUnit);
+      properties.amplitude = definitionId === 'function_generator'
+        ? Number(properties.amplitudeVpp ?? 5) / 2
+        : Number(properties.amplitude ?? 5);
+      properties.dc_offset = definitionId === 'function_generator'
+        ? Number(properties.dcOffsetV ?? 0)
+        : 0;
+      properties.phase_deg = Number(properties.phaseDeg ?? properties.phase ?? 0);
+      properties.duty_cycle = Number(properties.dutyCyclePct ?? 50) / 100;
+    } else if (definitionId === 'digital_clock') {
+      properties.freq_hz = frequencyToHz(frequency, frequencyUnit);
+      properties.v_high = Number(properties.logicHighV ?? 5);
+      properties.v_low = Number(properties.logicLowV ?? 0);
+      properties.duty_cycle = Number(properties.dutyCyclePct ?? 50) / 100;
+      properties.phase_deg = Number(properties.phaseDeg ?? 0);
+    } else if (definitionId === 'logic_toggle') {
+      properties.state = Number(properties.logicState ?? 0);
+      properties.v_high = Number(properties.logicHighV ?? 5);
+      properties.v_low = Number(properties.logicLowV ?? 0);
+    }
+
+    return { ...component, properties };
+  });
+  const probes = [
+    ...payload.probes.croChannels.map((probe) => ({
+      id: `cro_${probe.channel}`,
+      nodeId: probe.nodeKey,
+    })),
+    ...payload.probes.logicChannels.map((probe) => ({
+      id: probe.id,
+      nodeId: probe.nodeKey,
+    })),
+  ];
+  const modeMap: Record<DmmMode, string> = {
+    vdc: 'v_dc',
+    vac: 'v_ac',
+    a: 'i_dc',
+    ohm: 'resistance',
+    diode: 'diode',
+    continuity: 'continuity',
+  };
+  const dmmNodesSelected = Boolean(payload.probes.dmm.redNode && payload.probes.dmm.blackNode);
+  const currentWireSelected = payload.probes.dmm.mode === 'a';
+
+  return {
+    analysis: {
+      mode: 'transient',
+      durationSec: payload.timebase.durationSec,
+      sampleCount: payload.timebase.sampleCount,
+      probes,
+    },
+    include_real_world: true,
+    project: {
+      components: solverComponents,
+      wires: payload.wires,
+    },
+    dmm: dmmNodesSelected || currentWireSelected
+      ? {
+          mode: modeMap[payload.probes.dmm.mode],
+          posNodeId: payload.probes.dmm.redNode || undefined,
+          negNodeId: payload.probes.dmm.blackNode || undefined,
+          wireId: payload.probes.dmm.wireId || undefined,
+        }
+      : undefined,
   };
 }
 
@@ -881,13 +1204,38 @@ export async function fetchSimulate(
     const resp = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(payload),
+      body: JSON.stringify(buildBackendSimulationRequest(payload)),
       signal,
     });
-    if (!resp.ok) return fallback;
+    if (!resp.ok) {
+      return {
+        ...fallback,
+        diagnostics: [
+          ...fallback.diagnostics,
+          {
+            id: 'backend-request-failed',
+            code: 'backend_request_failed',
+            severity: 'warning',
+            message: `Backend simulation request failed (HTTP ${resp.status}); showing local preview.`,
+          },
+        ],
+      };
+    }
     const json = await resp.json();
     return normalizeBackendResponse(json, payload, fallback);
-  } catch {
-    return fallback;
+  } catch (error) {
+    if (signal?.aborted) return fallback;
+    return {
+      ...fallback,
+      diagnostics: [
+        ...fallback.diagnostics,
+        {
+          id: 'backend-unavailable',
+          code: 'backend_unavailable',
+          severity: 'warning',
+          message: `Backend simulation is unavailable; showing local preview. ${error instanceof Error ? error.message : String(error)}`,
+        },
+      ],
+    };
   }
 }

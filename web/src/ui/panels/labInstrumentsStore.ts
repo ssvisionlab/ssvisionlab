@@ -6,6 +6,8 @@ import {
   type DmmMode,
   type SimulateResponsePayload,
   type TriggerEdge,
+  CRO_PRETRIGGER_FRACTION,
+  CRO_VISIBLE_DIVISIONS,
   buildLocalSimulationSnapshot,
   fetchSimulate,
   serializeCircuitForSimulate,
@@ -37,9 +39,13 @@ export interface LabInstrumentsState {
   dmm: {
     open: boolean;
     mode: DmmMode;
+    dialPosition: string;
+    hold: boolean;
+    backlight: boolean;
     redNode: string | null;
     blackNode: string | null;
-    pickTarget: 'red' | 'black' | null;
+    currentWireId: string | null;
+    pickTarget: 'red' | 'black' | 'current' | null;
     beepEnabled: boolean;
     position: { x: number; y: number };
   };
@@ -71,8 +77,12 @@ const DEFAULT_STATE: LabInstrumentsState = {
   dmm: {
     open: false,
     mode: 'vdc',
+    dialPosition: 'dcv_20',
+    hold: false,
+    backlight: false,
     redNode: null,
     blackNode: null,
+    currentWireId: null,
     pickTarget: null,
     beepEnabled: true,
     position: { x: 24, y: 76 },
@@ -195,13 +205,26 @@ export function setProbeMode(active: boolean, workspace?: any): void {
 
 export function assignDmmProbeNode(nodeKey: string): void {
   const target = state.dmm.pickTarget;
-  if (!target) return;
+  if (target !== 'red' && target !== 'black') return;
   state = {
     ...state,
     dmm: {
       ...state.dmm,
       redNode: target === 'red' ? nodeKey : state.dmm.redNode,
       blackNode: target === 'black' ? nodeKey : state.dmm.blackNode,
+      pickTarget: null,
+    },
+  };
+  emit();
+}
+
+export function assignDmmProbeWire(wireId: string): void {
+  if (state.dmm.pickTarget !== 'current') return;
+  state = {
+    ...state,
+    dmm: {
+      ...state.dmm,
+      currentWireId: wireId,
       pickTarget: null,
     },
   };
@@ -235,13 +258,17 @@ export function playContinuityBeep(enabled: boolean): void {
 }
 
 export function refreshLabSimulationLocal(workspace: any): SimulateResponsePayload {
-  const durationSec = Math.max(1e-5, state.cro.timePerDivSec * 10);
+  const durationSec = Math.max(
+    1e-5,
+    (state.cro.timePerDivSec * CRO_VISIBLE_DIVISIONS) / (1 - CRO_PRETRIGGER_FRACTION)
+  );
   const payload = serializeCircuitForSimulate(workspace, {
     durationSec,
-    sampleCount: 240,
+    sampleCount: 320,
     dmmMode: state.dmm.mode,
     redNode: state.dmm.redNode,
     blackNode: state.dmm.blackNode,
+    wireId: state.dmm.currentWireId,
   });
   const local = buildLocalSimulationSnapshot(workspace, payload);
   state = {
@@ -260,13 +287,17 @@ export async function runLabSimulationRequest(
   workspace: any,
   signal?: AbortSignal
 ): Promise<SimulateResponsePayload> {
-  const durationSec = Math.max(1e-5, state.cro.timePerDivSec * 10);
+  const durationSec = Math.max(
+    1e-5,
+    (state.cro.timePerDivSec * CRO_VISIBLE_DIVISIONS) / (1 - CRO_PRETRIGGER_FRACTION)
+  );
   const payload = serializeCircuitForSimulate(workspace, {
     durationSec,
-    sampleCount: 240,
+    sampleCount: 320,
     dmmMode: state.dmm.mode,
     redNode: state.dmm.redNode,
     blackNode: state.dmm.blackNode,
+    wireId: state.dmm.currentWireId,
   });
   state = { ...state, isSimulating: true };
   emit();

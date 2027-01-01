@@ -138,7 +138,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
     }`;
 
   return (
-    <div 
+    <div
       data-testid={dock === 'right' ? 'right-simulation-panel' : 'bottom-console-drawer'}
       className={
         dock === 'right'
@@ -148,14 +148,16 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
       style={dock === 'right' ? { width } : { height }}
     >
       {/* Resizer Handle */}
-      <div 
-        onMouseDown={handleMouseDown}
-        className={
-          dock === 'right'
-            ? 'hidden md:block absolute top-0 left-0 h-full w-1.5 cursor-col-resize hover:bg-cyan-500/60 transition-colors z-30'
-            : 'absolute top-0 left-0 w-full h-1.5 cursor-ns-resize hover:bg-cyan-500/60 transition-colors z-30'
-        }
-      />
+      {(dock === 'bottom' || onResizeWidth) && (
+        <div
+          onMouseDown={handleMouseDown}
+          className={
+            dock === 'right'
+              ? 'hidden md:block absolute top-0 left-0 h-full w-1.5 cursor-col-resize hover:bg-cyan-500/60 transition-colors z-30'
+              : 'absolute top-0 left-0 w-full h-1.5 cursor-ns-resize hover:bg-cyan-500/60 transition-colors z-30'
+          }
+        />
+      )}
 
       {/* Tabs / Header Bar — single-line horizontally scrollable, never wraps or clips */}
       <div className="h-9 bg-[#0b0f19] border-b border-[#1e293b] flex items-center justify-between px-2 sm:px-3 gap-2 z-20 shrink-0">

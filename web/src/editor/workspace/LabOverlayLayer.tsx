@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  assignDmmProbeWire,
   assignDmmProbeNode,
   getLabInstrumentsState,
   openLabDock,
@@ -126,12 +127,20 @@ export const LabProbeHud: React.FC<LabProbeHudProps> = ({ hoveredPinKey }) => {
   const telemetry = hoveredPinKey ? lab.lastResponse?.nodeTelemetry?.[hoveredPinKey] : null;
 
   if (lab.dmm.pickTarget) {
+    const targetLabel =
+      lab.dmm.pickTarget === 'current'
+        ? 'series ammeter'
+        : lab.dmm.pickTarget === 'red'
+          ? 'Red (+)'
+          : 'Black (COM)';
     return (
       <div
         data-testid="dmm-pick-banner"
         className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-md border border-amber-400/50 bg-[#0B1120]/95 text-amber-200 text-[11px] font-mono"
       >
-        Click any component pin to attach DMM {lab.dmm.pickTarget === 'red' ? 'Red (+)' : 'Black (COM)'} probe
+        {lab.dmm.pickTarget === 'current'
+          ? 'Click a wire to insert the DMM in series'
+          : `Click any pin or wire to attach DMM ${targetLabel} probe`} · Esc to cancel
       </div>
     );
   }
@@ -171,6 +180,14 @@ export function tryCaptureDmmProbeClick(workspace: any, compId: string, pinName:
   const live = getLabInstrumentsState();
   if (!live.dmm.pickTarget) return false;
   assignDmmProbeNode(`${compId}.${pinName}`);
+  refreshLabSimulationLocal(workspace);
+  return true;
+}
+
+export function tryCaptureDmmWireClick(workspace: any, wireId: string): boolean {
+  const live = getLabInstrumentsState();
+  if (live.dmm.pickTarget !== 'current') return false;
+  assignDmmProbeWire(wireId);
   refreshLabSimulationLocal(workspace);
   return true;
 }
