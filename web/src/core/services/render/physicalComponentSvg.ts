@@ -10,6 +10,7 @@ import {
   matchLedSpec,
   resolveCapacitorPhysicalState,
   resolveInductorPhysicalState,
+  resolveTo220RegulatorPinLocalPosition,
   SEVEN_SEGMENT_PHYSICAL_BOUNDS,
   usesPhysicalDipLayout,
 } from '../../../electronics/electrical/realWorldModel';
@@ -191,12 +192,16 @@ function getLocalPinCoords(comp: Component): Array<{ name: string; x: number; y:
   const renderType = String((comp.metadata as any)?.renderType || (comp.definition as any)?.metadata?.renderType || '');
   const isIc = isMultiPinIcDefinition(defId, catId, pinCount, renderType);
   const src = isIc && defPins.length > 0 ? defPins : assetPins.length > 0 ? assetPins : defPins;
-  return src.map((p: any) => ({
-    name: String(p.name || p.id || ''),
-    x: Number(p.position?.x ?? p.x ?? 0),
-    y: Number(p.position?.y ?? p.y ?? 0),
-    side: p.side,
-  }));
+  return src.map((p: any) => {
+    const name = String(p.name || p.id || '');
+    const regulatorPosition = resolveTo220RegulatorPinLocalPosition(comp, name);
+    return {
+      name,
+      x: regulatorPosition?.x ?? Number(p.position?.x ?? p.x ?? 0),
+      y: regulatorPosition?.y ?? Number(p.position?.y ?? p.y ?? 0),
+      side: p.side,
+    };
+  });
 }
 
 function renderResistorBody(comp: Component, pins: Array<{ x: number; y: number }>): string {
@@ -438,17 +443,20 @@ function renderTransistorBody(
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
-  const lm7805PinLabels = /(?:lm)?7805\b/.test(identity) ? ['IN', 'GND', 'OUT'] : null;
+  const regulatorPinLabels = /(?:lm)?(?:7805|317)\b/.test(identity) ? ['IN', 'GND', 'OUT'] : null;
+  const isTo220Regulator = Boolean(regulatorPinLabels);
   const pinLabelsMarkup = pins
     .map((p, idx) => {
-      const pos = formatPinLabelPos(p);
+      const pos = isTo220Regulator
+        ? { x: p.x, y: 34, anchor: 'middle' as const, baseline: 'central' as const }
+        : formatPinLabelPos(p);
       const mapped = physical?.pinMap?.find(
         (entry) =>
           (entry.portId && entry.portId.toLowerCase() === p.name.toLowerCase()) ||
           entry.label.toLowerCase() === p.name.toLowerCase() ||
           entry.pin === idx + 1
       );
-      const label = lm7805PinLabels?.[idx] || mapped?.label || p.name;
+      const label = regulatorPinLabels?.[idx] || mapped?.label || p.name;
       const role = normalizeCanonicalPinRole(mapped?.role, label);
       const fill =
         role === 'power'
@@ -458,7 +466,7 @@ function renderTransistorBody(
             : role === 'nc'
               ? '#475569'
               : '#38BDF8';
-      return `<text x="${pos.x}" y="${pos.y}" text-anchor="${pos.anchor}" dominant-baseline="${pos.baseline}" font-size="7.5" font-weight="600" font-family="ui-monospace, monospace" fill="${fill}">${escapeXml(label)}</text>`;
+      return `<text x="${pos.x}" y="${pos.y}" text-anchor="${pos.anchor}" dominant-baseline="${pos.baseline}" font-size="${isTo220Regulator ? 5.2 : 7.5}" font-weight="600" font-family="ui-monospace, monospace" fill="${fill}">${escapeXml(label)}</text>`;
     })
     .join('');
 

@@ -1,4 +1,6 @@
 import type { SimulateRequestPayload } from '../core/api/simulateClient';
+import type { SolveCircuitPayload } from '../core/kernel/EngineeringAPI';
+import { buildCanvasLogicProblem } from '../electronics/simulation/logicCircuit';
 
 export interface LabDutPort {
   id: string;
@@ -90,10 +92,53 @@ export function getLabDutGroup(dut: LabDut): LabDutGroup {
   if (
     /source|generator|supply|battery|voltage_source|current_source|digital_clock|ground/.test(identity)
   ) return 'Sources';
-  if (/logic|gate|digital|sequential|sn74|74hc|74hct|cd4/.test(identity)) return 'Logic Gates';
+  if (/sn\d|74hc|74hct|cd\d|lm\d|tl\d|ne555|uln\d|7.?segment|seven.segment|display/.test(identity)) {
+    return 'Standard ICs';
+  }
+  if (/logic|gate|digital|sequential/.test(identity)) return 'Logic Gates';
+  if (/\bic\b|integrated circuit|timer|op.?amp|comparator|regulator|7805|741|358/.test(identity)) {
+    return 'Standard ICs';
+  }
   if (/semiconductor|diode|led|zener|bjt|transistor|mosfet|jfet/.test(identity)) return 'Semiconductors';
-  if (/ic|timer|op.?amp|comparator|regulator|7805|741|358/.test(identity)) return 'Standard ICs';
   return 'Passives';
+}
+
+function catalogIdentity(value: string): string {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+export function filterDuplicateCustomLabDuts(customDuts: LabDut[], standardDuts: LabDut[]): LabDut[] {
+  const standardIds = new Set(standardDuts.map((dut) => catalogIdentity(dut.id)));
+  const standardNames = new Set(standardDuts.map((dut) => catalogIdentity(dut.displayName)));
+  return customDuts.filter((dut) =>
+    !standardIds.has(catalogIdentity(dut.id)) &&
+    !standardNames.has(catalogIdentity(dut.displayName))
+  );
+}
+
+export function waitForLabRequest<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener('abort', handleAbort);
+    const handleAbort = () => {
+      cleanup();
+      reject(new Error(String(signal.reason || 'Test run cancelled.')));
+    };
+    if (signal.aborted) {
+      handleAbort();
+    } else {
+      signal.addEventListener('abort', handleAbort, { once: true });
+    }
+    request.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
 }
 
 export function isLabDigitalDut(dut: LabDut): boolean {
@@ -109,6 +154,54 @@ export function isLabDigitalDut(dut: LabDut): boolean {
 export function canTraceLabDut(dut: LabDut): boolean {
   return dut.ports.length === 2
     && ['Wires', 'Passives', 'Semiconductors'].includes(getLabDutGroup(dut));
+}
+
+export function buildLabDigitalSolveRequest(
+  dut: LabDut,
+  digitalInputs: Record<string, 0 | 1>,
+): { payload: SolveCircuitPayload; outputNodes: Record<string, string> } {
+  const outputPorts = dut.ports.filter((port) => /^(out|output|bidir)/i.test(port.direction || ''));
+  if (outputPorts.length !== 1) {
+    throw new Error(`${dut.displayName} needs exactly one output pin for the current logic test bench.`);
+  }
+  const internalComponents = dut.internal?.components as any[] | undefined;
+  const internalWires = dut.internal?.wires as any[] | undefined;
+  const components = internalComponents?.length
+    ? internalComponents
+    : [{
+        id: 'DUT',
+        name: 'DUT',
+        definitionId: dut.id.toLowerCase(),
+        properties: { ...dut.defaultParams },
+        pins: dut.ports.map((port) => ({
+          id: port.id || port.name,
+          name: port.name,
+          electricalType: /^(in|input)/i.test(port.direction || '')
+            ? 'input'
+            : /^(out|output)/i.test(port.direction || '') ? 'output' : 'bidirectional',
+        })),
+      }];
+  const problem = buildCanvasLogicProblem(components, internalWires || []);
+  if (!problem || problem.gates.length !== 1) {
+    throw new Error(`${dut.displayName} does not expose a single logic gate supported by the logic evaluator.`);
+  }
+  const inputs = { ...problem.inputs };
+  for (const [name, value] of Object.entries(digitalInputs)) {
+    if (!Object.prototype.hasOwnProperty.call(inputs, name)) {
+      throw new Error(`Input pin "${name}" is not connected to a logic input on ${dut.displayName}.`);
+    }
+    inputs[name] = value;
+  }
+  const outputPin = outputPorts[0].name;
+  return {
+    payload: {
+      analysis: 'logic',
+      gates: problem.gates,
+      inputs,
+      truth_table: false,
+    },
+    outputNodes: { [outputPin]: problem.gates[0].id },
+  };
 }
 
 export function buildLabTestBenchRequest(

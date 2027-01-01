@@ -734,12 +734,6 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             const deltas = comps.map((c) => {
               const prevTransform = JSON.parse(JSON.stringify(c.transform));
               const nextRotation = ((prevTransform.rotation || 0) + 90) % 360;
-              (c.transform as any).rotation = nextRotation;
-              c.pins.forEach((pin) => {
-                const pinDef = pin.definition as any;
-                const wp = resolvePinWorldPosition(c, { name: pin.name }, workspace.viewMode || 'schematic');
-                pinDef.position = { x: wp.x, y: wp.y };
-              });
               return {
                 componentId: c.id,
                 previousTransform: prevTransform,
@@ -3941,6 +3935,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 const verticalSide: 'left' | 'right' =
                   isVertical && isSource ? 'left' : centerX <= avgX ? 'left' : 'right';
                 const placement = getSmartLabelPlacement(isVertical ? 90 : 0, isGround, verticalSide);
+                const labelVerticalOffset = defLower === 'digital_clock' ? -10 : 0;
                 const rawHighlightedForLabel: string[] = Array.isArray((workspace as any).highlightedComponentIds)
                   ? (workspace as any).highlightedComponentIds
                   : [];
@@ -3960,7 +3955,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     {isGround ? (
                       <text
                         x={centerX + placement.designator.x}
-                        y={centerY + placement.designator.y}
+                        y={centerY + placement.designator.y + labelVerticalOffset}
                         textAnchor={placement.designator.textAnchor}
                         fontSize={SCHEMATIC_THEME.labels.designatorFontSizePx}
                         fontWeight={SCHEMATIC_THEME.labels.designatorFontWeight}
@@ -4178,7 +4173,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                           {cleanValue && (
                             <text
                               x={centerX + placement.value.x}
-                              y={centerY + placement.value.y}
+                              y={centerY + placement.value.y + labelVerticalOffset}
                               textAnchor={placement.value.textAnchor}
                               fontSize={SCHEMATIC_THEME.labels.valueFontSizePx}
                               fontWeight="600"

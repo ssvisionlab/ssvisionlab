@@ -2188,6 +2188,39 @@ export function resolvePhysicalDipPinLocalPosition(
   return null;
 }
 
+export function resolveTo220RegulatorPinLocalPosition(
+  comp: any,
+  pinNameOrId: string
+): { x: number; y: number } | null {
+  const identity = [
+    comp?.definitionId,
+    comp?.definition?.id,
+    comp?.name,
+    comp?.properties?.icPartNumber,
+    comp?.properties?.partNumber,
+  ].filter(Boolean).join(' ').toLowerCase();
+  if (!/\b(?:lm)?(?:7805|317)\b/.test(identity)) return null;
+
+  const rawPins = getCompRawPins(comp);
+  const target = normalizePinToken(pinNameOrId);
+  let index = rawPins.findIndex((pin) =>
+    normalizePinToken(pin.name) === target || normalizePinToken(pin.id || '') === target
+  );
+  if (index < 0) {
+    const pinMap = getComponentCatalogMeta(comp).physical?.pinMap || [];
+    const mapped = pinMap.find((entry) =>
+      (entry.portId && normalizePinToken(entry.portId) === target) ||
+      normalizePinToken(entry.label) === target
+    );
+    if (mapped) {
+      index = [...pinMap].sort((a, b) => a.pin - b.pin).findIndex((entry) => entry.pin === mapped.pin);
+    }
+  }
+  const pinCount = Math.max(3, rawPins.length);
+  if (index < 0 || index >= pinCount) return null;
+  return { x: (index - (pinCount - 1) / 2) * 16, y: 24 };
+}
+
 export interface SevenSegmentPhysicalPin {
   readonly pinNumber: number;
   readonly signal: string;

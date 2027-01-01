@@ -18,6 +18,7 @@ interface LabDutAppearanceProps {
   properties: Record<string, unknown>;
   fault: LabFault;
   result: SimulateResponsePayload | null;
+  branchCurrentMa: number | null;
 }
 
 interface LabRenderDefinition extends ComponentDefinition {
@@ -35,6 +36,7 @@ function buildRenderModel(
   properties: Record<string, unknown>,
   fault: LabFault,
   result: SimulateResponsePayload | null,
+  branchCurrentMa: number | null,
 ): { schematicSvg: string; physicalSvg: string } {
   const family = getLabVisualFamily(dut);
   if (family === 'wire') {
@@ -64,7 +66,7 @@ function buildRenderModel(
   const metric = result?.componentMetrics?.DUT && typeof result.componentMetrics.DUT === 'object'
     ? result.componentMetrics.DUT as Record<string, unknown>
     : {};
-  const ledState = resolveLabLedState(result, fault);
+  const ledState = resolveLabLedState(result, fault, branchCurrentMa);
   const metricCurrentMa = Number(metric.currentMa ?? metric.current_ma);
   const currentMa = Number.isFinite(metricCurrentMa) ? Math.abs(metricCurrentMa) : ledState.currentMa;
   const simMetrics = {
@@ -118,20 +120,20 @@ function buildRenderModel(
   };
 }
 
-export function LabDutAppearance({ dut, properties, fault, result }: LabDutAppearanceProps) {
+export function LabDutAppearance({ dut, properties, fault, result, branchCurrentMa }: LabDutAppearanceProps) {
   const [view, setView] = useState<AppearanceView>('physical');
   const visual = useMemo(() => {
     try {
-      return { render: buildRenderModel(dut, properties, fault, result), error: '' };
+      return { render: buildRenderModel(dut, properties, fault, result, branchCurrentMa), error: '' };
     } catch (error) {
       return { render: null, error: error instanceof Error ? error.message : String(error) };
     }
-  }, [dut, properties, fault, result]);
+  }, [dut, properties, fault, result, branchCurrentMa]);
 
   const metric = result?.componentMetrics?.DUT && typeof result.componentMetrics.DUT === 'object'
     ? result.componentMetrics.DUT as Record<string, unknown>
     : {};
-  const led = resolveLabLedState(result, fault);
+  const led = resolveLabLedState(result, fault, branchCurrentMa);
   const ledFamily = /led/i.test(`${dut.id} ${dut.category} ${dut.displayName}`);
   const statusLabel = fault !== 'none'
     ? `Fault · ${fault.replaceAll('_', ' ')}`
@@ -139,7 +141,7 @@ export function LabDutAppearance({ dut, properties, fault, result }: LabDutAppea
       ? ledFamily ? (led.on ? 'Powered · LED on' : led.broken ? 'LED broken / open' : 'Powered · LED off') : 'Solver result applied'
       : result?.source === 'local_preview' ? 'Preview only · not measured' : 'Ready · run test';
   const currentMa = Number(metric.currentMa ?? metric.current_ma);
-  const currentLabel = Number.isFinite(currentMa) ? `${Math.abs(currentMa).toFixed(2)} mA` : led.currentMa !== null ? `${led.currentMa.toFixed(2)} mA` : 'Not measured';
+  const currentLabel = led.currentMa !== null ? `${led.currentMa.toFixed(2)} mA` : Number.isFinite(currentMa) ? `${Math.abs(currentMa).toFixed(2)} mA` : 'Not measured';
   const displayedSvg = view === 'schematic' ? visual.render?.schematicSvg : visual.render?.physicalSvg;
   const propertySummary = Object.entries(properties)
     .filter(([key, value]) => key !== 'fault' && value !== null && typeof value !== 'object')

@@ -208,6 +208,7 @@ describe('physicalComponentSvg — Shared Pin Coordinate Rendering', () => {
       id: 'U1',
       definitionId: 'lm7805',
       name: 'LM7805',
+      transform: { position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
       definition: {
         categoryId: 'active',
         metadata: {
@@ -228,6 +229,14 @@ describe('physicalComponentSvg — Shared Pin Coordinate Rendering', () => {
     const svg = buildPhysicalComponentSvg(regulator) || '';
     assert.ok(svg.includes('>OUT</text>'));
     assert.equal(svg.includes('>GND/ADJ</text>'), false);
+
+    const inPin = getPinPosition(regulator, 'IN', 'physical');
+    const groundPin = getPinPosition(regulator, 'GND', 'physical');
+    const outPin = getPinPosition(regulator, 'OUT', 'physical');
+    assert.equal(groundPin.x - inPin.x, 16);
+    assert.equal(outPin.x - groundPin.x, 16);
+    assert.equal(inPin.y, groundPin.y);
+    assert.equal(groundPin.y, outPin.y);
   });
 
   it('resolves standard 74xx logic gate part numbers, supports icPartNumber overrides, and stamps Physical DIP bodies with 9px pin labels', () => {

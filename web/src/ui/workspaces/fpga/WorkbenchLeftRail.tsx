@@ -65,7 +65,7 @@ const getInitialFloatingPanelRect = (): FloatingPanelRect => {
   const height = Math.min(560, Math.max(240, viewportHeight - 96));
   return {
     left: Math.max(8, viewportWidth - width - 8),
-    top: Math.min(64, Math.max(8, viewportHeight - height - 8)),
+    top: Math.min(104, Math.max(96, viewportHeight - height - 8)),
     width,
     height,
   };

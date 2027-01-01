@@ -97,6 +97,52 @@ describe('circuitVerification', () => {
     assert.equal(result.passed, false);
   });
 
+  it('does not report a DC open-loop error for a closed AC path through a capacitor', () => {
+    const functionGenerator = {
+      id: 'fg1',
+      definitionId: 'function_generator',
+      pins: [
+        { id: 'pos', name: 'POS', electricalType: 'power' },
+        { id: 'neg', name: 'NEG', electricalType: 'ground' },
+      ],
+      properties: { frequency: 1, frequencyUnit: 'kHz', amplitudeVpp: 5 },
+    };
+    const resistor = {
+      id: 'r1',
+      definitionId: 'resistor',
+      pins: [
+        { id: '1', name: '1', electricalType: 'passive' },
+        { id: '2', name: '2', electricalType: 'passive' },
+      ],
+      properties: { resistance: '1k' },
+    };
+    const capacitor = {
+      id: 'c1',
+      definitionId: 'capacitor',
+      pins: [
+        { id: '1', name: '1', electricalType: 'passive' },
+        { id: '2', name: '2', electricalType: 'passive' },
+      ],
+      properties: { capacitance: '100nF' },
+    };
+    const ground = {
+      id: 'gnd1',
+      definitionId: 'ground',
+      pins: [{ id: 'gnd', name: 'GND', electricalType: 'ground' }],
+      properties: {},
+    };
+    const result = verifyCircuitDesign(
+      [functionGenerator, resistor, capacitor, ground],
+      [
+        { id: 'w1', from: 'fg1', fromPin: 'POS', to: 'r1', toPin: '1' },
+        { id: 'w2', from: 'r1', fromPin: '2', to: 'c1', toPin: '1' },
+        { id: 'w3', from: 'c1', fromPin: '2', to: 'gnd1', toPin: 'GND' },
+        { id: 'w4', from: 'fg1', fromPin: 'NEG', to: 'gnd1', toPin: 'GND' },
+      ]
+    );
+    assert.equal(result.violations.some((violation) => violation.ruleId === 'open_circuit_loop'), false);
+  });
+
   it('changes topology signature when parts, values, or wires change', () => {
     const comp = {
       id: 'r1',

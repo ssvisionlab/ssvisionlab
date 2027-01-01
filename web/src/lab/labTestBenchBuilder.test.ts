@@ -1,11 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildLabDigitalSolveRequest,
   buildLabTestBenchRequest,
   canTraceLabDut,
+  filterDuplicateCustomLabDuts,
   getLabDutGroup,
   getLabFaultOptions,
   isLabDigitalDut,
+  waitForLabRequest,
   type LabDut,
 } from './labTestBenchBuilder';
 
@@ -21,6 +24,25 @@ const settings = {
 };
 
 describe('buildLabTestBenchRequest', () => {
+  it('builds a logic-evaluator request for a single digital gate DUT', () => {
+    const dut: LabDut = {
+      id: 'and_gate',
+      displayName: 'AND Gate',
+      category: 'logic gate',
+      ports: [
+        { id: 'A', name: 'A', direction: 'input' },
+        { id: 'B', name: 'B', direction: 'input' },
+        { id: 'Y', name: 'Y', direction: 'output' },
+      ],
+      defaultParams: {},
+    };
+    const result = buildLabDigitalSolveRequest(dut, { A: 1, B: 1 });
+    assert.equal(result.payload.analysis, 'logic');
+    assert.deepEqual(result.payload.inputs, { A: 1, B: 1 });
+    assert.equal(result.payload.gates?.[0].type, 'AND');
+    assert.equal(result.outputNodes.Y, result.payload.gates?.[0].id);
+  });
+
   it('builds a wire DUT fixture with ground and the existing simulator payload shape', () => {
     const dut: LabDut = {
       id: 'wire',
@@ -109,6 +131,47 @@ describe('buildLabTestBenchRequest', () => {
     assert.equal(getLabDutGroup(generator), 'Sources');
     assert.equal(isLabDigitalDut(generator), false);
     assert.equal(buildLabTestBenchRequest(generator, settings).components.some((item) => item.id === 'PSU'), false);
+  });
+
+  it('keeps catalog ICs and displays out of Passives and Semiconductor groups', () => {
+    for (const [id, displayName] of [
+      ['tl072', 'TL072 Dual JFET Op-Amp'],
+      ['uln2003a', 'ULN2003A Driver'],
+      ['seven_segment_display', '7-Segment Display (CA/CC)'],
+    ]) {
+      assert.equal(getLabDutGroup({
+        id,
+        displayName,
+        category: 'components',
+        ports: [],
+        defaultParams: {},
+      }), 'Standard ICs');
+    }
+  });
+
+  it('filters custom catalog entries that duplicate standard IDs or names', () => {
+    const standard: LabDut[] = [{
+      id: 'lm7805',
+      displayName: 'LM7805 Regulator',
+      category: 'power',
+      ports: [],
+      defaultParams: {},
+    }];
+    const custom: LabDut[] = [
+      { ...standard[0], isCustom: true },
+      { ...standard[0], id: 'custom-lm7805', isCustom: true },
+      { ...standard[0], id: 'my_adder', displayName: 'My Adder', isCustom: true },
+    ];
+
+    assert.deepEqual(filterDuplicateCustomLabDuts(custom, standard).map((dut) => dut.id), ['my_adder']);
+  });
+
+  it('rejects a hung solver request immediately when its run is aborted', async () => {
+    const controller = new AbortController();
+    const pending = waitForLabRequest(new Promise<never>(() => {}), controller.signal);
+    controller.abort('Solver request timed out after 10 seconds.');
+
+    await assert.rejects(pending, /timed out after 10 seconds/);
   });
 
   it('limits I-V tracing to compatible two-terminal DUT families', () => {

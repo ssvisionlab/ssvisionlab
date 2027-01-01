@@ -7,6 +7,7 @@ import {
   resolveOscillatorXo4PinLocalPosition,
   resolvePhysicalDipPinLocalPosition,
   resolveSevenSegmentPhysicalPinLocalPosition,
+  resolveTo220RegulatorPinLocalPosition,
   SEVEN_SEGMENT_PHYSICAL_BOUNDS,
   usesPhysicalDipLayout,
   type WorkspaceViewMode,
@@ -572,14 +573,18 @@ export function resolvePinWorldPosition(
   let relX = 0;
   let relY = 0;
 
-  const dipLocal =
+  const regulatorLocal =
     viewMode === 'physical'
+      ? resolveTo220RegulatorPinLocalPosition(comp, pin.name || pin.id || '')
+      : null;
+  const dipLocal =
+    regulatorLocal || (viewMode === 'physical'
       ? isSevenSegmentDefinitionId(defId) || isSevenSegmentPackageOrShape(comp)
         ? resolveSevenSegmentPhysicalPinLocalPosition(pin.name || pin.id || '', getComponentCatalogMeta(comp).physical)
         : isOscillatorModuleComponent(comp)
           ? resolveOscillatorXo4PinLocalPosition(comp, pin.name || pin.id || '')
           : resolvePhysicalDipPinLocalPosition(comp, pin.name || pin.id || '')
-      : null;
+      : null);
 
   if (dipLocal) {
     relX = dipLocal.x;

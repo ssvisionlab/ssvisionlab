@@ -54,6 +54,7 @@ export function buildLabWireAppearanceSvg(
 export function resolveLabLedState(
   result: SimulateResponsePayload | null,
   fault: LabFault,
+  measuredCurrentMa?: number | null,
 ): LabLedState {
   const raw = result?.componentMetrics?.DUT;
   const metric = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
@@ -62,12 +63,12 @@ export function resolveLabLedState(
   const reportedCurrent = milliampValue !== undefined
     ? Number(milliampValue)
     : ampValue !== undefined ? Number(ampValue) * 1000 : Number.NaN;
-  const measuredCurrentMa = result?.dmm.mode === 'a' && result.dmm.value !== null
+  const dmmCurrentMa = result?.dmm.mode === 'a' && result.dmm.value !== null
     ? Math.abs(result.dmm.value) * (result.dmm.unit.toLowerCase() === 'a' ? 1000 : 1)
     : null;
   const currentMa = Number.isFinite(reportedCurrent)
     ? Math.abs(reportedCurrent)
-    : measuredCurrentMa;
+    : measuredCurrentMa ?? dmmCurrentMa;
   const broken = fault === 'open' || fault === 'short' || Boolean(metric.broken || metric.blown || metric.shortCircuit);
   const on = !broken && (
     metric.on === true ||

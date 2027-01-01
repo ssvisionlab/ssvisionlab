@@ -763,7 +763,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     const parameterSchemas = filterVisibleInspectorSchemas(schemas, workspace.viewMode);
 
     const renderSchemaPropertyField = (schema: ComponentPropertySchema) => {
-      const { key, type, unit, options, minimum, maximum, step, target } = schema;
+      const { key, type, unit, options, minimum, maximum, target } = schema;
 
       let rawVal: any;
       if (target === 'METADATA') {
@@ -782,7 +782,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         currentValue = rawVal.value !== undefined ? rawVal.value : '';
         isObjectStructure = true;
       }
-      if (key === 'dutyCyclePct' && currentValue !== '') {
+      if (/^duty[_-]?cycle(?:pct)?$/i.test(key) && currentValue !== '') {
         currentValue = normalizeDutyCyclePercent(currentValue);
       }
 
@@ -907,7 +907,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               id={`prop-${key}`}
               min={minimum}
               max={maximum}
-              step={step || 1}
+              step="any"
               value={currentValue !== undefined ? currentValue : minimum}
               onChange={(e) => handleChange(Number(e.target.value))}
               className="flex-1 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"

@@ -2,15 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Loader2, Play, Search, ShieldCheck, Zap } from 'lucide-react';
 import { apiClient } from '../core/api/ApiClient';
 import { fetchSimulate, type DmmMode, type SimulateResponsePayload } from '../core/api/simulateClient';
+import type { SolveCircuitResponse } from '../core/kernel/EngineeringAPI';
 import { fetchCustomIcInternals, listCustomIcs } from '../electronics/customIc/customIcService';
 import type { CustomIcDefinition } from '../electronics/customIc/customIcSchema';
 import { LabDutAppearance } from './LabDutAppearance';
+import { getLabVisualFamily } from './labDutVisualModel';
 import {
   buildLabTestBenchRequest,
+  buildLabDigitalSolveRequest,
   canTraceLabDut,
+  filterDuplicateCustomLabDuts,
   getLabDutGroup,
   getLabFaultOptions,
   isLabDigitalDut,
+  waitForLabRequest,
   type LabDut,
   type LabFault,
 } from './labTestBenchBuilder';
@@ -35,6 +40,7 @@ interface CatalogEntry {
   physical?: Record<string, unknown>;
   limits?: Record<string, unknown>;
   ports?: CatalogPort[];
+  partNumber?: string;
   defaultParams?: Record<string, unknown>;
   paramSchema?: LabDut['paramSchema'];
 }
@@ -60,6 +66,7 @@ const WIRE_DUT: LabDut = {
 const GROUPS = ['Wires', 'Passives', 'Sources', 'Semiconductors', 'Logic Gates', 'Standard ICs', 'My / Custom ICs'];
 
 function mapCatalogItem(item: CatalogEntry): LabDut {
+  const isThreeTerminalRegulator = /(?:lm)?(?:7805|317)\b/i.test(`${item.id} ${item.partNumber || ''}`);
   return {
     id: item.id,
     displayName: item.displayName,
@@ -69,11 +76,14 @@ function mapCatalogItem(item: CatalogEntry): LabDut {
     schematic: item.schematic,
     physical: item.physical,
     limits: item.limits,
-    ports: (item.ports || []).map((port) => ({
-      id: port.id || port.name,
-      name: port.name,
-      direction: port.direction,
-    })),
+    ports: (item.ports || []).map((port) => {
+      const isGroundAlias = isThreeTerminalRegulator && /^(?:adj_)?gnd$/i.test(port.name);
+      return {
+        id: isGroundAlias ? 'GND' : port.id || port.name,
+        name: isGroundAlias ? 'GND' : port.name,
+        direction: port.direction,
+      };
+    }),
     defaultParams: item.defaultParams || {},
     paramSchema: item.paramSchema,
   };
@@ -105,6 +115,13 @@ function propertyEntries(dut: LabDut): Array<[string, { type?: string; min?: num
   ]);
 }
 
+function getDmmCurrentMa(response: SimulateResponsePayload): number | null {
+  if (response.dmm.value === null) return null;
+  const value = Math.abs(response.dmm.value);
+  const unit = response.dmm.unit.trim().toLowerCase();
+  return unit === 'a' ? value * 1000 : unit === 'ma' ? value : null;
+}
+
 export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
   const [duts, setDuts] = useState<LabDut[]>([WIRE_DUT]);
   const [selectedId, setSelectedId] = useState('wire');
@@ -122,6 +139,7 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [result, setResult] = useState<SimulateResponsePayload | null>(null);
+  const [branchCurrentMa, setBranchCurrentMa] = useState<number | null>(null);
   const [curve, setCurve] = useState<Array<{ volts: number; amps: number }>>([]);
   const [truthTable, setTruthTable] = useState<Array<{ inputs: string; outputs: string }>>([]);
   const [digitalInputs, setDigitalInputs] = useState<Record<string, 0 | 1>>({});
@@ -163,12 +181,14 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
           listCustomIcs('public'),
         ]);
         const standard = [...(catalog.primitives || []), ...(catalog.officialICs || [])].map(mapCatalogItem);
+        const standardIds = new Set(standard.map((dut) => dut.id));
         const customByIdentity = new Map<string, CustomIcDefinition>();
         for (const ic of [...mine.items, ...community.items]) {
+          if (standardIds.has(ic.id)) continue;
           const identity = `${ic.displayName.trim().toLowerCase()}|${ic.ports.map((port) => `${port.name.trim().toLowerCase()}:${port.direction}`).sort().join(',')}|${JSON.stringify(ic.internal || {})}`;
           if (!customByIdentity.has(identity)) customByIdentity.set(identity, ic);
         }
-        const custom = [...customByIdentity.values()].map(mapCustomIc);
+        const custom = filterDuplicateCustomLabDuts([...customByIdentity.values()].map(mapCustomIc), standard);
         const nextDuts = [WIRE_DUT, ...standard, ...custom];
         if (!active) return;
         setDuts(nextDuts);
@@ -191,6 +211,7 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
     setRedPin(selectedDut.ports[0]?.name || '');
     setBlackPin(selectedDut.ports[1]?.name || selectedDut.ports[0]?.name || '');
     setResult(null);
+    setBranchCurrentMa(null);
     setCurve([]);
     setTruthTable([]);
     setDigitalInputs(Object.fromEntries(
@@ -207,6 +228,7 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
   const invalidateResult = () => {
     cancelActiveRun();
     setResult(null);
+    setBranchCurrentMa(null);
     setCurve([]);
     setTruthTable([]);
     setStatus('Settings changed. Run Test to refresh solver telemetry.');
@@ -252,7 +274,7 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
     const controller = new AbortController();
     activeRunRef.current = controller;
     activeRunTimeoutRef.current = window.setTimeout(
-      () => controller.abort('Lab sweep timed out after 90 seconds.'),
+    () => controller.abort('Lab sweep timed out after 90 seconds.'),
       90000,
     );
     setBusy(true);
@@ -263,19 +285,49 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
     controller: AbortController,
     request: ReturnType<typeof buildLabTestBenchRequest>,
   ) => {
-    let requestTimedOut = false;
     const requestTimeout = window.setTimeout(() => {
-      requestTimedOut = true;
-      controller.abort('Solver request timed out after 15 seconds.');
-    }, 15000);
+      controller.abort('Solver request timed out after 10 seconds.');
+    }, 10000);
     try {
-      const response = await fetchSimulate({}, request, controller.signal);
+      const response = await waitForLabRequest(
+        fetchSimulate({}, request, controller.signal),
+        controller.signal,
+      );
       if (controller.signal.aborted) {
-        throw new Error(requestTimedOut
-          ? 'Solver request timed out after 15 seconds.'
-          : String(controller.signal.reason || 'Test run cancelled.'));
+        throw new Error(String(controller.signal.reason || 'Test run cancelled.'));
       }
       return response;
+    } finally {
+      window.clearTimeout(requestTimeout);
+    }
+  };
+
+  const runDigitalSolve = async (
+    controller: AbortController,
+    inputs: Record<string, 0 | 1>,
+  ): Promise<Record<string, 0 | 1>> => {
+    const request = buildLabDigitalSolveRequest(selectedDut, inputs);
+    const requestTimeout = window.setTimeout(() => {
+      controller.abort('Logic solver request timed out after 10 seconds.');
+    }, 10000);
+    try {
+      const response = await waitForLabRequest(
+        apiClient.post<SolveCircuitResponse>('/api/solve-circuit', request.payload),
+        controller.signal,
+      );
+      if (controller.signal.aborted) {
+        throw new Error(String(controller.signal.reason || 'Test run cancelled.'));
+      }
+      if (!response.valid || !response.values) {
+        throw new Error(response.error || 'The logic evaluator did not return output values.');
+      }
+      return Object.fromEntries(Object.entries(request.outputNodes).map(([pin, node]) => {
+        const value = response.values?.[node];
+        if (value !== 0 && value !== 1) {
+          throw new Error(`The logic evaluator did not return a binary value for output "${pin}".`);
+        }
+        return [pin, fault === 'stuck_high' ? 1 : fault === 'stuck_low' ? 0 : value];
+      }));
     } finally {
       window.clearTimeout(requestTimeout);
     }
@@ -296,13 +348,40 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
     setStatus('');
     setCurve([]);
     try {
+      if (digitalDut) {
+        const outputs = await runDigitalSolve(controller, digitalInputs);
+        if (activeRunRef.current !== controller) return;
+        setResult(null);
+        setBranchCurrentMa(null);
+        setTruthTable([{
+          inputs: inputPins.map((pin) => `${pin.name}=${digitalInputs[pin.name] || 0}`).join(' '),
+          outputs: Object.entries(outputs).map(([pin, value]) => `${pin}=${value}`).join(' '),
+        }]);
+        setStatus('Digital outputs solved by the shared logic evaluator.');
+        return;
+      }
       const request = getRequest();
       const next = await runSimulation(controller, request);
       if (activeRunRef.current !== controller) return;
       setResult(next);
+      setBranchCurrentMa(dmmMode === 'a' ? getDmmCurrentMa(next) : null);
       setStatus(next.source === 'backend'
         ? 'Solved by the shared Engineering Kernel.'
         : 'Backend unavailable; this is a local preview, not a solver measurement.');
+      if (getLabVisualFamily(selectedDut) === 'led' && mode === 'psu' && dmmMode !== 'a' && next.source === 'backend') {
+        try {
+          const currentResponse = await runSimulation(controller, getRequest({ dmmMode: 'a' }));
+          if (activeRunRef.current !== controller) return;
+          if (currentResponse.source === 'backend') {
+            setBranchCurrentMa(getDmmCurrentMa(currentResponse));
+          } else {
+            setStatus('LED voltage solved, but branch current was unavailable from the backend.');
+          }
+        } catch (error) {
+          if (activeRunRef.current !== controller) return;
+          setStatus(`LED voltage solved, but branch current measurement failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
     } catch (error) {
       if (activeRunRef.current === controller) setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -354,30 +433,15 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
     setStatus('');
     try {
       const rows: Array<{ inputs: string; outputs: string }> = [];
-      const outputPin = outputPins[0].name;
-      const groundPin = selectedDut.ports.find((pin) => /^(gnd|vss|0v|ground)$/i.test(pin.name))?.name || blackPin;
       for (let vector = 0; vector < 2 ** inputPins.length; vector += 1) {
         const states = Object.fromEntries(inputPins.map((pin, index) => [
           pin.name,
           ((vector >> (inputPins.length - index - 1)) & 1) as 0 | 1,
         ]));
-        const response = await runSimulation(controller, buildLabTestBenchRequest(selectedDut, {
-          properties,
-          fault,
-          mode: 'psu',
-          dmmMode: 'vdc',
-          redPin: outputPin,
-          blackPin: groundPin,
-          supplyVoltage,
-          seriesResistance: 0,
-          digitalInputs: states,
-        }));
-        if (response.source !== 'backend') {
-          throw new Error('Truth-table sweeping requires the backend solver; no preview values were substituted.');
-        }
+        const outputs = await runDigitalSolve(controller, states);
         rows.push({
           inputs: inputPins.map((pin) => `${pin.name}=${states[pin.name]}`).join(' '),
-          outputs: `${outputPin}=${(response.dmm.value || 0) >= supplyVoltage / 2 ? 1 : 0}`,
+          outputs: Object.entries(outputs).map(([pin, value]) => `${pin}=${value}`).join(' '),
         });
       }
       if (activeRunRef.current !== controller) return;
@@ -400,26 +464,8 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
     setStatus('');
     try {
       const evaluated: LabTestVector[] = [];
-      const groundPin = selectedDut.ports.find((pin) => /^(gnd|vss|0v|ground)$/i.test(pin.name))?.name || blackPin;
       for (const vector of testVectors) {
-        const actual: Record<string, 0 | 1> = {};
-        for (const output of outputPins) {
-          const response = await runSimulation(controller, buildLabTestBenchRequest(selectedDut, {
-            properties,
-            fault,
-            mode: 'psu',
-            dmmMode: 'vdc',
-            redPin: output.name,
-            blackPin: groundPin,
-            supplyVoltage,
-            seriesResistance: 0,
-            digitalInputs: vector.inputs,
-          }));
-          if (response.source !== 'backend') {
-            throw new Error('Test-vector verification requires the backend solver; preview values cannot be used.');
-          }
-          actual[output.name] = (response.dmm.value || 0) >= supplyVoltage / 2 ? 1 : 0;
-        }
+        const actual = await runDigitalSolve(controller, vector.inputs);
         evaluated.push({ ...vector, actual });
       }
       if (activeRunRef.current !== controller) return;
@@ -510,7 +556,7 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
             </div>
           </section>
 
-          <LabDutAppearance dut={selectedDut} properties={properties} fault={fault} result={result} />
+          <LabDutAppearance dut={selectedDut} properties={properties} fault={fault} result={result} branchCurrentMa={branchCurrentMa} />
 
           <section className="rounded-xl border border-[#1e293b] bg-[#0a101d] p-4">
             <h2 className="m-0 mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Physical Properties</h2>

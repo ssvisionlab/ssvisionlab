@@ -6,6 +6,7 @@ import {
   suggestTheveninPortNode,
 } from '../../electronics/simulation/canonicalNetlistBuilder';
 import { buildCanvasLogicProblem } from '../../electronics/simulation/logicCircuit';
+import { getRealWorldSpec } from '../../electronics/electrical/realWorldSpecs';
 import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
 import { StoryboardPlayer } from './StoryboardPlayer';
 import { InteractiveCircuitLab } from './InteractiveCircuitLab';
@@ -312,7 +313,11 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
         const canonicalNetlist = buildCanonicalNetlist(workspace);
         const defaultPortA = suggestTheveninPortNode(canonicalNetlist) || 'N001';
         setLastProjectData(projectData);
-        const parsedFreq = Math.max(0, Number.parseFloat(freqHz) || 0);
+        const requestedFreq = Math.max(0, Number.parseFloat(freqHz) || 0);
+        const functionGenerator = (workspace.componentManager?.getAllComponents?.() || [])
+          .find((component: any) => getRealWorldSpec(component).family === 'source_ac');
+        const generatorFreq = functionGenerator ? getRealWorldSpec(functionGenerator).frequencyHz || 0 : 0;
+        const parsedFreq = requestedFreq > 0 ? requestedFreq : generatorFreq;
         const res = await api.solveCircuit({
           netlist: {
             components: canonicalNetlist.components,

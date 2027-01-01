@@ -98,6 +98,75 @@ function getCompPinsConnectedSet(wires: readonly any[]): Map<string, Set<string>
   return map;
 }
 
+function hasAcLoadPath(
+  source: any,
+  components: readonly any[],
+  nets: readonly any[],
+): boolean {
+  const netByPin = new Map<string, string>();
+  for (const net of nets) {
+    for (const pin of net.pins || []) {
+      netByPin.set(`${pin.componentId}_${String(pin.pinName || '').toUpperCase()}`, net.id);
+    }
+  }
+  const sourcePinNet = (aliases: string[]) => {
+    const pin = (source.pins || []).find((candidate: any) =>
+      aliases.includes(String(candidate.name || candidate.id || '').toUpperCase())
+    );
+    return pin ? netByPin.get(`${source.id}_${String(pin.name || pin.id || '').toUpperCase()}`) : undefined;
+  };
+  const start = sourcePinNet(['POS', 'OUT', 'POSITIVE', '+', 'V+', '1']);
+  const sourceReturn = sourcePinNet(['NEG', 'COM', 'GND', 'GROUND', 'NEGATIVE', '-', 'V-', '2']);
+  if (!start) return false;
+  const targets = new Set(sourceReturn ? [sourceReturn] : []);
+  for (const comp of components) {
+    if (comp.definitionId !== 'ground' && comp.definitionId !== 'gnd') continue;
+    for (const pin of comp.pins || []) {
+      const netId = netByPin.get(`${comp.id}_${String(pin.name || pin.id || '').toUpperCase()}`);
+      if (netId) targets.add(netId);
+    }
+  }
+  if (targets.size === 0) return false;
+
+  const graph = new Map<string, Set<string>>();
+  const connect = (a: string, b: string) => {
+    if (!graph.has(a)) graph.set(a, new Set());
+    if (!graph.has(b)) graph.set(b, new Set());
+    graph.get(a)!.add(b);
+    graph.get(b)!.add(a);
+  };
+  for (const comp of components) {
+    const family = getRealWorldSpec(comp).family;
+    if (
+      comp.id === source.id ||
+      !['resistor', 'capacitor', 'inductor', 'fuse', 'diode', 'led', 'passive_other', 'switch'].includes(family) ||
+      isSwitchDefinitionId(comp.definitionId) && !isSwitchClosed(comp)
+    ) continue;
+    const connectedNetIds = new Set<string>();
+    for (const pin of comp.pins || []) {
+      const netId = netByPin.get(`${comp.id}_${String(pin.name || pin.id || '').toUpperCase()}`);
+      if (netId) connectedNetIds.add(netId);
+    }
+    const connectedNets = [...connectedNetIds];
+    for (let i = 1; i < connectedNets.length; i += 1) {
+      connect(connectedNets[0], connectedNets[i]);
+    }
+  }
+
+  const visited = new Set([start]);
+  const queue = [start];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (targets.has(current) && current !== start) return true;
+    for (const next of graph.get(current) || []) {
+      if (visited.has(next)) continue;
+      visited.add(next);
+      queue.push(next);
+    }
+  }
+  return false;
+}
+
 /**
  * Runs Design-phase Real-World Circuit Verification before allowing entry into Simulation.
  * Covers Open Circuit, Closed Circuit, Short Circuit, Output Contention, Floating Pins,
@@ -255,7 +324,11 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
 
     // If even with all switches closed the circuit carries essentially 0 current while no errors caught it, check why
     const noStructuralErrorsSoFar = violations.filter((v) => v.severity === 'ERROR').length === 0;
-    if (noStructuralErrorsSoFar && dryClosed.loopState === 'OPEN') {
+    const hasAcReturnPath = sourceComps.some((src) => {
+      const spec = getRealWorldSpec(src);
+      return spec.family === 'source_ac' && (spec.frequencyHz || 0) > 0 && hasAcLoadPath(src, components, nets);
+    });
+    if (noStructuralErrorsSoFar && dryClosed.loopState === 'OPEN' && !hasAcReturnPath) {
       // Check if an LED is simply under-voltage (e.g. 1.5V battery < 2.0V Vf) or reverse-biased below Vr_max
       const hasUndervoltageOrReverseLed = components.some((c) => {
         if (getRealWorldSpec(c).family !== 'led') return false;
