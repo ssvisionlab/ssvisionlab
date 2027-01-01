@@ -41,41 +41,10 @@ func New() *Config {
 		log.Fatalf("failed to create workspace root directory: %v", err)
 	}
 
-	// Parse allowed origins for CORS (comma-separated, trailing slashes stripped).
+	// Allow all origins for testing (echoed by CORS middleware so credentials stay valid).
+	// To lock down later, restore FRONTEND_ORIGIN / ALLOWED_ORIGINS filtering.
 	frontendOrigin := strings.TrimRight(strings.TrimSpace(getEnv("FRONTEND_ORIGIN", "")), "/")
-	originsStr := getEnv("ALLOWED_ORIGINS", "")
-	var allowedOrigins []string
-	seen := make(map[string]struct{})
-	addOrigins := func(raw string) {
-		for _, origin := range strings.Split(raw, ",") {
-			cleaned := strings.TrimRight(strings.TrimSpace(origin), "/")
-			if cleaned == "" {
-				continue
-			}
-			if _, ok := seen[cleaned]; !ok {
-				seen[cleaned] = struct{}{}
-				allowedOrigins = append(allowedOrigins, cleaned)
-			}
-		}
-	}
-	if frontendOrigin != "" {
-		addOrigins(frontendOrigin)
-	}
-	if originsStr != "" {
-		addOrigins(originsStr)
-	}
-	if len(allowedOrigins) == 0 {
-		// Default origins for local development safety
-		allowedOrigins = []string{
-			"http://localhost:3000",
-			"http://localhost:5173",
-			"http://localhost:8080",
-			"https://ssvisionlab.web.app",
-			"https://ssvisionlab-46026.web.app",
-			"https://ssvision.web.app",
-			"https://ssvisionlab.onrender.com",
-		}
-	}
+	allowedOrigins := []string{"*"}
 
 	return &Config{
 		Port:                       port,
