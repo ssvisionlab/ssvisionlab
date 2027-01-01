@@ -448,7 +448,7 @@ function renderTransistorBody(
   const pinLabelsMarkup = pins
     .map((p, idx) => {
       const pos = isTo220Regulator
-        ? { x: p.x, y: 34, anchor: 'middle' as const, baseline: 'central' as const }
+        ? { x: p.x < 0 ? -20 : p.x > 0 ? 20 : 0, y: 34, anchor: 'middle' as const, baseline: 'central' as const }
         : formatPinLabelPos(p);
       const mapped = physical?.pinMap?.find(
         (entry) =>
@@ -466,7 +466,7 @@ function renderTransistorBody(
             : role === 'nc'
               ? '#475569'
               : '#38BDF8';
-      return `<text x="${pos.x}" y="${pos.y}" text-anchor="${pos.anchor}" dominant-baseline="${pos.baseline}" font-size="${isTo220Regulator ? 5.2 : 7.5}" font-weight="600" font-family="ui-monospace, monospace" fill="${fill}">${escapeXml(label)}</text>`;
+      return `<text x="${pos.x}" y="${pos.y}" text-anchor="${pos.anchor}" dominant-baseline="${pos.baseline}" font-size="${isTo220Regulator ? 5.2 : 7.5}" font-weight="600" font-family="ui-monospace, monospace"${isTo220Regulator ? ' letter-spacing="0.15"' : ''} fill="${fill}">${escapeXml(label)}</text>`;
     })
     .join('');
 

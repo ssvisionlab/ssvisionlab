@@ -74,6 +74,24 @@ function formatSolveValue(val: SolveValue | undefined, unit = ''): string {
     if (unit === 'Ω') return `${val.toFixed(3)} Ω`;
     return `${val}`;
   }
+  if (unit === 'A') {
+    const magnitude = Math.abs(val.mag);
+    const scaled = magnitude >= 1
+      ? `${val.mag.toFixed(4)} A`
+      : magnitude >= 1e-3
+        ? `${(val.mag * 1000).toFixed(3)} mA`
+        : `${(val.mag * 1e6).toFixed(2)} µA`;
+    return `${scaled} ∠ ${val.deg.toFixed(2)}°`;
+  }
+  if (unit === 'W') {
+    const magnitude = Math.abs(val.mag);
+    const scaled = magnitude >= 1
+      ? `${val.mag.toFixed(4)} W`
+      : magnitude >= 1e-3
+        ? `${(val.mag * 1000).toFixed(3)} mW`
+        : `${(val.mag * 1e6).toFixed(2)} µW`;
+    return `${scaled} ∠ ${val.deg.toFixed(2)}°`;
+  }
   return `${val.mag.toFixed(4)}${unit ? ` ${unit}` : ''} ∠ ${val.deg.toFixed(2)}°`;
 }
 

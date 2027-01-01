@@ -24,6 +24,7 @@ export interface LiveCircuitSnapshot {
   totalCurrentMa: number;
   totalResistanceOhm: number;
   totalPowerMw: number;
+  isAcPhasor: boolean;
   loopState: string;
   hasGround: boolean;
   hasOpenWire: boolean;
@@ -101,7 +102,16 @@ export function formatVolts(v: number): string {
 
 export function isSourceComponent(defId: string): boolean {
   const id = (defId || '').toLowerCase();
-  return id.includes('battery') || id.includes('dc_voltage') || id.includes('ac_voltage') || id.includes('voltage_source');
+  return id.includes('battery') ||
+    id.includes('dc_voltage') ||
+    id.includes('ac_voltage') ||
+    id.includes('voltage_source') ||
+    id.includes('function_generator') ||
+    id.includes('digital_clock') ||
+    id.includes('sine_generator') ||
+    id.includes('square_generator') ||
+    id.includes('triangle_generator') ||
+    id.includes('pulse_generator');
 }
 
 export function isResistorComponent(defId: string): boolean {
@@ -184,7 +194,11 @@ export function buildLiveCircuitSnapshot(
             : 'other';
 
     const numericVoltageV = isSrc
-      ? parseVoltsValue(comp.properties?.voltage ?? comp.properties?.value, 5)
+      ? defId === 'function_generator'
+        ? parseVoltsValue(comp.properties?.amplitudeVpp, 5) / 2 + parseVoltsValue(comp.properties?.dcOffsetV, 0)
+        : defId === 'digital_clock'
+          ? parseVoltsValue(comp.properties?.logicHighV, 5) / 2
+          : parseVoltsValue(comp.properties?.voltage ?? comp.properties?.value ?? comp.properties?.amplitude, 5)
       : undefined;
     const numericResistanceOhm = isRes
       ? parseOhmsValue(comp.properties?.resistance ?? comp.properties?.value, 1000)
@@ -238,15 +252,18 @@ export function buildLiveCircuitSnapshot(
       : resistors.reduce((acc, r) => acc + (r.numericResistanceOhm || 0), 0);
 
   const totalPowerMw =
-    liveSolve.totalPowerMw > 0.001
-      ? liveSolve.totalPowerMw
-      : sourceVoltageV * totalCurrentMa;
+    activeBackendMna?.mode === 'AC'
+      ? resistors.reduce((sum, resistor) => sum + resistor.powerMw, 0)
+      : liveSolve.totalPowerMw > 0.001
+        ? liveSolve.totalPowerMw
+        : sourceVoltageV * totalCurrentMa;
 
   return {
     sourceVoltageV,
     totalCurrentMa,
     totalResistanceOhm,
     totalPowerMw,
+    isAcPhasor: activeBackendMna?.mode === 'AC',
     loopState: liveSolve.loopState || (totalCurrentMa > 0.01 ? 'closed' : 'open'),
     hasGround: grounds.length > 0,
     hasOpenWire: wires.some((w) => Boolean(w.broken)),
@@ -316,13 +333,17 @@ export function buildExplainSummary(
       {
         emoji: '⚡',
         label: 'Ohm’s Law',
-        text: `I = V / R  →  ${vStr} ÷ ${rStr} = ${iStr}`,
+        text: snapshot.isAcPhasor
+          ? `|I| = |V| / |Z|  →  ${vStr} ÷ ${rStr} = ${iStr} peak`
+          : `I = V / R  →  ${vStr} ÷ ${rStr} = ${iStr}`,
         color: '#38BDF8',
       },
       {
         emoji: '🔥',
         label: 'Circuit Power',
-        text: `P = V × I  →  ${vStr} × ${iStr} = ${pStr}${snapshot.hasHotPart ? '  (⚠ Above 0.25W limit!)' : ''}`,
+        text: snapshot.isAcPhasor
+          ? `P_avg = Σ real branch power  →  ${pStr}${snapshot.hasHotPart ? '  (⚠ Above 0.25W limit!)' : ''}`
+          : `P = V × I  →  ${vStr} × ${iStr} = ${pStr}${snapshot.hasHotPart ? '  (⚠ Above 0.25W limit!)' : ''}`,
         color: snapshot.hasHotPart ? '#F97316' : '#10B981',
       },
       {

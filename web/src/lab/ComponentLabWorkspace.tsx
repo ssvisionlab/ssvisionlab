@@ -51,6 +51,8 @@ interface LabTestVector {
   actual?: Record<string, 0 | 1>;
 }
 
+type LabBatchStatus = 'PASS' | 'WARN' | 'FAIL';
+
 const WIRE_DUT: LabDut = {
   id: 'wire',
   displayName: 'Wire (AWG / Material)',
@@ -144,6 +146,7 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
   const [truthTable, setTruthTable] = useState<Array<{ inputs: string; outputs: string }>>([]);
   const [digitalInputs, setDigitalInputs] = useState<Record<string, 0 | 1>>({});
   const [testVectors, setTestVectors] = useState<LabTestVector[]>([]);
+  const [batchResults, setBatchResults] = useState<Record<string, LabBatchStatus>>({});
   const activeRunRef = useRef<AbortController | null>(null);
   const activeRunTimeoutRef = useRef<number | null>(null);
 
@@ -175,15 +178,15 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
       setCatalogStatus('loading');
       setCatalogError('');
       try {
-        const [catalog, mine, community] = await Promise.all([
+        const [catalog, customResults] = await Promise.all([
           apiClient.get<{ primitives?: CatalogEntry[]; officialICs?: CatalogEntry[] }>('/api/catalog', undefined, { silent: true }),
-          listCustomIcs('mine'),
-          listCustomIcs('public'),
+          Promise.allSettled([listCustomIcs('mine'), listCustomIcs('public')]),
         ]);
         const standard = [...(catalog.primitives || []), ...(catalog.officialICs || [])].map(mapCatalogItem);
         const standardIds = new Set(standard.map((dut) => dut.id));
         const customByIdentity = new Map<string, CustomIcDefinition>();
-        for (const ic of [...mine.items, ...community.items]) {
+        const loadedCustom = customResults.flatMap((result) => result.status === 'fulfilled' ? result.value.items : []);
+        for (const ic of loadedCustom) {
           if (standardIds.has(ic.id)) continue;
           const identity = `${ic.displayName.trim().toLowerCase()}|${ic.ports.map((port) => `${port.name.trim().toLowerCase()}:${port.direction}`).sort().join(',')}|${JSON.stringify(ic.internal || {})}`;
           if (!customByIdentity.has(identity)) customByIdentity.set(identity, ic);
@@ -193,6 +196,14 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
         if (!active) return;
         setDuts(nextDuts);
         setCatalogStatus('ready');
+        const failedCustomSources = customResults.flatMap((result, index) =>
+          result.status === 'rejected'
+            ? [`${index === 0 ? 'Private' : 'Community'} custom ICs: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
+            : [],
+        );
+        if (failedCustomSources.length > 0) {
+          setCatalogError(`Standard catalog loaded. ${failedCustomSources.join('; ')}`);
+        }
       } catch (error) {
         if (!active) return;
         setCatalogStatus('error');
@@ -479,6 +490,73 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
     }
   };
 
+  const runAllDuts = async () => {
+    const controller = startRun();
+    const outcomes: Record<string, LabBatchStatus> = {};
+    setBatchResults({});
+    setStatus(`Running default smoke tests for ${duts.length} DUTs…`);
+    try {
+      for (const dut of duts) {
+        if (controller.signal.aborted) break;
+        try {
+          if (isLabDigitalDut(dut)) {
+            const inputs = Object.fromEntries(
+              dut.ports
+                .filter((pin) => /^(in|input)/i.test(pin.direction || ''))
+                .map((pin) => [pin.name, 0 as const]),
+            );
+            const request = buildLabDigitalSolveRequest(dut, inputs);
+            const response = await waitForLabRequest(
+              apiClient.post<SolveCircuitResponse>('/api/solve-circuit', request.payload),
+              controller.signal,
+            );
+            const hasBinaryOutputs = Object.values(request.outputNodes).every((node) =>
+              response.values?.[node] === 0 || response.values?.[node] === 1
+            );
+            outcomes[dut.id] = response.valid && response.values && hasBinaryOutputs ? 'PASS' : 'FAIL';
+          } else {
+            const request = buildLabTestBenchRequest(dut, {
+              properties: dut.defaultParams,
+              fault: 'none',
+              mode: 'psu',
+              dmmMode: 'vdc',
+              redPin: dut.ports[0]?.name || '',
+              blackPin: dut.ports[1]?.name || dut.ports[0]?.name || '',
+              supplyVoltage: 5,
+              seriesResistance: 100,
+            });
+            const response = await runSimulation(controller, request);
+            if (response.source !== 'backend') {
+              outcomes[dut.id] = 'WARN';
+            } else if (response.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+              outcomes[dut.id] = 'FAIL';
+            } else if (response.diagnostics.some((diagnostic) => diagnostic.severity === 'warning')) {
+              outcomes[dut.id] = 'WARN';
+            } else {
+              outcomes[dut.id] = 'PASS';
+            }
+          }
+        } catch (error) {
+          if (controller.signal.aborted) break;
+          const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+          outcomes[dut.id] = /not supported|needs exactly|does not expose|no .*pins/.test(message) ? 'WARN' : 'FAIL';
+        }
+        setBatchResults({ ...outcomes });
+      }
+      if (controller.signal.aborted) {
+        for (const dut of duts) outcomes[dut.id] ||= 'WARN';
+      }
+      setBatchResults(outcomes);
+      const counts = Object.values(outcomes).reduce(
+        (total, outcome) => ({ ...total, [outcome]: total[outcome] + 1 }),
+        { PASS: 0, WARN: 0, FAIL: 0 },
+      );
+      setStatus(`Run All complete: ${counts.PASS} PASS · ${counts.WARN} WARN · ${counts.FAIL} FAIL${controller.signal.aborted ? ' · stopped early' : ''}.`);
+    } finally {
+      finishRun(controller);
+    }
+  };
+
   const addTestVector = () => setTestVectors((rows) => [...rows, {
     inputs: Object.fromEntries(inputPins.map((pin) => [pin.name, 0])),
     expected: Object.fromEntries(outputPins.map((pin) => [pin.name, 0])),
@@ -528,7 +606,18 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
                   <h2 className="m-0 mb-1 px-2 text-[9px] uppercase tracking-widest text-slate-500">{group}</h2>
                   {items.map((dut) => (
                     <button key={dut.id} type="button" onClick={() => { cancelActiveRun(); setSelectedId(dut.id); }} className={`w-full px-2.5 py-2 rounded-md text-left text-xs truncate border ${selectedId === dut.id ? 'bg-cyan-950/50 border-cyan-700 text-cyan-100' : 'bg-transparent border-transparent hover:bg-slate-900 text-slate-300'}`}>
-                      {dut.displayName}
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate">{dut.displayName}</span>
+                        {batchResults[dut.id] && (
+                          <span className={`shrink-0 rounded px-1.5 py-0.5 text-[8px] font-bold ${
+                            batchResults[dut.id] === 'PASS'
+                              ? 'bg-emerald-950 text-emerald-300'
+                              : batchResults[dut.id] === 'WARN'
+                                ? 'bg-amber-950 text-amber-300'
+                                : 'bg-rose-950 text-rose-300'
+                          }`}>{batchResults[dut.id]}</span>
+                        )}
+                      </span>
                     </button>
                   ))}
                 </section>
@@ -536,7 +625,7 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
             })}
           </div>
           {catalogStatus === 'loading' && <p className="m-0 text-[10px] text-slate-500 flex items-center gap-2"><Loader2 size={12} className="animate-spin" />Loading catalog…</p>}
-          {catalogStatus === 'error' && <p role="alert" className="m-0 text-[10px] text-rose-300">{catalogError}</p>}
+          {catalogError && <p role="alert" className="m-0 text-[10px] text-rose-300">{catalogError}</p>}
           {catalogStatus === 'ready' && <p className="m-0 text-[10px] text-slate-500">{duts.length} catalog and custom DUTs loaded</p>}
         </aside>
 
@@ -634,6 +723,7 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
             )}
             <div className="mt-4 flex flex-wrap gap-2">
               <button type="button" disabled={busy} onClick={() => void runSingle()} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white hover:bg-cyan-500 disabled:opacity-50"><Play size={13} />{busy ? 'Solving…' : 'Run Test'}</button>
+              <button type="button" disabled={busy || catalogStatus !== 'ready' || duts.length === 0} onClick={() => void runAllDuts()} className="inline-flex items-center gap-2 rounded-lg border border-emerald-700/60 bg-emerald-950/30 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-950/50 disabled:opacity-50"><Activity size={13} />Run All</button>
               {canTraceLabDut(selectedDut) && <button type="button" disabled={busy} onClick={() => void runCurveTrace()} className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"><Zap size={13} />Trace I-V (13 points)</button>}
               {inputPins.length > 0 && inputPins.length <= 6 && outputPins.length > 0 && (
                 <button type="button" disabled={busy} onClick={() => void runTruthTable()} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50">Auto Truth Table ({2 ** inputPins.length} vectors)</button>

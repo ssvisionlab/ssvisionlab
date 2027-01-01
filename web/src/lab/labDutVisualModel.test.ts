@@ -44,6 +44,11 @@ describe('Component Lab visual model', () => {
       broken: false,
       currentMa: 26.06,
     });
+    assert.deepEqual(resolveLabLedState(solved, 'none', 26.06), {
+      on: true,
+      broken: false,
+      currentMa: 26.06,
+    });
   });
 
   it('renders a wire as a conductor and responds to gauge and open faults', () => {

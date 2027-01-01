@@ -7,9 +7,12 @@ import {
   computeWaveformMetrics,
   findCroTriggerStartIndex,
   formatDmmDisplay,
+  normalizeBackendResponse,
   normalizeFunctionGeneratorConfig,
   serializeCircuitForSimulate,
   synthesizeFunctionGeneratorSample,
+  type SimulateRequestPayload,
+  type SimulateResponsePayload,
 } from './simulateClient';
 import { buildLabPrimitiveDefinitions } from '../../electronics/primitives/labPrimitives';
 import { resolvePaletteSectionId } from '../../ui/components/library/useComponentLibrary';
@@ -155,6 +158,56 @@ test('adapts instrument payloads to the backend transient solver contract', () =
       ...payload.probes,
       dmm: { mode: 'a', wireId: 'w1' },
     },
+  });
+
+  test('uses transient samples and branch currents for probed node telemetry', () => {
+    const payload: SimulateRequestPayload = {
+      components: [],
+      wires: [],
+      timebase: { durationSec: 0.003, sampleCount: 4 },
+      probes: {
+        croChannels: [{ channel: 'CH1', nodeKey: 'fg.OUT' }],
+        logicChannels: [],
+        dmm: { mode: 'vdc' },
+      },
+    };
+    const fallback = {
+      source: 'local_preview',
+      durationSec: 0.003,
+      sampleCount: 4,
+      dtSec: 0.001,
+      croTraces: [],
+      logicTracks: [],
+      dmm: {
+        mode: 'vdc',
+        value: null,
+        unit: 'V',
+        display: '--- V',
+        continuityBeep: false,
+        redNodeLabel: 'Unassigned',
+        blackNodeLabel: 'Unassigned',
+      },
+      nodeTelemetry: {},
+      wireTelemetry: {},
+      diagnostics: [],
+      timestampMs: 0,
+    } satisfies SimulateResponsePayload;
+    const response = normalizeBackendResponse({
+      valid: true,
+      durationSec: 0.003,
+      sampleCount: 4,
+      dtSec: 0.001,
+      nodeAliases: { 'fg.OUT': 'X1.OUT' },
+      nodeVoltages: { 'X1.OUT': 0 },
+      branches: { X1: { i: 0 } },
+      transient: {
+        channels: { cro_CH1: { voltages: [0, 1, 2, 1] } },
+        branchCurrents: { X1: [0, 0.01, 0.02, 0.01] },
+      },
+    }, payload, fallback);
+
+    assert.equal(response.nodeTelemetry['fg.OUT'].voltageV, 2);
+    assert.equal(response.nodeTelemetry['fg.OUT'].currentA, 0.02);
   });
   assert.equal(ammeterRequest.dmm?.mode, 'i_dc');
   assert.equal(ammeterRequest.dmm?.wireId, 'w1');

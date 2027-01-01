@@ -159,11 +159,24 @@ describe('buildLabTestBenchRequest', () => {
     }];
     const custom: LabDut[] = [
       { ...standard[0], isCustom: true },
-      { ...standard[0], id: 'custom-lm7805', isCustom: true },
+      { ...standard[0], id: 'custom-lm7805', displayName: 'LM7805 Regulator Custom Copy', isCustom: true },
       { ...standard[0], id: 'my_adder', displayName: 'My Adder', isCustom: true },
     ];
 
     assert.deepEqual(filterDuplicateCustomLabDuts(custom, standard).map((dut) => dut.id), ['my_adder']);
+  });
+
+  it('classifies known standard parts before custom entries and keeps genuine custom ICs separate', () => {
+    const custom = {
+      id: 'custom-tl072',
+      displayName: 'TL072 Dual JFET Op-Amp',
+      category: 'custom_ics',
+      ports: [],
+      defaultParams: {},
+      isCustom: true,
+    };
+    assert.equal(getLabDutGroup(custom), 'Standard ICs');
+    assert.equal(getLabDutGroup({ ...custom, id: 'my-latch', displayName: 'My Latch' }), 'My / Custom ICs');
   });
 
   it('rejects a hung solver request immediately when its run is aborted', async () => {

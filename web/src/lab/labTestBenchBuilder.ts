@@ -88,7 +88,6 @@ export function getLabDutGroup(dut: LabDut): LabDutGroup {
   const category = dut.category.toLowerCase();
   const identity = `${id} ${category} ${dut.displayName.toLowerCase()}`;
   if (id === 'wire' || /\bwire\b/.test(category)) return 'Wires';
-  if (dut.isCustom) return 'My / Custom ICs';
   if (
     /source|generator|supply|battery|voltage_source|current_source|digital_clock|ground/.test(identity)
   ) return 'Sources';
@@ -100,7 +99,7 @@ export function getLabDutGroup(dut: LabDut): LabDutGroup {
     return 'Standard ICs';
   }
   if (/semiconductor|diode|led|zener|bjt|transistor|mosfet|jfet/.test(identity)) return 'Semiconductors';
-  return 'Passives';
+  return dut.isCustom ? 'My / Custom ICs' : 'Passives';
 }
 
 function catalogIdentity(value: string): string {
@@ -108,12 +107,17 @@ function catalogIdentity(value: string): string {
 }
 
 export function filterDuplicateCustomLabDuts(customDuts: LabDut[], standardDuts: LabDut[]): LabDut[] {
-  const standardIds = new Set(standardDuts.map((dut) => catalogIdentity(dut.id)));
-  const standardNames = new Set(standardDuts.map((dut) => catalogIdentity(dut.displayName)));
-  return customDuts.filter((dut) =>
-    !standardIds.has(catalogIdentity(dut.id)) &&
-    !standardNames.has(catalogIdentity(dut.displayName))
-  );
+  const standardIds = standardDuts.map((dut) => catalogIdentity(dut.id)).filter(Boolean);
+  const standardNames = standardDuts.map((dut) => catalogIdentity(dut.displayName)).filter(Boolean);
+  return customDuts.filter((dut) => {
+    const id = catalogIdentity(dut.id);
+    const name = catalogIdentity(dut.displayName);
+    return !standardIds.some((standardId) =>
+      id === standardId || (standardId.length >= 5 && (id.startsWith(standardId) || id.endsWith(standardId)))
+    ) && !standardNames.some((standardName) =>
+      name === standardName || (standardName.length >= 8 && (name.startsWith(standardName) || name.endsWith(standardName)))
+    );
+  });
 }
 
 export function waitForLabRequest<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {

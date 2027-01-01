@@ -66,9 +66,9 @@ export function resolveLabLedState(
   const dmmCurrentMa = result?.dmm.mode === 'a' && result.dmm.value !== null
     ? Math.abs(result.dmm.value) * (result.dmm.unit.toLowerCase() === 'a' ? 1000 : 1)
     : null;
-  const currentMa = Number.isFinite(reportedCurrent)
-    ? Math.abs(reportedCurrent)
-    : measuredCurrentMa ?? dmmCurrentMa;
+  const currentMa = typeof measuredCurrentMa === 'number' && Number.isFinite(measuredCurrentMa)
+    ? Math.abs(measuredCurrentMa)
+    : dmmCurrentMa ?? (Number.isFinite(reportedCurrent) ? Math.abs(reportedCurrent) : null);
   const broken = fault === 'open' || fault === 'short' || Boolean(metric.broken || metric.blown || metric.shortCircuit);
   const on = !broken && (
     metric.on === true ||

@@ -747,6 +747,24 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           }
         }
       }
+      const selectedComps = workspace.selection.selectedComponents;
+      if (selectedComps.length > 0) {
+        const deltas = selectedComps.map((comp) => {
+          const previousTransform = JSON.parse(JSON.stringify(comp.transform));
+          return {
+            componentId: comp.id,
+            previousTransform,
+            newTransform: {
+              ...previousTransform,
+              rotation: ((previousTransform.rotation || 0) + 90) % 360,
+            },
+          };
+        });
+        void workspace.commandManager.execute(
+          new UpdateComponentPropertiesCommand(workspace, deltas, onUpdate)
+        ).catch((error) => console.error('Failed to rotate selected components:', error));
+        return true;
+      }
       return false;
     });
 
@@ -3935,7 +3953,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 const verticalSide: 'left' | 'right' =
                   isVertical && isSource ? 'left' : centerX <= avgX ? 'left' : 'right';
                 const placement = getSmartLabelPlacement(isVertical ? 90 : 0, isGround, verticalSide);
-                const labelVerticalOffset = defLower === 'digital_clock' ? -10 : 0;
+                const labelVerticalOffset = defLower === 'digital_clock' ? -18 : 0;
                 const rawHighlightedForLabel: string[] = Array.isArray((workspace as any).highlightedComponentIds)
                   ? (workspace as any).highlightedComponentIds
                   : [];

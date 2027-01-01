@@ -881,7 +881,7 @@ export function buildLocalSimulationSnapshot(
   };
 }
 
-function normalizeBackendResponse(
+export function normalizeBackendResponse(
   raw: any,
   payload: SimulateRequestPayload,
   fallback: SimulateResponsePayload
@@ -1064,35 +1064,64 @@ function normalizeBackendResponse(
   const nodeTelemetry: Record<string, NodeProbeTelemetry> = {};
   const rawNodeVoltages = raw.nodeVoltages && typeof raw.nodeVoltages === 'object' ? raw.nodeVoltages : {};
   const nodeAliases = raw.nodeAliases && typeof raw.nodeAliases === 'object' ? raw.nodeAliases : {};
+  const rawBranches = raw.branches && typeof raw.branches === 'object' ? raw.branches : {};
+  const transientBranchCurrents = raw.transient?.branchCurrents && typeof raw.transient.branchCurrents === 'object'
+    ? raw.transient.branchCurrents
+    : {};
+  const transientSampleIndices: Record<string, number> = {};
   for (const [nodeKey, nodeId] of Object.entries(nodeAliases)) {
     const rawVoltage = rawNodeVoltages[String(nodeId)];
     const rawValue = rawVoltage && typeof rawVoltage === 'object' && 'mag' in rawVoltage
       ? (rawVoltage as { mag: unknown }).mag
       : rawVoltage;
-    const voltageV = Number.isFinite(Number(rawValue)) ? Number(rawValue) : 0;
+    const trace = croTraces.find((item) => item.nodeId === nodeKey && item.samples.length > 0);
+    const sampleIndex = trace
+      ? trace.samples.reduce((bestIndex, value, index, samples) =>
+          Math.abs(value) > Math.abs(samples[bestIndex]) ? index : bestIndex, 0)
+      : -1;
+    if (trace && sampleIndex >= 0) transientSampleIndices[nodeKey] = sampleIndex;
+    const voltageV = trace && sampleIndex >= 0
+      ? trace.samples[sampleIndex]
+      : Number.isFinite(Number(rawValue)) ? Number(rawValue) : 0;
+    const branchId = String(nodeId).split('.')[0];
+    const branchSamples = transientBranchCurrents[branchId];
+    const branchSample = Array.isArray(branchSamples) && sampleIndex >= 0
+      ? branchSamples[sampleIndex]
+      : undefined;
+    const rawBranchCurrent = rawBranches[branchId]?.current_n1_to_n2 ?? rawBranches[branchId]?.i;
+    const currentValue = branchSample !== undefined
+      ? branchSample
+      : rawBranchCurrent && typeof rawBranchCurrent === 'object' && 'mag' in rawBranchCurrent
+        ? (rawBranchCurrent as { mag: unknown }).mag
+        : rawBranchCurrent;
     nodeTelemetry[nodeKey] = {
       nodeKey,
       voltageV,
-      currentA: 0,
+      currentA: Number.isFinite(Number(currentValue)) ? Number(currentValue) : 0,
       digitalState: voltageV >= 2 ? 'HIGH' : voltageV <= 0.8 ? 'LOW' : 'HIGH-Z',
     };
   }
   const wireTelemetry: Record<string, NodeProbeTelemetry> = {};
-  const rawBranches = raw.branches && typeof raw.branches === 'object' ? raw.branches : {};
   for (const wire of payload.wires) {
     const a = nodeTelemetry[`${wire.from}.${wire.fromPin}`];
     const b = nodeTelemetry[`${wire.to}.${wire.toPin}`];
     const selected = a || b;
     if (selected) {
-      const branch = rawBranches[`W_${wire.id}`];
+      const branchId = `W_${wire.id}`;
+      const branch = rawBranches[branchId];
       const rawCurrent = branch?.current_n1_to_n2 ?? branch?.i;
       const currentValue = rawCurrent && typeof rawCurrent === 'object' && 'mag' in rawCurrent
         ? (rawCurrent as { mag: unknown }).mag
         : rawCurrent;
+      const sampleIndex = transientSampleIndices[selected.nodeKey];
+      const branchSamples = transientBranchCurrents[branchId];
+      const sampledCurrent = Array.isArray(branchSamples) && sampleIndex !== undefined
+        ? branchSamples[sampleIndex]
+        : undefined;
       wireTelemetry[wire.id] = {
         ...selected,
         nodeKey: wire.id,
-        currentA: Number.isFinite(Number(currentValue)) ? Number(currentValue) : 0,
+        currentA: Number.isFinite(Number(sampledCurrent ?? currentValue)) ? Number(sampledCurrent ?? currentValue) : 0,
       };
     }
   }
