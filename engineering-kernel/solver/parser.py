@@ -272,16 +272,19 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
     def resolve_pin_name(component, candidates, fallback):
         candidate_tokens = {str(candidate).strip().upper() for candidate in candidates}
         component_id = component["id"]
-        for pin in component.get("pins") or []:
-            for value in (pin.get("name"), pin.get("id")):
-                token = str(value or "").strip().upper()
-                suffix = token.rsplit("_", 1)[-1]
-                if token in candidate_tokens or suffix in candidate_tokens:
-                    name = str(pin.get("name") or pin.get("id") or "").strip()
-                    if name.startswith(f"{component_id}_"):
-                        name = name[len(component_id) + 1:]
-                    if name:
-                        return name
+        pins = component.get("pins") or []
+        for candidate in candidates:
+            candidate = str(candidate).strip().upper()
+            for pin in pins:
+                for value in (pin.get("name"), pin.get("id")):
+                    token = str(value or "").strip().upper()
+                    suffix = token.rsplit("_", 1)[-1]
+                    if token == candidate or suffix == candidate:
+                        name = str(pin.get("name") or pin.get("id") or "").strip()
+                        if name.startswith(f"{component_id}_"):
+                            name = name[len(component_id) + 1:]
+                        if name:
+                            return name
         for wire in wires:
             if wire.get("from") == component_id:
                 name = str(wire.get("fromPin") or "").strip()
@@ -793,8 +796,8 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
         elif did in ("jfet_n", "jfet_p", "igbt"):
             warnings.append(f"Skipped '{did}' ({cid}): this device family does not have a validated backend transient model.")
         elif did in ("function_generator", "digital_clock", "logic_toggle"):
-            out_pin = resolve_pin_name(c, ("OUT", "OUTPUT", "1", "+"), "OUT")
-            gnd_pin = resolve_pin_name(c, ("GND", "GROUND", "COM", "2", "-"), "GND")
+            out_pin = resolve_pin_name(c, ("OUT", "OUTPUT", "POS", "POSITIVE", "1", "+"), "OUT")
+            gnd_pin = resolve_pin_name(c, ("GND", "GROUND", "COM", "NEG", "NEGATIVE", "2", "-"), "GND")
             mna_comps.append({
                 "id": cid,
                 "type": did,

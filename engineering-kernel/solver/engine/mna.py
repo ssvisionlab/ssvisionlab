@@ -230,7 +230,7 @@ def _solve_linear_mna(components, freq_hz=0.0):
             kcl[n1] += ib
         if n2 in kcl:
             kcl[n2] -= ib
-        pr = (vd * ib.conjugate()).real if is_ac else (vd.real * ib.real)
+        pr = (vd * ib.conjugate()).real / 2.0 if is_ac else (vd.real * ib.real)
         branches[c["id"]] = {
             "type": t,
             "v_drop": fmt(vd),
@@ -249,7 +249,7 @@ def _solve_linear_mna(components, freq_hz=0.0):
                 kcl[n1] += current
             if n2 in kcl:
                 kcl[n2] -= current
-            power = (voltage * current.conjugate()).real if is_ac else voltage.real * current.real
+            power = (voltage * current.conjugate()).real / 2.0 if is_ac else voltage.real * current.real
             branch_id = branch["id"]
             branches[branch_id] = {
                 "type": str(branch.get("type", "coupled")).upper(),

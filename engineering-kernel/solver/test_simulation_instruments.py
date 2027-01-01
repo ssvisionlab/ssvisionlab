@@ -194,6 +194,69 @@ class SimulationInstrumentTests(unittest.TestCase):
         self.assertAlmostEqual(response["dmmResult"]["value"], 5 / (2 ** 0.5), delta=0.15)
         self.assertEqual(response["nodeAliases"]["fg.OUT"], "X1.OUT")
 
+    def test_function_generator_pos_neg_pins_drive_rc_transient_probes(self):
+        response = run_solver({
+            "analysis": {
+                "mode": "transient",
+                "durationSec": 0.003,
+                "sampleCount": 160,
+                "probes": [
+                    {"id": "cro_CH1", "nodeId": "fg.POS"},
+                    {"id": "cro_CH2", "nodeId": "c1.1"},
+                ],
+            },
+            "include_real_world": True,
+            "project": {
+                "components": [
+                    {
+                        "id": "fg",
+                        "definitionId": "function_generator",
+                        "properties": {
+                            "waveform": "sine",
+                            "freq_hz": 1000,
+                            "amplitude": 2.5,
+                            "dc_offset": 0,
+                        },
+                        "pins": [
+                            {"id": "POS", "name": "POS"},
+                            {"id": "NEG", "name": "NEG"},
+                        ],
+                    },
+                    {
+                        "id": "r1",
+                        "definitionId": "resistor",
+                        "properties": {"resistance": "1k"},
+                        "pins": [{"id": "1", "name": "1"}, {"id": "2", "name": "2"}],
+                    },
+                    {
+                        "id": "c1",
+                        "definitionId": "capacitor",
+                        "properties": {"capacitance": "100nF"},
+                        "pins": [{"id": "1", "name": "1"}, {"id": "2", "name": "2"}],
+                    },
+                    {"id": "gnd", "definitionId": "ground", "pins": [{"id": "GND", "name": "GND"}]},
+                ],
+                "wires": [
+                    {"id": "w1", "from": "fg", "fromPin": "POS", "to": "r1", "toPin": "1"},
+                    {"id": "w2", "from": "r1", "fromPin": "2", "to": "c1", "toPin": "1"},
+                    {"id": "w3", "from": "c1", "fromPin": "2", "to": "gnd", "toPin": "GND"},
+                    {"id": "w4", "from": "fg", "fromPin": "NEG", "to": "gnd", "toPin": "GND"},
+                ],
+            },
+        })
+
+        self.assertTrue(response["valid"], response.get("error"))
+        source_samples = response["transient"]["channels"]["cro_CH1"]["voltages"]
+        capacitor_samples = response["transient"]["channels"]["cro_CH2"]["voltages"]
+        self.assertGreater(max(source_samples) - min(source_samples), 4.8)
+        self.assertGreater(max(capacitor_samples) - min(capacitor_samples), 3.8)
+        current_samples = response["transient"]["branchCurrents"]
+        self.assertTrue(current_samples)
+        self.assertGreater(
+            max(abs(current) for samples in current_samples.values() for current in samples),
+            0.001,
+        )
+
     def test_open_switch_wins_over_stale_closed_state_and_current_requires_series_meter(self):
         payload = {
             "analysis": {"mode": "transient", "durationSec": 0.001, "sampleCount": 64, "probes": []},

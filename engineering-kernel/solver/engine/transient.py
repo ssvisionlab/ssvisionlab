@@ -19,6 +19,7 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
     last_valid_node_voltages = {}
     failed_steps = []
     max_kcl_residual_a = 0.0
+    branch_currents = {}
 
     if not probes:
         # Auto-probe all non-ground nodes from components
@@ -86,6 +87,11 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
             })
             nv = last_valid_node_voltages
             br = {}
+
+        branch_ids = set(branch_currents) | set(br)
+        for branch_id in branch_ids:
+            samples = branch_currents.setdefault(branch_id, [0.0] * step_index)
+            samples.append(float(br.get(branch_id, {}).get("i", 0.0)))
 
         # Update capacitor/inductor companion states
         for c in mna_comps:
@@ -160,6 +166,7 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
     return {
         "time": times,
         "channels": channels_out,
+        "branchCurrents": branch_currents,
         "failedSteps": failed_steps,
         "warnings": warnings,
         "kcl_max_residual_a": max_kcl_residual_a,

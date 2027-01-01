@@ -110,6 +110,24 @@ class ProjectSerializerSolverTests(unittest.TestCase):
         self.assertAlmostEqual(mna["nodeVoltages"]["0"], 0.0)
         self.assertAlmostEqual(thevenin["v_th"], 5.0)
 
+    def test_ac_branch_power_uses_peak_phasor_average_power(self):
+        project = {
+            "components": [
+                serialized_component("V1", "dc_voltage", "V1", ["pos", "neg"], {"voltage": "5"}),
+                serialized_component("R1", "resistor", "R1", ["1", "2"], {"resistance": "1k"}),
+                serialized_component("G1", "ground", "GND", ["1"]),
+            ],
+            "wires": [
+                serialized_wire("w1", "V1", "pos", "R1", "1"),
+                serialized_wire("w2", "R1", "2", "G1", "1"),
+                serialized_wire("w3", "V1", "neg", "G1", "1"),
+            ],
+        }
+        result = self.run_analysis("mna", project=project, freq_hz=1000)
+
+        self.assertTrue(result["valid"], result.get("error"))
+        self.assertAlmostEqual(result["branches"]["R1"]["power_w"], 0.0125, places=6)
+
     def test_thevenin_across_ideal_source_reports_undefined_norton_current(self):
         result = self.run_analysis("thevenin", port=["N001", "0"])
 
