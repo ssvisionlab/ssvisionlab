@@ -534,8 +534,10 @@ func TestCatalogSeparatesSingleGatesFrom74HCDIP14(t *testing.T) {
 		"cmos_not":  "NOT Gate",
 		"and":       "AND Gate",
 		"or":        "OR Gate",
-		"xor":       "XOR Gate",
-		"xnor":      "XNOR Gate",
+		"xor":         "XOR Gate",
+		"xnor":        "XNOR Gate",
+		"buffer":      "Buffer Gate",
+		"buffer_gate": "Buffer Gate",
 	}
 	for slug, wantName := range aliasChecks {
 		got := officialICDisplayNameBySlug(slug)
@@ -568,6 +570,17 @@ func TestCatalogSeparatesSingleGatesFrom74HCDIP14(t *testing.T) {
 		if len(ic.Ports) != 14 {
 			t.Fatalf("%s: expected 14 DIP-14 pins, got %d", pid, len(ic.Ports))
 		}
+		if ic.Category != "logic_ic" {
+			t.Fatalf("%s: expected category=logic_ic, got %q", pid, ic.Category)
+		}
+		if ic.Schematic["shape"] != "ic_box" {
+			t.Fatalf("%s: expected schematic.shape=ic_box, got %+v", pid, ic.Schematic)
+		}
+	}
+	// Verify exact SN74HC02 pinout: 1:1Y, 2:1A, 3:1B, 7:GND, 14:VCC
+	hc02 := byID["sn74hc02"]
+	if hc02.Ports[0].Name != "1Y" || hc02.Ports[1].Name != "1A" || hc02.Ports[2].Name != "1B" {
+		t.Fatalf("sn74hc02 pins 1-3 expected 1Y/1A/1B, got %s/%s/%s", hc02.Ports[0].Name, hc02.Ports[1].Name, hc02.Ports[2].Name)
 	}
 }
 

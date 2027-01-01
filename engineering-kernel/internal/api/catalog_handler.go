@@ -361,7 +361,7 @@ func builtinOfficialICs() []CatalogOfficialIC {
 		},
 		// Full 74HC DIP-14 Packages (all 14 pins, 4 or 6 internal single gates)
 		make74HCQuadCatalog("sn74hc00", "SN74HC00 Quad NAND", "cmos_nand"),
-		make74HCQuadCatalog("sn74hc02", "SN74HC02 Quad NOR", "cmos_nor"),
+		make74HC02QuadNorCatalog(),
 		make74HCHexNotCatalog(),
 		make74HCQuadCatalog("sn74hc08", "SN74HC08 Quad AND", "and_gate"),
 		make74HCQuadCatalog("sn74hc32", "SN74HC32 Quad OR", "or_gate"),
@@ -649,9 +649,37 @@ func make74HCQuadCatalog(id, displayName, gateRef string) CatalogOfficialIC {
 		{Name: "VCC", Direction: "in", Side: "top", Order: 0, PhysicalPin: 14},
 	}
 	return CatalogOfficialIC{
-		ID: id, DisplayName: displayName, Category: "digital", RenderType: "ic_box",
+		ID: id, DisplayName: displayName, Category: "logic_ic", RenderType: "ic_box",
 		Ports:         ports,
 		DefaultParams: map[string]any{"internalGate": gateRef, "internalCount": 4},
+		Schematic:     map[string]any{"shape": "ic_box"},
+		Physical:      map[string]any{"package": "DIP-14", "pinCount": 14},
+		Limits:        map[string]any{"vccMin": 2, "vccMax": 6, "maxPinCurrentMa": 25, "maxPowerMw": 500},
+		Inspectable:   true, Visibility: "public_open", Verified: true,
+	}
+}
+
+func make74HC02QuadNorCatalog() CatalogOfficialIC {
+	ports := []CatalogPort{
+		{Name: "1Y", Direction: "out", Side: "right", Order: 0, PhysicalPin: 1, Inverted: true},
+		{Name: "1A", Direction: "in", Side: "left", Order: 0, PhysicalPin: 2},
+		{Name: "1B", Direction: "in", Side: "left", Order: 1, PhysicalPin: 3},
+		{Name: "2Y", Direction: "out", Side: "right", Order: 1, PhysicalPin: 4, Inverted: true},
+		{Name: "2A", Direction: "in", Side: "left", Order: 2, PhysicalPin: 5},
+		{Name: "2B", Direction: "in", Side: "left", Order: 3, PhysicalPin: 6},
+		{Name: "GND", Direction: "inout", Side: "bottom", Order: 0, PhysicalPin: 7},
+		{Name: "3A", Direction: "in", Side: "left", Order: 4, PhysicalPin: 8},
+		{Name: "3B", Direction: "in", Side: "left", Order: 5, PhysicalPin: 9},
+		{Name: "3Y", Direction: "out", Side: "right", Order: 2, PhysicalPin: 10, Inverted: true},
+		{Name: "4A", Direction: "in", Side: "left", Order: 6, PhysicalPin: 11},
+		{Name: "4B", Direction: "in", Side: "left", Order: 7, PhysicalPin: 12},
+		{Name: "4Y", Direction: "out", Side: "right", Order: 3, PhysicalPin: 13, Inverted: true},
+		{Name: "VCC", Direction: "in", Side: "top", Order: 0, PhysicalPin: 14},
+	}
+	return CatalogOfficialIC{
+		ID: "sn74hc02", DisplayName: "SN74HC02 Quad NOR", Category: "logic_ic", RenderType: "ic_box",
+		Ports:         ports,
+		DefaultParams: map[string]any{"internalGate": "cmos_nor", "internalCount": 4},
 		Schematic:     map[string]any{"shape": "ic_box"},
 		Physical:      map[string]any{"package": "DIP-14", "pinCount": 14},
 		Limits:        map[string]any{"vccMin": 2, "vccMax": 6, "maxPinCurrentMa": 25, "maxPowerMw": 500},
@@ -677,7 +705,7 @@ func make74HCHexNotCatalog() CatalogOfficialIC {
 		{Name: "VCC", Direction: "in", Side: "top", Order: 0, PhysicalPin: 14},
 	}
 	return CatalogOfficialIC{
-		ID: "sn74hc04", DisplayName: "SN74HC04 Hex Inverter", Category: "digital", RenderType: "ic_box",
+		ID: "sn74hc04", DisplayName: "SN74HC04 Hex Inverter", Category: "logic_ic", RenderType: "ic_box",
 		Ports:         ports,
 		DefaultParams: map[string]any{"internalGate": "cmos_not", "internalCount": 6},
 		Schematic:     map[string]any{"shape": "ic_box"},
@@ -718,6 +746,8 @@ func officialICDisplayNameBySlug(slug string) string {
 		return "XOR Gate"
 	case "xnor", "xnor_gate":
 		return "XNOR Gate"
+	case "buffer", "buffer_gate", "buf":
+		return "Buffer Gate"
 	}
 	for _, ic := range builtinOfficialICs() {
 		if strings.ToLower(ic.ID) == raw || normalizeICKey(ic.ID) == norm ||

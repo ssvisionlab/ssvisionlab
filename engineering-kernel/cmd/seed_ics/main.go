@@ -222,6 +222,13 @@ func catalogLevels() map[string]string {
 		"OR Gate":                     "L2",
 		"XOR Gate":                    "L2",
 		"XNOR Gate":                   "L2",
+		"Buffer Gate":                 "L2",
+		"SN74HC00 Quad NAND":          "L3 (DIP-14)",
+		"SN74HC02 Quad NOR":           "L3 (DIP-14)",
+		"SN74HC04 Hex Inverter":       "L3 (DIP-14)",
+		"SN74HC08 Quad AND":           "L3 (DIP-14)",
+		"SN74HC32 Quad OR":            "L3 (DIP-14)",
+		"SN74HC86 Quad XOR":           "L3 (DIP-14)",
 		"555 Timer":                   "L2 (Mixed)",
 		"SR Latch (NOR)":              "L3",
 		"SR Latch (NAND)":             "L3",
@@ -286,6 +293,127 @@ func buildSevenSegmentIC(displayName, description string, commonCathode bool) ap
 		DisplayName: displayName,
 		Category:    "display",
 		Description: description,
+		Visibility:  "public_open",
+		AuthorName:  officialAuthorName,
+		Ports:       ports,
+		Internal:    buildInternal(comps, wires),
+	}
+}
+
+func build74HCQuadIC(displayName, description, gateSlug, gateLabel string, is7402 bool) api.PublishCustomICRequest {
+	var ports []api.CustomICPort
+	if is7402 {
+		ports = []api.CustomICPort{
+			{Name: "1Y", Direction: "out", Side: "right", Order: 0},
+			{Name: "1A", Direction: "in", Side: "left", Order: 0},
+			{Name: "1B", Direction: "in", Side: "left", Order: 1},
+			{Name: "2Y", Direction: "out", Side: "right", Order: 1},
+			{Name: "2A", Direction: "in", Side: "left", Order: 2},
+			{Name: "2B", Direction: "in", Side: "left", Order: 3},
+			{Name: "GND", Direction: "inout", Side: "bottom", Order: 0},
+			{Name: "3A", Direction: "in", Side: "left", Order: 4},
+			{Name: "3B", Direction: "in", Side: "left", Order: 5},
+			{Name: "3Y", Direction: "out", Side: "right", Order: 2},
+			{Name: "4A", Direction: "in", Side: "left", Order: 6},
+			{Name: "4B", Direction: "in", Side: "left", Order: 7},
+			{Name: "4Y", Direction: "out", Side: "right", Order: 3},
+			{Name: "VCC", Direction: "in", Side: "top", Order: 0},
+		}
+	} else {
+		ports = []api.CustomICPort{
+			{Name: "1A", Direction: "in", Side: "left", Order: 0},
+			{Name: "1B", Direction: "in", Side: "left", Order: 1},
+			{Name: "1Y", Direction: "out", Side: "right", Order: 0},
+			{Name: "2A", Direction: "in", Side: "left", Order: 2},
+			{Name: "2B", Direction: "in", Side: "left", Order: 3},
+			{Name: "2Y", Direction: "out", Side: "right", Order: 1},
+			{Name: "GND", Direction: "inout", Side: "bottom", Order: 0},
+			{Name: "3Y", Direction: "out", Side: "right", Order: 2},
+			{Name: "3A", Direction: "in", Side: "left", Order: 4},
+			{Name: "3B", Direction: "in", Side: "left", Order: 5},
+			{Name: "4Y", Direction: "out", Side: "right", Order: 3},
+			{Name: "4A", Direction: "in", Side: "left", Order: 6},
+			{Name: "4B", Direction: "in", Side: "left", Order: 7},
+			{Name: "VCC", Direction: "in", Side: "top", Order: 0},
+		}
+	}
+	comps := []map[string]any{
+		portComp("p_VCC", "VCC", "in", "top", 0, 260, 40),
+		portComp("p_GND", "GND", "inout", "bottom", 0, 260, 560),
+	}
+	wires := []map[string]any{}
+	for i := 0; i < 4; i++ {
+		n := i + 1
+		gy := 120 + i*120
+		aName := fmt.Sprintf("%dA", n)
+		bName := fmt.Sprintf("%dB", n)
+		yName := fmt.Sprintf("%dY", n)
+		gid := fmt.Sprintf("U%d", n)
+		comps = append(comps,
+			portComp("p_"+aName, aName, "in", "left", i*2, 80, gy-20),
+			portComp("p_"+bName, bName, "in", "left", i*2+1, 80, gy+20),
+			subICComp(gid, gateSlug, gateLabel, 260, gy, map[string]string{"A": aName, "B": bName, "Y": yName}),
+			portComp("p_"+yName, yName, "out", "right", i, 440, gy),
+		)
+		wires = append(wires,
+			wire(fmt.Sprintf("w%d_a", n), "p_"+aName, "1", gid, "A", [][2]int{{80, gy - 20}, {220, gy - 20}}),
+			wire(fmt.Sprintf("w%d_b", n), "p_"+bName, "1", gid, "B", [][2]int{{80, gy + 20}, {220, gy + 20}}),
+			wire(fmt.Sprintf("w%d_y", n), gid, "Y", "p_"+yName, "1", [][2]int{{300, gy}, {440, gy}}),
+		)
+	}
+	return api.PublishCustomICRequest{
+		DisplayName: displayName,
+		Category:    "logic_ic",
+		Description: description,
+		Visibility:  "public_open",
+		AuthorName:  officialAuthorName,
+		Ports:       ports,
+		Internal:    buildInternal(comps, wires),
+	}
+}
+
+func build74HCHexNotIC() api.PublishCustomICRequest {
+	ports := []api.CustomICPort{
+		{Name: "1A", Direction: "in", Side: "left", Order: 0},
+		{Name: "1Y", Direction: "out", Side: "right", Order: 0},
+		{Name: "2A", Direction: "in", Side: "left", Order: 1},
+		{Name: "2Y", Direction: "out", Side: "right", Order: 1},
+		{Name: "3A", Direction: "in", Side: "left", Order: 2},
+		{Name: "3Y", Direction: "out", Side: "right", Order: 2},
+		{Name: "GND", Direction: "inout", Side: "bottom", Order: 0},
+		{Name: "4Y", Direction: "out", Side: "right", Order: 3},
+		{Name: "4A", Direction: "in", Side: "left", Order: 3},
+		{Name: "5Y", Direction: "out", Side: "right", Order: 4},
+		{Name: "5A", Direction: "in", Side: "left", Order: 4},
+		{Name: "6Y", Direction: "out", Side: "right", Order: 5},
+		{Name: "6A", Direction: "in", Side: "left", Order: 5},
+		{Name: "VCC", Direction: "in", Side: "top", Order: 0},
+	}
+	comps := []map[string]any{
+		portComp("p_VCC", "VCC", "in", "top", 0, 260, 40),
+		portComp("p_GND", "GND", "inout", "bottom", 0, 260, 620),
+	}
+	wires := []map[string]any{}
+	for i := 0; i < 6; i++ {
+		n := i + 1
+		gy := 100 + i*80
+		aName := fmt.Sprintf("%dA", n)
+		yName := fmt.Sprintf("%dY", n)
+		gid := fmt.Sprintf("U%d", n)
+		comps = append(comps,
+			portComp("p_"+aName, aName, "in", "left", i, 80, gy),
+			subICComp(gid, "cmos_not", "NOT Gate", 260, gy, map[string]string{"A": aName, "Y": yName}),
+			portComp("p_"+yName, yName, "out", "right", i, 440, gy),
+		)
+		wires = append(wires,
+			wire(fmt.Sprintf("w%d_a", n), "p_"+aName, "1", gid, "A", [][2]int{{80, gy}, {220, gy}}),
+			wire(fmt.Sprintf("w%d_y", n), gid, "Y", "p_"+yName, "1", [][2]int{{300, gy}, {440, gy}}),
+		)
+	}
+	return api.PublishCustomICRequest{
+		DisplayName: "SN74HC04 Hex Inverter",
+		Category:    "logic_ic",
+		Description: "DIP-14 hex inverter package (6x NOT Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).",
 		Visibility:  "public_open",
 		AuthorName:  officialAuthorName,
 		Ports:       ports,
@@ -583,6 +711,37 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				},
 			),
 		},
+		{
+			DisplayName: "Buffer Gate",
+			Category:    "digital",
+			Description: "Level 2 non-inverting buffer gate built from 2x NOT Gate subcircuits in series (drills down to 4 MOSFETs).",
+			Visibility:  "public_open",
+			AuthorName:  officialAuthorName,
+			Ports: []api.CustomICPort{
+				{Name: "A", Direction: "in", Side: "left", Order: 0},
+				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+			},
+			Internal: buildInternal(
+				[]map[string]any{
+					portComp("p_A", "A", "in", "left", 0, 80, 140),
+					subICComp("U1", "cmos_not", "NOT Gate", 220, 140, map[string]string{"A": "A", "Y": "N_BUF"}),
+					subICComp("U2", "cmos_not", "NOT Gate", 360, 140, map[string]string{"A": "N_BUF", "Y": "Y"}),
+					portComp("p_Y", "Y", "out", "right", 0, 480, 140),
+				},
+				[]map[string]any{
+					wire("w1", "p_A", "1", "U1", "A", [][2]int{{80, 140}, {220, 140}}),
+					wire("w2", "U1", "Y", "U2", "A", [][2]int{{260, 140}, {360, 140}}),
+					wire("w3", "U2", "Y", "p_Y", "1", [][2]int{{400, 140}, {480, 140}}),
+				},
+			),
+		},
+		// ==================== LEVEL 3: 74HC MULTI-GATE DIP-14 PACKAGES ====================
+		build74HCQuadIC("SN74HC08 Quad AND", "DIP-14 quad 2-input AND gate package (4x AND Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).", "and_gate", "AND Gate", false),
+		build74HCQuadIC("SN74HC32 Quad OR", "DIP-14 quad 2-input OR gate package (4x OR Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).", "or_gate", "OR Gate", false),
+		build74HCQuadIC("SN74HC00 Quad NAND", "DIP-14 quad 2-input NAND gate package (4x NAND Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).", "cmos_nand", "NAND Gate", false),
+		build74HCQuadIC("SN74HC02 Quad NOR", "DIP-14 quad 2-input NOR gate package (4x NOR Gate, exact 74HC02 pinout: 1=1Y,2=1A,3=1B, 7=GND, 14=VCC).", "cmos_nor", "NOR Gate", true),
+		build74HCQuadIC("SN74HC86 Quad XOR", "DIP-14 quad 2-input XOR gate package (4x XOR Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).", "xor_gate", "XOR Gate", false),
+		build74HCHexNotIC(),
 		{
 			DisplayName: "555 Timer",
 			Category:    "analog",

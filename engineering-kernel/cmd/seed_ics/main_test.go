@@ -8,8 +8,8 @@ import (
 
 func TestStarterCatalogGeometryAndNames(t *testing.T) {
 	catalog := buildStarterCatalog()
-	if len(catalog) != 21 {
-		t.Fatalf("expected 21 starter ICs, got %d", len(catalog))
+	if len(catalog) != 28 {
+		t.Fatalf("expected 28 starter ICs, got %d", len(catalog))
 	}
 
 	requiredNames := map[string]bool{
@@ -20,6 +20,14 @@ func TestStarterCatalogGeometryAndNames(t *testing.T) {
 		"AND Gate":                    true,
 		"OR Gate":                     true,
 		"XOR Gate":                    true,
+		"XNOR Gate":                   true,
+		"Buffer Gate":                 true,
+		"SN74HC00 Quad NAND":          true,
+		"SN74HC02 Quad NOR":           true,
+		"SN74HC04 Hex Inverter":       true,
+		"SN74HC08 Quad AND":           true,
+		"SN74HC32 Quad OR":            true,
+		"SN74HC86 Quad XOR":           true,
 		"555 Timer":                   true,
 		"SR Latch (NOR)":              true,
 		"SR Latch (NAND)":             true,
