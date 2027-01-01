@@ -314,23 +314,30 @@ func populateOfficialMetadata(req *api.PublishCustomICRequest) {
 			},
 		})
 		req.Limits = mustJSON(map[string]any{"vccMin": 1.8, "vccMax": 5, "maxPinCurrentMa": 20, "maxPowerMw": 300})
-	case "sn74hc00", "sn74hc02", "sn74hc04", "sn74hc08", "sn74hc32", "sn74hc86":
+	case "sn74hc00", "sn74hc02", "sn74hc04", "sn74hc08", "sn74hc11", "sn74hc21", "sn74hc32", "sn74hc86", "cd4081", "cd4073", "cd4082":
 		req.PartNumber = strings.ToUpper(req.Slug)
 		req.Schematic = mustJSON(map[string]any{"shape": "ic_box"})
 		pinMap := make([]map[string]any, 0, len(req.Ports))
 		for i, p := range req.Ports {
 			role := "input"
-			if p.Direction == "out" {
+			upper := strings.ToUpper(strings.TrimSpace(p.Name))
+			if strings.HasPrefix(upper, "NC") {
+				role = "nc"
+			} else if p.Direction == "out" {
 				role = "output"
-			} else if p.Name == "VCC" {
+			} else if upper == "VCC" || upper == "VDD" {
 				role = "power"
-			} else if p.Name == "GND" {
+			} else if upper == "GND" || upper == "VSS" {
 				role = "ground"
 			}
 			pinMap = append(pinMap, map[string]any{"pin": i + 1, "portId": p.Name, "label": p.Name, "role": role})
 		}
+		maxV := 6
+		if strings.HasPrefix(req.Slug, "cd40") {
+			maxV = 18
+		}
 		req.Physical = mustJSON(map[string]any{"package": "DIP-14", "pinCount": 14, "pinMap": pinMap})
-		req.Limits = mustJSON(map[string]any{"vccMin": 2, "vccMax": 6, "maxPinCurrentMa": 25, "maxPowerMw": 500})
+		req.Limits = mustJSON(map[string]any{"vccMin": 2, "vccMax": maxV, "maxPinCurrentMa": 25, "maxPowerMw": 500})
 	default:
 		req.Schematic = mustJSON(map[string]any{"shape": "ic_box"})
 		req.Physical = mustJSON(map[string]any{"package": "MODULE", "pinCount": len(req.Ports)})
@@ -354,6 +361,11 @@ func catalogSlugs() map[string]string {
 		"SN74HC02 Quad NOR":           "sn74hc02",
 		"SN74HC04 Hex Inverter":       "sn74hc04",
 		"SN74HC08 Quad AND":           "sn74hc08",
+		"SN74HC11 Triple 3-Input AND": "sn74hc11",
+		"SN74HC21 Dual 4-Input AND":   "sn74hc21",
+		"CD4081 Quad 2-Input AND":     "cd4081",
+		"CD4073 Triple 3-Input AND":   "cd4073",
+		"CD4082 Dual 4-Input AND":     "cd4082",
 		"SN74HC32 Quad OR":            "sn74hc32",
 		"SN74HC86 Quad XOR":           "sn74hc86",
 		"555 Timer":                   "timer_555",
@@ -388,6 +400,11 @@ func catalogLevels() map[string]string {
 		"SN74HC02 Quad NOR":           "L3 (DIP-14)",
 		"SN74HC04 Hex Inverter":       "L3 (DIP-14)",
 		"SN74HC08 Quad AND":           "L3 (DIP-14)",
+		"SN74HC11 Triple 3-Input AND": "L3 (DIP-14)",
+		"SN74HC21 Dual 4-Input AND":   "L3 (DIP-14)",
+		"CD4081 Quad 2-Input AND":     "L3 (DIP-14)",
+		"CD4073 Triple 3-Input AND":   "L3 (DIP-14)",
+		"CD4082 Dual 4-Input AND":     "L3 (DIP-14)",
 		"SN74HC32 Quad OR":            "L3 (DIP-14)",
 		"SN74HC86 Quad XOR":           "L3 (DIP-14)",
 		"555 Timer":                   "L2 (Mixed)",
@@ -453,6 +470,136 @@ func buildSevenSegmentIC(displayName, description string, commonCathode bool) ap
 	return api.PublishCustomICRequest{
 		DisplayName: displayName,
 		Category:    "display",
+		Description: description,
+		Visibility:  "public_open",
+		AuthorName:  officialAuthorName,
+		Ports:       ports,
+		Internal:    buildInternal(comps, wires),
+	}
+}
+
+func buildCD4081QuadAndIC() api.PublishCustomICRequest {
+	ports := []api.CustomICPort{
+		{Name: "1A", Direction: "in", Side: "left", Order: 0},
+		{Name: "1B", Direction: "in", Side: "left", Order: 1},
+		{Name: "1Y", Direction: "out", Side: "right", Order: 0},
+		{Name: "2Y", Direction: "out", Side: "right", Order: 1},
+		{Name: "2A", Direction: "in", Side: "left", Order: 2},
+		{Name: "2B", Direction: "in", Side: "left", Order: 3},
+		{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
+		{Name: "3A", Direction: "in", Side: "left", Order: 4},
+		{Name: "3B", Direction: "in", Side: "left", Order: 5},
+		{Name: "3Y", Direction: "out", Side: "right", Order: 2},
+		{Name: "4Y", Direction: "out", Side: "right", Order: 3},
+		{Name: "4A", Direction: "in", Side: "left", Order: 6},
+		{Name: "4B", Direction: "in", Side: "left", Order: 7},
+		{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+	}
+	comps := []map[string]any{
+		portComp("p_VDD", "VDD", "in", "top", 0, 260, 40),
+		portComp("p_VSS", "VSS", "inout", "bottom", 0, 260, 560),
+	}
+	wires := []map[string]any{}
+	for i := 0; i < 4; i++ {
+		n := i + 1
+		gy := 120 + i*120
+		aName, bName, yName := fmt.Sprintf("%dA", n), fmt.Sprintf("%dB", n), fmt.Sprintf("%dY", n)
+		gid := fmt.Sprintf("U%d", n)
+		comps = append(comps,
+			portComp("p_"+aName, aName, "in", "left", i*2, 80, gy-20),
+			portComp("p_"+bName, bName, "in", "left", i*2+1, 80, gy+20),
+			subICComp(gid, "and_gate", "AND Gate", 260, gy, map[string]string{"A": aName, "B": bName, "Y": yName}),
+			portComp("p_"+yName, yName, "out", "right", i, 440, gy),
+		)
+		wires = append(wires,
+			wire(fmt.Sprintf("w%d_a", n), "p_"+aName, "1", gid, "A", [][2]int{{80, gy - 20}, {220, gy - 20}}),
+			wire(fmt.Sprintf("w%d_b", n), "p_"+bName, "1", gid, "B", [][2]int{{80, gy + 20}, {220, gy + 20}}),
+			wire(fmt.Sprintf("w%d_y", n), gid, "Y", "p_"+yName, "1", [][2]int{{300, gy}, {440, gy}}),
+		)
+	}
+	return api.PublishCustomICRequest{
+		DisplayName: "CD4081 Quad 2-Input AND",
+		Category:    "logic_ic",
+		Description: "CMOS DIP-14 quad 2-input AND gate package (CD4081 / 7408 equivalent; 4x AND Gate).",
+		Visibility:  "public_open",
+		AuthorName:  officialAuthorName,
+		Ports:       ports,
+		Internal:    buildInternal(comps, wires),
+	}
+}
+
+func buildTriple3InAndIC(displayName, description string, ports []api.CustomICPort, pwr, gnd string) api.PublishCustomICRequest {
+	comps := []map[string]any{
+		portComp("p_"+pwr, pwr, "in", "top", 0, 340, 40),
+		portComp("p_"+gnd, gnd, "inout", "bottom", 0, 340, 520),
+	}
+	wires := []map[string]any{}
+	for i := 0; i < 3; i++ {
+		n := i + 1
+		gy := 120 + i*140
+		a, b, c, y := fmt.Sprintf("%dA", n), fmt.Sprintf("%dB", n), fmt.Sprintf("%dC", n), fmt.Sprintf("%dY", n)
+		u1, u2 := fmt.Sprintf("U%d_1", n), fmt.Sprintf("U%d_2", n)
+		comps = append(comps,
+			portComp("p_"+a, a, "in", "left", i*3, 80, gy-40),
+			portComp("p_"+b, b, "in", "left", i*3+1, 80, gy),
+			portComp("p_"+c, c, "in", "left", i*3+2, 80, gy+40),
+			subICComp(u1, "and_gate", "AND Gate", 240, gy-20, map[string]string{"A": a, "B": b, "Y": fmt.Sprintf("N%d", n)}),
+			subICComp(u2, "and_gate", "AND Gate", 400, gy, map[string]string{"A": fmt.Sprintf("N%d", n), "B": c, "Y": y}),
+			portComp("p_"+y, y, "out", "right", i, 560, gy),
+		)
+		wires = append(wires,
+			wire(fmt.Sprintf("w%d_a", n), "p_"+a, "1", u1, "A", [][2]int{{80, gy - 40}, {200, gy - 40}}),
+			wire(fmt.Sprintf("w%d_b", n), "p_"+b, "1", u1, "B", [][2]int{{80, gy}, {200, gy}}),
+			wire(fmt.Sprintf("w%d_mid", n), u1, "Y", u2, "A", [][2]int{{280, gy - 20}, {360, gy - 20}}),
+			wire(fmt.Sprintf("w%d_c", n), "p_"+c, "1", u2, "B", [][2]int{{80, gy + 40}, {360, gy + 40}}),
+			wire(fmt.Sprintf("w%d_y", n), u2, "Y", "p_"+y, "1", [][2]int{{440, gy}, {560, gy}}),
+		)
+	}
+	return api.PublishCustomICRequest{
+		DisplayName: displayName,
+		Category:    "logic_ic",
+		Description: description,
+		Visibility:  "public_open",
+		AuthorName:  officialAuthorName,
+		Ports:       ports,
+		Internal:    buildInternal(comps, wires),
+	}
+}
+
+func buildDual4InAndIC(displayName, description string, ports []api.CustomICPort, pwr, gnd string) api.PublishCustomICRequest {
+	comps := []map[string]any{
+		portComp("p_"+pwr, pwr, "in", "top", 0, 340, 40),
+		portComp("p_"+gnd, gnd, "inout", "bottom", 0, 340, 520),
+	}
+	wires := []map[string]any{}
+	for i := 0; i < 2; i++ {
+		n := i + 1
+		gy := 160 + i*200
+		a, b, c, d, y := fmt.Sprintf("%dA", n), fmt.Sprintf("%dB", n), fmt.Sprintf("%dC", n), fmt.Sprintf("%dD", n), fmt.Sprintf("%dY", n)
+		u1, u2, u3 := fmt.Sprintf("U%d_1", n), fmt.Sprintf("U%d_2", n), fmt.Sprintf("U%d_3", n)
+		comps = append(comps,
+			portComp("p_"+a, a, "in", "left", i*4, 80, gy-60),
+			portComp("p_"+b, b, "in", "left", i*4+1, 80, gy-20),
+			portComp("p_"+c, c, "in", "left", i*4+2, 80, gy+20),
+			portComp("p_"+d, d, "in", "left", i*4+3, 80, gy+60),
+			subICComp(u1, "and_gate", "AND Gate", 240, gy-40, map[string]string{"A": a, "B": b, "Y": fmt.Sprintf("N%d_A", n)}),
+			subICComp(u2, "and_gate", "AND Gate", 240, gy+40, map[string]string{"A": c, "B": d, "Y": fmt.Sprintf("N%d_B", n)}),
+			subICComp(u3, "and_gate", "AND Gate", 400, gy, map[string]string{"A": fmt.Sprintf("N%d_A", n), "B": fmt.Sprintf("N%d_B", n), "Y": y}),
+			portComp("p_"+y, y, "out", "right", i, 560, gy),
+		)
+		wires = append(wires,
+			wire(fmt.Sprintf("w%d_a", n), "p_"+a, "1", u1, "A", [][2]int{{80, gy - 60}, {200, gy - 60}}),
+			wire(fmt.Sprintf("w%d_b", n), "p_"+b, "1", u1, "B", [][2]int{{80, gy - 20}, {200, gy - 20}}),
+			wire(fmt.Sprintf("w%d_c", n), "p_"+c, "1", u2, "A", [][2]int{{80, gy + 20}, {200, gy + 20}}),
+			wire(fmt.Sprintf("w%d_d", n), "p_"+d, "1", u2, "B", [][2]int{{80, gy + 60}, {200, gy + 60}}),
+			wire(fmt.Sprintf("w%d_m1", n), u1, "Y", u3, "A", [][2]int{{280, gy - 40}, {360, gy - 40}}),
+			wire(fmt.Sprintf("w%d_m2", n), u2, "Y", u3, "B", [][2]int{{280, gy + 40}, {360, gy + 40}}),
+			wire(fmt.Sprintf("w%d_y", n), u3, "Y", "p_"+y, "1", [][2]int{{440, gy}, {560, gy}}),
+		)
+	}
+	return api.PublishCustomICRequest{
+		DisplayName: displayName,
+		Category:    "logic_ic",
 		Description: description,
 		Visibility:  "public_open",
 		AuthorName:  officialAuthorName,
@@ -900,24 +1047,28 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 		{
 			DisplayName: "Tri-State Buffer",
 			Category:    "digital",
-			Description: "Level 2 CMOS tri-state buffer (A, EN, Y): enable inverter + NAND/NOR control gating driving a stacked PMOS/NMOS output stage (EN=0 -> High-Z, EN=1 -> Y=A).",
+			Description: "Level 2 CMOS tri-state buffer (A, EN, Y): enable inverter + NAND/NOR control gating driving a stacked PMOS/NMOS output stage wired to VDD/VSS (EN=0 -> High-Z, EN=1 -> Y=A).",
 			Visibility:  "public_open",
 			AuthorName:  officialAuthorName,
 			Ports: []api.CustomICPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
 				{Name: "EN", Direction: "in", Side: "bottom", Order: 0},
 				{Name: "Y", Direction: "out", Side: "right", Order: 0},
+				{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+				{Name: "VSS", Direction: "inout", Side: "bottom", Order: 1},
 			},
 			Internal: buildInternal(
 				[]map[string]any{
 					portComp("p_A", "A", "in", "left", 0, 80, 160),
 					portComp("p_EN", "EN", "in", "bottom", 0, 80, 280),
+					portComp("p_VDD", "VDD", "in", "top", 0, 520, 60),
 					subICComp("U_INV", "cmos_not", "NOT Gate", 220, 280, map[string]string{"A": "EN", "Y": "EN_n"}),
 					subICComp("U_NAND", "cmos_nand", "NAND Gate", 360, 140, map[string]string{"A": "A", "B": "EN", "Y": "P_DRV"}),
 					subICComp("U_NOR", "cmos_nor", "NOR Gate", 360, 260, map[string]string{"A": "A", "B": "EN_n", "Y": "N_DRV"}),
 					primComp("MP_OUT", "mosfet_p", 520, 140, 0, map[string]any{"vth": -1.5, "rdsOn": 50}),
 					primComp("MN_OUT", "mosfet_n", 520, 260, 0, map[string]any{"vth": 1.5, "rdsOn": 50}),
 					portComp("p_Y", "Y", "out", "right", 0, 660, 200),
+					portComp("p_VSS", "VSS", "inout", "bottom", 1, 520, 340),
 				},
 				[]map[string]any{
 					wire("w_a_nand", "p_A", "1", "U_NAND", "A", [][2]int{{80, 160}, {160, 160}, {160, 120}, {320, 120}}),
@@ -927,13 +1078,80 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 					wire("w_enn_nor", "U_INV", "Y", "U_NOR", "B", [][2]int{{260, 280}, {320, 280}}),
 					wire("w_pdrv", "U_NAND", "Y", "MP_OUT", "G", [][2]int{{400, 140}, {500, 140}}),
 					wire("w_ndrv", "U_NOR", "Y", "MN_OUT", "G", [][2]int{{400, 260}, {500, 260}}),
+					wire("w_vdd_mp", "p_VDD", "1", "MP_OUT", "S", [][2]int{{520, 60}, {520, 120}}),
 					wire("w_out_mid", "MP_OUT", "D", "MN_OUT", "D", [][2]int{{520, 160}, {520, 240}}),
 					wire("w_y", "MP_OUT", "D", "p_Y", "1", [][2]int{{520, 200}, {660, 200}}),
+					wire("w_mn_vss", "MN_OUT", "S", "p_VSS", "1", [][2]int{{520, 280}, {520, 340}}),
 				},
 			),
 		},
 		// ==================== LEVEL 3: 74HC MULTI-GATE DIP-14 PACKAGES ====================
-		build74HCQuadIC("SN74HC08 Quad AND", "DIP-14 quad 2-input AND gate package (4x AND Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).", "and_gate", "AND Gate", false),
+		build74HCQuadIC("SN74HC08 Quad AND", "DIP-14 quad 2-input AND gate package (7408, CD4081 equivalent; 4x AND Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).", "and_gate", "AND Gate", false),
+		buildTriple3InAndIC("SN74HC11 Triple 3-Input AND", "DIP-14 triple 3-input AND gate package (7411 / CD4073 equivalent; 3x cascaded 2-input AND gates).", []api.CustomICPort{
+			{Name: "1A", Direction: "in", Side: "left", Order: 0},
+			{Name: "1B", Direction: "in", Side: "left", Order: 1},
+			{Name: "2A", Direction: "in", Side: "left", Order: 3},
+			{Name: "2B", Direction: "in", Side: "left", Order: 4},
+			{Name: "2C", Direction: "in", Side: "left", Order: 5},
+			{Name: "2Y", Direction: "out", Side: "right", Order: 1},
+			{Name: "GND", Direction: "inout", Side: "bottom", Order: 0},
+			{Name: "3Y", Direction: "out", Side: "right", Order: 2},
+			{Name: "3A", Direction: "in", Side: "left", Order: 6},
+			{Name: "3B", Direction: "in", Side: "left", Order: 7},
+			{Name: "3C", Direction: "in", Side: "left", Order: 8},
+			{Name: "1Y", Direction: "out", Side: "right", Order: 0},
+			{Name: "1C", Direction: "in", Side: "left", Order: 2},
+			{Name: "VCC", Direction: "in", Side: "top", Order: 0},
+		}, "VCC", "GND"),
+		buildDual4InAndIC("SN74HC21 Dual 4-Input AND", "DIP-14 dual 4-input AND gate package (7421 / CD4082 equivalent; 2x 3-gate AND trees).", []api.CustomICPort{
+			{Name: "1A", Direction: "in", Side: "left", Order: 0},
+			{Name: "1B", Direction: "in", Side: "left", Order: 1},
+			{Name: "NC", Direction: "inout", Side: "left", Order: 8},
+			{Name: "1C", Direction: "in", Side: "left", Order: 2},
+			{Name: "1D", Direction: "in", Side: "left", Order: 3},
+			{Name: "1Y", Direction: "out", Side: "right", Order: 0},
+			{Name: "GND", Direction: "inout", Side: "bottom", Order: 0},
+			{Name: "2Y", Direction: "out", Side: "right", Order: 1},
+			{Name: "2A", Direction: "in", Side: "left", Order: 4},
+			{Name: "2B", Direction: "in", Side: "left", Order: 5},
+			{Name: "NC_2", Direction: "inout", Side: "right", Order: 8},
+			{Name: "2C", Direction: "in", Side: "left", Order: 6},
+			{Name: "2D", Direction: "in", Side: "left", Order: 7},
+			{Name: "VCC", Direction: "in", Side: "top", Order: 0},
+		}, "VCC", "GND"),
+		buildCD4081QuadAndIC(),
+		buildTriple3InAndIC("CD4073 Triple 3-Input AND", "CMOS DIP-14 triple 3-input AND gate package (CD4073 / 7411 equivalent; 3x cascaded 2-input AND gates).", []api.CustomICPort{
+			{Name: "1A", Direction: "in", Side: "left", Order: 0},
+			{Name: "1B", Direction: "in", Side: "left", Order: 1},
+			{Name: "2A", Direction: "in", Side: "left", Order: 3},
+			{Name: "2B", Direction: "in", Side: "left", Order: 4},
+			{Name: "2C", Direction: "in", Side: "left", Order: 5},
+			{Name: "2Y", Direction: "out", Side: "right", Order: 1},
+			{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
+			{Name: "1C", Direction: "in", Side: "left", Order: 2},
+			{Name: "1Y", Direction: "out", Side: "right", Order: 0},
+			{Name: "3Y", Direction: "out", Side: "right", Order: 2},
+			{Name: "3A", Direction: "in", Side: "left", Order: 6},
+			{Name: "3B", Direction: "in", Side: "left", Order: 7},
+			{Name: "3C", Direction: "in", Side: "left", Order: 8},
+			{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+		}, "VDD", "VSS"),
+		buildDual4InAndIC("CD4082 Dual 4-Input AND", "CMOS DIP-14 dual 4-input AND gate package (CD4082 / 7421 equivalent; 2x 3-gate AND trees).", []api.CustomICPort{
+			{Name: "1Y", Direction: "out", Side: "right", Order: 0},
+			{Name: "1A", Direction: "in", Side: "left", Order: 0},
+			{Name: "1B", Direction: "in", Side: "left", Order: 1},
+			{Name: "1C", Direction: "in", Side: "left", Order: 2},
+			{Name: "1D", Direction: "in", Side: "left", Order: 3},
+			{Name: "NC", Direction: "inout", Side: "left", Order: 8},
+			{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
+			{Name: "NC_2", Direction: "inout", Side: "right", Order: 8},
+			{Name: "2A", Direction: "in", Side: "left", Order: 4},
+			{Name: "2B", Direction: "in", Side: "left", Order: 5},
+			{Name: "2C", Direction: "in", Side: "left", Order: 6},
+			{Name: "2D", Direction: "in", Side: "left", Order: 7},
+			{Name: "2Y", Direction: "out", Side: "right", Order: 1},
+			{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+		}, "VDD", "VSS"),
 		build74HCQuadIC("SN74HC32 Quad OR", "DIP-14 quad 2-input OR gate package (4x OR Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).", "or_gate", "OR Gate", false),
 		build74HCQuadIC("SN74HC00 Quad NAND", "DIP-14 quad 2-input NAND gate package (4x NAND Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).", "cmos_nand", "NAND Gate", false),
 		build74HCQuadIC("SN74HC02 Quad NOR", "DIP-14 quad 2-input NOR gate package (4x NOR Gate, exact 74HC02 pinout: 1=1Y,2=1A,3=1B, 7=GND, 14=VCC).", "cmos_nor", "NOR Gate", true),

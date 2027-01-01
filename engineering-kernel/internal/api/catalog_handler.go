@@ -777,6 +777,18 @@ func officialICDisplayNameBySlug(slug string) string {
 		return "Tri-State Buffer"
 	case "timer_555", "ne555", "555":
 		return "NE555 Precision Timer"
+	case "7408", "sn74hc08":
+		return "SN74HC08 Quad AND"
+	case "7411", "sn74hc11":
+		return "SN74HC11 Triple 3-Input AND"
+	case "7421", "sn74hc21":
+		return "SN74HC21 Dual 4-Input AND"
+	case "cd4081", "4081":
+		return "CD4081 Quad 2-Input AND"
+	case "cd4073", "4073":
+		return "CD4073 Triple 3-Input AND"
+	case "cd4082", "4082":
+		return "CD4082 Dual 4-Input AND"
 	}
 	for _, ic := range builtinOfficialICs() {
 		if strings.ToLower(ic.ID) == raw || normalizeICKey(ic.ID) == norm ||
