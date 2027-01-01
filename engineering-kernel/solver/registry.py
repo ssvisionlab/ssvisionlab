@@ -54,6 +54,8 @@ _DEVICE_MODEL_ALLOWLIST = {
     "relay_model": ("devices.relay", "RelayDevice"),
     "logic_gate_model": ("devices.logic", "LogicDevice"),
     "transformer_model": ("devices.transformer", "TransformerDevice"),
+    "d_flipflop_model": ("devices.flipflop", "SequentialDevice"),
+    "ne555_model": ("devices.flipflop", "SequentialDevice"),
 }
 _DEVICE_MODELS = {}
 

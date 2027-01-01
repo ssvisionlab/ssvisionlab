@@ -146,9 +146,13 @@ def flatten_subcircuits(components, depth=0, active_stack=None, prefix=""):
     return flat, warnings, None
 
 
-def parse_project_json(project_json, include_real_world=False, node_aliases=None):
+def parse_project_json(project_json, include_real_world=False, node_aliases=None, ammeter_wire_id=None):
     components = project_json.get("components", [])
     wires = project_json.get("wires", [])
+    ammeter_wire = next(
+        (wire for wire in wires if str(wire.get("id", "")) == str(ammeter_wire_id)),
+        None,
+    ) if ammeter_wire_id else None
     parent = {}
 
     def find(x):
@@ -262,8 +266,10 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
             union(canon, rpk)
 
     wire_resistors = []
+    ammeter_source = None
     for w in wires:
         p1, p2 = pkey(w["from"], w["fromPin"]), pkey(w["to"], w["toPin"])
+        is_ammeter_wire = ammeter_wire is not None and w is ammeter_wire
         if include_real_world:
             length_m = max(0.0, float(w.get("lengthMeters", 0.25)))
             awg = min(40.0, max(0.0, float(w.get("awg", 22.0))))
@@ -282,11 +288,28 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
             wire_resistors.append({
                 "id": f"W_{w['id']}", "type": "R",
                 "n1": "0" if p1 in gnd_pins else p1,
-                "n2": "0" if p2 in gnd_pins else p2,
+                "n2": f"__DMM_SENSE_NODE__" if is_ammeter_wire else ("0" if p2 in gnd_pins else p2),
                 "value": r_wire,
             })
+            if is_ammeter_wire:
+                ammeter_source = {
+                    "id": "__DMM_SERIES_SENSE__",
+                    "type": "V",
+                    "n1": "__DMM_SENSE_NODE__",
+                    "n2": "0" if p2 in gnd_pins else p2,
+                    "value": 0.0,
+                }
         else:
-            union(p1, p2)
+            if is_ammeter_wire:
+                ammeter_source = {
+                    "id": "__DMM_SERIES_SENSE__",
+                    "type": "V",
+                    "n1": "0" if p1 in gnd_pins else p1,
+                    "n2": "0" if p2 in gnd_pins else p2,
+                    "value": 0.0,
+                }
+            else:
+                union(p1, p2)
 
     gnd_roots = {find(gp) for gp in gnd_pins}
     root_to_net, net_counter = {}, 1
@@ -308,6 +331,19 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
         pin_name = resolve_pin_name(component, candidates, "")
         return get_net(component["id"], pin_name) if pin_name else None
 
+    def connected_pin_net(component, candidates):
+        pin_name = resolve_pin_name(component, candidates, "")
+        if not pin_name:
+            return None
+        token = pin_name.upper()
+        for wire in wires:
+            if (
+                (wire.get("from") == component["id"] and str(wire.get("fromPin") or "").upper() == token)
+                or (wire.get("to") == component["id"] and str(wire.get("toPin") or "").upper() == token)
+            ):
+                return get_net(component["id"], pin_name)
+        return None
+
     if node_aliases is not None:
         for component in components:
             component_id = component.get("id")
@@ -324,6 +360,8 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
                     node_aliases[f"{component_id}.{pin_name}"] = get_net(component_id, pin_name)
 
     mna_comps, warnings = [], []
+    if ammeter_wire_id and ammeter_wire is None:
+        warnings.append(f"Ammeter wire '{ammeter_wire_id}' was not found in the project.")
     for c in components:
         did = str(c["definitionId"]).lower()
         props, cid = c.get("properties", {}), c.get("name") or c["id"]
@@ -544,6 +582,78 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
                     "n2": inputs[1] if len(inputs) > 1 else "0", "value": 0.0,
                 })
             warnings.append(f"Approximate {did.upper()} model for '{cid}': combinational gate-level behavior is implemented; propagation delay, output drive variation, and switching current are omitted.")
+        elif did in ("sn74hc74", "74hc74", "ic_74hc74_dff", "d_flip_flop", "d_flipflop"):
+            vcc = optional_pin_net(c, ("VCC", "VDD", "14"))
+            gnd = optional_pin_net(c, ("GND", "VSS", "7"))
+            if vcc is None or gnd is None:
+                warnings.append(f"Skipped '{did}' ({cid}): 74HC74 model requires VCC and GND terminals.")
+                continue
+            channels = (
+                {
+                    "suffix": "1",
+                    "d": ("D", "D1", "DATA"),
+                    "clk": ("CLK", "CLK1", "CP", "C"),
+                    "preset_n": ("PRE_N", "PRE", "PRE1_N", "SET_N", "SET"),
+                    "clear_n": ("CLR_N", "CLR", "CLR1_N", "RESET_N", "RST_N", "RST"),
+                    "q": ("Q", "Q1", "OUT"),
+                    "qbar": ("Q_N", "QN", "Q1_N", "Q_BAR", "~Q", "!Q"),
+                },
+                {
+                    "suffix": "2",
+                    "d": ("D2", "2D"),
+                    "clk": ("CLK2", "2CLK", "CP2"),
+                    "preset_n": ("PRE2_N", "PRE2", "SET2_N"),
+                    "clear_n": ("CLR2_N", "CLR2", "RESET2_N", "RST2_N"),
+                    "q": ("Q2", "2Q"),
+                    "qbar": ("Q2_N", "Q2N", "2Q_N", "Q2_BAR"),
+                },
+            )
+            for channel in channels:
+                pins = {key: optional_pin_net(c, labels) for key, labels in channel.items() if key != "suffix"}
+                if not pins["d"] or not pins["clk"] or not pins["q"]:
+                    warnings.append(f"Skipped 74HC74 channel {channel['suffix']} in '{cid}': D, CLK, and Q pins are required.")
+                    continue
+                mna_comps.append({
+                    "id": f"{cid}_DFF{channel['suffix']}",
+                    "type": "d_flipflop_model",
+                    **pins,
+                    "vcc_node": vcc,
+                    "gnd_node": gnd,
+                    "properties": props,
+                    "n1": pins["d"],
+                    "n2": pins["clk"],
+                    "value": 0.0,
+                })
+            warnings.append(f"Approximate {did.upper()} model for '{cid}': positive-edge D flip-flops with asynchronous preset/clear are modeled; propagation delay and metastability are omitted.")
+        elif did in ("ne555", "lm555", "555_timer", "timer_555", "555"):
+            trigger = optional_pin_net(c, ("TRIG", "TR", "TRIG_N", "TRIGGER", "2"))
+            threshold = optional_pin_net(c, ("THRS", "THR", "THRESH", "THRESHOLD", "TH", "6"))
+            output = optional_pin_net(c, ("OUT", "Q", "VOUT", "3"))
+            reset = optional_pin_net(c, ("RST_N", "RST", "RESET_N", "RESET", "4"))
+            discharge = optional_pin_net(c, ("DISCH", "DIS", "DISCHARGE", "7"))
+            control = connected_pin_net(c, ("CV", "CONT", "CTRL", "CONTROL", "VCTRL", "5"))
+            vcc = optional_pin_net(c, ("VCC", "VDD", "V+", "+V", "VS", "8"))
+            gnd = optional_pin_net(c, ("GND", "VSS", "0V", "1"))
+            if not all((trigger, threshold, output, reset, discharge, vcc, gnd)):
+                warnings.append(f"Skipped '{did}' ({cid}): NE555 model requires TRIG, THRESH, OUT, RESET, DISCH, VCC, and GND terminals.")
+                continue
+            mna_comps.append({
+                "id": str(c["id"]),
+                "type": "ne555_model",
+                "trigger": trigger,
+                "threshold": threshold,
+                "out": output,
+                "reset": reset,
+                "discharge": discharge,
+                "control": control,
+                "vcc_node": vcc,
+                "gnd_node": gnd,
+                "properties": props,
+                "n1": trigger,
+                "n2": threshold,
+                "value": 0.0,
+            })
+            warnings.append(f"Approximate {did.upper()} model for '{cid}': threshold latch, reset, output, and discharge switch are modeled; propagation delay, bipolar output stages, and timer tolerances are omitted.")
         elif did in ("opamp", "opamp_analog", "lm741", "lm741_opamp", "lm358", "lm358_opamp", "instrumentation_amp_analog"):
             in_pos = optional_pin_net(c, ("POS_INPUT", "IN+", "NONINVERTING", "NON_INVERTING", "PLUS", "3"))
             in_neg = optional_pin_net(c, ("NEG_INPUT", "IN-", "INVERTING", "MINUS", "2"))
@@ -630,6 +740,8 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
         else:
             warnings.append(f"Skipped '{did}' ({cid}) in linear MNA pass.")
 
+    if ammeter_source:
+        mna_comps.append(ammeter_source)
     mna_comps.extend(wire_resistors)
     return mna_comps, warnings
 

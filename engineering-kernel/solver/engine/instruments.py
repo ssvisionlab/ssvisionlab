@@ -51,6 +51,22 @@ def compute_dmm(mna_comps, mna_out, dmm_cfg, diode_specs, freq_hz=0.0, transient
                 "continuityBeep": False,
                 "overload": False,
             }
+        if not mna_out.get("valid"):
+            return {
+                "value": None,
+                "unit": "A",
+                "display": "SOLVER ERROR",
+                "continuityBeep": False,
+                "overload": False,
+            }
+        if bid not in br:
+            return {
+                "value": None,
+                "unit": "A",
+                "display": "WIRE NOT FOUND",
+                "continuityBeep": False,
+                "overload": False,
+            }
         channels = (transient or {}).get("channels", {})
         current_samples = channels.get("__dmm_i", {}).get("currents", [])
         if current_samples:
@@ -69,10 +85,6 @@ def compute_dmm(mna_comps, mna_out, dmm_cfg, diode_specs, freq_hz=0.0, transient
         val = 0.0
         if bid and bid in br:
             raw = br[bid].get("i", br[bid].get("current_n1_to_n2", 0.0))
-            val = float(raw["mag"]) if isinstance(raw, dict) else float(raw)
-        elif br:
-            first_b = next(iter(br.values()))
-            raw = first_b.get("i", first_b.get("current_n1_to_n2", 0.0))
             val = float(raw["mag"]) if isinstance(raw, dict) else float(raw)
         return {
             "value": round(val, 6),

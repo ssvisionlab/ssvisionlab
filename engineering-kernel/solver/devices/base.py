@@ -59,6 +59,8 @@ def terminal_nodes(component: dict) -> list[str]:
         "n1", "n2", "nw", "base", "collector", "emitter", "gate", "drain",
         "source", "in_pos", "in_neg", "out", "vcc_node", "vee_node",
         "gnd_node", "enable_node", "nc1", "nc2",
+        "d", "clk", "preset_n", "clear_n", "q", "qbar",
+        "trigger", "threshold", "reset", "control", "discharge",
     )
     nodes = []
     for key in node_keys:

@@ -341,7 +341,7 @@ class DeviceCoverageTests(unittest.TestCase):
 
     def test_unknown_sequential_ic_emits_explicit_warning(self):
         _, warnings = parse_project_json({
-            "components": [{"id": "U1", "definitionId": "sn74hc74", "pins": []}],
+            "components": [{"id": "U1", "definitionId": "sn74hc160", "pins": []}],
             "wires": [],
         })
         self.assertTrue(any("does not have a validated transient model" in warning for warning in warnings))

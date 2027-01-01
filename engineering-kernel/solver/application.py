@@ -321,6 +321,12 @@ def main():
     analysis = str(analysis_cfg.get("mode", "mna") if isinstance(raw_analysis, dict) else raw_analysis).lower()
     freq_hz = float(payload.get("freq_hz", 0.0))
     dmm_cfg = payload.get("dmm") if isinstance(payload.get("dmm"), dict) else None
+    ammeter_wire_id = None
+    if dmm_cfg is not None and str(dmm_cfg.get("mode", "")).lower() in ("i_dc", "i_ac"):
+        requested_wire_id = str(dmm_cfg.get("wireId", "")).strip()
+        if requested_wire_id:
+            ammeter_wire_id = requested_wire_id
+            dmm_cfg["branchId"] = "__DMM_SERIES_SENSE__"
     probes = analysis_cfg.get("probes") if isinstance(analysis_cfg.get("probes"), list) else []
     want_transient = (
         analysis == "transient"
@@ -347,7 +353,7 @@ def main():
     project = payload.get("project", {})
 
     def build_comps(include_real_world):
-        if not include_real_world and netlist and isinstance(netlist, dict) and netlist.get("components"):
+        if not ammeter_wire_id and not include_real_world and netlist and isinstance(netlist, dict) and netlist.get("components"):
             raw_comps = netlist.get("components") or []
             has_custom = any(
                 (str(c.get("type", "")).lower() == "custom_ic" or str(c.get("definitionId", "")).lower() == "custom_ic")
@@ -382,9 +388,18 @@ def main():
                 # If already flat MNA components (have n1/n2/type/value), solve directly
                 if flat and all("n1" in x and "n2" in x and "type" in x for x in flat):
                     return flat, f_warns, None
-                comps, warns = parse_project_json({"components": flat, "wires": project.get("wires", [])}, include_real_world=include_real_world)
+                comps, warns = parse_project_json(
+                    {"components": flat, "wires": project.get("wires", [])},
+                    include_real_world=include_real_world,
+                    ammeter_wire_id=ammeter_wire_id,
+                )
                 return comps, warns + f_warns, None
-            comps, warns = parse_project_json(project, include_real_world=include_real_world, node_aliases=node_aliases)
+            comps, warns = parse_project_json(
+                project,
+                include_real_world=include_real_world,
+                node_aliases=node_aliases,
+                ammeter_wire_id=ammeter_wire_id,
+            )
             return comps, warns, None
         if netlist and isinstance(netlist, dict) and netlist.get("components"):
             raw_comps = netlist.get("components") or []

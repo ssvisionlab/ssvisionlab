@@ -242,6 +242,94 @@ class SimulationInstrumentTests(unittest.TestCase):
         closed_response = run_solver(payload)
         self.assertGreater(abs(closed_response["branches"]["led"]["i"]), 1e-4)
 
+    def test_dmm_current_mode_inserts_series_sense_on_selected_wire(self):
+        payload = {
+            "analysis": {"mode": "transient", "durationSec": 0.001, "sampleCount": 8, "probes": []},
+            "include_real_world": True,
+            "project": {
+                "components": [
+                    {
+                        "id": "bat",
+                        "definitionId": "battery",
+                        "properties": {"voltage": 10, "internalResistance": 0.2},
+                        "pins": [{"id": "+", "name": "+"}, {"id": "-", "name": "-"}],
+                    },
+                    {"id": "g", "definitionId": "ground", "pins": [{"id": "GND", "name": "GND"}]},
+                    {
+                        "id": "r",
+                        "definitionId": "resistor",
+                        "properties": {"resistance": 1000},
+                        "pins": [{"id": "1", "name": "1"}, {"id": "2", "name": "2"}],
+                    },
+                ],
+                "wires": [
+                    {"id": "w-source", "from": "bat", "fromPin": "+", "to": "r", "toPin": "1"},
+                    {"id": "w-meter", "from": "r", "fromPin": "2", "to": "g", "toPin": "GND"},
+                    {"id": "w-ground", "from": "bat", "fromPin": "-", "to": "g", "toPin": "GND"},
+                ],
+            },
+            "dmm": {"mode": "i_dc", "wireId": "w-meter"},
+        }
+
+        response = run_solver(payload)
+
+        self.assertTrue(response["valid"])
+        self.assertAlmostEqual(response["dmmResult"]["value"], 10 / 1000.2, delta=2e-4)
+        self.assertEqual(response["dmmResult"]["unit"], "A")
+
+    def test_dmm_ac_current_mode_reports_rms_current_through_selected_wire(self):
+        response = run_solver({
+            "analysis": {"mode": "transient", "durationSec": 0.003, "sampleCount": 240, "probes": []},
+            "include_real_world": True,
+            "project": {
+                "components": [
+                    {
+                        "id": "fg",
+                        "definitionId": "function_generator",
+                        "properties": {
+                            "waveform": "sine",
+                            "freq_hz": 1000,
+                            "amplitude": 5,
+                            "dc_offset": 0,
+                        },
+                        "pins": [{"id": "OUT", "name": "OUT"}, {"id": "GND", "name": "GND"}],
+                    },
+                    {
+                        "id": "r",
+                        "definitionId": "resistor",
+                        "properties": {"resistance": 1000},
+                        "pins": [{"id": "1", "name": "1"}, {"id": "2", "name": "2"}],
+                    },
+                    {"id": "g", "definitionId": "ground", "pins": [{"id": "GND", "name": "GND"}]},
+                ],
+                "wires": [
+                    {"id": "w-source", "from": "fg", "fromPin": "OUT", "to": "r", "toPin": "1"},
+                    {"id": "w-meter", "from": "r", "fromPin": "2", "to": "g", "toPin": "GND"},
+                    {"id": "w-ground", "from": "fg", "fromPin": "GND", "to": "g", "toPin": "GND"},
+                ],
+            },
+            "dmm": {"mode": "i_ac", "wireId": "w-meter"},
+        })
+
+        self.assertTrue(response["valid"])
+        self.assertAlmostEqual(response["dmmResult"]["value"], 5 / (2 ** 0.5 * 1000), delta=1.5e-4)
+
+    def test_dmm_current_mode_rejects_unknown_wire_instead_of_sampling_other_branch(self):
+        response = run_solver({
+            "analysis": {"mode": "mna"},
+            "project": {
+                "components": [
+                    {"id": "v", "definitionId": "vcc", "properties": {"voltage": 5}, "pins": [{"id": "VCC", "name": "VCC"}]},
+                ],
+                "wires": [],
+            },
+            "dmm": {"mode": "i_dc", "wireId": "missing-wire"},
+        })
+
+        self.assertEqual(response["dmmResult"]["value"], None)
+        self.assertEqual(response["dmmResult"]["display"], "WIRE NOT FOUND")
+        self.assertTrue(any("was not found" in warning for warning in response["warnings"]))
+
 
 if __name__ == "__main__":
     unittest.main()
