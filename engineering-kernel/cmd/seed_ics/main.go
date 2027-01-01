@@ -314,6 +314,24 @@ func populateOfficialMetadata(req *api.PublishCustomICRequest) {
 			},
 		})
 		req.Limits = mustJSON(map[string]any{"vccMin": 1.8, "vccMax": 5, "maxPinCurrentMa": 20, "maxPowerMw": 300})
+	case "cd4060":
+		req.PartNumber = "CD4060"
+		req.Schematic = mustJSON(map[string]any{"shape": "ic_box"})
+		pinMap := make([]map[string]any, 0, len(req.Ports))
+		for i, p := range req.Ports {
+			role := "input"
+			upper := strings.ToUpper(strings.TrimSpace(p.Name))
+			if p.Direction == "out" {
+				role = "output"
+			} else if upper == "VDD" {
+				role = "power"
+			} else if upper == "VSS" {
+				role = "ground"
+			}
+			pinMap = append(pinMap, map[string]any{"pin": i + 1, "portId": p.Name, "label": p.Name, "role": role})
+		}
+		req.Physical = mustJSON(map[string]any{"package": "DIP-16", "pinCount": 16, "pinMap": pinMap})
+		req.Limits = mustJSON(map[string]any{"vccMin": 3.0, "vccMax": 15.0, "maxPinCurrentMa": 10, "maxPowerMw": 500})
 	case "sn74hc00", "sn74hc02", "sn74hc04", "sn74hc08", "sn74hc11", "sn74hc21", "sn74hc32", "sn74hc86", "cd4081", "cd4073", "cd4082":
 		req.PartNumber = strings.ToUpper(req.Slug)
 		req.Schematic = mustJSON(map[string]any{"shape": "ic_box"})
@@ -365,7 +383,8 @@ func catalogSlugs() map[string]string {
 		"SN74HC21 Dual 4-Input AND":   "sn74hc21",
 		"CD4081 Quad 2-Input AND":     "cd4081",
 		"CD4073 Triple 3-Input AND":   "cd4073",
-		"CD4082 Dual 4-Input AND":     "cd4082",
+		"CD4082 Dual 4-Input AND":            "cd4082",
+		"CD4060 14-Stage Counter/Oscillator": "cd4060",
 		"SN74HC32 Quad OR":            "sn74hc32",
 		"SN74HC86 Quad XOR":           "sn74hc86",
 		"555 Timer":                   "timer_555",
@@ -404,7 +423,8 @@ func catalogLevels() map[string]string {
 		"SN74HC21 Dual 4-Input AND":   "L3 (DIP-14)",
 		"CD4081 Quad 2-Input AND":     "L3 (DIP-14)",
 		"CD4073 Triple 3-Input AND":   "L3 (DIP-14)",
-		"CD4082 Dual 4-Input AND":     "L3 (DIP-14)",
+		"CD4082 Dual 4-Input AND":            "L3 (DIP-14)",
+		"CD4060 14-Stage Counter/Oscillator": "L3 (DIP-16)",
 		"SN74HC32 Quad OR":            "L3 (DIP-14)",
 		"SN74HC86 Quad XOR":           "L3 (DIP-14)",
 		"555 Timer":                   "L2 (Mixed)",
@@ -471,6 +491,78 @@ func buildSevenSegmentIC(displayName, description string, commonCathode bool) ap
 		DisplayName: displayName,
 		Category:    "display",
 		Description: description,
+		Visibility:  "public_open",
+		AuthorName:  officialAuthorName,
+		Ports:       ports,
+		Internal:    buildInternal(comps, wires),
+	}
+}
+
+func buildCD4060IC() api.PublishCustomICRequest {
+	// Exact DIP-16 pinout:
+	// 1:Q12, 2:Q13, 3:Q14, 4:Q6, 5:Q5, 6:Q7, 7:Q4, 8:VSS,
+	// 9:CTC, 10:RTC, 11:RS, 12:RST, 13:Q9, 14:Q8, 15:Q10, 16:VDD
+	ports := []api.CustomICPort{
+		{Name: "Q12", Direction: "out", Side: "right", Order: 7},
+		{Name: "Q13", Direction: "out", Side: "right", Order: 8},
+		{Name: "Q14", Direction: "out", Side: "right", Order: 9},
+		{Name: "Q6", Direction: "out", Side: "right", Order: 2},
+		{Name: "Q5", Direction: "out", Side: "right", Order: 1},
+		{Name: "Q7", Direction: "out", Side: "right", Order: 3},
+		{Name: "Q4", Direction: "out", Side: "right", Order: 0},
+		{Name: "VSS", Direction: "inout", Side: "bottom", Order: 0},
+		{Name: "CTC", Direction: "inout", Side: "left", Order: 0},
+		{Name: "RTC", Direction: "inout", Side: "left", Order: 1},
+		{Name: "RS", Direction: "inout", Side: "left", Order: 2},
+		{Name: "RST", Direction: "in", Side: "left", Order: 3},
+		{Name: "Q9", Direction: "out", Side: "right", Order: 5},
+		{Name: "Q8", Direction: "out", Side: "right", Order: 4},
+		{Name: "Q10", Direction: "out", Side: "right", Order: 6},
+		{Name: "VDD", Direction: "in", Side: "top", Order: 0},
+	}
+	comps := []map[string]any{
+		portComp("p_VDD", "VDD", "in", "top", 0, 260, 40),
+		portComp("p_VSS", "VSS", "inout", "bottom", 0, 260, 620),
+		portComp("p_CTC", "CTC", "inout", "left", 0, 80, 100),
+		portComp("p_RTC", "RTC", "inout", "left", 1, 80, 160),
+		portComp("p_RS", "RS", "inout", "left", 2, 80, 220),
+		portComp("p_RST", "RST", "in", "left", 3, 80, 300),
+		subICComp("OSC_INV1", "cmos_not", "NOT Gate", 220, 140, map[string]string{"A": "RS", "Y": "RTC"}),
+		subICComp("OSC_INV2", "cmos_not", "NOT Gate", 360, 140, map[string]string{"A": "RTC", "Y": "CTC"}),
+	}
+	wires := []map[string]any{
+		wire("w_rs_inv1", "p_RS", "1", "OSC_INV1", "A", [][2]int{{80, 220}, {140, 220}, {140, 140}, {180, 140}}),
+		wire("w_inv1_rtc", "OSC_INV1", "Y", "p_RTC", "1", [][2]int{{260, 140}, {260, 160}, {80, 160}}),
+		wire("w_inv1_inv2", "OSC_INV1", "Y", "OSC_INV2", "A", [][2]int{{260, 140}, {320, 140}}),
+		wire("w_inv2_ctc", "OSC_INV2", "Y", "p_CTC", "1", [][2]int{{400, 140}, {400, 100}, {80, 100}}),
+	}
+	// 14-stage binary ripple divider chain (Q4..Q10, Q12..Q14 exposed)
+	exposed := map[int]string{4: "Q4", 5: "Q5", 6: "Q6", 7: "Q7", 8: "Q8", 9: "Q9", 10: "Q10", 12: "Q12", 13: "Q13", 14: "Q14"}
+	prevID, prevPin := "OSC_INV2", "Y"
+	outRow := 0
+	for stage := 1; stage <= 14; stage++ {
+		col := (stage - 1) % 7
+		row := (stage - 1) / 7
+		fx := 200 + col*140
+		fy := 300 + row*140
+		fid := fmt.Sprintf("FF%d", stage)
+		comps = append(comps, subICComp(fid, "d_latch", "D Latch", fx, fy, map[string]string{"EN": fmt.Sprintf("CLK%d", stage), "Q": fmt.Sprintf("Q%d", stage)}))
+		wires = append(wires,
+			wire(fmt.Sprintf("w_clk_%d", stage), prevID, prevPin, fid, "EN", [][2]int{{fx - 40, fy}}),
+			wire(fmt.Sprintf("w_rst_%d", stage), "p_RST", "1", fid, "D", [][2]int{{80, 300}, {fx - 40, 300}, {fx - 40, fy + 20}}),
+		)
+		if qName, ok := exposed[stage]; ok {
+			py := 100 + outRow*40
+			outRow++
+			comps = append(comps, portComp("p_"+qName, qName, "out", "right", outRow-1, 1180, py))
+			wires = append(wires, wire("w_out_"+qName, fid, "Q", "p_"+qName, "1", [][2]int{{fx + 40, fy}, {1180, fy}, {1180, py}}))
+		}
+		prevID, prevPin = fid, "Q"
+	}
+	return api.PublishCustomICRequest{
+		DisplayName: "CD4060 14-Stage Counter/Oscillator",
+		Category:    "logic_ic",
+		Description: "CMOS DIP-16 14-stage binary ripple counter with built-in RC/crystal oscillator (CD4060 / 4060; outputs Q4-Q10, Q12-Q14).",
 		Visibility:  "public_open",
 		AuthorName:  officialAuthorName,
 		Ports:       ports,
@@ -1152,6 +1244,7 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 			{Name: "2Y", Direction: "out", Side: "right", Order: 1},
 			{Name: "VDD", Direction: "in", Side: "top", Order: 0},
 		}, "VDD", "VSS"),
+		buildCD4060IC(),
 		build74HCQuadIC("SN74HC32 Quad OR", "DIP-14 quad 2-input OR gate package (4x OR Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).", "or_gate", "OR Gate", false),
 		build74HCQuadIC("SN74HC00 Quad NAND", "DIP-14 quad 2-input NAND gate package (4x NAND Gate, pins 1-6 & 8-13, 7=GND, 14=VCC).", "cmos_nand", "NAND Gate", false),
 		build74HCQuadIC("SN74HC02 Quad NOR", "DIP-14 quad 2-input NOR gate package (4x NOR Gate, exact 74HC02 pinout: 1=1Y,2=1A,3=1B, 7=GND, 14=VCC).", "cmos_nor", "NOR Gate", true),

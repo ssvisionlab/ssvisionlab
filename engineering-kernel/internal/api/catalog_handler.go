@@ -789,6 +789,8 @@ func officialICDisplayNameBySlug(slug string) string {
 		return "CD4073 Triple 3-Input AND"
 	case "cd4082", "4082":
 		return "CD4082 Dual 4-Input AND"
+	case "cd4060", "4060":
+		return "CD4060 14-Stage Counter/Oscillator"
 	}
 	for _, ic := range builtinOfficialICs() {
 		if strings.ToLower(ic.ID) == raw || normalizeICKey(ic.ID) == norm ||

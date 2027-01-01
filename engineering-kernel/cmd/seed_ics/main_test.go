@@ -8,8 +8,8 @@ import (
 
 func TestStarterCatalogGeometryAndNames(t *testing.T) {
 	catalog := buildStarterCatalog()
-	if len(catalog) != 34 {
-		t.Fatalf("expected 34 starter ICs, got %d", len(catalog))
+	if len(catalog) != 35 {
+		t.Fatalf("expected 35 starter ICs, got %d", len(catalog))
 	}
 
 	requiredNames := map[string]bool{
@@ -31,7 +31,8 @@ func TestStarterCatalogGeometryAndNames(t *testing.T) {
 		"SN74HC21 Dual 4-Input AND":   true,
 		"CD4081 Quad 2-Input AND":     true,
 		"CD4073 Triple 3-Input AND":   true,
-		"CD4082 Dual 4-Input AND":     true,
+		"CD4082 Dual 4-Input AND":            true,
+		"CD4060 14-Stage Counter/Oscillator": true,
 		"SN74HC32 Quad OR":            true,
 		"SN74HC86 Quad XOR":           true,
 		"555 Timer":                   true,
