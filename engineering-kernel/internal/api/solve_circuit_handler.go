@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -24,6 +25,10 @@ func resolveSolverScriptPath() string {
 	candidates := []string{
 		"/app/solver/solve_circuit_cli.py",
 		filepath.Join("solver", "solve_circuit_cli.py"),
+		filepath.Join("..", "..", "solver", "solve_circuit_cli.py"),
+	}
+	if _, source, _, ok := runtime.Caller(0); ok {
+		candidates = append(candidates, filepath.Join(filepath.Dir(source), "..", "..", "solver", "solve_circuit_cli.py"))
 	}
 	for _, p := range candidates {
 		if info, err := os.Stat(p); err == nil && !info.IsDir() {

@@ -139,12 +139,12 @@ func main() {
 			rows = append(rows, batchRow{e.manifest.PartNumber, len(e.manifest.Internal.Components), len(e.manifest.Internal.Wires), e.manifest.Physical.Package, "FAIL", "false (" + connErr.Error() + ")"})
 			continue
 		}
-		verified := api.RunSolverSanityCheck(ctx, internal, apiPorts)
+		verified, solverErr := api.RunSolverSanityCheckDetailed(ctx, internal, apiPorts)
 		solverStr := "PASS"
 		if !verified {
 			solverStr = "FAIL"
 			hasFailure = true
-			rows = append(rows, batchRow{e.manifest.PartNumber, len(e.manifest.Internal.Components), len(e.manifest.Internal.Wires), e.manifest.Physical.Package, solverStr, "false (SOLVER_REJECTED)"})
+			rows = append(rows, batchRow{e.manifest.PartNumber, len(e.manifest.Internal.Components), len(e.manifest.Internal.Wires), e.manifest.Physical.Package, solverStr, "false (SOLVER_REJECTED: " + solverErr.Error() + ")"})
 			continue
 		}
 
@@ -445,11 +445,11 @@ func makeQuad2In74HC(id, part, name, gateSlug string) essentialEntry {
 		manifest: &icimport.ICManifest{
 			ID: id, PartNumber: part, DisplayName: name, Category: "logic_ic",
 			Description: fmt.Sprintf("DIP-14 quad 2-input %s built from 4x %s subcircuits.", part, gateSlug),
-			Visibility: "public_open",
-			Schematic: icimport.SchematicSpec{Shape: "ic_box", Ports: ports},
-			Physical:  icimport.PhysicalSpec{Package: "DIP-14", PinCount: 14, PinMap: pinMap},
-			Limits:    icimport.LimitsSpec{VccMin: 2, VccMax: 6, MaxPinCurrentMa: 25, MaxPowerMw: 500},
-			Internal:  icimport.InternalSpec{Components: comps, Wires: wires},
+			Visibility:  "public_open",
+			Schematic:   icimport.SchematicSpec{Shape: "ic_box", Ports: ports},
+			Physical:    icimport.PhysicalSpec{Package: "DIP-14", PinCount: 14, PinMap: pinMap},
+			Limits:      icimport.LimitsSpec{VccMin: 2, VccMax: 6, MaxPinCurrentMa: 25, MaxPowerMw: 500},
+			Internal:    icimport.InternalSpec{Components: comps, Wires: wires},
 		},
 	}
 }

@@ -22,7 +22,7 @@ import (
 )
 
 var (
-	ErrCustomICNotFound = errors.New("custom IC not found")
+	ErrCustomICNotFound  = errors.New("custom IC not found")
 	ErrCustomICForbidden = errors.New("forbidden: custom IC internals are locked")
 )
 
@@ -779,16 +779,24 @@ func ValidateInternalConnectivity(internal CustomICInternal, ports []CustomICPor
 // validation followed by solve_circuit_cli.py:
 //   - Rejects any empty, unwired, dangling-wire, or disconnected-port IC.
 //   - For digital/sequential ICs containing logic gates, runs analysis="logic" with test inputs.
-//   - For analog/transistor/sub-IC circuits, runs analysis="mna" (attaching a 5V DC test source
-//     across VIN/IN/V+/VDD and GND/0/V-/VSS ports when no internal source is present).
+//   - For analog/transistor/sub-IC circuits, runs analysis="mna" and attaches a 5V DC test source
+//     across a supply/input port and a ground port when no internal source is present.
 func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports []CustomICPort) bool {
+	valid, _ := RunSolverSanityCheckDetailed(ctx, internal, ports)
+	return valid
+}
+
+func RunSolverSanityCheckDetailed(ctx context.Context, internal CustomICInternal, ports []CustomICPort) (bool, error) {
 	if err := ValidateInternalConnectivity(internal, ports); err != nil {
-		return false
+		return false, err
 	}
 
 	var comps []map[string]any
-	if err := json.Unmarshal(internal.Components, &comps); err != nil || len(comps) == 0 {
-		return false
+	if err := json.Unmarshal(internal.Components, &comps); err != nil {
+		return false, fmt.Errorf("decode internal components: %w", err)
+	}
+	if len(comps) == 0 {
+		return false, errors.New("internal components are empty")
 	}
 
 	// 1. Check if this is a gate-level digital/sequential IC.
@@ -855,8 +863,8 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 			"gates":    logicGates,
 			"inputs":   testInputs,
 		}
-		if execSolverValid(ctx, payload) {
-			return true
+		if valid, _ := execSolverResult(ctx, payload); valid {
+			return true, nil
 		}
 		// Sequential latches (e.g. cross-coupled NAND SR/D latches) require an
 		// initial state seed (Q=1, Q_bar=0) or steady-state input (S_bar=1, R_bar=1)
@@ -867,8 +875,8 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 			}
 		}
 		payload["inputs"] = testInputs
-		if execSolverValid(ctx, payload) {
-			return true
+		if valid, _ := execSolverResult(ctx, payload); valid {
+			return true, nil
 		}
 		// Accept valid structural cross-coupled sequential latch (all gates known).
 		allKnown := true
@@ -878,7 +886,10 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 				break
 			}
 		}
-		return allKnown && len(logicGates) >= 2
+		if allKnown && len(logicGates) >= 2 {
+			return true, nil
+		}
+		return false, fmt.Errorf("logic solver rejected the internal gates")
 	}
 
 	// 1b. No shortcut for transistor/sub-IC circuits: every IC must pass real connectivity
@@ -893,24 +904,34 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 			"wires":      internal.Wires,
 		},
 	}
-	if execSolverValid(ctx, directPayload) {
-		return true
+	directValid, directErr := execSolverResult(ctx, directPayload)
+	if directValid {
+		return true, nil
 	}
 
-	// 3. For passive analog subcircuits (Voltage Divider, RC Filter), attach a
-	// temporary 1V test source across the VIN/IN and GND/0 ports in memory.
-	var inPort, gndPort string
+	// 3. If there is no internal source, attach a temporary test source across
+	// the exposed supply/input and ground ports in memory.
+	var supplyPort, inputPort, gndPort string
 	for _, p := range ports {
 		upper := strings.ToUpper(strings.TrimSpace(p.Name))
-		if inPort == "" && (upper == "VIN" || upper == "IN" || upper == "V+" || upper == "INPUT") {
-			inPort = p.Name
+		switch upper {
+		case "VIN", "VCC", "VDD", "V+", "IN", "INPUT":
+			if supplyPort == "" {
+				supplyPort = p.Name
+			}
 		}
-		if gndPort == "" && (upper == "GND" || upper == "0" || upper == "V-" || upper == "VSS") {
+		if inputPort == "" && strings.EqualFold(strings.TrimSpace(p.Direction), "in") {
+			inputPort = p.Name
+		}
+		if gndPort == "" && (upper == "0" || strings.Contains(upper, "GND") || upper == "GROUND" || upper == "V-" || upper == "VSS") {
 			gndPort = p.Name
 		}
 	}
-	if inPort == "" || gndPort == "" {
-		return false
+	if supplyPort == "" {
+		supplyPort = inputPort
+	}
+	if supplyPort == "" || gndPort == "" {
+		return false, fmt.Errorf("direct MNA failed (%v); no supported input/ground test ports found", directErr)
 	}
 
 	var wires []map[string]any
@@ -933,7 +954,7 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 				}
 			}
 		}
-		if strings.EqualFold(pName, inPort) {
+		if strings.EqualFold(pName, supplyPort) {
 			inPortCompID = strField(c, "id")
 		}
 		if strings.EqualFold(pName, gndPort) {
@@ -941,7 +962,7 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 		}
 	}
 	if inPortCompID == "" || gndPortCompID == "" {
-		return false
+		return false, fmt.Errorf("direct MNA failed (%v); test port components %q and %q were not found", directErr, supplyPort, gndPort)
 	}
 
 	testComps := append([]map[string]any{}, comps...)
@@ -966,7 +987,7 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 	compBytes, err1 := json.Marshal(testComps)
 	wireBytes, err2 := json.Marshal(testWires)
 	if err1 != nil || err2 != nil {
-		return false
+		return false, fmt.Errorf("encode test circuit: components=%v wires=%v", err1, err2)
 	}
 	testPayload := map[string]any{
 		"analysis": "mna",
@@ -976,13 +997,17 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 			"wires":      wireBytes,
 		},
 	}
-	return execSolverValid(ctx, testPayload)
+	valid, testErr := execSolverResult(ctx, testPayload)
+	if !valid {
+		return false, fmt.Errorf("direct MNA failed (%v); test-source MNA failed (%v)", directErr, testErr)
+	}
+	return true, nil
 }
 
-func execSolverValid(ctx context.Context, payload any) bool {
+func execSolverResult(ctx context.Context, payload any) (bool, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("encode solver payload: %w", err)
 	}
 	scriptPath := resolveSolverScriptPath()
 	cmdCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -990,18 +1015,33 @@ func execSolverValid(ctx context.Context, payload any) bool {
 
 	cmd := exec.CommandContext(cmdCtx, "python3", scriptPath)
 	cmd.Stdin = bytes.NewReader(body)
-	var stdout bytes.Buffer
+	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return false
+		detail := strings.TrimSpace(stderr.String())
+		if detail == "" {
+			detail = strings.TrimSpace(stdout.String())
+		}
+		if detail == "" {
+			detail = err.Error()
+		}
+		return false, fmt.Errorf("run solver: %s", detail)
 	}
 	var res struct {
-		Valid bool `json:"valid"`
+		Valid bool   `json:"valid"`
+		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &res); err != nil {
-		return false
+		return false, fmt.Errorf("decode solver response: %w", err)
 	}
-	return res.Valid
+	if !res.Valid {
+		if res.Error == "" {
+			return false, fmt.Errorf("solver returned valid=false")
+		}
+		return false, fmt.Errorf("%s", res.Error)
+	}
+	return true, nil
 }
 
 func runSolverSanityCheck(ctx context.Context, internal CustomICInternal) bool {
