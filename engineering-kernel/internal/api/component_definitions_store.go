@@ -18,20 +18,27 @@ type ParamSchemaField struct {
 	Unit string   `json:"unit,omitempty"`
 }
 
-// ComponentDefinition represents a row in Supabase component_definitions.
+// ComponentDefinition represents a row in Supabase public.component_definitions.
 // behavior_key maps strictly to a whitelisted Python primitive in solver/registry.py.
 type ComponentDefinition struct {
 	ID            string                      `json:"id"`
+	PartNumber    string                      `json:"partNumber,omitempty"`
 	DisplayName   string                      `json:"displayName"`
 	Category      string                      `json:"category"`
+	Description   string                      `json:"description,omitempty"`
 	BehaviorKey   string                      `json:"behaviorKey"`
 	Ports         []CatalogPort               `json:"ports"`
 	DefaultParams map[string]any              `json:"defaultParams"`
 	ParamSchema   map[string]ParamSchemaField `json:"paramSchema"`
+	Schematic     map[string]any              `json:"schematic,omitempty"`
+	Physical      map[string]any              `json:"physical,omitempty"`
+	Limits        map[string]any              `json:"limits,omitempty"`
+	SortOrder     int                         `json:"sortOrder,omitempty"`
+	IsActive      bool                        `json:"isActive"`
 }
 
-// ComponentDefinitionStore caches all Level 0 component_definitions in memory
-// so IC flattening and /api/catalog never cause N+1 database queries.
+// ComponentDefinitionStore caches all active Level-0 component_definitions rows
+// loaded strictly from PostgreSQL. Zero hardcoded definitions exist in Go.
 type ComponentDefinitionStore struct {
 	pool *pgxpool.Pool
 
@@ -41,186 +48,148 @@ type ComponentDefinitionStore struct {
 }
 
 func NewComponentDefinitionStore(pool *pgxpool.Pool) *ComponentDefinitionStore {
-	s := &ComponentDefinitionStore{
+	return &ComponentDefinitionStore{
 		pool:  pool,
 		cache: make(map[string]ComponentDefinition),
 	}
-	s.loadFallbackLocked()
-	return s
 }
 
-func fPtr(v float64) *float64 { return &v }
-
-func (s *ComponentDefinitionStore) loadFallbackLocked() {
-	defs := []ComponentDefinition{
-		{
-			ID: "resistor", DisplayName: "Resistor", Category: "passive", BehaviorKey: "resistor",
-			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "left", Order: 0}, {Name: "2", Direction: "inout", Side: "right", Order: 0}},
-			DefaultParams: map[string]any{"resistance": 1000.0, "powerRatingW": 0.25},
-			ParamSchema:   map[string]ParamSchemaField{"resistance": {Type: "number", Min: fPtr(0.001), Max: fPtr(1e9), Unit: "Ω"}, "powerRatingW": {Type: "number", Min: fPtr(0.01), Max: fPtr(1000), Unit: "W"}},
-		},
-		{
-			ID: "potentiometer", DisplayName: "Potentiometer", Category: "passive", BehaviorKey: "potentiometer",
-			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "left", Order: 0}, {Name: "W", Direction: "inout", Side: "top", Order: 0}, {Name: "2", Direction: "inout", Side: "right", Order: 0}},
-			DefaultParams: map[string]any{"resistance": 10000.0, "wiper": 0.5, "powerRatingW": 0.25},
-			ParamSchema:   map[string]ParamSchemaField{"resistance": {Type: "number", Min: fPtr(1), Max: fPtr(1e7), Unit: "Ω"}, "wiper": {Type: "number", Min: fPtr(0), Max: fPtr(1)}, "powerRatingW": {Type: "number", Min: fPtr(0.01), Max: fPtr(100), Unit: "W"}},
-		},
-		{
-			ID: "capacitor", DisplayName: "Capacitor", Category: "passive", BehaviorKey: "capacitor",
-			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "left", Order: 0}, {Name: "2", Direction: "inout", Side: "right", Order: 0}},
-			DefaultParams: map[string]any{"capacitance": 1e-7, "esr": 0.05},
-			ParamSchema:   map[string]ParamSchemaField{"capacitance": {Type: "number", Min: fPtr(1e-15), Max: fPtr(10), Unit: "F"}, "esr": {Type: "number", Min: fPtr(0), Max: fPtr(1000), Unit: "Ω"}},
-		},
-		{
-			ID: "inductor", DisplayName: "Inductor", Category: "passive", BehaviorKey: "inductor",
-			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "left", Order: 0}, {Name: "2", Direction: "inout", Side: "right", Order: 0}},
-			DefaultParams: map[string]any{"inductance": 0.001, "dcResistance": 0.2},
-			ParamSchema:   map[string]ParamSchemaField{"inductance": {Type: "number", Min: fPtr(1e-12), Max: fPtr(100), Unit: "H"}, "dcResistance": {Type: "number", Min: fPtr(0), Max: fPtr(10000), Unit: "Ω"}},
-		},
-		{
-			ID: "fuse", DisplayName: "Fuse", Category: "passive", BehaviorKey: "fuse",
-			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "left", Order: 0}, {Name: "2", Direction: "inout", Side: "right", Order: 0}},
-			DefaultParams: map[string]any{"rating": 1.0},
-			ParamSchema:   map[string]ParamSchemaField{"rating": {Type: "number", Min: fPtr(0.001), Max: fPtr(1000), Unit: "A"}},
-		},
-		{
-			ID: "diode", DisplayName: "Diode", Category: "semiconductor", BehaviorKey: "diode",
-			Ports:         []CatalogPort{{Name: "A", Direction: "inout", Side: "left", Order: 0}, {Name: "K", Direction: "inout", Side: "right", Order: 0}},
-			DefaultParams: map[string]any{"vf": 0.7, "rOn": 10.0, "powerRatingW": 0.5},
-			ParamSchema:   map[string]ParamSchemaField{"vf": {Type: "number", Min: fPtr(0.05), Max: fPtr(5), Unit: "V"}, "rOn": {Type: "number", Min: fPtr(0.01), Max: fPtr(1000), Unit: "Ω"}},
-		},
-		{
-			ID: "zener_diode", DisplayName: "Zener Diode", Category: "semiconductor", BehaviorKey: "zener_diode",
-			Ports:         []CatalogPort{{Name: "A", Direction: "inout", Side: "left", Order: 0}, {Name: "K", Direction: "inout", Side: "right", Order: 0}},
-			DefaultParams: map[string]any{"vf": 0.7, "vz": 5.1, "rOn": 10.0, "powerRatingW": 0.5},
-			ParamSchema:   map[string]ParamSchemaField{"vf": {Type: "number", Min: fPtr(0.05), Max: fPtr(5), Unit: "V"}, "vz": {Type: "number", Min: fPtr(1), Max: fPtr(200), Unit: "V"}},
-		},
-		{
-			ID: "led", DisplayName: "LED", Category: "semiconductor", BehaviorKey: "led",
-			Ports:         []CatalogPort{{Name: "A", Direction: "inout", Side: "left", Order: 0}, {Name: "K", Direction: "inout", Side: "right", Order: 0}},
-			DefaultParams: map[string]any{"vf": 2.0, "rOn": 15.0, "powerRatingW": 0.1},
-			ParamSchema:   map[string]ParamSchemaField{"vf": {Type: "number", Min: fPtr(1.2), Max: fPtr(4.5), Unit: "V"}, "rOn": {Type: "number", Min: fPtr(0.1), Max: fPtr(1000), Unit: "Ω"}},
-		},
-		{
-			ID: "bjt_npn", DisplayName: "BJT NPN", Category: "semiconductor", BehaviorKey: "bjt_npn",
-			Ports:         []CatalogPort{{Name: "B", Direction: "in", Side: "left", Order: 0}, {Name: "C", Direction: "inout", Side: "top", Order: 0}, {Name: "E", Direction: "inout", Side: "bottom", Order: 0}},
-			DefaultParams: map[string]any{"beta": 100.0, "vbe": 0.7, "vceSat": 0.2, "active": true},
-			ParamSchema:   map[string]ParamSchemaField{"beta": {Type: "number", Min: fPtr(10), Max: fPtr(1000)}, "vbe": {Type: "number", Min: fPtr(0.4), Max: fPtr(1.2), Unit: "V"}, "active": {Type: "boolean"}},
-		},
-		{
-			ID: "bjt_pnp", DisplayName: "BJT PNP", Category: "semiconductor", BehaviorKey: "bjt_pnp",
-			Ports:         []CatalogPort{{Name: "B", Direction: "in", Side: "left", Order: 0}, {Name: "E", Direction: "inout", Side: "top", Order: 0}, {Name: "C", Direction: "inout", Side: "bottom", Order: 0}},
-			DefaultParams: map[string]any{"beta": 100.0, "vbe": 0.7, "vceSat": 0.2, "active": true},
-			ParamSchema:   map[string]ParamSchemaField{"beta": {Type: "number", Min: fPtr(10), Max: fPtr(1000)}, "vbe": {Type: "number", Min: fPtr(0.4), Max: fPtr(1.2), Unit: "V"}, "active": {Type: "boolean"}},
-		},
-		{
-			ID: "mosfet_n", DisplayName: "NMOS Transistor", Category: "semiconductor", BehaviorKey: "mosfet_n",
-			Ports:         []CatalogPort{{Name: "G", Direction: "in", Side: "left", Order: 0}, {Name: "D", Direction: "inout", Side: "top", Order: 0}, {Name: "S", Direction: "inout", Side: "bottom", Order: 0}},
-			DefaultParams: map[string]any{"vth": 1.5, "rdsOn": 50.0, "active": false},
-			ParamSchema:   map[string]ParamSchemaField{"vth": {Type: "number", Min: fPtr(0.2), Max: fPtr(10), Unit: "V"}, "rdsOn": {Type: "number", Min: fPtr(0.001), Max: fPtr(10000), Unit: "Ω"}, "active": {Type: "boolean"}},
-		},
-		{
-			ID: "mosfet_p", DisplayName: "PMOS Transistor", Category: "semiconductor", BehaviorKey: "mosfet_p",
-			Ports:         []CatalogPort{{Name: "G", Direction: "in", Side: "left", Order: 0}, {Name: "S", Direction: "inout", Side: "top", Order: 0}, {Name: "D", Direction: "inout", Side: "bottom", Order: 0}},
-			DefaultParams: map[string]any{"vth": -1.5, "rdsOn": 50.0, "active": false},
-			ParamSchema:   map[string]ParamSchemaField{"vth": {Type: "number", Min: fPtr(-10), Max: fPtr(-0.2), Unit: "V"}, "rdsOn": {Type: "number", Min: fPtr(0.001), Max: fPtr(10000), Unit: "Ω"}, "active": {Type: "boolean"}},
-		},
-		{
-			ID: "spst_switch", DisplayName: "SPST Switch", Category: "switch", BehaviorKey: "spst_switch",
-			Ports:         []CatalogPort{{Name: "1", Direction: "inout", Side: "left", Order: 0}, {Name: "2", Direction: "inout", Side: "right", Order: 0}},
-			DefaultParams: map[string]any{"closed": false},
-			ParamSchema:   map[string]ParamSchemaField{"closed": {Type: "boolean"}},
-		},
-		{
-			ID: "dc_voltage", DisplayName: "DC Voltage Source", Category: "source", BehaviorKey: "dc_voltage",
-			Ports:         []CatalogPort{{Name: "POS", Direction: "out", Side: "top", Order: 0}, {Name: "NEG", Direction: "out", Side: "bottom", Order: 0}},
-			DefaultParams: map[string]any{"voltage": 5.0, "internalResistance": 0.1},
-			ParamSchema:   map[string]ParamSchemaField{"voltage": {Type: "number", Min: fPtr(-1000), Max: fPtr(1000), Unit: "V"}, "internalResistance": {Type: "number", Min: fPtr(0), Max: fPtr(10000), Unit: "Ω"}},
-		},
-		{
-			ID: "dc_current", DisplayName: "DC Current Source", Category: "source", BehaviorKey: "dc_current",
-			Ports:         []CatalogPort{{Name: "POS", Direction: "out", Side: "top", Order: 0}, {Name: "NEG", Direction: "out", Side: "bottom", Order: 0}},
-			DefaultParams: map[string]any{"current": 0.01},
-			ParamSchema:   map[string]ParamSchemaField{"current": {Type: "number", Min: fPtr(-100), Max: fPtr(100), Unit: "A"}},
-		},
-		{
-			ID: "function_generator", DisplayName: "Function Generator", Category: "source", BehaviorKey: "function_generator",
-			Ports:         []CatalogPort{{Name: "POS", Direction: "out", Side: "top", Order: 0}, {Name: "NEG", Direction: "out", Side: "bottom", Order: 0}},
-			DefaultParams: map[string]any{"waveform": "sine", "amplitude": 5.0, "freq_hz": 1000.0, "dc_offset": 0.0, "phase_deg": 0.0, "duty_cycle": 0.5},
-			ParamSchema:   map[string]ParamSchemaField{"waveform": {Type: "string"}, "amplitude": {Type: "number", Min: fPtr(0), Max: fPtr(1000), Unit: "V"}, "freq_hz": {Type: "number", Min: fPtr(0.001), Max: fPtr(1e8), Unit: "Hz"}, "duty_cycle": {Type: "number", Min: fPtr(0.01), Max: fPtr(0.99)}},
-		},
-		{
-			ID: "digital_clock", DisplayName: "Digital Clock", Category: "source", BehaviorKey: "digital_clock",
-			Ports:         []CatalogPort{{Name: "OUT", Direction: "out", Side: "right", Order: 0}, {Name: "GND", Direction: "inout", Side: "bottom", Order: 0}},
-			DefaultParams: map[string]any{"freq_hz": 1000.0, "duty_cycle": 0.5, "v_high": 5.0, "v_low": 0.0},
-			ParamSchema:   map[string]ParamSchemaField{"freq_hz": {Type: "number", Min: fPtr(0.001), Max: fPtr(1e8), Unit: "Hz"}, "duty_cycle": {Type: "number", Min: fPtr(0.01), Max: fPtr(0.99)}},
-		},
-		{
-			ID: "ground", DisplayName: "Ground", Category: "power", BehaviorKey: "ground",
-			Ports:         []CatalogPort{{Name: "GND", Direction: "inout", Side: "top", Order: 0}},
-			DefaultParams: map[string]any{},
-			ParamSchema:   map[string]ParamSchemaField{},
-		},
-	}
-
-	s.cache = make(map[string]ComponentDefinition, len(defs))
-	s.order = make([]string, 0, len(defs))
-	for _, d := range defs {
-		s.cache[d.ID] = d
-		s.order = append(s.order, d.ID)
-	}
-}
-
-// Reload refreshes the in-memory cache from Supabase component_definitions.
+// Reload fetches all active component_definitions rows from PostgreSQL, ordered
+// by (sort_order, display_name). When pool == nil, it leaves the cache as-is.
 func (s *ComponentDefinitionStore) Reload(ctx context.Context) error {
 	if s.pool == nil {
 		return nil
 	}
-	rows, err := s.pool.Query(ctx,
-		`SELECT id, display_name, category, behavior_key, ports_json, default_params, param_schema
-		 FROM component_definitions
-		 ORDER BY category, id`,
-	)
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, display_name, category, behavior_key, ports_json, default_params, param_schema,
+		       COALESCE(part_number, ''), COALESCE(description, ''),
+		       COALESCE(schematic_meta, '{}'::jsonb), COALESCE(physical_meta, '{}'::jsonb),
+		       COALESCE(limits_meta, '{}'::jsonb), COALESCE(sort_order, 100), COALESCE(is_active, true)
+		FROM public.component_definitions
+		WHERE is_active = true
+		ORDER BY sort_order ASC, display_name ASC
+	`)
 	if err != nil {
-		return err
+		return fmt.Errorf("query component_definitions: %w", err)
 	}
 	defer rows.Close()
 
 	nextCache := make(map[string]ComponentDefinition)
 	nextOrder := make([]string, 0)
 	for rows.Next() {
-		var (
-			d                                  ComponentDefinition
-			portsRaw, defaultsRaw, schemaRaw []byte
-		)
-		if err := rows.Scan(&d.ID, &d.DisplayName, &d.Category, &d.BehaviorKey, &portsRaw, &defaultsRaw, &schemaRaw); err != nil {
-			return err
+		var d ComponentDefinition
+		var portsRaw, defaultsRaw, schemaRaw, schRaw, physRaw, limRaw []byte
+		if err := rows.Scan(
+			&d.ID, &d.DisplayName, &d.Category, &d.BehaviorKey,
+			&portsRaw, &defaultsRaw, &schemaRaw,
+			&d.PartNumber, &d.Description, &schRaw, &physRaw, &limRaw,
+			&d.SortOrder, &d.IsActive,
+		); err != nil {
+			return fmt.Errorf("scan component_definitions: %w", err)
 		}
-		_ = json.Unmarshal(portsRaw, &d.Ports)
-		_ = json.Unmarshal(defaultsRaw, &d.DefaultParams)
-		_ = json.Unmarshal(schemaRaw, &d.ParamSchema)
-		if d.Ports == nil {
-			d.Ports = []CatalogPort{}
+		if err := json.Unmarshal(portsRaw, &d.Ports); err != nil {
+			return fmt.Errorf("decode ports_json for %s: %w", d.ID, err)
+		}
+		if len(defaultsRaw) > 0 {
+			_ = json.Unmarshal(defaultsRaw, &d.DefaultParams)
 		}
 		if d.DefaultParams == nil {
 			d.DefaultParams = map[string]any{}
 		}
+		if len(schemaRaw) > 0 {
+			_ = json.Unmarshal(schemaRaw, &d.ParamSchema)
+		}
 		if d.ParamSchema == nil {
 			d.ParamSchema = map[string]ParamSchemaField{}
 		}
-		nextCache[d.ID] = d
-		nextOrder = append(nextOrder, d.ID)
+		d.Schematic = decodeNonEmptyJSONMap(schRaw)
+		d.Physical = decodeNonEmptyJSONMap(physRaw)
+		d.Limits = decodeNonEmptyJSONMap(limRaw)
+
+		key := strings.ToLower(strings.TrimSpace(d.ID))
+		nextCache[key] = d
+		nextOrder = append(nextOrder, key)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if len(nextCache) > 0 {
-		s.mu.Lock()
-		s.cache = nextCache
-		s.order = nextOrder
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.cache = nextCache
+	s.order = nextOrder
+	s.mu.Unlock()
 	return nil
+}
+
+// Upsert inserts or updates a component definition in PostgreSQL (when pool != nil)
+// and refreshes the in-memory cache entry.
+func (s *ComponentDefinitionStore) Upsert(ctx context.Context, d ComponentDefinition) error {
+	id := strings.ToLower(strings.TrimSpace(d.ID))
+	if id == "" {
+		return fmt.Errorf("component definition id is required")
+	}
+	d.ID = id
+	if d.DefaultParams == nil {
+		d.DefaultParams = map[string]any{}
+	}
+	if d.ParamSchema == nil {
+		d.ParamSchema = map[string]ParamSchemaField{}
+	}
+	if d.SortOrder == 0 {
+		d.SortOrder = 100
+	}
+
+	if s.pool != nil {
+		portsB, _ := json.Marshal(d.Ports)
+		defB, _ := json.Marshal(d.DefaultParams)
+		schemaB, _ := json.Marshal(d.ParamSchema)
+		schB := normalizeJSONObject(mustMarshalRaw(d.Schematic))
+		physB := normalizeJSONObject(mustMarshalRaw(d.Physical))
+		limB := normalizeJSONObject(mustMarshalRaw(d.Limits))
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO public.component_definitions (
+				id, display_name, category, behavior_key, ports_json, default_params, param_schema,
+				part_number, description, schematic_meta, physical_meta, limits_meta, sort_order, is_active, updated_at
+			) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14,NOW())
+			ON CONFLICT (id) DO UPDATE SET
+				display_name   = EXCLUDED.display_name,
+				category       = EXCLUDED.category,
+				behavior_key   = EXCLUDED.behavior_key,
+				ports_json     = EXCLUDED.ports_json,
+				default_params = EXCLUDED.default_params,
+				param_schema   = EXCLUDED.param_schema,
+				part_number    = EXCLUDED.part_number,
+				description    = EXCLUDED.description,
+				schematic_meta = EXCLUDED.schematic_meta,
+				physical_meta  = EXCLUDED.physical_meta,
+				limits_meta    = EXCLUDED.limits_meta,
+				sort_order     = EXCLUDED.sort_order,
+				is_active      = EXCLUDED.is_active,
+				updated_at     = NOW()
+		`, d.ID, d.DisplayName, d.Category, d.BehaviorKey, string(portsB), string(defB), string(schemaB),
+			d.PartNumber, d.Description, schB, physB, limB, d.SortOrder, d.IsActive); err != nil {
+			return err
+		}
+	}
+
+	s.mu.Lock()
+	if _, exists := s.cache[id]; !exists {
+		s.order = append(s.order, id)
+	}
+	s.cache[id] = d
+	s.mu.Unlock()
+	return nil
+}
+
+func mustMarshalRaw(v any) json.RawMessage {
+	if v == nil {
+		return nil
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	return json.RawMessage(b)
 }
 
 func (s *ComponentDefinitionStore) Get(id string) (ComponentDefinition, bool) {
@@ -275,26 +244,35 @@ func (s *ComponentDefinitionStore) MergeAndValidate(componentID string, override
 	return effective, nil
 }
 
-// ToCatalogPrimitives converts cached component_definitions rows into /api/catalog primitives.
+// ToCatalogPrimitives converts cached DB component_definitions rows into /api/catalog primitives.
 func (s *ComponentDefinitionStore) ToCatalogPrimitives() []CatalogPrimitive {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]CatalogPrimitive, 0, len(s.order))
 	for _, id := range s.order {
 		d := s.cache[id]
+		if !d.IsActive && s.pool != nil {
+			continue
+		}
 		renderType := "symbol"
-		if d.ID == "wire_junction" {
-			renderType = "dot"
-		} else if d.ID == "port" {
-			renderType = "port"
+		if d.Schematic != nil {
+			if sh, ok := d.Schematic["shape"].(string); ok && sh != "" {
+				renderType = sh
+			}
 		}
 		out = append(out, CatalogPrimitive{
 			ID:            d.ID,
+			PartNumber:    d.PartNumber,
 			DisplayName:   d.DisplayName,
 			Category:      d.Category,
+			Description:   d.Description,
 			RenderType:    renderType,
 			Ports:         d.Ports,
 			DefaultParams: d.DefaultParams,
+			Schematic:     d.Schematic,
+			Physical:      d.Physical,
+			Limits:        d.Limits,
+			SortOrder:     d.SortOrder,
 		})
 	}
 	return out

@@ -245,9 +245,34 @@ func TestIPRateLimitMiddleware(t *testing.T) {
 }
 
 func TestCatalogEndpointAndETag304(t *testing.T) {
-	r := gin.New()
+	cipher, err := crypto.NewDevFallbackCipher("etag-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewCustomICStore(nil, cipher)
 	defStore := NewComponentDefinitionStore(nil)
-	registerCatalogRoute(r, nil, defStore, nil)
+	ctx := context.Background()
+	_ = defStore.Upsert(ctx, ComponentDefinition{
+		ID: "resistor", DisplayName: "Resistor", Category: "passive", BehaviorKey: "resistor",
+		Ports: []CatalogPort{{Name: "1", Direction: "inout", Side: "left"}, {Name: "2", Direction: "inout", Side: "right"}},
+		IsActive: true,
+	})
+	_, _ = store.Publish(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		Slug: "and_gate", DisplayName: "AND Gate", Category: "digital", Visibility: "public_open",
+		Schematic: json.RawMessage(`{"shape":"gate"}`),
+		Ports:     []CustomICPort{{Name: "A", Direction: "in", Side: "left"}, {Name: "Y", Direction: "out", Side: "right"}},
+		Internal:  CustomICInternal{Components: json.RawMessage(`[]`), Wires: json.RawMessage(`[]`)},
+	}, true)
+	_, _ = store.Publish(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		Slug: "ne555", PartNumber: "NE555", DisplayName: "555 Timer", Category: "analog", Visibility: "public_open",
+		Schematic: json.RawMessage(`{"shape":"ic_box"}`),
+		Physical:  json.RawMessage(`{"package":"DIP-8","pinCount":8}`),
+		Ports:     []CustomICPort{{Name: "VCC", Direction: "in", Side: "top"}, {Name: "GND", Direction: "inout", Side: "bottom"}},
+		Internal:  CustomICInternal{Components: json.RawMessage(`[]`), Wires: json.RawMessage(`[]`)},
+	}, true)
+
+	r := gin.New()
+	registerCatalogRoute(r, store, defStore, nil)
 
 	req1 := httptest.NewRequest(http.MethodGet, "/api/catalog", nil)
 	w1 := httptest.NewRecorder()
@@ -270,27 +295,17 @@ func TestCatalogEndpointAndETag304(t *testing.T) {
 	if len(resp.CatalogVersion) != 64 {
 		t.Fatalf("expected sha256 catalogVersion, got %q", resp.CatalogVersion)
 	}
-	if len(resp.Primitives) == 0 {
-		t.Fatal("expected non-empty primitives")
-	}
-	required := map[string]bool{
-		"D Latch": true, "JK Latch": true, "MS D Flip-Flop": true,
-		"MS JK Flip-Flop": true, "4-Bit Register": true, "8-Bit Register": true,
-		"Shift Register": true, "Universal Shift Register": true,
-		"Binary Counter": true, "BCD Counter": true, "555 Timer": true,
+	if len(resp.Primitives) != 1 || len(resp.OfficialICs) != 2 {
+		t.Fatalf("expected 1 primitive and 2 official ICs, got %d / %d", len(resp.Primitives), len(resp.OfficialICs))
 	}
 	for _, ic := range resp.OfficialICs {
-		delete(required, ic.DisplayName)
 		if shape, ok := ic.Schematic["shape"].(string); ok && shape == "gate" {
-			if ic.RenderType != "symbol" {
-				t.Fatalf("expected renderType=symbol for single gate %s, got %s", ic.DisplayName, ic.RenderType)
+			if ic.RenderType != "gate" {
+				t.Fatalf("expected renderType=gate for %s, got %s", ic.DisplayName, ic.RenderType)
 			}
 		} else if ic.RenderType != "ic_box" {
 			t.Fatalf("expected renderType=ic_box for %s, got %s", ic.DisplayName, ic.RenderType)
 		}
-	}
-	if len(required) > 0 {
-		t.Fatalf("missing required official ICs: %v", required)
 	}
 
 	// Repeat load with matching If-None-Match must return 304 Not Modified.
@@ -364,6 +379,7 @@ func TestNestedCMOSNORSlugAndPortHydration(t *testing.T) {
 	ctx := context.Background()
 
 	_, err = store.PublishIC(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		Slug:        "cmos_nor",
 		DisplayName: "CMOS NOR",
 		Category:    "digital",
 		Visibility:  "public_open",
@@ -382,6 +398,7 @@ func TestNestedCMOSNORSlugAndPortHydration(t *testing.T) {
 	}
 
 	_, err = store.PublishIC(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		Slug:        "sr_latch_nor",
 		DisplayName: "SR Latch (NOR)",
 		Category:    "sequential",
 		Visibility:  "public_open",
@@ -443,6 +460,8 @@ func TestLM741AliasesAndSevenSegmentCatalog(t *testing.T) {
 	ctx := context.Background()
 
 	_, err = store.PublishIC(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		Slug:        "lm741_opamp",
+		PartNumber:  "LM741",
 		DisplayName: "LM741 Op-Amp",
 		Category:    "analog",
 		Visibility:  "public_open",
@@ -461,8 +480,12 @@ func TestLM741AliasesAndSevenSegmentCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"7-Segment Display (CC)", "7-Segment Display (CA)"} {
+	for slug, name := range map[string]string{
+		"seven_segment_cc": "7-Segment Display (CC)",
+		"seven_segment_ca": "7-Segment Display (CA)",
+	} {
 		_, err = store.PublishIC(ctx, OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+			Slug:        slug,
 			DisplayName: name,
 			Category:    "display",
 			Visibility:  "public_open",
@@ -477,7 +500,7 @@ func TestLM741AliasesAndSevenSegmentCatalog(t *testing.T) {
 	r := gin.New()
 	registerCatalogRoute(r, store, defStore, nil)
 
-	for _, slug := range []string{"lm741", "opamp", "lm741_opamp", "seven_segment_cc", "seven_segment_ca"} {
+	for _, slug := range []string{"LM741", "lm741_opamp", "seven_segment_cc", "seven_segment_ca"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/catalog/"+slug+"/internals", nil))
 		if w.Code != http.StatusOK {
@@ -486,9 +509,56 @@ func TestLM741AliasesAndSevenSegmentCatalog(t *testing.T) {
 	}
 }
 
-func TestCatalogSeparatesSingleGatesFrom74HCDIP14(t *testing.T) {
+func TestCatalogIsDatabaseDrivenAndEmptyWhenNoRows(t *testing.T) {
+	cipher, err := crypto.NewDevFallbackCipher("db-driven-catalog-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1. Empty stores must return empty arrays (ZERO hardcoded Go fallbacks).
+	rEmpty := gin.New()
+	registerCatalogRoute(rEmpty, NewCustomICStore(nil, cipher), NewComponentDefinitionStore(nil), nil)
+	wEmpty := httptest.NewRecorder()
+	rEmpty.ServeHTTP(wEmpty, httptest.NewRequest(http.MethodGet, "/api/catalog", nil))
+	if wEmpty.Code != http.StatusOK {
+		t.Fatalf("expected 200 on empty catalog, got %d", wEmpty.Code)
+	}
+	var emptyResp CatalogResponse
+	if err := json.Unmarshal(wEmpty.Body.Bytes(), &emptyResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(emptyResp.Primitives) != 0 || len(emptyResp.OfficialICs) != 0 {
+		t.Fatalf("expected empty catalog with no DB rows, got %d primitives / %d ICs", len(emptyResp.Primitives), len(emptyResp.OfficialICs))
+	}
+
+	// 2. Seeded store returns exact DB metadata (slug, partNumber, schematic, physical, limits).
+	icStore := NewCustomICStore(nil, cipher)
+	defStore := NewComponentDefinitionStore(nil)
+	_ = defStore.Upsert(context.Background(), ComponentDefinition{
+		ID: "resistor", DisplayName: "Resistor", Category: "passive", BehaviorKey: "resistor",
+		Ports: []CatalogPort{{Name: "1", Direction: "inout", Side: "left"}, {Name: "2", Direction: "inout", Side: "right"}},
+		Schematic: map[string]any{"shape": "symbol"}, Physical: map[string]any{"package": "AXIAL-0.4"}, IsActive: true,
+	})
+	if _, err := icStore.Publish(context.Background(), OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		Slug: "cmos_not", DisplayName: "NOT Gate", Category: "digital", Visibility: "public_open",
+		Schematic: json.RawMessage(`{"shape":"gate"}`),
+		Ports:     []CustomICPort{{Name: "A", Direction: "in", Side: "left"}, {Name: "Y", Direction: "out", Side: "right"}},
+		Internal:  CustomICInternal{Components: json.RawMessage(`[]`), Wires: json.RawMessage(`[]`)},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := icStore.Publish(context.Background(), OfficialCatalogAuthorID, "SSVISIONLAB Official", PublishCustomICRequest{
+		Slug: "sn74hc08", PartNumber: "SN74HC08", DisplayName: "SN74HC08 Quad AND", Category: "logic_ic", Visibility: "public_open",
+		Schematic: json.RawMessage(`{"shape":"ic_box"}`),
+		Physical:  json.RawMessage(`{"package":"DIP-14","pinCount":14}`),
+		Limits:    json.RawMessage(`{"vccMin":2,"vccMax":6}`),
+		Ports:     []CustomICPort{{Name: "1A", Direction: "in", Side: "left"}, {Name: "1B", Direction: "in", Side: "left"}, {Name: "1Y", Direction: "out", Side: "right"}},
+		Internal:  CustomICInternal{Components: json.RawMessage(`[]`), Wires: json.RawMessage(`[]`)},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+
 	r := gin.New()
-	registerCatalogRoute(r, nil, NewComponentDefinitionStore(nil), nil)
+	registerCatalogRoute(r, icStore, defStore, nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/catalog", nil))
 	if w.Code != http.StatusOK {
@@ -498,96 +568,44 @@ func TestCatalogSeparatesSingleGatesFrom74HCDIP14(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-
+	if len(resp.Primitives) != 1 || resp.Primitives[0].ID != "resistor" {
+		t.Fatalf("unexpected primitives: %+v", resp.Primitives)
+	}
 	byID := make(map[string]CatalogOfficialIC, len(resp.OfficialICs))
 	for _, ic := range resp.OfficialICs {
 		byID[ic.ID] = ic
 	}
-
-	// 1. All single gate primitives must have schematic.shape="gate", clean ports, NO DIP-14, NO 7408 (1/4).
-	for _, gid := range []string{"cmos_not", "cmos_nand", "cmos_nor", "and_gate", "or_gate", "nand_gate", "nor_gate", "xor_gate", "xnor_gate", "not_gate", "buffer_gate"} {
-		ic, ok := byID[gid]
-		if !ok {
-			t.Fatalf("missing single gate %q in /api/catalog", gid)
-		}
-		if ic.Schematic["shape"] != "gate" {
-			t.Fatalf("%s: expected schematic.shape=gate, got %+v", gid, ic.Schematic)
-		}
-		if ic.Physical != nil {
-			t.Fatalf("%s: single gate must NOT have physical DIP-14 wrapper, got %+v", gid, ic.Physical)
-		}
-		if strings.Contains(ic.DisplayName, "7408") || strings.Contains(ic.DisplayName, "7400") || strings.Contains(ic.DisplayName, "1/4") {
-			t.Fatalf("%s: unexpected 74xx tag in %q", gid, ic.DisplayName)
-		}
-		if strings.HasPrefix(gid, "cmos_") && !ic.HiddenInPalette {
-			t.Fatalf("%s: expected hiddenInPalette=true for internal CMOS building block", gid)
-		}
+	if !byID["cmos_not"].HiddenInPalette || byID["cmos_not"].Schematic["shape"] != "gate" {
+		t.Fatalf("unexpected cmos_not metadata: %+v", byID["cmos_not"])
+	}
+	if byID["sn74hc08"].PartNumber != "SN74HC08" || byID["sn74hc08"].Physical["package"] != "DIP-14" {
+		t.Fatalf("unexpected sn74hc08 metadata: %+v", byID["sn74hc08"])
 	}
 
-	// Verify common single-gate slug aliases resolve correctly and contain no "CMOS " prefix.
-	aliasChecks := map[string]string{
-		"nand":      "NAND Gate",
-		"cmos_nand": "NAND Gate",
-		"nor":       "NOR Gate",
-		"cmos_nor":  "NOR Gate",
-		"not":       "NOT Gate",
-		"cmos_not":  "NOT Gate",
-		"and":       "AND Gate",
-		"or":        "OR Gate",
-		"xor":         "XOR Gate",
-		"xnor":        "XNOR Gate",
-		"buffer":          "Buffer Gate",
-		"buffer_gate":     "Buffer Gate",
-		"tristate":        "Tri-State Buffer",
-		"tristate_buffer": "Tri-State Buffer",
-	}
-	for slug, wantName := range aliasChecks {
-		got := officialICDisplayNameBySlug(slug)
-		if got != wantName {
-			t.Fatalf("alias %q resolved to %q, want %q", slug, got, wantName)
-		}
-		if strings.Contains(got, "CMOS ") {
-			t.Fatalf("alias %q still contains CMOS prefix: %q", slug, got)
-		}
-	}
-	for _, gid := range []string{"cmos_not", "cmos_nand", "cmos_nor", "and_gate", "or_gate", "xor_gate", "xnor_gate"} {
-		ic := byID[gid]
-		if strings.Contains(ic.DisplayName, "CMOS ") {
-			t.Fatalf("%s displayName must not contain CMOS prefix, got %q", gid, ic.DisplayName)
-		}
-		if pn, ok := ic.DefaultParams["partNumber"].(string); ok && pn != "" {
-			t.Fatalf("%s partNumber must be empty, got %q", gid, pn)
-		}
-	}
-
-	// 2. All 6 full 74HC DIP-14 packages must have physical.package="DIP-14" and 14 pins.
-	for _, pid := range []string{"sn74hc08", "sn74hc00", "sn74hc02", "sn74hc04", "sn74hc32", "sn74hc86"} {
-		ic, ok := byID[pid]
-		if !ok {
-			t.Fatalf("missing 74HC package %q in /api/catalog", pid)
-		}
-		if ic.Physical["package"] != "DIP-14" {
-			t.Fatalf("%s: expected physical.package=DIP-14, got %+v", pid, ic.Physical)
-		}
-		if len(ic.Ports) != 14 {
-			t.Fatalf("%s: expected 14 DIP-14 pins, got %d", pid, len(ic.Ports))
-		}
-		if ic.Category != "logic_ic" {
-			t.Fatalf("%s: expected category=logic_ic, got %q", pid, ic.Category)
-		}
-		if ic.Schematic["shape"] != "ic_box" {
-			t.Fatalf("%s: expected schematic.shape=ic_box, got %+v", pid, ic.Schematic)
-		}
-	}
-	// Verify exact SN74HC02 pinout: 1:1Y, 2:1A, 3:1B, 7:GND, 14:VCC
-	hc02 := byID["sn74hc02"]
-	if hc02.Ports[0].Name != "1Y" || hc02.Ports[1].Name != "1A" || hc02.Ports[2].Name != "1B" {
-		t.Fatalf("sn74hc02 pins 1-3 expected 1Y/1A/1B, got %s/%s/%s", hc02.Ports[0].Name, hc02.Ports[1].Name, hc02.Ports[2].Name)
+	// 3. Direct lookup by part_number and slug works purely from DB rows.
+	wLookup := httptest.NewRecorder()
+	r.ServeHTTP(wLookup, httptest.NewRequest(http.MethodGet, "/api/catalog/SN74HC08/internals", nil))
+	if wLookup.Code != http.StatusOK {
+		t.Fatalf("expected 200 resolving by part_number, got %d: %s", wLookup.Code, wLookup.Body.String())
 	}
 }
 
 func TestComponentDefinitionMergeAndValidate(t *testing.T) {
 	ds := NewComponentDefinitionStore(nil)
+	minR, maxR := 0.001, 1e9
+	minW, maxW := 0.0, 1.0
+	_ = ds.Upsert(context.Background(), ComponentDefinition{
+		ID: "resistor", DisplayName: "Resistor", Category: "passive", BehaviorKey: "resistor",
+		DefaultParams: map[string]any{"resistance": 1000.0, "powerRatingW": 0.25},
+		ParamSchema:   map[string]ParamSchemaField{"resistance": {Type: "number", Min: &minR, Max: &maxR, Unit: "Ω"}},
+		IsActive:      true,
+	})
+	_ = ds.Upsert(context.Background(), ComponentDefinition{
+		ID: "potentiometer", DisplayName: "Potentiometer", Category: "passive", BehaviorKey: "potentiometer",
+		DefaultParams: map[string]any{"resistance": 10000.0, "wiper": 0.5},
+		ParamSchema:   map[string]ParamSchemaField{"wiper": {Type: "number", Min: &minW, Max: &maxW}},
+		IsActive:      true,
+	})
 
 	// Merges default powerRatingW=0.25 with override resistance=4700
 	eff, err := ds.MergeAndValidate("resistor", map[string]any{"resistance": 4700.0})
