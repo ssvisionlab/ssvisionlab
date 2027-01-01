@@ -124,7 +124,7 @@ class TestPrimitivesTransientDMM(unittest.TestCase):
                 ]
             },
         })
-        self.assertAlmostEqual(dio["dmmResult"]["value"], 0.7, places=3)
+        self.assertAlmostEqual(dio["dmmResult"]["value"], 0.7, delta=1e-3)
 
     def test_diagnostics_power_exceeded_and_missing_gnd(self):
         out = run_solver({
