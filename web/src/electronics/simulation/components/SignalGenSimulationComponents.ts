@@ -1,6 +1,7 @@
 import { BaseArithmeticSimulationComponent } from './BaseArithmeticSimulationComponent';
 import { SimulationContext } from '../SimulationContext';
 import { SignalState } from '../SignalState';
+import { normalizeDutyCyclePercent } from '../../electrical/realWorldSpecs';
 
 export class ClockGeneratorSimulationComponent extends BaseArithmeticSimulationComponent {
   private currentClockState: SignalState = SignalState.LOW;
@@ -8,7 +9,9 @@ export class ClockGeneratorSimulationComponent extends BaseArithmeticSimulationC
 
   public evaluate(context: SimulationContext): void {
     const freq = Number(this.component.properties.frequency ?? 1);
-    const duty = Number(this.component.properties.dutyCycle ?? 50);
+    const duty = normalizeDutyCyclePercent(
+      this.component.properties.dutyCyclePct ?? this.component.properties.dutyCycle ?? 50
+    );
     const propPaused = this.component.properties.paused === true || this.component.properties.paused === 'true';
 
     // Inputs

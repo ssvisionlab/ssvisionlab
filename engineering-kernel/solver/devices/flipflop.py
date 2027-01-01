@@ -1,7 +1,10 @@
 from devices.base import _node_voltage, _props, prop_float
+from common import _fault
 
 
 def _powered(component, node_voltages):
+    if _fault(component) == "missing_power":
+        return False
     vcc = component.get("vcc_node")
     ground = component.get("gnd_node", "0")
     if not vcc:
@@ -39,6 +42,22 @@ class SequentialDevice:
     def initial_state(component):
         kind = str(component.get("type", "")).lower()
         props = _props(component)
+        fault = _fault(component)
+        if fault in ("open", "dead", "broken"):
+            outputs = [component.get("q"), component.get("qbar"), component.get("out")]
+            return [
+                {"id": f"{cid}__FAULT_OFF_{idx}", "type": "R", "n1": output, "n2": ground, "value": 1e12}
+                for idx, output in enumerate(outputs)
+                if output
+            ]
+        if fault in ("stuck_high", "stuck_low"):
+            outputs = [component.get("q"), component.get("qbar"), component.get("out")]
+            high = _node_voltage(node_voltages, component.get("vcc_node", "0")) if fault == "stuck_high" else 0.0
+            equivalents = []
+            for idx, output in enumerate(outputs):
+                if output:
+                    equivalents.extend(_drive(component, f"FAULT_{idx}", output, high, ground, 0.05))
+            return equivalents
         if kind == "d_flipflop_model":
             initial_q = 1 if props.get("powerUpQ", 0) else 0
             return {"q": initial_q, "clock": 0}

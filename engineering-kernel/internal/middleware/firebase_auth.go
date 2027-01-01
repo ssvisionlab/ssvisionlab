@@ -96,6 +96,10 @@ func FirebaseAuthentication(verifier FirebaseIDTokenVerifier) gin.HandlerFunc {
 			err = errors.New("verified Firebase ID token has no UID")
 		}
 		if err != nil {
+			if publicEndpoint {
+				c.Next()
+				return
+			}
 			slog.Warn("firebase auth failed", "err", err)
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid Firebase ID token"})
 			return

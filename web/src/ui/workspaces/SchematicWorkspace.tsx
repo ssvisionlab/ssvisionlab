@@ -148,7 +148,11 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
     prevHasSelectionRef.current = hasSelection;
     if (hasSelection && !prev) {
       setRightDrawerTab('properties');
-      setIsDesktopRightOpen(true);
+      if (typeof window !== 'undefined' && window.innerWidth < 1280) {
+        setMobileInspectorOpen(true);
+      } else {
+        setIsDesktopRightOpen(true);
+      }
     } else if (!hasSelection && prev) {
       setRightDrawerTab('components');
       setMobileInspectorOpen(false);
@@ -156,7 +160,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
   }, [hasSelection]);
 
   const handleToggleRightSlide = () => {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    if (typeof window !== 'undefined' && window.innerWidth < 1280) {
       if (mobileInspectorOpen || mobilePartsOpen) {
         setMobileInspectorOpen(false);
         setMobilePartsOpen(false);
@@ -223,7 +227,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
         {/* Desktop Right Sidebar (Components Library + Properties Inspector) */}
         {!isSimulating && isDesktopRightOpen && (
           <div
-            className="hidden md:flex h-full shrink-0"
+            className="hidden xl:flex h-full shrink-0"
             data-testid={rightDrawerTab === 'components' ? 'desktop-parts-sidebar' : 'desktop-inspector-sidebar'}
           >
             <div
@@ -288,12 +292,12 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
         {!isSimulating && mobilePartsOpen && (
           <>
             <div
-              className="md:hidden fixed inset-0 bg-slate-950/60 backdrop-blur-[1px] z-30"
+              className="xl:hidden fixed inset-0 bg-slate-950/60 backdrop-blur-[1px] z-30"
               onClick={() => setMobilePartsOpen(false)}
             />
             <div
               data-testid="mobile-parts-drawer"
-              className="md:hidden absolute inset-y-0 right-0 z-40 w-[296px] max-w-[88vw] flex flex-col bg-[#090e1a] border-l border-[#1d2840] shadow-2xl"
+              className="xl:hidden absolute inset-y-0 right-0 z-40 w-[296px] max-w-[88vw] flex flex-col bg-[#090e1a] border-l border-[#1d2840] shadow-2xl"
             >
               <div className="flex-1 overflow-hidden">
                 <LeftSidebar
@@ -312,10 +316,10 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
         {mobileInspectorOpen && (
           <>
             <div
-              className="md:hidden absolute inset-0 bg-slate-950/60 backdrop-blur-[1px] z-30"
+              className="xl:hidden absolute inset-0 bg-slate-950/60 backdrop-blur-[1px] z-30"
               onClick={() => setMobileInspectorOpen(false)}
             />
-            <div className="md:hidden absolute inset-y-0 right-0 z-40 flex h-full max-w-[88vw] shadow-2xl">
+            <div className="xl:hidden absolute inset-y-0 right-0 z-40 flex h-full max-w-[88vw] shadow-2xl">
               <RightSidebar
                 workspace={workspace}
                 selectedComponent={selectedComponent}

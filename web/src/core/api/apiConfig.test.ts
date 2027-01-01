@@ -56,12 +56,14 @@ test('resolveApiBaseUrl uses same-origin proxy on localhost and AI Studio previe
   );
 });
 
-test('isProtectedApiEndpoint marks health and tools public and all other API calls protected', async () => {
+test('isProtectedApiEndpoint marks health, tools, and catalog reads public', async () => {
   const { isProtectedApiEndpoint } = await import('./apiConfig');
   assert.equal(isProtectedApiEndpoint('/api/v1/health'), false);
   assert.equal(isProtectedApiEndpoint('/api/v1/tools'), false);
   assert.equal(isProtectedApiEndpoint('/api/v1/tools?check=1'), false);
-  assert.equal(isProtectedApiEndpoint('/api/catalog'), true);
+  assert.equal(isProtectedApiEndpoint('/api/catalog'), false);
+  assert.equal(isProtectedApiEndpoint('/api/catalog/sn74hc04/internals'), false);
+  assert.equal(isProtectedApiEndpoint('/api/custom-ics/owned_ic/internals'), true);
   assert.equal(isProtectedApiEndpoint('/api/v1/project/save'), true);
   assert.equal(isProtectedApiEndpoint('/api/v1/project/create'), true);
   assert.equal(isProtectedApiEndpoint('/api/v1/project/list'), true);

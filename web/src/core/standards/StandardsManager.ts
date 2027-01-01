@@ -256,20 +256,21 @@ export class StandardsManager implements IStandardsManager {
 
       for (const m of multipliers) {
         for (const base of series.values) {
-          const rawValue = base * m.mult;
+          const baseValue = Number(base);
+          const rawValue = Number((baseValue * m.mult).toPrecision(12));
           
           // Formats standard strings like "10k" or "4.7M"
           let valStr = '';
           if (m.mult === 1000) {
-            valStr = `${base}k`;
+            valStr = `${baseValue}k`;
           } else if (m.mult === 10000) {
-            valStr = `${base * 10}k`;
+            valStr = `${Number((baseValue * 10).toPrecision(12))}k`;
           } else if (m.mult === 100000) {
-            valStr = `${base * 100}k`;
+            valStr = `${Number((baseValue * 100).toPrecision(12))}k`;
           } else if (m.mult === 1000000) {
-            valStr = `${base}M`;
+            valStr = `${baseValue}M`;
           } else if (m.mult === 1) {
-            valStr = `${base}`;
+            valStr = `${baseValue}`;
           } else {
             valStr = `${rawValue}`;
           }

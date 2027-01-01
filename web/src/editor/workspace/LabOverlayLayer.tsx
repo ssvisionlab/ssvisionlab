@@ -26,7 +26,7 @@ export const LabSvgOverlays: React.FC<LabSvgOverlaysProps> = ({
   onSelectComponent,
   onUpdate,
 }) => {
-  const lab = useLabInstruments();
+  const lab = useLabInstruments(workspace);
   const diagnostics = lab.lastResponse?.diagnostics || [];
 
   // Group diagnostics per component so badges never stack on top of each other
@@ -119,11 +119,12 @@ export const LabSvgOverlays: React.FC<LabSvgOverlaysProps> = ({
 };
 
 interface LabProbeHudProps {
+  workspace: any;
   hoveredPinKey: string | null;
 }
 
-export const LabProbeHud: React.FC<LabProbeHudProps> = ({ hoveredPinKey }) => {
-  const lab = useLabInstruments();
+export const LabProbeHud: React.FC<LabProbeHudProps> = ({ workspace, hoveredPinKey }) => {
+  const lab = useLabInstruments(workspace);
   const telemetry = hoveredPinKey ? lab.lastResponse?.nodeTelemetry?.[hoveredPinKey] : null;
 
   if (lab.dmm.pickTarget) {

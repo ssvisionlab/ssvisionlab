@@ -991,6 +991,7 @@ export const DEDICATED_UI_MANAGED_PARAM_KEYS: ReadonlySet<string> = new Set([
   'dcOffsetV',
   'phaseDeg',
   'dutyCyclePct',
+  'isOfficial',
 ]);
 
 export function isHiddenInspectorParamKey(

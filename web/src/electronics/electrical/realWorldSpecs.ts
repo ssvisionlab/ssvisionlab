@@ -346,6 +346,10 @@ export interface RealWorldComponentSpec {
   vccMinV?: number;
   frequencyHz?: number;
   amplitudeV?: number;
+  dcOffsetV?: number;
+  phaseDeg?: number;
+  waveform?: string;
+  dutyCyclePct?: number;
   currentA?: number;
   chemistry?: string;
 }
@@ -418,6 +422,11 @@ export function getProp(props: Record<string, any> | undefined, ...keys: string[
     }
   }
   return undefined;
+}
+
+export function normalizeDutyCyclePercent(value: unknown, fallback = 50): number {
+  const parsed = parseElectricalValue(value, fallback);
+  return parsed > 0 && parsed <= 1 ? parsed * 100 : parsed;
 }
 
 export function isSwitchDefinitionId(definitionId: string | undefined): boolean {
@@ -526,6 +535,29 @@ export function getRealWorldSpec(comp: any): RealWorldComponentSpec {
       nominalVoltageV: voltage,
       internalResistanceOhm: rInt,
       maxSafeCurrentA: maxSafeCurrent,
+    };
+  }
+
+  if (defId === 'function_generator') {
+    const frequencyHz = getProp(props, 'freq_hz', 'frequencyHz');
+    const frequencyMultipliers: Record<string, number> = { Hz: 1, kHz: 1e3, MHz: 1e6 };
+    const frequencyUnit = String(getProp(props, 'frequencyUnit') || 'kHz');
+    const frequency = frequencyHz !== undefined
+      ? parseElectricalValue(frequencyHz, 1000)
+      : parseElectricalValue(getProp(props, 'frequency'), 1) *
+        (frequencyMultipliers[frequencyUnit] || 1e3);
+    const amplitudeVpp = parseElectricalValue(getProp(props, 'amplitudeVpp', 'amplitude'), 5);
+    return {
+      family: 'source_ac',
+      amplitudeV: amplitudeVpp / 2,
+      nominalVoltageV: parseElectricalValue(getProp(props, 'dcOffsetV', 'dc_offset'), 0),
+      frequencyHz: frequency,
+      internalResistanceOhm: Math.max(0.01, parseElectricalValue(getProp(props, 'internalResistance', 'internal_resistance'), 0.5)),
+      maxSafeCurrentA: parseElectricalValue(getProp(props, 'maxSafeCurrent', 'maxCurrent'), 2.0),
+      dcOffsetV: parseElectricalValue(getProp(props, 'dcOffsetV', 'dc_offset'), 0),
+      phaseDeg: parseElectricalValue(getProp(props, 'phaseDeg', 'phase_deg', 'phase'), 0),
+      waveform: String(getProp(props, 'waveform', 'shape') || 'sine').toLowerCase(),
+      dutyCyclePct: normalizeDutyCyclePercent(getProp(props, 'dutyCyclePct', 'duty_cycle')),
     };
   }
 

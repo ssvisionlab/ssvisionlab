@@ -32,6 +32,18 @@ export interface CanonicalNetlist {
   warnings: string[];
 }
 
+export function suggestTheveninPortNode(netlist: CanonicalNetlist): string | null {
+  const sourceNodes = new Set(
+    netlist.components
+      .filter((component) => component.type === 'V' || component.type === 'I')
+      .flatMap((component) => [component.n1, component.n2])
+      .filter((node) => node !== '0')
+  );
+  const nodes = Array.from(new Set(netlist.components.flatMap((component) => [component.n1, component.n2])))
+    .filter((node) => node !== '0');
+  return nodes.find((node) => !sourceNodes.has(node)) || nodes[0] || null;
+}
+
 function normPin(raw: string | undefined): string {
   return String(raw || '').trim().toUpperCase();
 }
@@ -145,8 +157,17 @@ export function buildCanonicalNetlist(workspace: Workspace): CanonicalNetlist {
         realWorld: { r_int: Math.max(0.01, spec.internalResistanceOhm ?? (defId === 'battery' ? 1.2 : 0.1)) },
       });
     } else if (spec.family === 'source_ac') {
-      const pPos = findPinKey(comp, ['V+', 'POS', '+', 'OUT'], 0);
-      const pNeg = findPinKey(comp, ['V-', 'NEG', '-', 'GND'], 1);
+      const isFunctionGenerator = defId === 'function_generator';
+      const pPos = findPinKey(
+        comp,
+        isFunctionGenerator ? ['OUT', 'OUTPUT', 'POS', 'V+', '+'] : ['V+', 'POS', '+', 'OUT'],
+        0
+      );
+      const pNeg = findPinKey(
+        comp,
+        isFunctionGenerator ? ['COM', 'GND', 'GROUND', 'NEG', 'V-', '-'] : ['V-', 'NEG', '-', 'GND'],
+        1
+      );
       canonicalComponents.push({
         id: comp.id,
         name,
@@ -154,6 +175,7 @@ export function buildCanonicalNetlist(workspace: Workspace): CanonicalNetlist {
         n1: getNet(pPos),
         n2: getNet(pNeg),
         value: spec.amplitudeV ?? spec.nominalVoltageV ?? 5,
+        phase_deg: spec.phaseDeg ?? Number(comp.properties?.phaseDeg ?? comp.properties?.phase_deg ?? 0),
         realWorld: { r_int: Math.max(0.01, spec.internalResistanceOhm ?? 0.5) },
       });
     } else if (spec.family === 'source_current') {

@@ -51,6 +51,8 @@ export interface LabInstrumentsState {
   };
   probeMode: boolean;
   lastResponse: SimulateResponsePayload | null;
+  responseWorkspace: any | null;
+  dmmReadingStale: boolean;
   isSimulating: boolean;
   simTick: number;
 }
@@ -85,10 +87,12 @@ const DEFAULT_STATE: LabInstrumentsState = {
     currentWireId: null,
     pickTarget: null,
     beepEnabled: true,
-    position: { x: 24, y: 76 },
+    position: { x: -1, y: -1 },
   },
   probeMode: false,
   lastResponse: null,
+  responseWorkspace: null,
+  dmmReadingStale: false,
   isSimulating: false,
   simTick: 0,
 };
@@ -97,6 +101,7 @@ let state: LabInstrumentsState = DEFAULT_STATE;
 const listeners = new Set<() => void>();
 let beepCtx: AudioContext | null = null;
 let lastBeepAt = 0;
+let simulationRequestId = 0;
 
 function emit(): void {
   listeners.forEach((fn) => fn());
@@ -113,13 +118,48 @@ export function subscribeLabInstruments(listener: () => void): () => void {
   };
 }
 
-export function useLabInstruments(): LabInstrumentsState {
+export function useLabInstruments(workspace?: any): LabInstrumentsState {
   const [snap, setSnap] = useState<LabInstrumentsState>(() => state);
   useEffect(() => {
+    if (workspace && state.responseWorkspace !== workspace) resetLabSimulation(workspace);
     setSnap(state);
     return subscribeLabInstruments(() => setSnap(state));
-  }, []);
+  }, [workspace]);
   return snap;
+}
+
+export function resetLabSimulation(workspace?: any): void {
+  simulationRequestId += 1;
+  state = {
+    ...state,
+    lastResponse: null,
+    responseWorkspace: workspace || null,
+    dmmReadingStale: true,
+    isSimulating: false,
+    simTick: state.simTick + 1,
+    probeMode: false,
+    dmm: {
+      ...state.dmm,
+      redNode: null,
+      blackNode: null,
+      currentWireId: null,
+      pickTarget: null,
+      hold: false,
+    },
+  };
+  if (workspace) {
+    workspace.simulationSummary = null;
+    workspace.highlightedComponentIds = [];
+    workspace.highlightedStepEquation = '';
+    workspace.emit?.('stateChange', { reason: 'simulation_reset' });
+  }
+  emit();
+}
+
+export function clearDmmReading(): void {
+  simulationRequestId += 1;
+  state = { ...state, dmmReadingStale: true };
+  emit();
 }
 
 export function openLabDock(tab: LabDockTab): void {
@@ -274,6 +314,8 @@ export function refreshLabSimulationLocal(workspace: any): SimulateResponsePaylo
   state = {
     ...state,
     lastResponse: local,
+    responseWorkspace: workspace,
+    dmmReadingStale: false,
     simTick: state.simTick + 1,
   };
   if (local.dmm.continuityBeep && state.dmm.open && state.dmm.mode === 'continuity') {
@@ -287,6 +329,7 @@ export async function runLabSimulationRequest(
   workspace: any,
   signal?: AbortSignal
 ): Promise<SimulateResponsePayload> {
+  const requestId = ++simulationRequestId;
   const durationSec = Math.max(
     1e-5,
     (state.cro.timePerDivSec * CRO_VISIBLE_DIVISIONS) / (1 - CRO_PRETRIGGER_FRACTION)
@@ -299,11 +342,18 @@ export async function runLabSimulationRequest(
     blackNode: state.dmm.blackNode,
     wireId: state.dmm.currentWireId,
   });
-  state = { ...state, isSimulating: true };
+  state = {
+    ...state,
+    responseWorkspace: workspace,
+    dmmReadingStale: true,
+    lastResponse: state.responseWorkspace === workspace ? state.lastResponse : null,
+    isSimulating: true,
+  };
   emit();
 
   try {
     const res = await fetchSimulate(workspace, payload, signal);
+    if (requestId !== simulationRequestId) return res;
     if (workspace && (res.componentMetrics || res.internalComponentMetrics)) {
       const prev = workspace.simulationSummary || {};
       workspace.simulationSummary = {
@@ -324,6 +374,7 @@ export async function runLabSimulationRequest(
     }
     state = {
       ...state,
+      responseWorkspace: workspace,
       isSimulating: false,
       lastResponse: res,
       simTick: state.simTick + 1,
@@ -336,7 +387,15 @@ export async function runLabSimulationRequest(
     return res;
   } catch {
     const fallback = buildLocalSimulationSnapshot(workspace, payload);
-    state = { ...state, isSimulating: false, lastResponse: fallback, simTick: state.simTick + 1 };
+    if (requestId !== simulationRequestId) return fallback;
+    state = {
+      ...state,
+      responseWorkspace: workspace,
+      dmmReadingStale: false,
+      isSimulating: false,
+      lastResponse: fallback,
+      simTick: state.simTick + 1,
+    };
     emit();
     return fallback;
   }

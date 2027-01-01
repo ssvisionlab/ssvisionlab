@@ -428,6 +428,17 @@ function renderTransistorBody(
   };
 
   const { physical } = getComponentCatalogMeta(_comp);
+  const identity = [
+    _comp.definitionId,
+    _comp.name,
+    _comp.properties?.icPartNumber,
+    _comp.properties?.partNumber,
+    physical?.partNumber,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const lm7805PinLabels = /(?:lm)?7805\b/.test(identity) ? ['IN', 'GND', 'OUT'] : null;
   const pinLabelsMarkup = pins
     .map((p, idx) => {
       const pos = formatPinLabelPos(p);
@@ -437,7 +448,7 @@ function renderTransistorBody(
           entry.label.toLowerCase() === p.name.toLowerCase() ||
           entry.pin === idx + 1
       );
-      const label = mapped?.label || p.name;
+      const label = lm7805PinLabels?.[idx] || mapped?.label || p.name;
       const role = normalizeCanonicalPinRole(mapped?.role, label);
       const fill =
         role === 'power'

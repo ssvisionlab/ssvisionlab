@@ -53,5 +53,14 @@ describe('ComponentPropertyMetadata coverage', () => {
     assert.equal(resPhysical.some((s) => s.key === 'powerRating'), false);
     assert.equal(resSchematic.some((s) => s.key === 'powerRating'), true);
   });
+
+  it('hides internal catalog provenance from editable component parameters', () => {
+    const schemas = filterVisibleInspectorSchemas([
+      { key: 'isOfficial', displayName: 'Official', type: 'boolean', defaultValue: false, category: 'General', editable: true, target: 'PROPERTY' },
+      { key: 'resistance', displayName: 'Resistance', type: 'resistance', defaultValue: 1000, category: 'Electrical', editable: true, target: 'PROPERTY' },
+    ], 'schematic');
+    assert.deepEqual(schemas.map((schema) => schema.key), ['resistance']);
+    assert.equal(isHiddenInspectorParamKey('isOfficial'), true);
+  });
 });
 

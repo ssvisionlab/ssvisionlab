@@ -4,11 +4,30 @@ from common import (
     MAX_SUBCIRCUIT_DEPTH,
     _bool_val,
     _float_val,
+    _fault,
+    fault_resistance,
     _norm_node,
     _props,
     eval_waveform,
     parse_eng,
 )
+
+
+def wire_resistance(awg, length_m, material):
+    awg = min(40.0, max(0.0, float(awg)))
+    diameter_mm = 0.127 * (92.0 ** ((36.0 - awg) / 39.0))
+    area_m2 = math.pi * (diameter_mm / 2000.0) ** 2
+    resistivity = {
+        "silver": 1.59e-8,
+        "copper": 1.68e-8,
+        "tinned_copper": 1.75e-8,
+        "aluminum": 2.82e-8,
+        "brass": 6.4e-8,
+        "steel": 1.43e-7,
+        "nichrome": 1.10e-6,
+    }.get(str(material or "copper").strip().lower(), 1.68e-8)
+    return max(0.005, resistivity * max(0.0, float(length_m)) / area_m2)
+
 
 def flatten_subcircuits(components, depth=0, active_stack=None, prefix=""):
     """
@@ -273,18 +292,13 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
         if include_real_world:
             length_m = max(0.0, float(w.get("lengthMeters", 0.25)))
             awg = min(40.0, max(0.0, float(w.get("awg", 22.0))))
-            diameter_mm = 0.127 * (92.0 ** ((36.0 - awg) / 39.0))
-            area_m2 = math.pi * (diameter_mm / 2000.0) ** 2
-            material_rho = {
-                "silver": 1.59e-8,
-                "copper": 1.68e-8,
-                "tinned_copper": 1.75e-8,
-                "aluminum": 2.82e-8,
-                "brass": 6.4e-8,
-                "steel": 1.43e-7,
-                "nichrome": 1.10e-6,
-            }.get(str(w.get("material", "copper")).lower(), 1.68e-8)
-            r_wire = 1e12 if _bool_val(w, "broken") else max(0.005, material_rho * length_m / area_m2)
+            wire_fault = _fault(w)
+            normal_wire_r = wire_resistance(awg, length_m, w.get("material", "copper"))
+            r_wire = (
+                1e12 if _bool_val(w, "broken") or wire_fault in ("open", "broken")
+                else max(25.0, normal_wire_r * 10.0) if wire_fault == "corroded"
+                else normal_wire_r
+            )
             wire_resistors.append({
                 "id": f"W_{w['id']}", "type": "R",
                 "n1": "0" if p1 in gnd_pins else p1,
@@ -364,11 +378,30 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
         warnings.append(f"Ammeter wire '{ammeter_wire_id}' was not found in the project.")
     for c in components:
         did = str(c["definitionId"]).lower()
-        props, cid = c.get("properties", {}), c.get("name") or c["id"]
+        props, cid = _props(c), c.get("name") or c["id"]
+        fault = _fault(c)
         if c["id"] in ground_ids or c["id"] in junction_ids:
             continue
+        elif did in ("wire", "test_wire", "wire_dut"):
+            resistance = wire_resistance(
+                _float_val(c, "awg", default=22.0),
+                _float_val(c, "lengthMeters", "length_m", default=1.0),
+                props.get("material", "copper"),
+            )
+            resistance = fault_resistance(fault, resistance)
+            if fault == "corroded":
+                resistance = max(25.0, resistance * 10.0)
+            mna_comps.append({
+                "id": cid,
+                "type": "R",
+                "n1": get_net(c["id"], resolve_pin_name(c, ("1", "A", "IN"), "1")),
+                "n2": get_net(c["id"], resolve_pin_name(c, ("2", "B", "OUT"), "2")),
+                "value": resistance,
+            })
         elif did in ("resistor", "resistor_analog"):
-            mna_comps.append({"id": cid, "type": "R", "n1": get_net(c["id"], "1"), "n2": get_net(c["id"], "2"), "value": max(1e-3, parse_eng(props.get("resistance"), 1000.0))})
+            resistance = max(1e-3, parse_eng(props.get("resistance"), 1000.0))
+            resistance = resistance * 1.25 if fault == "drifted" else resistance
+            mna_comps.append({"id": cid, "type": "R", "n1": get_net(c["id"], "1"), "n2": get_net(c["id"], "2"), "value": fault_resistance(fault, resistance)})
         elif did in ("potentiometer", "potentiometer_analog"):
             p1 = resolve_pin_name(c, ("1", "P1", "A", "CCW"), "1")
             p2 = resolve_pin_name(c, ("2", "P2", "B", "CW"), "2")
@@ -385,22 +418,33 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
             cap = max(1e-15, parse_eng(props.get("capacitance"), 1e-6))
             esr = max(0.01, parse_eng(props.get("esr"), 0.2)) if include_real_world else 0.0
             n1, n2 = get_net(c["id"], "1"), get_net(c["id"], "2")
-            if include_real_world and esr > 0:
-                mid = f"{c['id']}_ESR_MID"
-                mna_comps.append({"id": f"{cid}_ESR", "type": "R", "n1": n1, "n2": mid, "value": esr})
-                mna_comps.append({"id": cid, "type": "C", "n1": mid, "n2": n2, "value": cap})
+            if fault in ("open", "short"):
+                mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": fault_resistance(fault, 1.0)})
             else:
-                mna_comps.append({"id": cid, "type": "C", "n1": n1, "n2": n2, "value": cap})
+                cap *= 1.25 if fault == "drifted" else 1.0
+                if fault == "leaky":
+                    mna_comps.append({"id": f"{cid}_LEAK", "type": "R", "n1": n1, "n2": n2, "value": 10000.0})
+                    esr = max(0.01, esr * 10.0) if esr > 0 else 2.0
+                if include_real_world and esr > 0:
+                    mid = f"{c['id']}_ESR_MID"
+                    mna_comps.append({"id": f"{cid}_ESR", "type": "R", "n1": n1, "n2": mid, "value": esr})
+                    mna_comps.append({"id": cid, "type": "C", "n1": mid, "n2": n2, "value": cap})
+                else:
+                    mna_comps.append({"id": cid, "type": "C", "n1": n1, "n2": n2, "value": cap})
         elif did in ("inductor", "inductor_analog"):
             ind = max(1e-12, parse_eng(props.get("inductance"), 1e-3))
             dcr = max(0.05, parse_eng(props.get("dcResistance"), 0.5)) if include_real_world else 0.0
             n1, n2 = get_net(c["id"], "1"), get_net(c["id"], "2")
-            if include_real_world and dcr > 0:
-                mid = f"{c['id']}_DCR_MID"
-                mna_comps.append({"id": f"{cid}_DCR", "type": "R", "n1": n1, "n2": mid, "value": dcr})
-                mna_comps.append({"id": cid, "type": "L", "n1": mid, "n2": n2, "value": ind})
+            if fault in ("open", "short"):
+                mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": fault_resistance(fault, 1.0)})
             else:
-                mna_comps.append({"id": cid, "type": "L", "n1": n1, "n2": n2, "value": ind})
+                ind *= 1.25 if fault == "drifted" else 1.0
+                if include_real_world and dcr > 0:
+                    mid = f"{c['id']}_DCR_MID"
+                    mna_comps.append({"id": f"{cid}_DCR", "type": "R", "n1": n1, "n2": mid, "value": dcr})
+                    mna_comps.append({"id": cid, "type": "L", "n1": mid, "n2": n2, "value": ind})
+                else:
+                    mna_comps.append({"id": cid, "type": "L", "n1": n1, "n2": n2, "value": ind})
         elif did in ("battery", "dc_voltage", "voltage_ref_analog", "power_source"):
             v = parse_eng(props.get("voltage", props.get("v_ref")), 5.0)
             r_int = max(0.01, parse_eng(props.get("internalResistance"), 1.2 if did == "battery" else 0.1)) if include_real_world else 0.0
@@ -836,6 +880,10 @@ def expand_primitives(components, blown_fuses=None):
 
         if raw_type in ("r", "resistor"):
             r = max(1e-6, val if val > 0 else 1000.0)
+            fault = _fault(c)
+            if fault == "drifted":
+                r *= 1.25
+            r = fault_resistance(fault, r)
             mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": r})
             power_ratings[cid] = p_rating
         elif raw_type == "potentiometer":
@@ -850,10 +898,27 @@ def expand_primitives(components, blown_fuses=None):
             power_ratings[f"{cid}_R2"] = p_rating
         elif raw_type in ("c", "capacitor"):
             cap = max(1e-15, val if val > 0 else 100e-9)
-            mna_comps.append({"id": cid, "type": "C", "n1": n1, "n2": n2, "value": cap})
+            fault = _fault(c)
+            if fault in ("open", "short"):
+                mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": fault_resistance(fault, 1.0)})
+            else:
+                cap *= 1.25 if fault == "drifted" else 1.0
+                if fault == "leaky":
+                    mna_comps.extend([
+                        {"id": f"{cid}__LEAK", "type": "R", "n1": n1, "n2": n2, "value": 10000.0},
+                        {"id": f"{cid}__ESR", "type": "R", "n1": n1, "n2": f"{cid}__ESR_MID", "value": max(0.02, _float_val(c, "esr", default=0.2) * 10.0)},
+                        {"id": cid, "type": "C", "n1": f"{cid}__ESR_MID", "n2": n2, "value": cap},
+                    ])
+                else:
+                    mna_comps.append({"id": cid, "type": "C", "n1": n1, "n2": n2, "value": cap})
         elif raw_type in ("l", "inductor"):
             ind = max(1e-12, val if val > 0 else 1e-3)
-            mna_comps.append({"id": cid, "type": "L", "n1": n1, "n2": n2, "value": ind})
+            fault = _fault(c)
+            if fault in ("open", "short"):
+                mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": fault_resistance(fault, 1.0)})
+            else:
+                ind *= 1.25 if fault == "drifted" else 1.0
+                mna_comps.append({"id": cid, "type": "L", "n1": n1, "n2": n2, "value": ind})
         elif raw_type == "transformer_model":
             mna_comps.append(dict(c))
         elif raw_type in ("transformer", "transformer_2winding"):
@@ -880,7 +945,8 @@ def expand_primitives(components, blown_fuses=None):
         elif raw_type == "fuse":
             rating = max(1e-6, _float_val(c, "rating", "maxCurrent", "ratingA", "value", default=1.0))
             fuse_ratings[cid] = rating
-            r_fuse = 1e12 if cid in blown else 0.05
+            fault = _fault(c)
+            r_fuse = 1e12 if cid in blown or fault in ("open", "blown", "dead") else 0.01 if fault == "short" else 0.05
             mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": r_fuse})
         elif raw_type in ("switch", "switch_spst", "spst_switch", "push_button"):
             closed = _bool_val(c, "closed", "state", default=False)
@@ -910,12 +976,24 @@ def expand_primitives(components, blown_fuses=None):
             vf_default = 2.0 if raw_type == "led" else 0.7
             vf = _float_val(c, "vf", "forwardVoltage", "v_f", default=vf_default)
             vz = _float_val(c, "vz", "zenerVoltage", "v_z", default=5.1)
-            diode_specs[cid] = {"type": raw_type, "n1": n1, "n2": n2, "vf": vf, "vz": vz}
+            diode_specs[cid] = {"type": raw_type, "n1": n1, "n2": n2, "vf": vf, "vz": vz, "fault": _fault(c)}
             model_type = "led_model" if raw_type == "led" else "zener_model" if raw_type == "zener_diode" else "diode_model"
             mna_comps.append({
                 "id": cid, "type": model_type, "n1": n1, "n2": n2,
                 "vf": vf, "vz": vz, "properties": _props(c), "value": 0.0,
             })
+            power_ratings[cid] = p_rating if p_rating > 0 else 0.5
+        elif raw_type in ("diode_model", "led_model", "zener_model"):
+            diode_type = "led" if raw_type == "led_model" else "zener_diode" if raw_type == "zener_model" else "diode"
+            diode_specs[cid] = {
+                "type": diode_type,
+                "n1": n1,
+                "n2": n2,
+                "vf": _float_val(c, "vf", "forwardVoltage", "v_f", default=2.0 if diode_type == "led" else 0.7),
+                "vz": _float_val(c, "vz", "zenerVoltage", "v_z", default=5.1),
+                "fault": _fault(c),
+            }
+            mna_comps.append(dict(c))
             power_ratings[cid] = p_rating if p_rating > 0 else 0.5
         elif raw_type in ("bjt_npn", "bjt_pnp"):
             nb = _norm_node(c.get("base", c.get("b", n1)))

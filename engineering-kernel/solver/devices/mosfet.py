@@ -1,3 +1,4 @@
+from common import _fault
 from devices.base import _props, node, prop_float
 
 
@@ -12,22 +13,26 @@ class MosfetDevice:
         cid = str(component.get("id", "device"))
         kind = str(component.get("type", "")).lower()
         props = _props(component)
+        fault = _fault(component)
         is_pmos = kind == "mosfet_p_model"
         gate, drain, source = node(component, "gate"), node(component, "drain"), node(component, "source")
         off_resistance = max(1e6, prop_float(component, ("offResistance", "rdsOff"), 1e12))
         on_resistance = max(0.01, prop_float(component, ("rdsOn", "rds_on", "onResistance"), 0.1))
-        if props.get("broken"):
+        if props.get("broken") or fault in ("open", "dead", "broken"):
             on_resistance = off_resistance
+        elif fault in ("short", "ds_short"):
+            on_resistance = 0.05
+        gate_resistance = 0.05 if fault == "gate_short" else 1e12
         return [
-            {"id": f"{cid}__GATE", "type": "R", "n1": gate, "n2": source, "value": 1e12},
-            {"id": cid, "type": "R", "n1": drain, "n2": source, "value": on_resistance if state == "on" else off_resistance},
+            {"id": f"{cid}__GATE", "type": "R", "n1": gate, "n2": source, "value": gate_resistance},
+            {"id": cid, "type": "R", "n1": drain, "n2": source, "value": on_resistance if state == "on" or fault in ("short", "ds_short") else off_resistance},
         ]
 
     @staticmethod
     def update_state(component, iter_state, committed_state, node_voltages, branches, ctx):
         state = iter_state
         kind = str(component.get("type", "")).lower()
-        if _props(component).get("broken"):
+        if _props(component).get("broken") or _fault(component) in ("open", "dead", "broken"):
             return "off"
         is_pmos = kind == "mosfet_p_model"
         gate, source = node(component, "gate"), node(component, "source")

@@ -44,7 +44,7 @@ import {
   getWireRealWorldSpec,
   isSwitchDefinitionId,
 } from '../../electronics/electrical/realWorldSpecs';
-import { resolveIcPartSpec } from '../../electronics/electrical/realWorldModel';
+import { parseResistanceOhms, resolveIcPartSpec } from '../../electronics/electrical/realWorldModel';
 import {
   DeleteWireCommand,
   PlaceComponentCommand,
@@ -942,10 +942,17 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
       if (seriesOptions) {
         const normalizedCurr = String(currentValue ?? '').trim().replace(/\s*[vVΩ]$/, '');
+        const currentOhms =
+          key === 'resistance' && currentValue !== undefined && currentValue !== ''
+            ? parseResistanceOhms(currentValue)
+            : NaN;
         const matchedOpt = seriesOptions.find(
           (opt) =>
             String(opt.value) === String(currentValue) ||
-            String(opt.value) === normalizedCurr
+            String(opt.value) === normalizedCurr ||
+            (key === 'resistance' &&
+              Number.isFinite(currentOhms) &&
+              Math.abs(parseResistanceOhms(opt.value) - currentOhms) < Math.max(1e-9, currentOhms * 1e-9))
         );
         const selectValue = matchedOpt ? String(matchedOpt.value) : String(currentValue ?? '');
         const hasMatch = Boolean(matchedOpt);
@@ -955,7 +962,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               id={`prop-${key}`}
               value={selectValue}
               onChange={(e) => handleChange(e.target.value)}
-              className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-7 py-1.5 text-xs outline-none focus:border-cyan-500/50 font-mono cursor-pointer appearance-none"
+              className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 pr-7 py-1.5 text-xs outline-none focus:border-cyan-500/50 font-mono tabular-nums cursor-pointer appearance-none"
             >
               {!hasMatch && currentValue !== undefined && currentValue !== '' && (
                 <option value={String(currentValue)} className="bg-[#0f1319]">
@@ -964,7 +971,9 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               )}
               {seriesOptions.map((opt) => (
                 <option key={opt.value} value={opt.value} className="bg-[#0f1319]">
-                  {opt.label}
+                  {key === 'resistance'
+                    ? formatResistance(parseResistanceOhms(opt.value))
+                    : opt.label}
                 </option>
               ))}
             </select>
@@ -1119,6 +1128,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         'sortOrder',
         'partNumber',
         'isCustomIc',
+        'isOfficial',
         'customIcId',
         'customIcVersion',
         'customIcAuthor',

@@ -94,6 +94,21 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
     ...baseViolations,
   ];
   const labelMap = React.useMemo(() => buildComponentLabelMap(components), [components]);
+  const getPinDisplayName = (pinName: string): string => {
+    if (!pinName.toLowerCase().startsWith('wire')) return pinName;
+    const wire = wires.find((candidate: any) => candidate.id === pinName);
+    if (!wire) return 'Wire';
+    const formatEndpoint = (componentId: string, pin: string) => {
+      const comp = components.find((candidate: any) => candidate.id === componentId);
+      const reference =
+        labelMap.get(componentId)?.reference ||
+        comp?.name ||
+        comp?.definitionId ||
+        'Part';
+      return `${reference}.${pin}`;
+    };
+    return `${formatEndpoint(wire.from, wire.fromPin)} ↔ ${formatEndpoint(wire.to, wire.toPin)}`;
+  };
 
   const hasMcuComponent = components.some((c: any) => {
     const id = String(c.definitionId || '').toLowerCase();
@@ -316,7 +331,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                             {v.pinName && (
                               <div>
                                 <span className="text-slate-500">Pin:</span>{' '}
-                                <span className="text-cyan-300">{v.pinName}</span>
+                                <span className="text-cyan-300">{getPinDisplayName(v.pinName)}</span>
                               </div>
                             )}
                             {v.netId && (

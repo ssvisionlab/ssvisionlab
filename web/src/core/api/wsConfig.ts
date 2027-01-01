@@ -118,6 +118,12 @@ export function appendProjectIdToWsUrl(wsUrl: string, projectId?: string | null)
   }
 }
 
+export function authenticatedWebSocketProtocols(idToken: string): string[] {
+  const token = idToken.trim();
+  if (!token) throw new Error('Firebase ID token is required for WebSocket authentication.');
+  return ['ek-auth', token];
+}
+
 export interface ResolveBackendWsUrlParams {
   explicitUrl?: string | null;
   envUrl?: string | null;

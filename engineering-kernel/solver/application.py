@@ -30,10 +30,12 @@ def solve_thevenin(components, port_a, port_b="0", freq_hz=0.0):
         return tr
 
     zth = gc(tr["nodeVoltages"][str(port_a)]) - gc(tr["nodeVoltages"][str(port_b)])
-    in_sc = vth / zth if abs(zth) > 1e-12 else 0.0j
+    in_sc = vth / zth if abs(zth) > 1e-12 else None
     p_max = (abs(vth) ** 2) / (4.0 * zth.real) if zth.real > 1e-12 else None
 
     def fmt(v):
+        if v is None:
+            return None
         if freq_hz == 0.0:
             return round(float(v.real), 6)
         return {"real": round(v.real, 6), "imag": round(v.imag, 6), "mag": round(abs(v), 6), "deg": round(math.degrees(cmath.phase(v)), 3)}
@@ -52,7 +54,7 @@ def solve_thevenin(components, port_a, port_b="0", freq_hz=0.0):
             f"2. Zero independent sources & inject 1 A test source ({port_b} → {port_a}): Z_th = {fmt_si(fmt(zth), 'Ω')}"
             + (" (0 Ω because port sits directly across an ideal voltage source — try a load/divider node like N002 or N003)" if abs(zth) <= 1e-9 else ""),
             f"3. Norton equivalent current: I_N = V_th / Z_th = "
-            + (f"{fmt_si(fmt(in_sc), 'A')}" if abs(zth) > 1e-12 else "∞ (ideal voltage source short)"),
+            + (f"{fmt_si(fmt(in_sc), 'A')}" if abs(zth) > 1e-12 else "undefined (∞ for an ideal voltage source short)"),
             f"4. Maximum power transfer: P_max = "
             + (f"{fmt_si(p_max, 'W')} at Z_load = {fmt_si(fmt(zth.conjugate()) if freq_hz > 0 else round(float(zth.real), 6), 'Ω')}" if p_max is not None else "N/A (Z_th = 0 Ω)"),
         ],
@@ -86,31 +88,66 @@ def solve_superposition(components, freq_hz=0.0):
     }
 
 
-def solve_logic(gates, inputs):
-    vals = {k: int(v) for k, v in inputs.items()}
+def solve_logic(gates, inputs, include_truth_table=False):
     ops = {
         "AND": lambda x: int(all(x)), "OR": lambda x: int(any(x)),
         "NOT": lambda x: int(not x[0]), "NAND": lambda x: int(not all(x)),
         "NOR": lambda x: int(not any(x)), "XOR": lambda x: int(sum(x) % 2),
-        "XNOR": lambda x: int((sum(x) + 1) % 2),
+        "XNOR": lambda x: int((sum(x) + 1) % 2), "BUFFER": lambda x: int(bool(x[0])),
+        "BUF": lambda x: int(bool(x[0])),
     }
-    rem, steps = list(gates), []
-    for _ in range(len(gates) + 1):
-        if not rem:
-            break
-        progressed, nrem = False, []
-        for g in rem:
-            if all(i in vals for i in g["in"]):
-                out = ops[g["type"].upper()]([vals[i] for i in g["in"]])
-                vals[g["id"]] = out
-                steps.append(f"{g['id']} = {g['type']}({', '.join(f'{k}={vals[k]}' for k in g['in'])}) = {out}")
-                progressed = True
-            else:
-                nrem.append(g)
-        rem = nrem
-        if not progressed:
-            return {"valid": False, "error": "Unresolved gate dependency or combinational loop."}
-    return {"valid": True, "values": vals, "steps": steps}
+
+    def evaluate(input_values, collect_steps=False):
+        vals = {k: int(v) for k, v in input_values.items()}
+        rem, steps = list(gates), []
+        for _ in range(len(gates) + 1):
+            if not rem:
+                break
+            progressed, nrem = False, []
+            for g in rem:
+                gate_type = str(g.get("type", "")).upper()
+                if gate_type not in ops:
+                    return None, steps, f"Unsupported logic gate type: {gate_type or '(empty)'}."
+                gate_inputs = g.get("in", [])
+                if not isinstance(gate_inputs, list) or not gate_inputs:
+                    return None, steps, f"Gate {g.get('id', '(unnamed)')} has no input pins."
+                if gate_type == "NOT" and len(gate_inputs) != 1:
+                    return None, steps, f"NOT gate {g.get('id', '(unnamed)')} must have exactly one input."
+                if all(i in vals for i in gate_inputs):
+                    out = ops[gate_type]([vals[i] for i in gate_inputs])
+                    vals[g["id"]] = out
+                    if collect_steps:
+                        steps.append(f"{g['id']} = {gate_type}({', '.join(f'{k}={vals[k]}' for k in gate_inputs)}) = {out}")
+                    progressed = True
+                else:
+                    nrem.append(g)
+            rem = nrem
+            if not progressed:
+                return None, steps, "Unresolved gate dependency or combinational loop."
+        return vals, steps, None
+
+    if not isinstance(inputs, dict):
+        return {"valid": False, "error": "Logic inputs must be an object."}
+    vals, steps, error = evaluate(inputs, collect_steps=True)
+    if error:
+        return {"valid": False, "error": error}
+    out = {"valid": True, "values": vals, "steps": steps}
+    if include_truth_table:
+        input_names = sorted(inputs)
+        if len(input_names) > 8:
+            return {"valid": False, "error": "Truth tables support at most 8 primary inputs."}
+        rows = []
+        for bits in range(1 << len(input_names)):
+            row_inputs = {name: (bits >> (len(input_names) - idx - 1)) & 1 for idx, name in enumerate(input_names)}
+            row_values, _, row_error = evaluate(row_inputs)
+            if row_error:
+                return {"valid": False, "error": row_error}
+            rows.append({
+                "inputs": row_inputs,
+                "outputs": {gate["id"]: row_values[gate["id"]] for gate in gates},
+            })
+        out["truth_table"] = rows
+    return out
 
 
 def build_storyboard(analysis, out, gates=None, inputs=None):
@@ -161,6 +198,7 @@ def build_storyboard(analysis, out, gates=None, inputs=None):
         vth = out.get("v_th", 0.0)
         zth = out.get("z_th", 0.0)
         i_n = out.get("i_norton", 0.0)
+        i_n_text = "undefined (ideal short)" if i_n is None else fmt_si(i_n, "A")
         p_max = out.get("p_max_w")
         z_load = out.get("z_load_mpt")
         scenes.append({
@@ -198,17 +236,17 @@ def build_storyboard(analysis, out, gates=None, inputs=None):
                 else "An ideal voltage source has zero pipe resistance, so it acts like an unstoppable pressure rail."
             ),
             "student_caption": (
-                f"Norton current I_N = V_th / Z_th = {fmt_si(i_n, 'A')}. Max power transfer occurs at Z_load = {fmt_si(z_load, 'Ω')} with P_max = {fmt_si(p_max, 'W')}."
+                f"Norton current I_N = V_th / Z_th = {i_n_text}. Max power transfer occurs at Z_load = {fmt_si(z_load, 'Ω')} with P_max = {fmt_si(p_max, 'W')}."
                 if p_max is not None
                 else f"Z_th = 0 Ω (port sits across an ideal source), so MPT is undefined."
             ),
             "pro_caption": (
-                f"I_N = {fmt_si(i_n, 'A')}, Z_load(MPT) = {fmt_si(z_load, 'Ω')}, P_max = {fmt_si(p_max, 'W')}."
+                f"I_N = {i_n_text}, Z_load(MPT) = {fmt_si(z_load, 'Ω')}, P_max = {fmt_si(p_max, 'W')}."
                 if p_max is not None
                 else "Degenerate Z_th = 0 Ω port: ideal source short prevents finite MPT."
             ),
             "equation_tokens": [
-                {"label": "Norton", "symbol": "V_th / Z_th", "value": fmt_si(i_n, "A"), "result": fmt_si(i_n, "A"), "target_id": pa},
+                {"label": "Norton", "symbol": "V_th / Z_th", "value": i_n_text, "result": i_n_text, "target_id": pa},
                 *([{"label": "MPT", "symbol": "|V_th|² / 4R_th", "value": fmt_si(p_max, "W"), "result": fmt_si(p_max, "W"), "target_id": pb}] if p_max is not None else []),
             ],
         })
@@ -343,7 +381,7 @@ def main():
     if analysis == "logic":
         gates = payload.get("gates", [])
         inputs = payload.get("inputs", {})
-        out = solve_logic(gates, inputs)
+        out = solve_logic(gates, inputs, include_truth_table=bool(payload.get("truth_table")))
         out["diagnostics"] = []
         out["storyboard"] = build_storyboard("logic", out, gates=gates, inputs=inputs)
         print(json.dumps(out))

@@ -2212,11 +2212,11 @@ export const SEVEN_SEGMENT_PHYSICAL_PINS: readonly SevenSegmentPhysicalPin[] = [
   { pinNumber: 3, signal: 'COM', side: 'bottom', x: 0, leadStartY: 50, leadEndY: 40, numY: 59, labelY: 31 },
   { pinNumber: 4, signal: 'c', side: 'bottom', x: 25, leadStartY: 50, leadEndY: 40, numY: 59, labelY: 31 },
   { pinNumber: 5, signal: 'dp', side: 'bottom', x: 50, leadStartY: 50, leadEndY: 40, numY: 59, labelY: 31 },
-  { pinNumber: 6, signal: 'b', side: 'top', x: 50, leadStartY: -50, leadEndY: -40, numY: -54, labelY: -31 },
-  { pinNumber: 7, signal: 'a', side: 'top', x: 25, leadStartY: -50, leadEndY: -40, numY: -54, labelY: -31 },
-  { pinNumber: 8, signal: 'COM', side: 'top', x: 0, leadStartY: -50, leadEndY: -40, numY: -54, labelY: -31 },
-  { pinNumber: 9, signal: 'f', side: 'top', x: -25, leadStartY: -50, leadEndY: -40, numY: -54, labelY: -31 },
-  { pinNumber: 10, signal: 'g', side: 'top', x: -50, leadStartY: -50, leadEndY: -40, numY: -54, labelY: -31 },
+  { pinNumber: 6, signal: 'b', side: 'top', x: 50, leadStartY: -50, leadEndY: -40, numY: -60, labelY: -31 },
+  { pinNumber: 7, signal: 'a', side: 'top', x: 25, leadStartY: -50, leadEndY: -40, numY: -60, labelY: -31 },
+  { pinNumber: 8, signal: 'COM', side: 'top', x: 0, leadStartY: -50, leadEndY: -40, numY: -60, labelY: -31 },
+  { pinNumber: 9, signal: 'f', side: 'top', x: -25, leadStartY: -50, leadEndY: -40, numY: -60, labelY: -31 },
+  { pinNumber: 10, signal: 'g', side: 'top', x: -50, leadStartY: -50, leadEndY: -40, numY: -60, labelY: -31 },
 ];
 
 export function buildSevenSegmentPhysicalPins(

@@ -1,3 +1,4 @@
+from common import _fault
 from devices.base import _props, node, prop_float
 
 
@@ -12,9 +13,27 @@ class BjtDevice:
         cid = str(component.get("id", "device"))
         kind = str(component.get("type", "")).lower()
         props = _props(component)
+        fault = _fault(component)
         is_pnp = kind == "bjt_pnp_model"
         base, collector, emitter = node(component, "base"), node(component, "collector"), node(component, "emitter")
-        if props.get("broken") or state == "off":
+        if props.get("broken") or fault in ("open", "dead", "broken"):
+            return [
+                {"id": f"{cid}__BE_OFF", "type": "R", "n1": base, "n2": emitter, "value": 1e12},
+                {"id": f"{cid}__CE_OFF", "type": "R", "n1": collector, "n2": emitter, "value": 1e12},
+                {"id": f"{cid}__BC_OFF", "type": "R", "n1": base, "n2": collector, "value": 1e12},
+            ]
+        if fault == "be_open":
+            return [
+                {"id": f"{cid}__BE_OFF", "type": "R", "n1": base, "n2": emitter, "value": 1e12},
+                {"id": f"{cid}__CE_OFF", "type": "R", "n1": collector, "n2": emitter, "value": 1e12},
+            ]
+        if fault == "be_short":
+            return [{"id": f"{cid}__BE_SHORT", "type": "R", "n1": base, "n2": emitter, "value": 0.05}]
+        if fault == "bc_short":
+            return [{"id": f"{cid}__BC_SHORT", "type": "R", "n1": base, "n2": collector, "value": 0.05}]
+        if fault == "ce_short":
+            return [{"id": f"{cid}__CE_SHORT", "type": "R", "n1": collector, "n2": emitter, "value": 0.05}]
+        if state == "off":
             return [
                 {"id": f"{cid}__BE_OFF", "type": "R", "n1": base, "n2": emitter, "value": 1e12},
                 {"id": f"{cid}__CE_OFF", "type": "R", "n1": collector, "n2": emitter, "value": 1e12},
@@ -79,7 +98,9 @@ class BjtDevice:
     def update_state(component, iter_state, committed_state, node_voltages, branches, ctx):
         state = iter_state
         kind = str(component.get("type", "")).lower()
-        if _props(component).get("broken"):
+        if _props(component).get("broken") or _fault(component) in (
+            "open", "dead", "broken", "be_open", "be_short", "bc_short", "ce_short",
+        ):
             return "off"
         is_pnp = kind == "bjt_pnp_model"
         base, collector, emitter = node(component, "base"), node(component, "collector"), node(component, "emitter")

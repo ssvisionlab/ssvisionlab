@@ -18,6 +18,11 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import type { SolveValue } from '../../core/kernel/EngineeringAPI';
+import {
+  computeCircuitDesignSignature,
+  verifyCircuitDesign,
+} from '../../electronics/electrical/circuitVerification';
+import type { SimulationDiagnostic } from '../../core/api/simulateClient';
 import type { ExplainLevel } from './circuitExplainEngine';
 import {
   closeDerivationSession,
@@ -47,6 +52,19 @@ const SPEEDS: readonly PlaybackSpeed[] = [0.5, 1, 2];
 
 export function useDerivationSession(workspace?: any): DerivationSessionState {
   const [snap, setSnap] = useState<DerivationSessionState>(() => getDerivationState());
+  const designSignature = workspace
+    ? computeCircuitDesignSignature(
+        workspace.componentManager?.getAllComponents?.() || [],
+        workspace.wireManager?.getWires?.() || []
+      )
+    : '';
+  const isStale = Boolean(
+    snap.isOpen &&
+    workspace &&
+    snap.workspace === workspace &&
+    snap.designSignature &&
+    snap.designSignature !== designSignature
+  );
 
   useEffect(() => {
     setSnap(getDerivationState());
@@ -55,6 +73,11 @@ export function useDerivationSession(workspace?: any): DerivationSessionState {
     });
   }, []);
 
+  useEffect(() => {
+    if (isStale) closeDerivationSession();
+  }, [isStale]);
+
+  if (isStale) return { ...snap, isOpen: false };
   if (!snap.isOpen || !snap.result || snap.scenes.length === 0) {
     return snap;
   }
@@ -121,7 +144,7 @@ const ColorCodedEquation: React.FC<{ equation: string }> = ({ equation }) => {
 export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom' | 'side' }> = ({ workspace, dock = 'bottom' }) => {
   const isSideDock = dock === 'side';
   const session = useDerivationSession(workspace);
-  const lab = useLabInstruments();
+  const lab = useLabInstruments(workspace);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
   const [isMuted, setIsMuted] = useState(true);
@@ -132,7 +155,28 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom'
   const safeIdx = Math.min(session.activeIndex, Math.max(0, scenes.length - 1));
   const activeScene = scenes[safeIdx];
   const hasDerivation = Boolean(session.isOpen && activeScene);
-  const diagnostics = lab.lastResponse?.diagnostics || [];
+  const simulationDiagnostics = lab.lastResponse?.diagnostics || [];
+  const components = workspace?.componentManager?.getAllComponents?.() || [];
+  const wires = workspace?.wireManager?.getWires?.() || [];
+  const designSignature = workspace ? computeCircuitDesignSignature(components, wires) : '';
+  const designDiagnostics = useMemo<SimulationDiagnostic[]>(
+    () => workspace
+      ? verifyCircuitDesign(components, wires).violations.map((violation) => ({
+        id: violation.id,
+        code: violation.ruleId.includes('short')
+          ? 'short_circuit'
+          : violation.ruleId.includes('overcurrent')
+            ? 'overcurrent'
+            : violation.ruleId,
+        severity: violation.severity.toLowerCase() as SimulationDiagnostic['severity'],
+        message: violation.description,
+        ...(violation.componentId ? { componentId: violation.componentId } : {}),
+        ...(violation.pinName?.startsWith('wire_') ? { wireId: violation.pinName } : {}),
+      }))
+      : [],
+    [workspace, designSignature]
+  );
+  const diagnostics = simulationDiagnostics.length > 0 ? simulationDiagnostics : designDiagnostics;
   const errCount = diagnostics.filter((d) => d.severity === 'error').length;
   const warnCount = diagnostics.length - errCount;
 
@@ -445,7 +489,7 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom'
       {/* Equation + Plain-English Caption */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 items-center">
         <div className="lg:col-span-5 min-w-0">
-          <ColorCodedEquation equation={formatSceneEquation(activeScene)} />
+          <ColorCodedEquation equation={formatSceneEquation(activeScene, workspace)} />
         </div>
         <div className="lg:col-span-7 text-[11.5px] text-slate-300 leading-snug line-clamp-2 min-w-0">
           {activeCaption}
@@ -666,7 +710,7 @@ export const DerivationParametersPanel: React.FC<{ workspace?: any }> = ({ works
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="font-mono text-[10px] text-sky-300 truncate">
-                      {formatSceneEquation(sc)}
+                      {formatSceneEquation(sc, workspace)}
                     </div>
                     <div className="text-[10px] opacity-80 truncate">
                       {sc.highlight_ids?.join(', ') || `Step ${idx + 1}`}

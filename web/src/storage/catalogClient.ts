@@ -1,5 +1,4 @@
 import { resolveApiBaseUrl, readEnvApiUrl } from '../core/api/apiConfig';
-import { getFirebaseIdToken } from '../core/services/firebase';
 import { getClientIdentityHeaders } from './deviceSync';
 import type { ComponentRegistry } from '../electronics/component/ComponentRegistry';
 import {
@@ -727,13 +726,12 @@ function getDefaultCatalogEndpointUrl(explicitBaseUrl?: string): string {
 export interface LoadCatalogOptions {
   fetcher?: typeof fetch;
   apiBaseUrl?: string;
-  getAuthToken?: () => Promise<string | null | undefined>;
 }
 
 /**
  * Loads the dynamic IC catalog on boot:
  * 1. Hydrates cached lightweight shells (`id`, `displayName`, `category`, `renderType`, `ports`) from IndexedDB immediately.
- * 2. Sends `GET /api/catalog` with Firebase Bearer auth and `If-None-Match` if an ETag is cached.
+ * 2. Sends the public `GET /api/catalog` endpoint with `If-None-Match` if an ETag is cached.
  * 3. Updates IndexedDB + ComponentRegistry on 200 OK, keeps cache on 304 Not Modified, or enters
  *    clean `"offline"` state when backend is unreachable with empty cache (never falls back to hardcoded ICs).
  */
@@ -805,36 +803,10 @@ export async function loadCatalogWithCache(
         headers['If-None-Match'] = cachedEtag;
       }
 
-      const resolveToken = async (): Promise<string | null> => {
-        if (options.getAuthToken) {
-          return (await options.getAuthToken()) || null;
-        }
-        if (!options.fetcher) {
-          return await getFirebaseIdToken();
-        }
-        return null;
-      };
-
-      const token = await resolveToken();
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-
-      let response = await fetcher(url, {
+      const response = await fetcher(url, {
         method: 'GET',
         headers,
       });
-
-      if (response.status === 401 && (!options.fetcher || options.getAuthToken)) {
-        const refreshedToken = await resolveToken();
-        if (refreshedToken) {
-          headers['Authorization'] = `Bearer ${refreshedToken}`;
-          response = await fetcher(url, {
-            method: 'GET',
-            headers,
-          });
-        }
-      }
 
       if (response.status === 304) {
         return setCatalogState({

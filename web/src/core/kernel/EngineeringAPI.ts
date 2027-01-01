@@ -148,6 +148,7 @@ export interface SolveCircuitPayload {
   include_real_world?: boolean;
   gates?: LogicGateInput[];
   inputs?: Record<string, number>;
+  truth_table?: boolean;
 }
 
 export interface SolveMnaResult {
@@ -195,7 +196,7 @@ export interface SolveCircuitResponse extends SolveMnaResult {
   port?: [string, string];
   v_th?: SolveValue;
   z_th?: SolveValue;
-  i_norton?: SolveValue;
+  i_norton?: SolveValue | null;
   z_load_mpt?: SolveValue;
   p_max_w?: number | null;
   // Superposition mode
@@ -207,6 +208,10 @@ export interface SolveCircuitResponse extends SolveMnaResult {
   total?: SolveMnaResult;
   // Digital Logic mode
   values?: Record<string, number>;
+  truth_table?: Array<{
+    inputs: Record<string, number>;
+    outputs: Record<string, number>;
+  }>;
   // Shared derivations
   steps?: string[];
   // Deterministic Equation Storyboard Player scenes

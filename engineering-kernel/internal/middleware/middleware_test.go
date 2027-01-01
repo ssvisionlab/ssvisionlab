@@ -34,6 +34,9 @@ func TestFirebaseAuthenticationRequiresAndVerifiesBearerToken(t *testing.T) {
 	router.GET("/api/v1/project/list", func(c *gin.Context) {
 		c.String(http.StatusOK, FirebaseUID(c))
 	})
+	router.POST("/api/simulate", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
 
 	unauthenticated := httptest.NewRecorder()
 	router.ServeHTTP(unauthenticated, httptest.NewRequest(http.MethodGet, "/api/v1/project/list", nil))
@@ -45,6 +48,10 @@ func TestFirebaseAuthenticationRequiresAndVerifiesBearerToken(t *testing.T) {
 	router.ServeHTTP(verified, authenticated)
 	require.Equal(t, http.StatusOK, verified.Code)
 	require.Equal(t, "user-123", verified.Body.String())
+
+	simulation := httptest.NewRecorder()
+	router.ServeHTTP(simulation, httptest.NewRequest(http.MethodPost, "/api/simulate", nil))
+	require.Equal(t, http.StatusUnauthorized, simulation.Code)
 }
 
 func TestFirebaseAuthenticationRejectsInvalidToken(t *testing.T) {
@@ -58,6 +65,23 @@ func TestFirebaseAuthenticationRejectsInvalidToken(t *testing.T) {
 	res := httptest.NewRecorder()
 	router.ServeHTTP(res, req)
 	require.Equal(t, http.StatusUnauthorized, res.Code)
+}
+
+func TestFirebaseAuthenticationAllowsExpiredTokenOnPublicCatalogReads(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(FirebaseAuthentication(testFirebaseVerifier{err: errors.New("expired")}))
+	router.GET("/api/catalog/:id/internals", func(c *gin.Context) {
+		require.Empty(t, FirebaseUID(c))
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/catalog/sn74hc04/internals", nil)
+	req.Header.Set("Authorization", "Bearer expired-token")
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+
+	require.Equal(t, http.StatusOK, res.Code)
 }
 
 func TestFirebaseAuthenticationReadsWebSocketSubprotocolToken(t *testing.T) {

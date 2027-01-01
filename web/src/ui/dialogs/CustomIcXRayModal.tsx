@@ -47,7 +47,9 @@ import { resolveCustomIcSnapshot, ResolveCustomIcFn } from '../../electronics/cu
 import {
   computeXRayDepthLayerLabel,
   expandXRayCircuitAtDepth,
+  isMosfetDefinitionId,
   isPmosDefinitionId,
+  isTransistorDefinitionId,
   resolveMosfetPinLocalPosition,
 } from '../../electronics/customIc/xrayExpansion';
 import {
@@ -68,6 +70,10 @@ import {
   type Rect2D,
 } from '../../editor/workspace/wireRouter';
 import { ComponentRegistry } from '../../electronics/component/ComponentRegistry';
+import {
+  resolveXRayPortEndpointLocal,
+  resolveXRayPortSide,
+} from '../../electronics/customIc/xrayPortLayout';
 
 export {
   XRAY_MIN_ZOOM,
@@ -94,13 +100,6 @@ function rotateLocalPoint(pt: { x: number; y: number }, deg: number): { x: numbe
     x: Math.round((pt.x * cos - pt.y * sin) * 100) / 100,
     y: Math.round((pt.x * sin + pt.y * cos) * 100) / 100,
   };
-}
-
-function isOutputSidePortComp(comp: any): boolean {
-  if (!isPortComponent(comp)) return false;
-  const dir = String(comp?.properties?.direction || comp?.metadata?.direction || '').toUpperCase();
-  const side = String(comp?.properties?.side || comp?.metadata?.side || '').toLowerCase();
-  return dir === 'OUT' || dir === 'OUTPUT' || side === 'right';
 }
 
 type XRayGateKind =
@@ -491,10 +490,7 @@ function resolveXRayPinWorldPos(
 
   const gateKind = resolveXRaySingleGateKind(comp, registry);
   if (defLower === 'port') {
-    if (rot === 0 && isOutputSidePortComp(comp)) {
-      return { x: cx - 40, y: cy };
-    }
-    local = { x: 40, y: 0 };
+    local = resolveXRayPortEndpointLocal(resolveXRayPortSide(comp));
   } else if (
     gateKind === 'xor' ||
     gateKind === 'xnor' ||
@@ -666,9 +662,16 @@ function collectXRayRoutingGeometry(
     }
 
     if (defLower === 'port') {
-      if (rot === 0 && isOutputSidePortComp(comp)) {
-        obstacles.push(toWorldRect(cx, cy, 0, -8, -9, 30, 18));
-        addPin(cx, cy, 0, { x: -40, y: 0 }, { x: -8, y: 0 }, { x: -1, y: 0 });
+      const side = resolveXRayPortSide(comp);
+      if (side === 'right') {
+        obstacles.push(toWorldRect(cx, cy, rot, -8, -9, 30, 18));
+        addPin(cx, cy, rot, { x: -40, y: 0 }, { x: -8, y: 0 }, { x: -1, y: 0 });
+      } else if (side === 'top') {
+        obstacles.push(toWorldRect(cx, cy, rot, -9, -22, 18, 30));
+        addPin(cx, cy, rot, { x: 0, y: 40 }, { x: 0, y: 8 }, { x: 0, y: 1 });
+      } else if (side === 'bottom') {
+        obstacles.push(toWorldRect(cx, cy, rot, -9, -8, 18, 30));
+        addPin(cx, cy, rot, { x: 0, y: -40 }, { x: 0, y: -8 }, { x: 0, y: -1 });
       } else {
         obstacles.push(toWorldRect(cx, cy, rot, -22, -9, 30, 18));
         addPin(cx, cy, rot, { x: 40, y: 0 }, { x: 8, y: 0 }, { x: 1, y: 0 });
@@ -816,7 +819,8 @@ function renderXRaySymbolArtwork(
 
   if (defLower === 'port') {
     const rot = Number(comp?.transform?.rotation ?? 0);
-    const outRight = rot === 0 && isOutputSidePortComp(comp);
+    const portSide = resolveXRayPortSide(comp);
+    const outRight = portSide === 'right';
     const fontSize = portLabel.length >= 6 ? 7 : 8.5;
     if (outRight) {
       return (
@@ -832,6 +836,41 @@ function renderXRaySymbolArtwork(
           <text
             x={5}
             y={0}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={fontSize}
+            fontWeight="700"
+            fontFamily={SCHEMATIC_THEME.labels.valueFontFamily}
+            fill={SCHEMATIC_THEME.colors.accent}
+          >
+            {portLabel.slice(0, 7)}
+          </text>
+        </g>
+      );
+    }
+    if (portSide === 'top' || portSide === 'bottom') {
+      const top = portSide === 'top';
+      return (
+        <g>
+          <line
+            x1={0}
+            y1={top ? 8 : -40}
+            x2={0}
+            y2={top ? 40 : -8}
+            stroke={stroke}
+            strokeWidth={sw}
+            strokeLinecap="round"
+          />
+          <polygon
+            points={top ? '-9,-22 9,-22 9,0 0,8 -9,0' : '-9,22 9,22 9,0 0,-8 -9,0'}
+            fill="#0C2938"
+            stroke={SCHEMATIC_THEME.colors.accent}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+          <text
+            x={0}
+            y={top ? -10 : 10}
             textAnchor="middle"
             dominantBaseline="central"
             fontSize={fontSize}
@@ -1451,6 +1490,23 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
     return map;
   }, [internalComps]);
 
+  const transistorDesignators = useMemo(() => {
+    let mosfetIndex = 0;
+    let bjtIndex = 0;
+    const refs = new Map<string, string>();
+    for (const comp of internalComps) {
+      const defId = String(comp.definitionId || '').toLowerCase();
+      const isMosfet = isMosfetDefinitionId(defId);
+      if (!isMosfet && !isTransistorDefinitionId(defId)) continue;
+      const explicitRef = [comp.properties?.reference, comp.properties?.designator, comp.name]
+        .map((value) => String(value || '').trim())
+        .find((value) => isMosfet ? /^M\d+$/i.test(value) : /^Q\d+$/i.test(value));
+      const fallbackRef = isMosfet ? `M${++mosfetIndex}` : `Q${++bjtIndex}`;
+      refs.set(comp.id, explicitRef?.toUpperCase() || fallbackRef);
+    }
+    return refs;
+  }, [internalComps]);
+
   const containerFrames = useMemo(() => {
     if (expansionDepth <= 1) return [];
     const groupMap = new Map<string, any[]>();
@@ -1640,7 +1696,12 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
             findCatalogIcInfo(comp.componentId || '') ||
             findCatalogIcInfo(comp.definitionId || '') ||
             findCatalogIcInfo(nestedTitle);
+          const definitionLower = String(comp.definitionId || '').toLowerCase();
+          const isNe555Alias =
+            ['ne555', 'ne555_timer', 'ne555_precision_timer', '555_timer', 'timer_555'].includes(definitionLower) ||
+            String(comp.properties?.icPartNumber || '').trim().toLowerCase() === 'ne555';
           const idCandidates = [
+            ...(isNe555Alias ? ['timer_555'] : []),
             regDef?.id,
             comp.icId,
             comp.componentId,
@@ -1938,6 +1999,13 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
           </div>
         </div>
 
+        <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-1.5 border-b border-[#1d2840] bg-[#080d18] text-[10px] text-slate-400">
+          <span>Depth {expansionDepth}: {depthLayerLabel}</span>
+          {expansionDepth < 3 && (
+            <span>Double-click to expand all</span>
+          )}
+        </div>
+
         {/* Docked Loading / Error / Locked Notice Bar (never overlaps schematic) */}
         {drillingLabel && (
           <div className="shrink-0 px-4 py-2 border-b border-sky-500/30 bg-[#0b1526] flex items-center justify-center gap-2 text-xs text-sky-200">
@@ -2178,10 +2246,13 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
               const isPmos = defLower.includes('p_mosfet') || defLower === 'pmos';
               const isNmos = defLower.includes('n_mosfet') || defLower === 'nmos';
               const mosfetShort = isPmos ? 'PMOS' : isNmos ? 'NMOS' : '';
+              const transistorDesignator = transistorDesignators.get(c.id) || '';
               const topCaptionText = compGateKind
                 ? XRAY_GATE_DISPLAY_LABELS[compGateKind]
                 : mosfetShort
-                  ? (nestedDesignator ? `${nestedDesignator} · ${mosfetShort}` : mosfetShort)
+                  ? `${transistorDesignator} · ${mosfetShort}`
+                  : transistorDesignator
+                    ? `${transistorDesignator} · ${shortLabel}`
                   : isTitleInsideBox
                     ? nestedDesignator
                     : shortLabel.slice(0, 18);
@@ -2252,16 +2323,16 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
                       {`${formatVoltage(metric.voltageAcrossV)} · ${Math.abs(metric.currentMa).toFixed(1)}mA`}
                     </text>
                   )}
-                  {isDrillable && (
+                  {isDrillable && isLocked && (
                     <text
                       x={0}
                       y={topCaptionText ? labelY - 12 : labelY}
                       textAnchor="middle"
                       fontSize="8"
-                      fill={isLocked ? '#FBBF24' : SCHEMATIC_THEME.colors.accent}
+                      fill="#FBBF24"
                       style={SCHEMATIC_LABEL_HALO_STYLE}
                     >
-                      {isLocked ? 'Locked' : 'Double-click to expand all'}
+                      Locked
                     </text>
                   )}
                 </g>
@@ -2280,7 +2351,7 @@ export const CustomIcXRayModal: React.FC<CustomIcXRayModalProps> = ({
               {internalWires.length} wires
             </span>
           </div>
-          <span>Drag to pan · Scroll to zoom · Depth {stack.length}/{MAX_XRAY_DRILL_DEPTH}</span>
+          <span>Drag to pan · Scroll to zoom · Depth {expansionDepth}/{MAX_XRAY_DRILL_DEPTH}</span>
         </div>
       </div>
     </div>

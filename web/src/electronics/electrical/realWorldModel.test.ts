@@ -27,6 +27,7 @@ import {
   isInteractiveControlDefinitionId,
   isSwitchClosed,
   isSwitchDefinitionId,
+  normalizeDutyCyclePercent,
   toggleInteractiveComponent,
 } from './realWorldSpecs';
 import { buildLabPrimitiveDefinitions } from '../primitives/labPrimitives';
@@ -41,6 +42,16 @@ import {
   canRenderPhysicalOverride,
   resolveSevenSegmentStates,
 } from '../../core/services/render/physicalComponentSvg';
+import { StandardsManager } from '../../core/standards/StandardsManager';
+
+describe('resistor series expansion', () => {
+  it('normalizes generated values without floating-point artifacts', () => {
+    const values = StandardsManager.getInstance().getExpandedDecadicValues('E12');
+    assert.ok(values.some((entry) => entry.value === '220'));
+    assert.ok(values.some((entry) => entry.value === '820'));
+    assert.ok(values.every((entry) => !String(entry.value).includes('000000000000')));
+  });
+});
 
 describe('realWorldModel — Resistor Color Code Engine', () => {
   it('encodes 2.2k 5% as 4-band Red · Red · Red · Gold', () => {
@@ -49,6 +60,13 @@ describe('realWorldModel — Resistor Color Code Engine', () => {
     assert.deepEqual(enc.bandNames, ['red', 'red', 'red', 'gold']);
     assert.equal(enc.legend, 'Red · Red · Red · Gold');
     assert.equal(enc.bodyHex, '#D9C39E');
+  });
+
+  describe('duty-cycle normalization', () => {
+    it('accepts fractional and percentage duty-cycle inputs consistently', () => {
+      assert.equal(normalizeDutyCyclePercent(0.5), 50);
+      assert.equal(normalizeDutyCyclePercent(50), 50);
+    });
   });
 
   it('encodes 2.2k 1% as 5-band Red · Red · Black · Brown · Brown', () => {
@@ -183,6 +201,33 @@ describe('physicalComponentSvg — Shared Pin Coordinate Rendering', () => {
     };
     assert.equal(canRenderPhysicalOverride(gnd), false);
     assert.equal(buildPhysicalComponentSvg(gnd), null);
+  });
+
+  it('keeps the LM7805 TO-220 output pin distinct from ground in Physical mode', () => {
+    const regulator: any = {
+      id: 'U1',
+      definitionId: 'lm7805',
+      name: 'LM7805',
+      definition: {
+        categoryId: 'active',
+        metadata: {
+          physical: {
+            package: 'TO-220',
+            pinMap: [
+              { pin: 1, label: 'IN' },
+              { pin: 2, label: 'GND/ADJ' },
+              { pin: 3, label: 'GND/ADJ' },
+            ],
+          },
+        },
+        pins: [{ name: 'IN' }, { name: 'GND' }, { name: 'OUT' }],
+      },
+      pins: [{ name: 'IN' }, { name: 'GND' }, { name: 'OUT' }],
+      properties: { icPartNumber: 'LM7805' },
+    };
+    const svg = buildPhysicalComponentSvg(regulator) || '';
+    assert.ok(svg.includes('>OUT</text>'));
+    assert.equal(svg.includes('>GND/ADJ</text>'), false);
   });
 
   it('resolves standard 74xx logic gate part numbers, supports icPartNumber overrides, and stamps Physical DIP bodies with 9px pin labels', () => {

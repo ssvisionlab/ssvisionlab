@@ -5,6 +5,7 @@ from devices.base import (
     prop_float,
     source_with_output_resistance,
 )
+from common import _fault
 
 
 class OpAmpDevice:
@@ -20,9 +21,16 @@ class OpAmpDevice:
         cid = str(component.get("id", "device"))
         kind = str(component.get("type", "")).lower()
         props = _props(component)
+        fault = _fault(component)
         output = node(component, "out")
-        if props.get("broken") or state == "off" or (isinstance(state, dict) and state.get("mode") == "off"):
+        if props.get("broken") or fault in ("open", "dead", "broken", "missing_power") or state == "off" or (isinstance(state, dict) and state.get("mode") == "off"):
             return [{"id": f"{cid}__OFF", "type": "R", "n1": output, "n2": "0", "value": 1e12}]
+        if fault in ("stuck_high", "stuck_low"):
+            high_node = component.get("vcc_node")
+            target = _node_voltage(node_voltages, high_node) if fault == "stuck_high" and high_node else (
+                prop_float(component, ("v_max", "vMax", "v_high", "vHigh"), 5.0) if fault == "stuck_high" else 0.0
+            )
+            return source_with_output_resistance(cid, output, target, 0.05)
         rout = max(0.01, prop_float(component, ("outputResistance", "output_resistance", "rout"), 50.0))
         if kind == "opamp_model" and state == "linear":
             return [
@@ -53,7 +61,7 @@ class OpAmpDevice:
         def value(keys, default):
             return prop_float(component, keys, default)
 
-        if props.get("broken"):
+        if props.get("broken") or _fault(component) in ("open", "dead", "broken", "missing_power"):
             return "off"
         if kind == "opamp_model":
             pos = _node_voltage(node_voltages, node(component, "in_pos"))

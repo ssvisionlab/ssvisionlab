@@ -332,7 +332,7 @@ func populateOfficialMetadata(req *api.PublishCustomICRequest) {
 				{"pin": 5, "portId": "dp", "label": "dp", "role": "input"},
 				{"pin": 6, "portId": "b", "label": "b", "role": "input"},
 				{"pin": 7, "portId": "a", "label": "a", "role": "input"},
-				{"pin": 8, "portId": "COM", "label": "COM", "role": "power"},
+				{"pin": 8, "portId": "COM2", "label": "COM", "role": "power"},
 				{"pin": 9, "portId": "f", "label": "f", "role": "input"},
 				{"pin": 10, "portId": "g", "label": "g", "role": "input"},
 			},
@@ -394,81 +394,81 @@ func populateOfficialMetadata(req *api.PublishCustomICRequest) {
 
 func catalogSlugs() map[string]string {
 	return map[string]string{
-		"NOT Gate":                    "cmos_not",
-		"NAND Gate":                   "cmos_nand",
-		"NOR Gate":                    "cmos_nor",
-		"LM741 Op-Amp":                "lm741_opamp",
-		"AND Gate":                    "and_gate",
-		"OR Gate":                     "or_gate",
-		"XOR Gate":                    "xor_gate",
-		"XNOR Gate":                   "xnor_gate",
-		"Buffer Gate":                 "buffer_gate",
-		"Tri-State Buffer":            "tristate_buffer",
-		"SN74HC00 Quad NAND":          "sn74hc00",
-		"SN74HC02 Quad NOR":           "sn74hc02",
-		"SN74HC04 Hex Inverter":       "sn74hc04",
-		"SN74HC08 Quad AND":           "sn74hc08",
-		"SN74HC11 Triple 3-Input AND": "sn74hc11",
-		"SN74HC21 Dual 4-Input AND":   "sn74hc21",
-		"CD4081 Quad 2-Input AND":     "cd4081",
-		"CD4073 Triple 3-Input AND":   "cd4073",
+		"NOT Gate":                           "cmos_not",
+		"NAND Gate":                          "cmos_nand",
+		"NOR Gate":                           "cmos_nor",
+		"LM741 Op-Amp":                       "lm741_opamp",
+		"AND Gate":                           "and_gate",
+		"OR Gate":                            "or_gate",
+		"XOR Gate":                           "xor_gate",
+		"XNOR Gate":                          "xnor_gate",
+		"Buffer Gate":                        "buffer_gate",
+		"Tri-State Buffer":                   "tristate_buffer",
+		"SN74HC00 Quad NAND":                 "sn74hc00",
+		"SN74HC02 Quad NOR":                  "sn74hc02",
+		"SN74HC04 Hex Inverter":              "sn74hc04",
+		"SN74HC08 Quad AND":                  "sn74hc08",
+		"SN74HC11 Triple 3-Input AND":        "sn74hc11",
+		"SN74HC21 Dual 4-Input AND":          "sn74hc21",
+		"CD4081 Quad 2-Input AND":            "cd4081",
+		"CD4073 Triple 3-Input AND":          "cd4073",
 		"CD4082 Dual 4-Input AND":            "cd4082",
 		"CD4060 14-Stage Counter/Oscillator": "cd4060",
-		"SN74HC32 Quad OR":            "sn74hc32",
-		"SN74HC86 Quad XOR":           "sn74hc86",
-		"555 Timer":                   "timer_555",
-		"SR Latch (NOR)":              "sr_latch_nor",
-		"SR Latch (NAND)":             "sr_latch_nand",
-		"D Latch":                     "d_latch",
-		"Half Adder":                  "half_adder",
-		"Full Adder":                  "full_adder",
-		"2-to-4 Decoder":              "decoder_2to4",
-		"2:1 Multiplexer":             "mux_2to1",
-		"Voltage Divider (1:2)":       "voltage_divider_1_2",
-		"RC Low-Pass Filter":          "rc_low_pass_filter",
-		"7-Segment Display (CC)":      "seven_segment_cc",
-		"7-Segment Display (CA)":      "seven_segment_ca",
-		"Protected Logic Core (Demo)": "protected_logic_core_demo",
+		"SN74HC32 Quad OR":                   "sn74hc32",
+		"SN74HC86 Quad XOR":                  "sn74hc86",
+		"555 Timer":                          "timer_555",
+		"SR Latch (NOR)":                     "sr_latch_nor",
+		"SR Latch (NAND)":                    "sr_latch_nand",
+		"D Latch":                            "d_latch",
+		"Half Adder":                         "half_adder",
+		"Full Adder":                         "full_adder",
+		"2-to-4 Decoder":                     "decoder_2to4",
+		"2:1 Multiplexer":                    "mux_2to1",
+		"Voltage Divider (1:2)":              "voltage_divider_1_2",
+		"RC Low-Pass Filter":                 "rc_low_pass_filter",
+		"7-Segment Display (CC)":             "seven_segment_cc",
+		"7-Segment Display (CA)":             "seven_segment_ca",
+		"Protected Logic Core (Demo)":        "protected_logic_core_demo",
 	}
 }
 
 func catalogLevels() map[string]string {
 	return map[string]string{
-		"NOT Gate":                    "L1 (MOS)",
-		"NAND Gate":                   "L1 (MOS)",
-		"NOR Gate":                    "L1 (MOS)",
-		"LM741 Op-Amp":                "L1 (BJT)",
-		"AND Gate":                    "L2",
-		"OR Gate":                     "L2",
-		"XOR Gate":                    "L2",
-		"XNOR Gate":                   "L2",
-		"Buffer Gate":                 "L2",
-		"Tri-State Buffer":            "L2 (Tri-State)",
-		"SN74HC00 Quad NAND":          "L3 (DIP-14)",
-		"SN74HC02 Quad NOR":           "L3 (DIP-14)",
-		"SN74HC04 Hex Inverter":       "L3 (DIP-14)",
-		"SN74HC08 Quad AND":           "L3 (DIP-14)",
-		"SN74HC11 Triple 3-Input AND": "L3 (DIP-14)",
-		"SN74HC21 Dual 4-Input AND":   "L3 (DIP-14)",
-		"CD4081 Quad 2-Input AND":     "L3 (DIP-14)",
-		"CD4073 Triple 3-Input AND":   "L3 (DIP-14)",
+		"NOT Gate":                           "L1 (MOS)",
+		"NAND Gate":                          "L1 (MOS)",
+		"NOR Gate":                           "L1 (MOS)",
+		"LM741 Op-Amp":                       "L1 (BJT)",
+		"AND Gate":                           "L2",
+		"OR Gate":                            "L2",
+		"XOR Gate":                           "L2",
+		"XNOR Gate":                          "L2",
+		"Buffer Gate":                        "L2",
+		"Tri-State Buffer":                   "L2 (Tri-State)",
+		"SN74HC00 Quad NAND":                 "L3 (DIP-14)",
+		"SN74HC02 Quad NOR":                  "L3 (DIP-14)",
+		"SN74HC04 Hex Inverter":              "L3 (DIP-14)",
+		"SN74HC08 Quad AND":                  "L3 (DIP-14)",
+		"SN74HC11 Triple 3-Input AND":        "L3 (DIP-14)",
+		"SN74HC21 Dual 4-Input AND":          "L3 (DIP-14)",
+		"CD4081 Quad 2-Input AND":            "L3 (DIP-14)",
+		"CD4073 Triple 3-Input AND":          "L3 (DIP-14)",
 		"CD4082 Dual 4-Input AND":            "L3 (DIP-14)",
 		"CD4060 14-Stage Counter/Oscillator": "L3 (DIP-16)",
-		"SN74HC32 Quad OR":            "L3 (DIP-14)",
-		"SN74HC86 Quad XOR":           "L3 (DIP-14)",
-		"555 Timer":                   "L2 (Mixed)",
-		"SR Latch (NOR)":              "L3",
-		"SR Latch (NAND)":             "L3",
-		"D Latch":                     "L3",
-		"Half Adder":                  "L3",
-		"Full Adder":                  "L3",
-		"2-to-4 Decoder":              "L3",
-		"2:1 Multiplexer":             "L3",
-		"Voltage Divider (1:2)":       "L1 (Passive)",
-		"RC Low-Pass Filter":          "L1 (Passive)",
-		"7-Segment Display (CC)":      "L1 (LED)",
-		"7-Segment Display (CA)":      "L1 (LED)",
-		"Protected Logic Core (Demo)": "L3 (Locked)",
+		"SN74HC32 Quad OR":                   "L3 (DIP-14)",
+		"SN74HC86 Quad XOR":                  "L3 (DIP-14)",
+		"555 Timer":                          "L2 (Mixed)",
+		"SR Latch (NOR)":                     "L3",
+		"SR Latch (NAND)":                    "L3",
+		"D Latch":                            "L3",
+		"Half Adder":                         "L3",
+		"Full Adder":                         "L3",
+		"2-to-4 Decoder":                     "L3",
+		"2:1 Multiplexer":                    "L3",
+		"Voltage Divider (1:2)":              "L1 (Passive)",
+		"RC Low-Pass Filter":                 "L1 (Passive)",
+		"7-Segment Display (CC)":             "L1 (LED)",
+		"7-Segment Display (CA)":             "L1 (LED)",
+		"Protected Logic Core (Demo)":        "L3 (Locked)",
 	}
 }
 
@@ -493,7 +493,7 @@ func buildSevenSegmentIC(displayName, description string, commonCathode bool) ap
 		comSide = "top"
 		comY = 40
 	}
-	ports := make([]api.CustomICPort, 0, 9)
+	ports := make([]api.CustomICPort, 0, 10)
 	comps := make([]map[string]any, 0, 17)
 	wires := make([]map[string]any, 0, 16)
 	for i, s := range segs {
@@ -514,8 +514,19 @@ func buildSevenSegmentIC(displayName, description string, commonCathode bool) ap
 			)
 		}
 	}
-	ports = append(ports, api.CustomICPort{Name: "COM", Direction: "inout", Side: comSide, Order: 0})
+	com2Side := "top"
+	com2Y := 40
+	if comSide == "top" {
+		com2Side = "bottom"
+		com2Y = 400
+	}
+	ports = append(ports,
+		api.CustomICPort{Name: "COM", Direction: "inout", Side: comSide, Order: 0},
+		api.CustomICPort{Name: "COM2", Direction: "inout", Side: com2Side, Order: 0},
+	)
 	comps = append(comps, portComp("p_COM", "COM", "inout", comSide, 0, 400, comY))
+	comps = append(comps, portComp("p_COM2", "COM2", "inout", com2Side, 0, 400, com2Y))
+	wires = append(wires, wire("w_COM_to_COM2", "p_COM", "1", "p_COM2", "1", [][2]int{{400, comY}, {420, comY}, {420, com2Y}, {400, com2Y}}))
 	return api.PublishCustomICRequest{
 		DisplayName: displayName,
 		Category:    "display",

@@ -1,7 +1,9 @@
 import { eventBus } from '../events/EventBus';
 import { isDevProxyHost } from './apiConfig';
+import { getFirebaseIdToken } from '../services/firebase';
 import {
   DEFAULT_WS_URL,
+  authenticatedWebSocketProtocols,
   getReconnectDelayMs,
   readEnvWsUrl,
   readSafeStoredWsUrl,
@@ -30,6 +32,8 @@ class WebSocketService {
   private intentionallyClosed: boolean = false;
   private hasConnectedOnce: boolean = false;
   private hasLoggedOfflineWarning: boolean = false;
+  private isConnecting: boolean = false;
+  private connectionAttempt: number = 0;
 
   constructor(options: WebSocketServiceOptions = {}) {
     const loc = typeof window !== 'undefined' ? window.location : null;
@@ -73,6 +77,8 @@ class WebSocketService {
     );
     if (resolved !== this.url) {
       this.url = resolved;
+      this.connectionAttempt++;
+      this.isConnecting = false;
       this.hasLoggedOfflineWarning = false;
       this.hasConnectedOnce = false;
       this.reconnectAttempts = 0;
@@ -91,6 +97,7 @@ class WebSocketService {
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
+    if (this.isConnecting) return;
 
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -98,10 +105,20 @@ class WebSocketService {
     }
 
     this.intentionallyClosed = false;
+    this.isConnecting = true;
+    const attempt = ++this.connectionAttempt;
+    void this.connectWithFirebaseToken(attempt);
+  }
+
+  private async connectWithFirebaseToken(attempt: number): Promise<void> {
     let socket: WebSocket;
     try {
-      socket = new WebSocket(this.url);
+      const idToken = await getFirebaseIdToken();
+      if (attempt !== this.connectionAttempt || this.intentionallyClosed) return;
+      socket = new WebSocket(this.url, authenticatedWebSocketProtocols(idToken));
     } catch (err) {
+      if (attempt !== this.connectionAttempt || this.intentionallyClosed) return;
+      this.isConnecting = false;
       if (!this.hasLoggedOfflineWarning) {
         this.hasLoggedOfflineWarning = true;
         console.warn(`[WebSocketService] Unable to open ${this.url}; continuing in offline mode.`, err);
@@ -110,6 +127,7 @@ class WebSocketService {
       return;
     }
 
+    this.isConnecting = false;
     this.ws = socket;
 
     socket.onopen = () => {
@@ -167,6 +185,8 @@ class WebSocketService {
 
   public disconnect(): void {
     this.intentionallyClosed = true;
+    this.connectionAttempt++;
+    this.isConnecting = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

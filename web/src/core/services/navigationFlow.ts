@@ -72,6 +72,9 @@ export function parseRouteFromPath(pathname: string): AppRouteState {
   if (cleaned === '/academy' || cleaned === '/home') {
     return { view: 'home' };
   }
+  if (cleaned === '/lab') {
+    return { view: 'lab' };
+  }
   if (cleaned === '/privacy' || cleaned === '/privacy.html') {
     return { view: 'privacy' };
   }
@@ -114,6 +117,8 @@ export function buildPathForRoute(route: AppRouteState): string {
       return '/';
     case 'home':
       return '/academy';
+    case 'lab':
+      return '/lab';
     case 'playground': {
       const id = route.projectId && isValidRouteSegment(route.projectId) ? route.projectId : '';
       return id ? `/workspace/${id}` : '/workspace/custom_blank';

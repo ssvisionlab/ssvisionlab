@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Play, AlertCircle, CheckCircle2, Loader2, Sparkles, Wrench } from 'lucide-react';
 import { ProjectSerializer } from '../../editor/workspace/ProjectSerializer';
-import { buildCanonicalNetlist } from '../../electronics/simulation/canonicalNetlistBuilder';
+import {
+  buildCanonicalNetlist,
+  suggestTheveninPortNode,
+} from '../../electronics/simulation/canonicalNetlistBuilder';
+import { buildCanvasLogicProblem } from '../../electronics/simulation/logicCircuit';
 import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
 import { StoryboardPlayer } from './StoryboardPlayer';
 import { InteractiveCircuitLab } from './InteractiveCircuitLab';
@@ -229,7 +233,7 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
   const api = useMemo(() => new EngineeringAPI(), []);
   const [analysis, setAnalysis] = useState<SolveCircuitAnalysis>('mna');
   const [freqHz, setFreqHz] = useState<string>('0');
-  const [portA, setPortA] = useState<string>('N001');
+  const [portA, setPortA] = useState<string>('');
   const [portB, setPortB] = useState<string>('0');
   const [includeRealWorld, setIncludeRealWorld] = useState<boolean>(false);
   const [gatesJson, setGatesJson] = useState<string>(DEFAULT_GATES_JSON);
@@ -288,10 +292,13 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
     setLoading(true);
     try {
       if (analysis === 'logic') {
-        const gates = JSON.parse(gatesJson);
-        const inputs = JSON.parse(inputsJson);
+        const canvasComponents = workspace?.componentManager?.getAllComponents?.() || [];
+        const canvasWires = workspace?.wireManager?.getWires?.() || [];
+        const canvasProblem = buildCanvasLogicProblem(canvasComponents, canvasWires);
+        const gates = canvasProblem?.gates || JSON.parse(gatesJson);
+        const inputs = canvasProblem?.inputs || JSON.parse(inputsJson);
         setLastProjectData(undefined);
-        const res = await api.solveCircuit({ analysis: 'logic', gates, inputs });
+        const res = await api.solveCircuit({ analysis: 'logic', gates, inputs, truth_table: true });
         setResult(res);
         if (workspace && (res.valid || (res.storyboard && res.storyboard.length > 0) || (res.steps && res.steps.length > 0))) {
           openDerivationSession(workspace, res, explainLevel);
@@ -303,6 +310,7 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
         const serialized = ProjectSerializer.serialize(workspace);
         const projectData = normalizeSolverProjectPins(JSON.parse(serialized));
         const canonicalNetlist = buildCanonicalNetlist(workspace);
+        const defaultPortA = suggestTheveninPortNode(canonicalNetlist) || 'N001';
         setLastProjectData(projectData);
         const parsedFreq = Math.max(0, Number.parseFloat(freqHz) || 0);
         const res = await api.solveCircuit({
@@ -313,7 +321,7 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
           project: projectData,
           analysis,
           freq_hz: parsedFreq,
-          port: [portA.trim() || 'N001', portB.trim() || '0'],
+          port: [portA.trim() || defaultPortA, portB.trim() || '0'],
           include_real_world: includeRealWorld,
         });
         setResult(res);
@@ -510,11 +518,12 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
               {analysis === 'thevenin' && (
                 <>
                   <label className="flex flex-col gap-1 text-[10px] text-slate-400">
-                    <span>Output node A</span>
+                    <span>Output node A (leave blank to auto-select)</span>
                     <input
                       type="text"
                       value={portA}
                       onChange={(e) => setPortA(e.target.value)}
+                      placeholder="Auto-select load node"
                       className="h-8 w-full rounded border border-[#26344d] bg-[#0f1319] px-2 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-cyan-500/60"
                     />
                   </label>
@@ -550,7 +559,7 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
 
       {analysis === 'logic' && !showChallenges && (
         <details className="rounded-lg border border-[#1e293b] bg-[#0b101b] px-2.5 py-2">
-          <summary className="cursor-pointer text-[11px] font-medium text-slate-300">Edit logic gates and inputs</summary>
+          <summary className="cursor-pointer text-[11px] font-medium text-slate-300">Fallback logic sandbox (used when no supported gates are on the canvas)</summary>
           <div className="mt-2 grid grid-cols-1 gap-2.5 md:grid-cols-2">
             <label className="space-y-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
               <span className="block">Gates (JSON)</span>
@@ -696,7 +705,11 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
               </div>
               <div className="p-2 rounded bg-[#0b101b] border border-[#1e293b]">
                 <div className="text-[10px] text-slate-400">I_Norton</div>
-                <div className="text-emerald-300 font-bold">{formatSolveValue(result.i_norton, 'A')}</div>
+                <div className="text-emerald-300 font-bold">
+                  {result.i_norton == null && numericMag(result.z_th) === 0
+                    ? 'Undefined (ideal short)'
+                    : formatSolveValue(result.i_norton ?? undefined, 'A')}
+                </div>
               </div>
               <div className="p-2 rounded bg-[#0b101b] border border-[#1e293b]">
                 <div className="text-[10px] text-slate-400">Z_load (MPT)</div>
@@ -758,6 +771,35 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
                 </span>
               ))}
             </div>
+            {result.truth_table && result.truth_table.length > 0 && (
+              <div className="overflow-x-auto pt-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 pb-1.5">Truth Table</div>
+                <table className="min-w-full text-[10px] border-collapse">
+                  <thead>
+                    <tr className="text-slate-400 border-b border-[#26344d]">
+                      {Object.keys(result.truth_table[0].inputs).map((name) => (
+                        <th key={`input-${name}`} className="px-2 py-1 text-center font-semibold">{name}</th>
+                      ))}
+                      {Object.keys(result.truth_table[0].outputs).map((name) => (
+                        <th key={`output-${name}`} className="px-2 py-1 text-center font-semibold text-cyan-300">{name}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.truth_table.map((row, index) => (
+                      <tr key={index} className="border-b border-[#1e293b]/60">
+                        {Object.values(row.inputs).map((value, cell) => (
+                          <td key={`input-${cell}`} className="px-2 py-1 text-center text-slate-200">{value}</td>
+                        ))}
+                        {Object.values(row.outputs).map((value, cell) => (
+                          <td key={`output-${cell}`} className="px-2 py-1 text-center font-bold text-emerald-300">{value}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         ) : (
           <div className="rounded border border-red-500/40 bg-red-500/10 p-2.5 text-xs text-red-300">{result.error}</div>

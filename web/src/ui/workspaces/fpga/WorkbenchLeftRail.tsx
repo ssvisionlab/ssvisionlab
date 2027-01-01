@@ -16,6 +16,7 @@ import {
   X,
   HardDrive,
   Terminal,
+  PanelBottom,
   GitBranch,
   Grid,
   Tag,
@@ -60,11 +61,11 @@ interface FloatingPanelInteraction {
 const getInitialFloatingPanelRect = (): FloatingPanelRect => {
   const viewportWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
   const viewportHeight = typeof window === 'undefined' ? 800 : window.innerHeight;
-  const width = Math.min(540, Math.max(320, viewportWidth - 92));
-  const height = Math.min(640, Math.max(360, viewportHeight - 104));
+  const width = Math.min(440, Math.max(1, viewportWidth - 16));
+  const height = Math.min(560, Math.max(240, viewportHeight - 96));
   return {
-    left: Math.max(12, viewportWidth - width - 72),
-    top: Math.max(16, viewportHeight - height - 20),
+    left: Math.max(8, viewportWidth - width - 8),
+    top: Math.min(64, Math.max(8, viewportHeight - height - 8)),
     width,
     height,
   };
@@ -775,7 +776,7 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                   : 'bg-transparent border-transparent text-slate-400 hover:text-slate-100 hover:bg-[#121a2d]'
               }`}
             >
-              <Terminal size={17} />
+              <PanelBottom size={17} />
               {consoleBadgeCount > 0 && (
                 <span className="absolute top-1 right-1 min-w-[14px] h-3.5 px-1 rounded-full bg-rose-500 text-white text-[8.5px] font-bold flex items-center justify-center leading-none">
                   {consoleBadgeCount > 9 ? '9+' : consoleBadgeCount}
@@ -854,11 +855,11 @@ export const WorkbenchLeftRail: React.FC<WorkbenchLeftRailProps> = ({
                       prevSolverRectRef.current = solverRect;
                       const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
                       const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-                      const w = Math.min(820, Math.max(460, vw - 48));
-                      const h = Math.min(vh - 72, Math.max(460, Math.round(vh * 0.84)));
+                      const w = Math.min(820, Math.max(1, vw - 16));
+                      const h = Math.min(vh - 80, Math.max(320, Math.round(vh * 0.9)));
                       setSolverRect({
-                        left: Math.max(16, Math.round((vw - w) / 2)),
-                        top: Math.max(24, Math.round((vh - h) / 2)),
+                        left: Math.max(8, Math.round((vw - w) / 2)),
+                        top: Math.max(8, Math.round((vh - h) / 2)),
                         width: w,
                         height: h,
                       });

@@ -7,6 +7,7 @@ import {
   updateDmmState,
   useLabInstruments,
 } from './labInstrumentsStore';
+import { clampDmmPosition } from './dmmPosition';
 
 type DialGroup = 'off' | 'dcv' | 'acv' | 'dca' | 'hfe' | 'cont' | 'ohm' | 'diode';
 
@@ -147,9 +148,10 @@ function formatMas830lDisplay(
 }
 
 export const FloatingDmmWidget: React.FC<{ workspace?: any }> = ({ workspace }) => {
-  const lab = useLabInstruments();
+  const lab = useLabInstruments(workspace);
   const dmm = lab.dmm;
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const widgetRef = useRef<HTMLDivElement | null>(null);
   const dialSvgRef = useRef<SVGSVGElement | null>(null);
   const dialDraggingRef = useRef<boolean>(false);
   const [heldSnapshot, setHeldSnapshot] = useState<{
@@ -178,13 +180,44 @@ export const FloatingDmmWidget: React.FC<{ workspace?: any }> = ({ workspace }) 
     refreshLabSimulationLocal(workspace);
   }, [dmm.open, dmm.mode, dmm.redNode, dmm.blackNode, dmm.currentWireId, isOff, workspace]);
 
+  useEffect(() => {
+    if (!dmm.open || dmm.position.x >= 0 || dmm.position.y >= 0) return;
+    const widget = widgetRef.current;
+    if (!widget) return;
+    const rect = widget.getBoundingClientRect();
+    const toolbarBottom =
+      document.querySelector<HTMLElement>('[data-testid="sim-wire-toolbar"]')?.getBoundingClientRect().bottom ?? 96;
+    const position = clampDmmPosition(
+      window.innerWidth - rect.width - 12,
+      window.innerHeight - rect.height - 12,
+      rect.width,
+      rect.height,
+      window.innerWidth,
+      window.innerHeight,
+      toolbarBottom
+    );
+    updateDmmState({ position });
+  }, [dmm.open, dmm.position.x, dmm.position.y]);
+
   // Move / clamp draggable body inside viewport
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       if (!dragRef.current) return;
-      const nx = Math.max(8, Math.min(window.innerWidth - 268, dragRef.current.origX + (e.clientX - dragRef.current.startX)));
-      const ny = Math.max(8, Math.min(window.innerHeight - 468, dragRef.current.origY + (e.clientY - dragRef.current.startY)));
-      updateDmmState({ position: { x: nx, y: ny } });
+      const rect = widgetRef.current?.getBoundingClientRect();
+      const width = rect?.width ?? 258;
+      const height = rect?.height ?? 452;
+      const toolbarBottom =
+        document.querySelector<HTMLElement>('[data-testid="sim-wire-toolbar"]')?.getBoundingClientRect().bottom ?? 96;
+      const position = clampDmmPosition(
+        dragRef.current.origX + (e.clientX - dragRef.current.startX),
+        dragRef.current.origY + (e.clientY - dragRef.current.startY),
+        width,
+        height,
+        window.innerWidth,
+        window.innerHeight,
+        toolbarBottom
+      );
+      updateDmmState({ position });
     };
     const onUp = () => {
       dragRef.current = null;
@@ -296,14 +329,25 @@ export const FloatingDmmWidget: React.FC<{ workspace?: any }> = ({ workspace }) 
     probedHfe,
     hasCurrentWire
   );
-  const shown = isHoldOn && heldSnapshot ? heldSnapshot : liveDisplay;
-  const isBeeping = !isOff && activeStop.group === 'cont' && Boolean(readout?.continuityBeep);
+  const stoppedDisplay = {
+    text: isOff ? '' : '----',
+    negative: false,
+    unit: activeStop.unitLabel,
+    hv: false,
+    overRange: false,
+  };
+  const shown = isHoldOn && heldSnapshot
+    ? heldSnapshot
+    : lab.dmmReadingStale
+      ? stoppedDisplay
+      : liveDisplay;
+  const isBeeping = !lab.dmmReadingStale && !isOff && activeStop.group === 'cont' && Boolean(readout?.continuityBeep);
   const redIn10A = Boolean(activeStop.use10AJack);
 
   const toggleHold = () => {
     if (isOff) return;
     if (!isHoldOn) {
-      setHeldSnapshot(liveDisplay);
+      setHeldSnapshot(lab.dmmReadingStale ? stoppedDisplay : liveDisplay);
       updateDmmState({ hold: true });
     } else {
       setHeldSnapshot(null);
@@ -318,9 +362,23 @@ export const FloatingDmmWidget: React.FC<{ workspace?: any }> = ({ workspace }) 
 
   return (
     <div
+      ref={widgetRef}
       data-testid="floating-dmm-widget"
-      style={{ left: dmm.position.x, top: dmm.position.y }}
-      className="fixed z-40 w-[258px] select-none font-sans"
+      style={{
+        left:
+          dmm.position.x >= 0
+            ? dmm.position.x
+            : typeof window === 'undefined'
+              ? 12
+              : Math.max(12, window.innerWidth - 270),
+        top:
+          dmm.position.y >= 0
+            ? dmm.position.y
+            : typeof window === 'undefined'
+              ? 68
+              : Math.max(68, window.innerHeight - 480),
+      }}
+      className="fixed z-30 w-[258px] max-w-[calc(100vw-24px)] select-none font-sans"
     >
       {/* Outer iconic MASTECH green rubber protective holster */}
       <div

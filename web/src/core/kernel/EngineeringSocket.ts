@@ -5,7 +5,6 @@ import {
   readEnvWsUrl,
   readSafeStoredWsUrl,
   resolveBackendWebSocketUrl,
-  shouldAutoConnectWebSocket,
 } from '../api/wsConfig';
 import { sessionIdMap } from '../cloud/sessionIdMap';
 
@@ -44,10 +43,22 @@ export class EngineeringSocket {
   }
 
   public setProjectId(backendProjectId: string | null): void {
+    const changed = this.updateProjectId(backendProjectId);
+    if (changed && this.projectId) {
+      void this.connect(true);
+    }
+  }
+
+  private updateProjectId(backendProjectId: string | null): boolean {
     if (backendProjectId) {
       sessionIdMap.assertNotDriveProjectId(backendProjectId, 'WebSocket ?projectId=');
     }
-    this.projectId = backendProjectId?.trim() || null;
+    const nextProjectId = backendProjectId?.trim() || null;
+    if (nextProjectId === this.projectId) return false;
+    webSocketService.disconnect();
+    this.connected = false;
+    this.events.emit('statusChange', { connected: false });
+    this.projectId = nextProjectId;
     this.url = resolveBackendWebSocketUrl({
       explicitUrl: this.explicitUrl,
       envUrl: readEnvWsUrl(),
@@ -57,6 +68,7 @@ export class EngineeringSocket {
     if (this.url) {
       webSocketService.setUrl(this.url);
     }
+    return true;
   }
 
   public getProjectId(): string | null {
@@ -71,9 +83,9 @@ export class EngineeringSocket {
     return this.connected;
   }
 
-  public connect(force: boolean = false, projectId?: string | null): Promise<void> {
+  public connect(_force: boolean = false, projectId?: string | null): Promise<void> {
     if (projectId !== undefined) {
-      this.setProjectId(projectId);
+      this.updateProjectId(projectId);
     }
     return new Promise((resolve) => {
       let settled = false;
@@ -84,11 +96,7 @@ export class EngineeringSocket {
         }
       };
 
-      const envUrl = readEnvWsUrl();
-      const storedUrl = readSafeStoredWsUrl();
-
-      // Skip unsolicited connection attempts when neither forced nor explicitly configured/scoped to a project.
-      if (!force && !this.projectId && !shouldAutoConnectWebSocket({ explicitUrl: this.explicitUrl, envUrl, storedUrl })) {
+      if (!this.projectId) {
         this.connected = false;
         this.events.emit('statusChange', { connected: false });
         done();
@@ -101,8 +109,8 @@ export class EngineeringSocket {
 
       const resolvedUrl = resolveBackendWebSocketUrl({
         explicitUrl: this.explicitUrl,
-        envUrl,
-        storedUrl,
+        envUrl: readEnvWsUrl(),
+        storedUrl: readSafeStoredWsUrl(),
         projectId: this.projectId,
       });
 

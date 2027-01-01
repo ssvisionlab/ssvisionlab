@@ -92,8 +92,24 @@ export async function ensureFirebaseUser(): Promise<User> {
  * token or Firebase API key.
  */
 export async function getFirebaseIdToken(): Promise<string> {
-  const user = await ensureFirebaseUser();
-  return user.getIdToken(true);
+  let user = await ensureFirebaseUser();
+  try {
+    return await user.getIdToken(true);
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (
+      !user.isAnonymous ||
+      (code !== 'auth/user-token-expired' && code !== 'auth/invalid-user-token')
+    ) {
+      throw error;
+    }
+
+    if (auth.currentUser?.uid === user.uid) {
+      await auth.signOut();
+    }
+    user = await ensureFirebaseUser();
+    return user.getIdToken(true);
+  }
 }
 
 // Initialize Analytics if in browser environment safely

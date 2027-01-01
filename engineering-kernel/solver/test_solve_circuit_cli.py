@@ -110,6 +110,28 @@ class ProjectSerializerSolverTests(unittest.TestCase):
         self.assertAlmostEqual(mna["nodeVoltages"]["0"], 0.0)
         self.assertAlmostEqual(thevenin["v_th"], 5.0)
 
+    def test_thevenin_across_ideal_source_reports_undefined_norton_current(self):
+        result = self.run_analysis("thevenin", port=["N001", "0"])
+
+        self.assertTrue(result["valid"], result.get("error"))
+        self.assertEqual(result["z_th"], 0.0)
+        self.assertIsNone(result["i_norton"])
+        self.assertIn("undefined", result["steps"][2])
+
+    def test_logic_solver_generates_all_truth_table_rows_from_canvas_gate_graph(self):
+        result = SOLVER.solve_logic(
+            [{"id": "G1", "type": "AND", "in": ["A", "B"]}],
+            {"A": 0, "B": 0},
+            include_truth_table=True,
+        )
+
+        self.assertTrue(result["valid"])
+        self.assertEqual(len(result["truth_table"]), 4)
+        self.assertEqual(
+            [row["outputs"]["G1"] for row in result["truth_table"]],
+            [0, 0, 0, 1],
+        )
+
     def test_ground_and_junction_detection_ignores_definition_and_pin_label_variants(self):
         variant_project = copy.deepcopy(self.project)
         for component in variant_project["components"]:

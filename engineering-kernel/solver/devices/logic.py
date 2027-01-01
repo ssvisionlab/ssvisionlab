@@ -5,6 +5,7 @@ from devices.base import (
     prop_float,
     source_with_output_resistance,
 )
+from common import _fault
 
 
 class LogicDevice:
@@ -17,11 +18,17 @@ class LogicDevice:
         state = iter_state
         cid = str(component.get("id", "device"))
         props = _props(component)
+        fault = _fault(component)
         output = node(component, "out")
         vcc = component.get("vcc_node")
         gnd = component.get("gnd_node")
-        if props.get("broken"):
+        if props.get("broken") or fault in ("open", "dead", "broken", "missing_power"):
             return [{"id": f"{cid}__OFF", "type": "R", "n1": output, "n2": "0", "value": 1e12}]
+        if fault in ("stuck_high", "stuck_low"):
+            voltage = _node_voltage(node_voltages, vcc) if fault == "stuck_high" and vcc else (
+                prop_float(component, ("v_high", "vHigh"), 5.0) if fault == "stuck_high" else 0.0
+            )
+            return source_with_output_resistance(cid, output, voltage, 0.05)
         output_value = float(state["output"]) if isinstance(state, dict) else float(state)
         if vcc and gnd and _node_voltage(node_voltages, vcc) - _node_voltage(node_voltages, gnd) < 1.0:
             return [{"id": f"{cid}__UNPOWERED", "type": "R", "n1": output, "n2": "0", "value": 1e12}]
@@ -40,8 +47,11 @@ class LogicDevice:
     def update_state(component, iter_state, committed_state, node_voltages, branches, ctx):
         state = iter_state
         props = _props(component)
-        if props.get("broken"):
+        fault = _fault(component)
+        if props.get("broken") or fault in ("open", "dead", "broken", "missing_power"):
             return "off"
+        if fault in ("stuck_high", "stuck_low"):
+            return {"output": prop_float(component, ("v_high", "vHigh"), 5.0) if fault == "stuck_high" else 0.0, "enabled": True}
         inputs = component.get("inputs") or []
         threshold = prop_float(component, ("logicThreshold", "vih"), 2.0)
         values = [_node_voltage(node_voltages, input_node) > threshold for input_node in inputs]

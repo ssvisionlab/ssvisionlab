@@ -164,7 +164,12 @@ class SimulationInstrumentTests(unittest.TestCase):
                             "dc_offset": 2,
                             "phase_deg": 0,
                         },
-                        "pins": [{"id": "OUT", "name": "OUT"}, {"id": "GND", "name": "GND"}],
+                        "pins": [
+                            {"id": "POS", "name": "POS"},
+                            {"id": "NEG", "name": "NEG"},
+                            {"id": "OUT", "name": "OUT"},
+                            {"id": "GND", "name": "GND"},
+                        ],
                     },
                     {
                         "id": "r",

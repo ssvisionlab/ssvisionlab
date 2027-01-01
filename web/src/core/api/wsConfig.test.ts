@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_WS_URL,
   appendProjectIdToWsUrl,
+  authenticatedWebSocketProtocols,
   getReconnectDelayMs,
   resolveBackendWebSocketUrl,
   resolveWebSocketUrl,
@@ -85,6 +86,11 @@ test('getReconnectDelayMs applies capped exponential backoff', () => {
   assert.equal(getReconnectDelayMs(3, 3000, 30000), 12000);
   assert.equal(getReconnectDelayMs(4, 3000, 30000), 24000);
   assert.equal(getReconnectDelayMs(5, 3000, 30000), 30000);
+});
+
+test('authenticatedWebSocketProtocols uses the server auth subprotocol and requires a token', () => {
+  assert.deepEqual(authenticatedWebSocketProtocols('  jwt-token  '), ['ek-auth', 'jwt-token']);
+  assert.throws(() => authenticatedWebSocketProtocols(' '), /ID token is required/);
 });
 
 test('resolveBackendWebSocketUrl defaults to wss://ssvisionlab.onrender.com/ws and attaches ?projectId=', () => {

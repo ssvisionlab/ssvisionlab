@@ -14,6 +14,7 @@ describe('navigationFlow', () => {
     assert.deepEqual(parseRouteFromPath('/'), { view: 'entry' });
     assert.deepEqual(parseRouteFromPath('/hub/'), { view: 'entry' });
     assert.deepEqual(parseRouteFromPath('/academy'), { view: 'home' });
+    assert.deepEqual(parseRouteFromPath('/lab'), { view: 'lab' });
     assert.deepEqual(parseRouteFromPath('/privacy.html'), { view: 'privacy' });
     assert.deepEqual(parseRouteFromPath('/terms.html'), { view: 'terms' });
     assert.deepEqual(parseRouteFromPath('/about'), { view: 'about' });
@@ -40,6 +41,7 @@ describe('navigationFlow', () => {
     const routes = [
       { view: 'entry' as const },
       { view: 'home' as const },
+      { view: 'lab' as const },
       { view: 'playground' as const, projectId: 'basys3_fpga' },
       { view: 'project_overview' as const, projectId: 'blinky_uno' },
       { view: 'guide' as const, guideId: 'guide_startup' },

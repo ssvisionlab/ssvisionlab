@@ -37,6 +37,7 @@ type CatalogPrimitive struct {
 	RenderType    string         `json:"renderType"`
 	Ports         []CatalogPort  `json:"ports"`
 	DefaultParams map[string]any `json:"defaultParams"`
+	ParamSchema   map[string]ParamSchemaField `json:"paramSchema"`
 	Schematic     map[string]any `json:"schematic,omitempty"`
 	Physical      map[string]any `json:"physical,omitempty"`
 	Limits        map[string]any `json:"limits,omitempty"`
@@ -133,6 +134,16 @@ func resolveICByIDSlugOrName(ctx context.Context, store *CustomICStore, idOrSlug
 // hydrateInternalPorts attaches ports[] metadata to every nested component inside
 // an IC's internal schematic strictly from DB stores so X-Ray knows exact pin sides & names.
 func hydrateInternalPorts(ctx context.Context, internal CustomICInternal, store *CustomICStore, defStore *ComponentDefinitionStore) CustomICInternal {
+	return hydrateInternalPortsWithResolver(internal, defStore, func(ref string) (*CustomICResolvedVersion, error) {
+		return resolveICByIDSlugOrName(ctx, store, ref)
+	})
+}
+
+func hydrateInternalPortsWithResolver(
+	internal CustomICInternal,
+	defStore *ComponentDefinitionStore,
+	resolve func(string) (*CustomICResolvedVersion, error),
+) CustomICInternal {
 	if len(internal.Components) == 0 {
 		return internal
 	}
@@ -141,6 +152,8 @@ func hydrateInternalPorts(ctx context.Context, internal CustomICInternal, store 
 		return internal
 	}
 	changed := false
+	resolvedICs := make(map[string]*CustomICResolvedVersion)
+	resolvedRefs := make(map[string]bool)
 	for _, comp := range comps {
 		if existing, ok := comp["ports"].([]any); ok && len(existing) > 0 {
 			continue
@@ -155,11 +168,22 @@ func hydrateInternalPorts(ctx context.Context, internal CustomICInternal, store 
 			if ref == "" {
 				continue
 			}
-			if store != nil {
-				if sub, err := resolveICByIDSlugOrName(ctx, store, ref); err == nil && len(sub.Ports) > 0 {
-					comp["ports"] = sub.Ports
-					changed = true
+			key := normalizeICKey(ref)
+			if key == "" {
+				key = strings.ToLower(ref)
+			}
+			if !resolvedRefs[key] {
+				resolvedRefs[key] = true
+				if resolve != nil {
+					sub, err := resolve(ref)
+					if err == nil {
+						resolvedICs[key] = sub
+					}
 				}
+			}
+			if sub := resolvedICs[key]; sub != nil && len(sub.Ports) > 0 {
+				comp["ports"] = sub.Ports
+				changed = true
 			}
 			continue
 		}

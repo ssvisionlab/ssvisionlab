@@ -12,6 +12,8 @@ import { SimulationDebugger, SimulationSnapshot } from '../../electronics/simula
 import { SimulationKernel } from '../../electronics/simulation/SimulationKernel';
 import { SignalState } from '../../electronics/simulation/SignalState';
 import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
+import { readAnalogNetVoltage } from '../../electronics/simulation/analogNetVoltage';
+import { useLabInstruments } from './labInstrumentsStore';
 
 interface SimulationDebuggerUIProps {
   readonly workspace?: any;
@@ -35,6 +37,7 @@ export const SimulationDebuggerUI: React.FC<SimulationDebuggerUIProps> = ({
   );
   const [activeSubTab, setActiveSubTab] = useState<'nets' | 'components' | 'trace' | 'stats'>('nets');
   const [filterText, setFilterText] = useState('');
+  const lab = useLabInstruments(workspace);
 
   useEffect(() => {
     const applyIfChanged = () => {
@@ -303,6 +306,7 @@ export const SimulationDebuggerUI: React.FC<SimulationDebuggerUIProps> = ({
                     <tr className="bg-[#131924] text-slate-400 border-b border-[#1e293b]">
                       <th className="py-1.5 px-2.5 font-bold uppercase tracking-wider text-[10px]">Net</th>
                       <th className="py-1.5 px-2.5 font-bold uppercase tracking-wider text-[10px]">State</th>
+                      <th className="py-1.5 px-2.5 font-bold uppercase tracking-wider text-[10px] text-right">Voltage</th>
                       <th className="py-1.5 px-2.5 font-bold uppercase tracking-wider text-[10px] text-center">Drv</th>
                       <th className="py-1.5 px-2.5 font-bold uppercase tracking-wider text-[10px]">Pins</th>
                     </tr>
@@ -324,6 +328,9 @@ export const SimulationDebuggerUI: React.FC<SimulationDebuggerUIProps> = ({
                             <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${getSignalBadgeClass(net.state)}`}>
                               {net.state}
                             </span>
+                          </td>
+                          <td className="py-1.5 px-2.5 text-right font-mono text-[11px] tabular-nums text-cyan-300 whitespace-nowrap">
+                            {readAnalogNetVoltage(net.drivers, lab.lastResponse?.nodeTelemetry ?? null)}
                           </td>
                           <td className="py-1.5 px-2.5 text-center font-bold text-slate-400 tabular-nums">
                             {net.driverCount}

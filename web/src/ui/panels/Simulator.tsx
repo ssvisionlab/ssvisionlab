@@ -8,6 +8,7 @@ import { ComponentManager } from '../../electronics/component/ComponentManager';
 import { ComponentRenderer } from '../../core/services/render/ComponentRenderer';
 import { Workspace } from '../../editor/workspace/Workspace';
 import { ProjectSerializer } from '../../editor/workspace/ProjectSerializer';
+import { clearDmmReading } from './labInstrumentsStore';
 import { Component } from '../../electronics/component/Component';
 
 // Shell UI Parts
@@ -314,6 +315,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
 
     const handleLifecycleEvent = () => {
       syncStateFromKernel(true);
+      if (kernel.getState() === 'STOPPED') clearDmmReading();
     };
 
     const handleTickEvent = () => {

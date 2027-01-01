@@ -18,6 +18,7 @@ import {
   formatEngineeringValue,
 } from '../../core/api/simulateClient';
 import {
+  clearDmmReading,
   runLabSimulationRequest,
   updateCroChannel,
   updateCroSettings,
@@ -46,10 +47,11 @@ interface VirtualCroPanelProps {
 }
 
 export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mode }) => {
-  const lab = useLabInstruments();
+  const lab = useLabInstruments(workspace);
   const croCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const logicCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [croCanvasSize, setCroCanvasSize] = React.useState({ width: 0, height: 0 });
 
   const response = lab.lastResponse;
   const traces = response?.croTraces || [];
@@ -102,6 +104,22 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
     };
   }, [traces, lab.cro.triggerSource, lab.cro.channels, dtSec, triggerStartIndex, visibleSampleCount]);
 
+  useEffect(() => {
+    if (mode !== 'cro') return;
+    const canvasHost = croCanvasRef.current?.parentElement;
+    if (!canvasHost) return;
+    const updateSize = () => {
+      const { width, height } = canvasHost.getBoundingClientRect();
+      setCroCanvasSize((current) =>
+        current.width === width && current.height === height ? current : { width, height }
+      );
+    };
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(canvasHost);
+    updateSize();
+    return () => observer.disconnect();
+  }, [mode]);
+
   // Draw High-DPI Virtual CRO CRT/DSO Canvas
   useEffect(() => {
     if (mode !== 'cro') return;
@@ -112,8 +130,9 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const rect = canvas.getBoundingClientRect();
-    const w = Math.max(200, Math.floor(rect.width));
-    const h = Math.max(120, Math.floor(rect.height));
+    const w = Math.floor(rect.width);
+    const h = Math.floor(rect.height);
+    if (w <= 0 || h <= 0) return;
     if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
       canvas.width = w * dpr;
       canvas.height = h * dpr;
@@ -226,7 +245,7 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
       }
       ctx.stroke();
     }
-  }, [mode, traces, lab.cro, triggerStartIndex, visibleSampleCount, dtSec, lab.dockHeightPx]);
+  }, [mode, traces, lab.cro, triggerStartIndex, visibleSampleCount, dtSec, lab.dockHeightPx, croCanvasSize]);
 
   // Draw High-DPI Logic Analyzer Canvas
   useEffect(() => {
@@ -324,7 +343,7 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
 
   if (mode === 'logic') {
     return (
-      <div ref={containerRef} className="flex-1 min-h-0 flex flex-col bg-[#080d18]">
+      <div ref={containerRef} className="@container flex-1 min-h-0 min-w-0 flex flex-col bg-[#080d18]">
         <div className="px-2.5 py-1.5 border-b border-[#1d2840] flex items-center justify-between gap-2 shrink-0 text-[10px]">
           <div className="flex items-center gap-2">
             <span className="font-bold uppercase tracking-wider text-emerald-300">Logic Analyzer</span>
@@ -368,7 +387,7 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
   }
 
   return (
-    <div ref={containerRef} className="flex-1 min-h-0 flex flex-col bg-[#080d18]">
+    <div ref={containerRef} className="@container flex-1 min-h-0 min-w-0 flex flex-col bg-[#080d18]">
       {/* Live Readout Strip */}
       <div className="px-2.5 py-1 border-b border-[#1d2840] bg-[#060a13] flex flex-wrap items-center justify-between gap-2 shrink-0 text-[10px] font-mono tabular-nums">
         <div className="flex items-center gap-3">
@@ -437,7 +456,10 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
           </button>
           <button
             type="button"
-            onClick={() => updateCroSettings({ runMode: 'stop', singleArmed: false })}
+            onClick={() => {
+              updateCroSettings({ runMode: 'stop', singleArmed: false });
+              clearDmmReading();
+            }}
             className={`h-5 px-2 rounded border text-[9.5px] font-sans font-semibold inline-flex items-center gap-1 cursor-pointer ${
               lab.cro.runMode === 'stop'
                 ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
@@ -461,8 +483,8 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
       </div>
 
       {/* Main Split: Dark CRT Canvas + Compact Channel/Trigger Strip */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className="flex-1 min-w-0 p-1.5">
+      <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-auto @[760px]:flex-row @[760px]:overflow-hidden">
+        <div className="min-h-[180px] min-w-[280px] w-full flex-1 p-1.5 @[760px]:min-w-0">
           <canvas
             ref={croCanvasRef}
             data-testid="virtual-cro-canvas"
@@ -471,7 +493,7 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
         </div>
 
         {/* Right Compact Controls */}
-        <div className="w-[238px] shrink-0 border-l border-[#1d2840] bg-[#060a13] p-2 overflow-y-auto flex flex-col gap-2 text-[10px]">
+        <div className="min-h-[180px] min-w-0 max-h-[220px] w-full shrink-0 border-t border-[#1d2840] bg-[#060a13] p-2 overflow-y-auto flex flex-col gap-2 text-[10px] @[760px]:min-h-0 @[760px]:max-h-none @[760px]:h-full @[760px]:w-[238px] @[760px]:border-l @[760px]:border-t-0">
           {/* Timebase & Trigger */}
           <div className="grid grid-cols-2 gap-1.5">
             <label className="flex flex-col gap-0.5">

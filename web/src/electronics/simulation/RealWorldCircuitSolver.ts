@@ -16,6 +16,7 @@ import {
   getWireRealWorldSpec,
   isSwitchClosed,
   isSwitchDefinitionId,
+  normalizeDutyCyclePercent,
 } from '../electrical/realWorldSpecs';
 
 import { isCustomIcComponent } from '../customIc/customIcSchema';
@@ -68,6 +69,8 @@ function findPinName(comp: any, role: string, fallbackIndex?: number): string | 
     source: ['S', 'SOURCE', '3'],
     vcc: ['VCC', 'VDD', 'V+', '5V', '3V3', 'PWR'],
     gnd: ['GND', 'GROUND', 'VSS', '0'],
+    functionGeneratorOutput: ['OUT', 'OUTPUT', 'SIGNAL', 'POS', '+'],
+    functionGeneratorCommon: ['COM', 'GND', 'GROUND', 'NEG', 'V-', '-'],
   };
 
   const candidates = roleMap[role] || [normalizePinToken(role)];
@@ -210,6 +213,17 @@ function getSourceEmfAtTime(comp: any, spec: ReturnType<typeof getRealWorldSpec>
   if (spec.family === 'source_ac') {
     const amp = spec.amplitudeV ?? 5;
     const freq = Math.max(0.01, spec.frequencyHz ?? 60);
+    if (defId === 'function_generator') {
+      const props = comp?.properties || {};
+      let cycle = ((freq * timeSeconds) + ((spec.phaseDeg ?? 0) / 360)) % 1;
+      if (cycle < 0) cycle += 1;
+      const duty = Math.min(0.99, Math.max(0.01, normalizeDutyCyclePercent(spec.dutyCyclePct) / 100));
+      let normalized = Math.sin(2 * Math.PI * cycle);
+      if (spec.waveform === 'square' || spec.waveform === 'pulse') normalized = cycle < duty ? 1 : -1;
+      else if (spec.waveform === 'triangle') normalized = cycle < 0.5 ? -1 + 4 * cycle : 3 - 4 * cycle;
+      else if (spec.waveform === 'sawtooth') normalized = 2 * cycle - 1;
+      return (spec.dcOffsetV ?? Number(props.dcOffsetV ?? 0)) + amp * normalized;
+    }
     if (defId === 'square_generator') {
       return Math.sin(2 * Math.PI * freq * timeSeconds) >= 0 ? amp : -amp;
     }
@@ -467,8 +481,9 @@ export function solveRealWorldCircuit(
       }
       const emf = getSourceEmfAtTime(comp, spec, timeSeconds);
       maxSourceVoltage = Math.max(maxSourceVoltage, Math.abs(emf));
-      const posPin = resolvePin(comp, 'positive', 0);
-      const negPin = resolvePin(comp, 'negative', 1);
+      const isFunctionGenerator = (comp?.definitionId || '').toLowerCase() === 'function_generator';
+      const posPin = resolvePin(comp, isFunctionGenerator ? 'functionGeneratorOutput' : 'positive', 0);
+      const negPin = resolvePin(comp, isFunctionGenerator ? 'functionGeneratorCommon' : 'negative', 1);
       const internalNode = numNodes++;
       const branchIdx = sources.length;
       sources.push({
@@ -497,8 +512,9 @@ export function solveRealWorldCircuit(
       cache.wiper = resolvePin(comp, 'wiper', 1);
       cache.p2 = resolvePin(comp, 'p2', 2);
     } else if (spec.family === 'source_dc' || spec.family === 'source_ac' || spec.family === 'source_current') {
-      cache.positive = resolvePin(comp, 'positive', 0);
-      cache.negative = resolvePin(comp, 'negative', 1);
+      const isFunctionGenerator = (comp?.definitionId || '').toLowerCase() === 'function_generator';
+      cache.positive = resolvePin(comp, isFunctionGenerator ? 'functionGeneratorOutput' : 'positive', 0);
+      cache.negative = resolvePin(comp, isFunctionGenerator ? 'functionGeneratorCommon' : 'negative', 1);
     } else if (spec.family === 'transistor_bjt') {
       cache.base = resolvePin(comp, 'base', 0);
       cache.collector = resolvePin(comp, 'collector', 1);

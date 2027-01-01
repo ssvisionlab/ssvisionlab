@@ -81,6 +81,9 @@ export const InternalStructureModal: React.FC<InternalStructureModalProps> = ({
       defLower === 'opamp' ||
       defLower === 'lm741' ||
       partProp === 'lm741';
+    const isNe555Alias =
+      ['ne555', 'ne555_timer', 'ne555_precision_timer', '555_timer', 'timer_555'].includes(defLower) ||
+      String(component.properties?.icPartNumber || '').trim().toLowerCase() === 'ne555';
     const isSevenSegAlias =
       defLower === 'seven_segment' || defLower === '7seg' || defLower === 'sevensegment';
     const gateSlugMap: Record<string, string> = {
@@ -99,6 +102,8 @@ export const InternalStructureModal: React.FC<InternalStructureModalProps> = ({
       ? gateSlugMap[singleGateKey] || `${singleGateKey}_gate`
       : isLm741Alias
         ? 'lm741'
+        : isNe555Alias
+          ? 'timer_555'
         : isSevenSegAlias
           ? String(component.properties?.commonMode || 'cathode').toLowerCase() === 'anode'
             ? 'seven_segment_ca'

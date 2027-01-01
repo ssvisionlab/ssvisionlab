@@ -4,6 +4,8 @@ import { getClientIdentityHeaders } from '../../storage/deviceSync';
 import { solveRealWorldCircuit } from '../../electronics/simulation/RealWorldCircuitSolver';
 import { isCustomIcComponent } from '../../electronics/customIc/customIcSchema';
 import { flattenSubcircuits } from '../../electronics/customIc/subcircuitFlattener';
+import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
+import { normalizeDutyCyclePercent } from '../../electronics/electrical/realWorldSpecs';
 
 export type WaveformType = 'sine' | 'square' | 'triangle' | 'sawtooth' | 'pulse';
 export type FrequencyUnit = 'Hz' | 'kHz' | 'MHz';
@@ -30,6 +32,15 @@ export interface FunctionGeneratorConfig {
   dcOffsetV: number;
   phaseDeg: number;
   dutyCyclePct: number;
+}
+
+function formatNodeDisplayLabel(nodeKey: string, components: readonly any[]): string {
+  const dotIndex = nodeKey.lastIndexOf('.');
+  if (dotIndex < 1) return nodeKey;
+  const componentId = nodeKey.slice(0, dotIndex);
+  const pinName = nodeKey.slice(dotIndex + 1);
+  const reference = buildComponentLabelMap(components).get(componentId)?.reference || componentId;
+  return `${reference}.${pinName}`;
 }
 
 export interface CroChannelTrace {
@@ -79,8 +90,11 @@ export interface SimulateRequestPayload {
     id: string;
     definitionId: string;
     label?: string;
+    type?: string;
     properties: Record<string, unknown>;
     pins: Array<{ id: string; name: string }>;
+    internal?: { components?: unknown[]; wires?: unknown[] };
+    portBindings?: Record<string, string>;
   }>;
   wires: Array<{
     id: string;
@@ -182,7 +196,7 @@ export function normalizeFunctionGeneratorConfig(props: Record<string, any> = {}
   const dcOffsetV = Number.isFinite(Number(props.dcOffsetV)) ? Number(props.dcOffsetV) : 0;
   const phaseDeg = Number.isFinite(Number(props.phaseDeg)) ? Number(props.phaseDeg) : 0;
   const dutyCyclePct = Number.isFinite(Number(props.dutyCyclePct))
-    ? Math.min(99, Math.max(1, Number(props.dutyCyclePct)))
+    ? Math.min(99, Math.max(1, normalizeDutyCyclePercent(props.dutyCyclePct)))
     : waveform === 'pulse'
     ? 20
     : 50;
@@ -615,7 +629,7 @@ export function buildLocalSimulationSnapshot(
     }
     croTraces.push({
       channel: probe.channel,
-      label: probe.nodeKey,
+      label: formatNodeDisplayLabel(probe.nodeKey, comps),
       color: CRO_CHANNEL_COLORS[probe.channel],
       nodeId: probe.nodeKey,
       samples,
@@ -667,7 +681,7 @@ export function buildLocalSimulationSnapshot(
       const vRef = topEntry ? topEntry[1] : 0;
       croTraces.push({
         channel: 'CH1',
-        label: topEntry ? topEntry[0] : 'CH1 (No Source)',
+        label: topEntry ? formatNodeDisplayLabel(topEntry[0], comps) : 'CH1 (No Source)',
         color: CRO_CHANNEL_COLORS.CH1,
         nodeId: topEntry ? topEntry[0] : 'GND',
         samples: Array.from({ length: sampleCount }, () => vRef),
@@ -916,7 +930,7 @@ function normalizeBackendResponse(
       if (!Array.isArray(channelData?.voltages)) return null;
       return {
         channel: probe.channel,
-        label: probe.nodeKey,
+        label: formatNodeDisplayLabel(probe.nodeKey, payload.components),
         color: CRO_CHANNEL_COLORS[probe.channel],
         nodeId: probe.nodeKey,
         samples: channelData.voltages.map((value: unknown) =>
@@ -930,11 +944,12 @@ function normalizeBackendResponse(
     .slice(0, 4)
     .map(([id, channelData], idx) => {
       const channel = orderedChannels[idx];
+      const nodeKey = id.slice(3);
       return {
         channel,
-        label: id.slice(3),
+        label: formatNodeDisplayLabel(nodeKey, payload.components),
         color: CRO_CHANNEL_COLORS[channel],
-        nodeId: id.slice(3),
+        nodeId: nodeKey,
         samples: (channelData as any).voltages.map((value: unknown) =>
           Number.isFinite(Number(value)) ? Number(value) : 0
         ),
@@ -951,7 +966,7 @@ function normalizeBackendResponse(
           : orderedChannels[idx]) as CroChannelId;
         return {
           channel: ch,
-          label: String(tr.label || tr.nodeId || ch),
+          label: formatNodeDisplayLabel(String(tr.nodeId || tr.label || ch), payload.components),
           color: String(tr.color || CRO_CHANNEL_COLORS[ch]),
           nodeId: String(tr.nodeId || ch),
           samples: Array.isArray(tr.samples)

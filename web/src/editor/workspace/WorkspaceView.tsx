@@ -415,7 +415,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number } | null>(null);
   const [wireStartPin, setWireStartPin] = useState<Pin | null>(null);
   const [hoveredProbePinKey, setHoveredProbePinKey] = useState<string | null>(null);
-  const labInstruments = useLabInstruments();
+  const labInstruments = useLabInstruments(workspace);
   const dmmPickTarget = labInstruments.dmm.pickTarget;
   const wireStartPinRef = useRef<Pin | null>(null);
   wireStartPinRef.current = wireStartPin;
@@ -713,7 +713,13 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
     const unsubRotate = workspace.shortcutManager.registerRotateInterceptor(() => {
       const tool = (workspace as any).currentTool;
-      if (tool && tool !== 'select' && tool !== 'wire' && tool !== 'junction') {
+      if (
+        tool &&
+        tool !== 'select' &&
+        tool !== 'wire' &&
+        tool !== 'junction' &&
+        workspace.selection.selectedComponents.length === 0
+      ) {
         setPlacementRotation((prev) => (prev + 90) % 360);
         onUpdate();
         return true;
@@ -5206,7 +5212,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           }}
         />
       )}
-      <LabProbeHud hoveredPinKey={hoveredProbePinKey} />
+      <LabProbeHud workspace={workspace} hoveredPinKey={hoveredProbePinKey} />
       {contextMenu && (() => {
         const items: ContextMenuItem[] = [];
         if (contextMenu.compId) {

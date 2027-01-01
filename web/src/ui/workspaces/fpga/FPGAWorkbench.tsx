@@ -62,6 +62,8 @@ import {
   parseWorkspaceLocalBundle,
 } from '../../../core/utils/projectFileTransfer';
 import { ProjectSerializer } from '../../../editor/workspace/ProjectSerializer';
+import { closeDerivationSession } from '../../panels/derivationStore';
+import { resetLabSimulation } from '../../panels/labInstrumentsStore';
 
 const WorkbenchToasts: React.FC = () => {
   const { toasts, dismissToast } = useFPGAContext();
@@ -382,9 +384,15 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
   );
 
   const fullCircuitContext = hasCircuitHost ? (workspaceContext as WorkspaceContextData) : null;
+  const resetCircuitAnalysisState = useCallback(() => {
+    closeDerivationSession();
+    resetLabSimulation(fullCircuitContext?.workspace || workspaceContext?.workspace);
+  }, [fullCircuitContext, workspaceContext]);
   const circuitComponents = fullCircuitContext?.workspace.componentManager.getAllComponents() ?? [];
   const circuitWires = fullCircuitContext?.workspace.wireManager?.getWires() ?? [];
-  const componentCount = circuitComponents.length;
+  const componentCount = circuitComponents.filter(
+    (component) => String(component.definitionId || '').toLowerCase() !== 'wire_junction'
+  ).length;
   const wireCount = circuitWires.length;
 
   const localWorkspaceFamily: 'circuit' | 'microcontroller' =
@@ -434,6 +442,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
         } else {
           fullCircuitContext.workspace.reset();
         }
+        resetCircuitAnalysisState();
         if (entry.manifest.embeddedProject && onUpdateEmbeddedProject) {
           onUpdateEmbeddedProject(() => entry.manifest.embeddedProject as unknown as EmbeddedProject);
         }
@@ -450,6 +459,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
     },
     [
       fullCircuitContext,
+      resetCircuitAnalysisState,
       workspaceDriveProjects,
       onUpdateEmbeddedProject,
       onActiveDriveFolderIdChange,
@@ -469,6 +479,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
       }
       try {
         await ProjectSerializer.deserialize(fullCircuitContext.workspace, parsed.circuitJson);
+        resetCircuitAnalysisState();
         if (parsed.embeddedProject && onUpdateEmbeddedProject) {
           onUpdateEmbeddedProject(() => parsed.embeddedProject as unknown as EmbeddedProject);
         }
@@ -485,6 +496,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
     },
     [
       fullCircuitContext,
+      resetCircuitAnalysisState,
       localWorkspaceFamily,
       onUpdateEmbeddedProject,
       onActiveDriveFolderIdChange,
@@ -519,17 +531,19 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
   useEffect(() => {
     if (loadedProjectTick !== prevLoadedTickRef.current) {
       prevLoadedTickRef.current = loadedProjectTick;
+      resetCircuitAnalysisState();
       setHasExplicitProject(true);
       if (authStatus === 'signed_in') {
         void refreshDriveProjects();
       }
     }
-  }, [loadedProjectTick, authStatus, refreshDriveProjects]);
+  }, [loadedProjectTick, authStatus, refreshDriveProjects, resetCircuitAnalysisState]);
 
   const prevResetTickRef = useRef<number>(resetProjectTick);
   useEffect(() => {
     if (resetProjectTick !== prevResetTickRef.current) {
       prevResetTickRef.current = resetProjectTick;
+      resetCircuitAnalysisState();
       setHasExplicitProject(false);
       setVerifiedSignature(null);
       setFailedSignature(null);
@@ -543,7 +557,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
         setMcuInnerTab('overview');
       }
     }
-  }, [resetProjectTick, family, setWorkspace, authStatus, refreshDriveProjects]);
+  }, [resetProjectTick, family, setWorkspace, authStatus, refreshDriveProjects, resetCircuitAnalysisState]);
 
   void savedProjects;
 
@@ -758,8 +772,16 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
         verificationStatus,
         componentCount,
       });
+      const autoVerifyCircuitRun =
+        family === 'circuit' &&
+        tab.view === 'logic' &&
+        hasActiveProject &&
+        !access.allowed &&
+        access.reason === 'verify_required';
 
-      if (!access.allowed) {
+      if (autoVerifyCircuitRun && !handleVerifyCircuit()) return;
+
+      if (!access.allowed && !autoVerifyCircuitRun) {
         if (access.reason === 'project_required') {
           showToast(access.message || 'Create or load a project in Overview first.', 'warning');
           if (family === 'fpga') {
@@ -1032,6 +1054,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
                 if (fullCircuitContext && (componentCount > 0 || wireCount > 0 || hasExplicitProject)) {
                   fullCircuitContext.workspace.reset();
                 }
+                resetCircuitAnalysisState();
                 onActiveDriveFolderIdChange?.(null);
                 setVerifiedSignature(null);
                 setFailedSignature(null);

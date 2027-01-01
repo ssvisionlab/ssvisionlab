@@ -230,7 +230,7 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
 
   const openConsoleToTab = (tab: string) => {
     setConsoleDefaultTab(tab);
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    if (typeof window !== 'undefined' && window.innerWidth < 1280) {
       setMobileBottomOpen(true);
     } else {
       setDesktopBottomOpen(true);
@@ -259,7 +259,7 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
       openFilePaths: prev.openFilePaths.includes(path) ? prev.openFilePaths : [...prev.openFilePaths, path],
       activeFilePath: path,
     }));
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    if (typeof window !== 'undefined' && window.innerWidth < 1280) {
       setIsMobileLeftOpen(false);
     }
   };
@@ -639,8 +639,8 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
     <div className="w-[264px] h-full bg-[#0b101b] border-l border-[#1e293b] flex flex-col text-slate-200 select-none shrink-0">
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
         <div className="rounded-xl bg-[#11192b] border border-[#22304a] p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-white truncate">{device.name}</span>
+          <div className="flex items-start justify-between gap-2 min-w-0">
+            <span className="min-w-0 text-xs font-bold text-white whitespace-normal break-words [overflow-wrap:anywhere]">{device.name}</span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300 shrink-0">
               {device.operatingVoltage}
             </span>
@@ -660,9 +660,9 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
               <span>Port</span>
               <span className="text-cyan-300 truncate">{project.settings.port}</span>
             </div>
-            <div className="flex justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <span>Programmer</span>
-              <span className="text-slate-200 truncate">{programmer.name}</span>
+              <span className="text-right text-slate-200 whitespace-normal break-words [overflow-wrap:anywhere]">{programmer.name}</span>
             </div>
             <div className="flex justify-between gap-2">
               <span>Status</span>
@@ -740,7 +740,7 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
       <div className="flex-1 flex overflow-hidden relative min-h-0">
         {/* Desktop Left Slide */}
         {isDesktopLeftOpen && (
-          <div className="hidden md:flex h-full shrink-0" data-testid="desktop-mcu-left-slide">
+          <div className="hidden xl:flex h-full shrink-0" data-testid="desktop-mcu-left-slide">
             {renderLeftSlide(() => setIsDesktopLeftOpen(false))}
           </div>
         )}
@@ -749,12 +749,12 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
         {isMobileLeftOpen && (
           <>
             <div
-              className="md:hidden absolute inset-0 bg-slate-950/60 backdrop-blur-[1px] z-30"
+              className="xl:hidden absolute inset-0 bg-slate-950/60 backdrop-blur-[1px] z-30"
               onClick={() => setIsMobileLeftOpen(false)}
             />
             <div
               data-testid="mobile-mcu-left-drawer"
-              className="md:hidden absolute inset-y-0 left-0 z-40 flex h-full max-w-[85vw] shadow-2xl"
+              className="xl:hidden absolute inset-y-0 left-0 z-40 flex h-full max-w-[85vw] shadow-2xl"
             >
               {renderLeftSlide(() => setIsMobileLeftOpen(false))}
             </div>
@@ -965,7 +965,7 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
 
         {/* Desktop Right Slide Inspector */}
         {isDesktopRightOpen && (
-          <div className="hidden md:flex h-full shrink-0" data-testid="desktop-mcu-right-slide">
+          <div className="hidden xl:flex h-full shrink-0" data-testid="desktop-mcu-right-slide">
             {renderRightSlide()}
           </div>
         )}
@@ -974,12 +974,12 @@ export const MicrocontrollerWorkspace: React.FC<MicrocontrollerWorkspaceProps> =
         {isMobileRightOpen && (
           <>
             <div
-              className="md:hidden absolute inset-0 bg-slate-950/60 backdrop-blur-[1px] z-30"
+              className="xl:hidden absolute inset-0 bg-slate-950/60 backdrop-blur-[1px] z-30"
               onClick={() => setIsMobileRightOpen(false)}
             />
             <div
               data-testid="mobile-mcu-right-drawer"
-              className="md:hidden absolute inset-y-0 right-0 z-40 flex h-full max-w-[85vw] shadow-2xl"
+              className="xl:hidden absolute inset-y-0 right-0 z-40 flex h-full max-w-[85vw] shadow-2xl"
             >
               {renderRightSlide()}
             </div>

@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "tsx --test src/electronics/electrical/circuitVerification.test.ts src/electronics/electrical/realWorldModel.test.ts src/core/api/simulateClient.test.ts",
+    "test": "tsx --test src/electronics/electrical/circuitVerification.test.ts src/electronics/electrical/realWorldModel.test.ts src/electronics/customIc/xrayPortLayout.test.ts src/electronics/simulation/canonicalNetlistBuilder.test.ts src/electronics/simulation/logicCircuit.test.ts src/electronics/simulation/analogNetVoltage.test.ts src/ui/panels/derivationStore.test.ts src/ui/panels/dmmPosition.test.ts src/core/properties/ComponentPropertyMetadata.test.ts src/core/api/simulateClient.test.ts src/storage/catalogClient.test.ts src/core/api/apiConfig.test.ts src/core/api/wsConfig.test.ts src/core/kernel/EngineeringSocket.test.ts src/core/services/navigationFlow.test.ts src/lab/labTestBenchBuilder.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

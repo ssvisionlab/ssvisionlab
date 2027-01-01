@@ -128,6 +128,11 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
 
   const violations: ERCViolation[] = [...ERCManager.getInstance().runChecks([...components], [...wires])];
   let ruleCounter = 1000;
+  const componentDisplayName = (comp: any): string => {
+    const name = String(comp?.name || '').trim();
+    if (name && name.toLowerCase() !== 'unknown') return name;
+    return String(comp?.definition?.displayName || comp?.definitionId || 'Part');
+  };
 
   const pushViolation = (
     ruleId: string,
@@ -161,7 +166,7 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
         'open_circuit_unwired_part',
         'Open Circuit Check',
         'WARNING',
-        `Unwired Component: "${comp.name || comp.definitionId}" (${comp.id}) is not connected to any wire.`,
+        `Unwired Component: "${componentDisplayName(comp)}" is not connected to any wire.`,
         comp.id
       );
     }
@@ -187,7 +192,7 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
           'open_circuit_source',
           'Open Circuit Check',
           'ERROR',
-          `Open Circuit: Power source "${src.name || src.id}" has no wired connections.`,
+          `Open Circuit: Power source "${componentDisplayName(src)}" has no wired connections.`,
           src.id
         );
         continue;
@@ -201,7 +206,7 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
           'open_circuit_positive',
           'Open Circuit Check',
           'ERROR',
-          `Open Circuit: Positive terminal on "${src.name || src.id}" is disconnected.`,
+          `Open Circuit: Positive terminal on "${componentDisplayName(src)}" is disconnected.`,
           src.id,
           'POS'
         );
@@ -212,7 +217,7 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
             'missing_negative_return',
             'Open Circuit Check',
             'WARNING',
-            `Return Reference: Negative terminal on "${src.name || src.id}" is disconnected; wire (-) to GND to close physical return loop.`,
+            `Return Reference: Negative terminal on "${componentDisplayName(src)}" is disconnected; wire (-) to GND to close physical return loop.`,
             src.id,
             'NEG'
           );
@@ -221,7 +226,7 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
             'open_circuit_return',
             'Open Circuit Check',
             'ERROR',
-            `Open Circuit: Negative return terminal on "${src.name || src.id}" is open with no Ground return path.`,
+            `Open Circuit: Negative return terminal on "${componentDisplayName(src)}" is open with no Ground return path.`,
             src.id,
             'NEG'
           );
@@ -282,7 +287,7 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
       );
     }
 
-    // Report real-world stress / damage predictions cleanly as WARNINGs so user can still enter Sim & observe sparks/faults!
+    // Predictable short circuits are blocking ERC errors; lesser damage risks remain warnings.
     const seenFaultKeys = new Set<string>();
     for (const fault of dryClosed.activeFaults) {
       const fKey = `${fault.componentId}:${fault.code}`;
@@ -305,8 +310,8 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
       pushViolation(
         `sim_predict_${fault.code.toLowerCase()}`,
         ruleName,
-        'WARNING',
-        `Pre-Sim Warning: ${fault.message}`,
+        fault.code === 'SHORT' ? 'ERROR' : 'WARNING',
+        `${fault.code === 'SHORT' ? 'Pre-Sim Error' : 'Pre-Sim Warning'}: ${fault.message}`,
         fault.targetType === 'wire' ? '' : fault.componentId,
         fault.targetType === 'wire' ? fault.componentId : undefined
       );

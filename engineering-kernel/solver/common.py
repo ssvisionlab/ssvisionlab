@@ -100,6 +100,19 @@ def _props(component):
     return value if isinstance(value, dict) else {}
 
 
+def _fault(component):
+    value = _props(component).get("fault", component.get("fault", "none"))
+    return str(value or "none").strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def fault_resistance(fault, healthy, short=0.01):
+    if fault in ("open", "dead", "blown", "broken"):
+        return 1e12
+    if fault in ("short", "ds_short", "be_short", "bc_short", "ce_short", "gate_short"):
+        return short
+    return healthy
+
+
 def _float_val(component, *keys, default=0.0):
     props = _props(component)
     for key in keys:

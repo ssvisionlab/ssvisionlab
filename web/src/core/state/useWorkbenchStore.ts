@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-export type ViewType = 'entry' | 'home' | 'project_overview' | 'playground' | 'guide' | 'privacy' | 'terms' | 'about' | 'contact';
+export type ViewType = 'entry' | 'home' | 'project_overview' | 'playground' | 'lab' | 'guide' | 'privacy' | 'terms' | 'about' | 'contact';
 
 export interface WorkbenchLayoutState {
   activityBarVisible: boolean;

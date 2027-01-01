@@ -77,9 +77,61 @@ export const PhysicalTwinCard: React.FC<PhysicalTwinCardProps> = ({
     () => getPhysicalPackageForComponent(component.definitionId, categoryId, pinCount, physical),
     [component.definitionId, categoryId, pinCount, physical]
   );
+  const isSevenSegmentPackage = String(physical?.package || '').toUpperCase() === 'DIP-10-7SEG';
 
   if (kind === 'other' || kind === 'ground') {
     return null;
+  }
+
+  if (kind === 'ic' && isSevenSegmentPackage) {
+    const defaultPinLabels = ['e', 'd', 'COM', 'c', 'dp', 'b', 'a', 'COM', 'f', 'g'];
+    const pinLabels = defaultPinLabels.map((fallback, idx) => {
+      const pinNumber = idx + 1;
+      return physical?.pinMap?.find((entry) => entry.pin === pinNumber)?.label || fallback;
+    });
+    const partNumber = String(props.icPartNumber || physical?.partNumber || 'DIP-10-7SEG');
+
+    return (
+      <div
+        className="rounded-xl border border-slate-600/40 bg-[#090e1a] p-3 space-y-2"
+        data-testid="physical-twin-card"
+      >
+        <div className="flex items-center justify-between gap-2 text-[10px]">
+          <span className="font-semibold uppercase tracking-wider text-slate-300">Physical Twin</span>
+          <span className="font-mono text-sky-300 font-semibold truncate">{partNumber} · DIP-10</span>
+        </div>
+        <svg viewBox="0 0 240 152" className="w-full h-[152px] rounded-lg bg-[#050811] border border-[#1e293b]/80">
+          {[0, 1, 2, 3, 4].map((row) => {
+            const y = 30 + row * 23;
+            const leftPin = row + 1;
+            const rightPin = 10 - row;
+            return (
+              <g key={leftPin}>
+                <line x1="52" y1={y} x2="78" y2={y} stroke="#CBD5E1" strokeWidth="2.4" />
+                <text x="44" y={y} textAnchor="end" dominantBaseline="central" fontSize="7.5" fill="#94A3B8">{leftPin}</text>
+                <text x="84" y={y} dominantBaseline="central" fontSize="7.5" fill={pinLabels[leftPin - 1] === 'COM' ? '#F87171' : '#CBD5E1'}>{pinLabels[leftPin - 1]}</text>
+                <line x1="162" y1={y} x2="188" y2={y} stroke="#CBD5E1" strokeWidth="2.4" />
+                <text x="196" y={y} dominantBaseline="central" fontSize="7.5" fill="#94A3B8">{rightPin}</text>
+                <text x="156" y={y} textAnchor="end" dominantBaseline="central" fontSize="7.5" fill={pinLabels[rightPin - 1] === 'COM' ? '#F87171' : '#CBD5E1'}>{pinLabels[rightPin - 1]}</text>
+              </g>
+            );
+          })}
+          <rect x="78" y="18" width="84" height="126" rx="4" fill="#111827" stroke="#475569" strokeWidth="1.5" />
+          <text x="120" y="39" textAnchor="middle" fontSize="8" fontWeight="700" fontFamily="ui-monospace, monospace" fill="#CBD5E1">{partNumber}</text>
+          <g transform="translate(120 84)" fill="#F87171" opacity="0.72">
+            <path d="M-15 -28 L13 -28 L9 -23 L-12 -23 Z" />
+            <path d="M14 -25 L18 -21 L18 -3 L14 0 L11 -4 L11 -21 Z" />
+            <path d="M14 4 L18 8 L18 25 L14 29 L11 25 L11 8 Z" />
+            <path d="M-15 28 L13 28 L9 23 L-12 23 Z" />
+            <path d="M-18 8 L-14 4 L-11 8 L-11 25 L-14 29 L-18 25 Z" />
+            <path d="M-18 -21 L-14 -25 L-11 -21 L-11 -4 L-14 0 L-18 -3 Z" />
+            <path d="M-15 0 L13 0 L9 5 L-12 5 Z" />
+            <circle cx="23" cy="24" r="3" />
+          </g>
+        </svg>
+        <div className="text-[10px] text-slate-400 font-mono">DIP-10 · common pins 3 and 8</div>
+      </div>
+    );
   }
 
   // ---------------------------------------------------------------------------

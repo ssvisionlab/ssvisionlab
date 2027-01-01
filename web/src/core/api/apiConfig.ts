@@ -57,6 +57,9 @@ const PUBLIC_API_PATHS = new Set([
 export function isProtectedApiEndpoint(endpoint: string): boolean {
   const withoutQuery = endpoint.trim().split('?')[0].split('#')[0];
   const normalized = (withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`).replace(/\/+$/, '');
+  if (normalized === '/api/catalog' || normalized.startsWith('/api/catalog/')) {
+    return false;
+  }
   return !PUBLIC_API_PATHS.has(normalized);
 }
 

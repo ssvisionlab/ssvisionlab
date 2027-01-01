@@ -26,6 +26,7 @@ import { AccountSyncControls, type UnifiedAccountStatus } from '../ui/components
 import { FloatingFeedbackWidget } from '../ui/components/FloatingFeedbackWidget';
 import EntryScreen from '../ui/panels/EntryScreen';
 import { Simulator } from '../ui/panels/Simulator';
+import { ComponentLabWorkspace } from '../lab/ComponentLabWorkspace';
 import { SignInDialog } from '../ui/dialogs/SignInDialog';
 import { SignOutVaultDialog } from '../ui/dialogs/SignOutVaultDialog';
 import { useDriveSync } from '../storage/useDriveSync';
@@ -40,6 +41,7 @@ import {
 import { notifyAuthChanged } from '../storage/deviceSync';
 import { 
   Cpu, 
+  Activity,
   Code, 
   Heart, 
   BookOpen, 
@@ -631,7 +633,7 @@ export default function App() {
   const isPlaygroundActive = activeView === 'playground';
 
   // Keep the landing entry hub full-width and hide sidebar in playground view
-  const showSidebar = sidebarOpen && !isPlaygroundActive && activeView !== 'entry';
+  const showSidebar = sidebarOpen && !isPlaygroundActive && activeView !== 'entry' && activeView !== 'lab';
 
   return (
     <WorkspaceProvider>
@@ -688,15 +690,29 @@ export default function App() {
                 <span className="hidden sm:inline">Academy</span>
               </button>
             )}
-            <AccountSyncControls
-              status={unifiedAccountStatus}
-              user={authUser}
-              driveSync={driveSync}
-              onOpenSignIn={() => openSignInForTarget(null)}
-              onReconnect={() => void handleEntryGoogleSignIn()}
-              onSyncNow={() => void syncVaultWithDrive()}
-              onRequestSignOut={() => setShowSignOutVaultDialog(true)}
-            />
+            {activeView !== 'lab' && (
+              <button
+                type="button"
+                onClick={() => applyRouteState({ view: 'lab' })}
+                title="Component Test Bench"
+                aria-label="Component Lab"
+                className="flex items-center gap-1.5 h-9 px-2.5 sm:px-3.5 rounded-lg bg-[#0e1525] hover:bg-[#162038] border border-[#202d47] text-slate-300 hover:text-white font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Activity size={14} className="shrink-0" />
+                <span className="hidden sm:inline">Component Lab</span>
+              </button>
+            )}
+            {(activeView !== 'entry' || isAuthenticated) && (
+              <AccountSyncControls
+                status={unifiedAccountStatus}
+                user={authUser}
+                driveSync={driveSync}
+                onOpenSignIn={() => openSignInForTarget(null)}
+                onReconnect={() => void handleEntryGoogleSignIn()}
+                onSyncNow={() => void syncVaultWithDrive()}
+                onRequestSignOut={() => setShowSignOutVaultDialog(true)}
+              />
+            )}
           </div>
         </header>
       )}
@@ -890,9 +906,11 @@ export default function App() {
         )}
 
         {/* Main Routing Content Area */}
-        <main className={`flex-1 flex flex-col relative ${activeView === 'playground' ? 'overflow-hidden p-0 bg-[#060a13]' : 'overflow-y-auto p-4 sm:p-6 md:p-10 bg-[radial-gradient(ellipse_at_center,_#0d1526_0%,_#060a13_74%)]'}`}>
+        <main className={`flex-1 flex flex-col relative ${activeView === 'playground' || activeView === 'lab' ? 'overflow-hidden p-0 bg-[#060a13]' : 'overflow-y-auto p-4 sm:p-6 md:p-10 bg-[radial-gradient(ellipse_at_center,_#0d1526_0%,_#060a13_74%)]'}`}>
           
-          {activeView === 'home' ? (
+          {activeView === 'lab' ? (
+            <ComponentLabWorkspace onExit={() => applyRouteState({ view: 'entry' })} />
+          ) : activeView === 'home' ? (
             /* Render Academy Dashboard Landing Page */
             <div className="flex flex-col gap-8 sm:gap-12 max-w-6xl mx-auto py-4 sm:py-10 px-1 sm:px-4 md:px-8 relative z-10 select-none w-full">
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center w-full">
@@ -1212,7 +1230,7 @@ export default function App() {
 
           {/* Minimal footer with compliance links */}
           {activeView !== 'playground' && (
-            <footer className="mt-auto pt-6 pb-2 flex flex-col gap-3 border-t border-[#1b2438] w-full text-[10px] text-slate-500 relative z-10 select-none font-sans">
+            <footer className="mt-auto pt-6 pb-16 sm:pb-2 lg:pr-36 flex flex-col gap-3 border-t border-[#1b2438] w-full text-[10px] text-slate-500 relative z-10 select-none font-sans">
               <div className="flex justify-center gap-6 flex-wrap font-bold">
                 <a href="/about" onClick={(e) => { e.preventDefault(); navigateInfoView('about', '/about'); }} className="text-slate-500 hover:text-slate-300 no-underline transition-all">About Us</a>
                 <a href="/contact" onClick={(e) => { e.preventDefault(); navigateInfoView('contact', '/contact'); }} className="text-slate-500 hover:text-slate-300 no-underline transition-all">Contact Us</a>

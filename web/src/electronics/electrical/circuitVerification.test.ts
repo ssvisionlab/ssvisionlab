@@ -76,6 +76,27 @@ describe('circuitVerification', () => {
     assert.ok(shortedResult.errorCount >= 1);
   });
 
+  it('reports a direct battery terminal short as a blocking short-circuit error', () => {
+    const battery = {
+      id: 'bat-short',
+      definitionId: 'battery',
+      transform: { position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      pins: [
+        { id: 'positive', name: '+', electricalType: 'power' },
+        { id: 'negative', name: '-', electricalType: 'ground' },
+      ],
+      properties: { voltage: '9', internalResistance: '0.2', maxSafeCurrent: '3' },
+    };
+    const result = verifyCircuitDesign(
+      [battery],
+      [{ id: 'w-short', from: 'bat-short', fromPin: '+', to: 'bat-short', toPin: '-' }]
+    );
+    const shortViolation = result.violations.find((violation) => violation.ruleId === 'sim_predict_short');
+    assert.ok(shortViolation);
+    assert.equal(shortViolation.severity, 'ERROR');
+    assert.equal(result.passed, false);
+  });
+
   it('changes topology signature when parts, values, or wires change', () => {
     const comp = {
       id: 'r1',

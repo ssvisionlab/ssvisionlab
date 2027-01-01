@@ -1,0 +1,195 @@
+import type { SimulateRequestPayload } from '../core/api/simulateClient';
+
+export interface LabDutPort {
+  id: string;
+  name: string;
+  direction?: string;
+}
+
+export interface LabDut {
+  id: string;
+  displayName: string;
+  category: string;
+  ports: LabDutPort[];
+  defaultParams: Record<string, unknown>;
+  paramSchema?: Record<string, { type?: string; min?: number; max?: number; unit?: string }>;
+  isCustom?: boolean;
+  internal?: { components: unknown[]; wires: unknown[] };
+}
+
+export type LabFault =
+  | 'none'
+  | 'open'
+  | 'short'
+  | 'leaky'
+  | 'drifted'
+  | 'corroded'
+  | 'be_open'
+  | 'be_short'
+  | 'bc_short'
+  | 'ce_short'
+  | 'ds_short'
+  | 'gate_short'
+  | 'stuck_high'
+  | 'stuck_low'
+  | 'missing_power';
+
+export interface LabTestBenchSettings {
+  properties: Record<string, unknown>;
+  fault: LabFault;
+  mode: 'dmm' | 'psu';
+  dmmMode: 'vdc' | 'a' | 'ohm' | 'diode' | 'continuity';
+  redPin: string;
+  blackPin: string;
+  supplyVoltage: number;
+  seriesResistance: number;
+  digitalInputs?: Record<string, 0 | 1>;
+}
+
+function makeComponent(
+  id: string,
+  definitionId: string,
+  properties: Record<string, unknown>,
+  pins: LabDutPort[],
+  extra: Record<string, unknown> = {},
+): SimulateRequestPayload['components'][number] {
+  return {
+    id,
+    definitionId,
+    label: id,
+    properties,
+    pins: pins.map((pin) => ({ id: pin.id || pin.name, name: pin.name })),
+    ...extra,
+  };
+}
+
+function makeWire(id: string, from: string, fromPin: string, to: string, toPin: string) {
+  return { id, from, fromPin, to, toPin, awg: 22, material: 'copper', lengthMeters: 0.05 };
+}
+
+export function buildLabTestBenchRequest(
+  dut: LabDut,
+  settings: LabTestBenchSettings,
+): SimulateRequestPayload {
+  if (!dut.ports || dut.ports.length < 2) {
+    throw new Error(`${dut.displayName} needs at least two pins to run a bench test.`);
+  }
+  const ports = dut.ports;
+  const redPin = ports.some((pin) => pin.name === settings.redPin) ? settings.redPin : ports[0].name;
+  const blackPin = ports.some((pin) => pin.name === settings.blackPin) ? settings.blackPin : ports[1].name;
+  const components: SimulateRequestPayload['components'] = [
+    makeComponent(
+      'DUT',
+      dut.isCustom ? 'custom_ic' : dut.id,
+      { ...dut.defaultParams, ...settings.properties, fault: settings.fault },
+      ports,
+      dut.isCustom
+        ? {
+            type: 'custom_ic',
+            icId: dut.id,
+            internal: dut.internal,
+            portBindings: Object.fromEntries(ports.map((pin) => [pin.name, `DUT.${pin.name}`])),
+          }
+        : {},
+    ),
+    makeComponent('GND', 'ground', {}, [{ id: 'GND', name: 'GND' }]),
+  ];
+  const wires = [];
+  const isIc = dut.isCustom || /ic|logic|digital|sequential|analog/i.test(dut.category);
+  const powerPin = ports.find((pin) => /^(vcc|vdd|v\+|vs\+)$/i.test(pin.name));
+  const groundPin = ports.find((pin) => /^(gnd|vss|0v|ground|v-)$/i.test(pin.name));
+
+  if (settings.mode === 'psu' || isIc) {
+    const powerTarget = powerPin?.name || redPin;
+    components.push(
+      makeComponent('PSU', 'dc_voltage', { voltage: settings.supplyVoltage }, [
+        { id: 'POS', name: 'POS' },
+        { id: 'NEG', name: 'NEG' },
+      ]),
+    );
+    if (settings.seriesResistance > 0) {
+      components.push(
+        makeComponent('R_LIMIT', 'resistor', { resistance: settings.seriesResistance }, [
+          { id: '1', name: '1' },
+          { id: '2', name: '2' },
+        ]),
+      );
+      wires.push(makeWire('LAB_W_PSU_LIMIT', 'PSU', 'POS', 'R_LIMIT', '1'));
+      wires.push(makeWire('LAB_W_LIMIT_DUT', 'R_LIMIT', '2', 'DUT', powerTarget));
+    } else {
+      wires.push(makeWire('LAB_W_PSU_DUT', 'PSU', 'POS', 'DUT', powerTarget));
+    }
+    if (groundPin) {
+      wires.push(makeWire('LAB_W_DUT_GND', 'DUT', groundPin.name, 'GND', 'GND'));
+    }
+    wires.push(makeWire('LAB_W_PSU_GND', 'PSU', 'NEG', 'GND', 'GND'));
+  } else {
+    wires.push(makeWire('LAB_W_DUT_GND', 'DUT', blackPin, 'GND', 'GND'));
+  }
+
+  if (isIc) {
+    for (const pin of ports) {
+      if (!/^(in|input)/i.test(pin.direction || '') || pin.name === powerPin?.name || pin.name === groundPin?.name) continue;
+      const state = settings.digitalInputs?.[pin.name] ?? 0;
+      const sourceId = `IN_${pin.name.replace(/[^A-Za-z0-9_]/g, '_')}`;
+      components.push(makeComponent(sourceId, 'dc_voltage', { voltage: state ? settings.supplyVoltage : 0 }, [
+        { id: 'POS', name: 'POS' }, { id: 'NEG', name: 'NEG' },
+      ]));
+      wires.push(makeWire(`LAB_W_${sourceId}_PIN`, sourceId, 'POS', 'DUT', pin.name));
+      wires.push(makeWire(`LAB_W_${sourceId}_GND`, sourceId, 'NEG', 'GND', 'GND'));
+    }
+  }
+
+  return {
+    components,
+    wires,
+    timebase: { durationSec: 0.01, sampleCount: 101 },
+    probes: {
+      croChannels: [
+        { channel: 'CH1', nodeKey: `DUT.${redPin}` },
+        { channel: 'CH2', nodeKey: `DUT.${blackPin}` },
+      ],
+      logicChannels: [],
+      dmm: {
+        mode: settings.dmmMode,
+        redNode: `DUT.${redPin}`,
+        blackNode: `DUT.${blackPin}`,
+        wireId: settings.dmmMode === 'a' ? 'LAB_W_LIMIT_DUT' : undefined,
+      },
+    },
+  };
+}
+
+export function getLabFaultOptions(dut: LabDut): Array<{ value: LabFault; label: string }> {
+  const kind = `${dut.id} ${dut.category}`.toLowerCase();
+  const options: Array<{ value: LabFault; label: string }> = [
+    { value: 'none', label: 'Healthy' },
+    { value: 'open', label: 'Open circuit' },
+    { value: 'short', label: 'Dead short' },
+  ];
+  if (/wire/.test(kind)) options.push({ value: 'corroded', label: 'Corroded / high resistance' });
+  if (/capacitor/.test(kind)) options.push({ value: 'leaky', label: 'Leaky capacitor' });
+  if (/resistor|fuse/.test(kind)) options.push({ value: 'drifted', label: 'Drifted +25%' });
+  if (/bjt|transistor/.test(kind)) {
+    options.push(
+      { value: 'be_open', label: 'B-E open' },
+      { value: 'be_short', label: 'B-E short' },
+      { value: 'bc_short', label: 'B-C short' },
+      { value: 'ce_short', label: 'C-E short' },
+    );
+  }
+  if (/mosfet/.test(kind)) {
+    options.push(
+      { value: 'ds_short', label: 'D-S short' },
+      { value: 'gate_short', label: 'Gate blown (G-S short)' },
+    );
+  }
+  if (/logic|digital|sequential|custom|ic/.test(kind)) {
+    options.push(
+      { value: 'stuck_high', label: 'Output stuck high' },
+      { value: 'stuck_low', label: 'Output stuck low' },
+      { value: 'missing_power', label: 'Missing power' },
+    );
+  }
+  return options;
+}

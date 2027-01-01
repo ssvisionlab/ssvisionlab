@@ -526,7 +526,7 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
               <span className="text-[10px] font-bold uppercase tracking-[0.09em] text-slate-400">
                 {isMcu ? 'Target MCU' : 'Components'}
               </span>
-              <span className="text-[17px] font-mono font-bold tabular-nums text-white leading-none truncate">
+              <span className="text-[15px] sm:text-[17px] font-mono font-bold tabular-nums text-white leading-snug break-words [overflow-wrap:anywhere]">
                 {isMcu ? targetLabel : `${componentCount} Placed`}
               </span>
             </div>
@@ -544,7 +544,7 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
               <span className="text-[10px] font-bold uppercase tracking-[0.09em] text-slate-400">
                 {isMcu ? 'Firmware Sources' : 'Net Connections'}
               </span>
-              <span className="text-[17px] font-mono font-bold tabular-nums text-white leading-none truncate">
+              <span className="text-[15px] sm:text-[17px] font-mono font-bold tabular-nums text-white leading-snug break-words">
                 {isMcu ? `${firmwareFileCount} Files` : `${wireCount} Wires`}
               </span>
             </div>
@@ -572,8 +572,8 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
               <span className="text-[10px] font-bold uppercase tracking-[0.09em] text-slate-400">
                 {isMcu ? 'Board Topology' : 'Simulation State'}
               </span>
-              <span className="text-[17px] font-mono font-bold tabular-nums text-white leading-none truncate">
-                {isMcu ? `${componentCount} Parts · ${wireCount} W` : isSimulating ? 'Running' : 'Standby'}
+              <span className="text-[15px] sm:text-[17px] font-mono font-bold tabular-nums text-white leading-snug break-words">
+                {isMcu ? `${componentCount} Parts · ${wireCount} Wires` : isSimulating ? 'Running' : 'Standby'}
               </span>
             </div>
           </div>
@@ -610,7 +610,7 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
                       onSelectTab(step.targetTab);
                     }
                   }}
-                  className={`group text-left rounded-xl border px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer min-w-0 ${
+                  className={`group text-left rounded-xl border px-4 py-4 flex flex-col items-stretch gap-3 transition-colors cursor-pointer min-w-0 @[420px]:flex-row @[420px]:items-center @[420px]:justify-between ${
                     isStepLocked
                       ? 'bg-[#0a101d] border-[#182235] opacity-75 hover:border-amber-400/45'
                       : 'bg-[#0e1526] hover:bg-[#131d34] border-[#1f2c48] hover:border-sky-400/50'
@@ -628,13 +628,13 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
                     </div>
                     <div className="flex flex-col gap-0.5 min-w-0">
                       <span
-                        className={`text-[12.5px] font-bold truncate ${
+                        className={`text-[12.5px] font-bold leading-snug break-words whitespace-normal [overflow-wrap:anywhere] ${
                           isStepLocked ? 'text-slate-400 group-hover:text-slate-200' : 'text-white group-hover:text-sky-100'
                         }`}
                       >
                         {step.title}
                       </span>
-                      <span className="text-[11px] text-slate-500 truncate">
+                      <span className="text-[11px] text-slate-500 leading-snug break-words whitespace-normal [overflow-wrap:anywhere]">
                         {isStepLocked ? 'Create or load a project first' : step.subtitle}
                       </span>
                     </div>

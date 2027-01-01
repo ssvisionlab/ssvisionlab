@@ -6,11 +6,13 @@ import type {
 } from '../../core/kernel/EngineeringAPI';
 import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
 import type { ExplainLevel } from './circuitExplainEngine';
+import { computeCircuitDesignSignature } from '../../electronics/electrical/circuitVerification';
 
 export interface DerivationSessionState {
   isOpen: boolean;
   workspace: any | null;
   result: SolveCircuitResponse | null;
+  designSignature: string;
   scenes: StoryboardScene[];
   activeIndex: number;
   explainLevel: ExplainLevel;
@@ -23,6 +25,7 @@ let state: DerivationSessionState = {
   isOpen: false,
   workspace: null,
   result: null,
+  designSignature: '',
   scenes: [],
   activeIndex: 0,
   explainLevel: 'student',
@@ -102,17 +105,40 @@ function formatValCompact(val: SolveValue | undefined, unit: string): string {
   return `${val.toFixed(2)} ${unit}`;
 }
 
-export function formatSceneEquation(scene: StoryboardScene): string {
+function humanizeEquationText(value: string, workspace?: any): string {
+  const comps = workspace?.componentManager?.getAllComponents?.() || [];
+  const labelMap = buildComponentLabelMap(comps);
+  return [...comps]
+    .sort((a: any, b: any) => String(b.id).length - String(a.id).length)
+    .reduce((text: string, comp: any) => {
+      const reference = labelMap.get(comp.id)?.reference;
+      if (!reference || reference === comp.id) return text;
+      return text.replace(new RegExp(String(comp.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), reference);
+    }, value);
+}
+
+export function formatSceneEquation(scene: StoryboardScene, workspace?: any): string {
   const tokens = Array.isArray(scene.equation_tokens) ? scene.equation_tokens : [];
   if (tokens.length > 0) {
     return tokens
       .map((t) => {
-        const base = `${t.symbol || t.label} = ${t.value}`;
-        return t.result ? `${base} (${t.result})` : base;
+        const symbol = humanizeEquationText(String(t.symbol || t.label), workspace);
+        const value = humanizeEquationText(String(t.value), workspace);
+        const result = t.result ? humanizeEquationText(String(t.result), workspace) : '';
+        const base = `${symbol} = ${value}`;
+        return result && result.trim() !== value.trim() ? `${base} (${result})` : base;
       })
       .join(' · ');
   }
-  return scene.title || scene.student_caption || 'Circuit State';
+  return humanizeEquationText(scene.title || scene.student_caption || 'Circuit State', workspace);
+}
+
+function getWorkspaceDesignSignature(workspace: any): string {
+  if (!workspace) return '';
+  return computeCircuitDesignSignature(
+    workspace.componentManager?.getAllComponents?.() || [],
+    workspace.wireManager?.getWires?.() || []
+  );
 }
 
 export function buildFallbackStoryboard(
@@ -222,7 +248,7 @@ export function syncWorkspaceDerivationFocus(
   const mergedHighlights = Array.from(new Set([...Array.from(resolvedSet), ...rawTokens]));
 
   (workspace as any).highlightedComponentIds = mergedHighlights;
-  (workspace as any).highlightedStepEquation = formatSceneEquation(scene);
+  (workspace as any).highlightedStepEquation = formatSceneEquation(scene, workspace);
   (workspace as any).showRealWorldOverlay = true;
 
   const mna = extractPrimaryMna(result);
@@ -281,6 +307,7 @@ export function openDerivationSession(
     isOpen: true,
     workspace,
     result,
+    designSignature: getWorkspaceDesignSignature(workspace),
     scenes,
     activeIndex: 0,
     explainLevel,
@@ -316,6 +343,7 @@ export function closeDerivationSession(): void {
   state = {
     ...state,
     isOpen: false,
+    designSignature: '',
   };
   syncWorkspaceDerivationFocus(ws, null, null);
   emitChange();

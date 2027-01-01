@@ -269,6 +269,7 @@ func (s *ComponentDefinitionStore) ToCatalogPrimitives() []CatalogPrimitive {
 			RenderType:    renderType,
 			Ports:         d.Ports,
 			DefaultParams: d.DefaultParams,
+			ParamSchema:   d.ParamSchema,
 			Schematic:     d.Schematic,
 			Physical:      d.Physical,
 			Limits:        d.Limits,

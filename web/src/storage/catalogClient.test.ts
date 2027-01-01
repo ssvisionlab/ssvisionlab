@@ -227,19 +227,14 @@ test('ProjectSerializer stores catalog ICs strictly as compact type: "ic" JSON a
   await resetCatalogStateForTests(registry);
 });
 
-test('catalogClient parses officialICs envelope, attaches Bearer token, and retries 401 with refreshed token', async () => {
+test('catalogClient loads the public officialICs envelope without requiring Firebase auth', async () => {
   const registry = new ComponentRegistry();
   await resetCatalogStateForTests(registry);
 
-  const seenAuths: string[] = [];
-  let tokenCount = 0;
+  const seenAuths: Array<string | null> = [];
   const fetcher: typeof fetch = async (_input, init) => {
     const hdrs = new Headers(init?.headers);
-    const authHeader = hdrs.get('authorization') || '';
-    seenAuths.push(authHeader);
-    if (seenAuths.length === 1) {
-      return makeMockResponse({ error: 'Firebase authentication required' }, { status: 401 });
-    }
+    seenAuths.push(hdrs.get('authorization'));
     return makeMockResponse(
       {
         catalogVersion: 'v-official',
@@ -288,10 +283,9 @@ test('catalogClient parses officialICs envelope, attaches Bearer token, and retr
   const state = await loadCatalogWithCache(registry, {
     fetcher,
     apiBaseUrl: 'https://api.example.test',
-    getAuthToken: async () => `tok-${++tokenCount}`,
   });
 
-  assert.deepEqual(seenAuths, ['Bearer tok-1', 'Bearer tok-2']);
+  assert.deepEqual(seenAuths, [null]);
   assert.equal(state.status, 'ready');
   assert.equal(state.count, 3);
 
