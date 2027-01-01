@@ -1,6 +1,8 @@
 package icimport
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 )
 
@@ -113,16 +115,70 @@ M1 OUT N1 GND GND NMOS
 	if err != nil {
 		t.Fatalf("ParseSpiceSubckt failed: %v", err)
 	}
-	if len(parsed.Internal.Components) != 6 {
-		t.Fatalf("expected 6 parsed devices, got %d", len(parsed.Internal.Components))
+	// 4 port comps + 6 devices + 1 ground symbol = 11
+	if len(parsed.Internal.Components) != 11 {
+		t.Fatalf("expected 11 parsed components (4 ports + 6 devices + GND), got %d", len(parsed.Internal.Components))
 	}
-	if parsed.Internal.Components[0]["componentId"] != "resistor" {
-		t.Fatalf("expected resistor, got %+v", parsed.Internal.Components[0])
+	if len(parsed.Internal.Wires) == 0 {
+		t.Fatal("expected explicit synthesized wires[], got 0")
 	}
-	if parsed.Internal.Components[4]["componentId"] != "bjt_npn" {
-		t.Fatalf("expected bjt_npn, got %+v", parsed.Internal.Components[4])
+	compByID := make(map[string]map[string]any, len(parsed.Internal.Components))
+	for _, c := range parsed.Internal.Components {
+		id, _ := c["id"].(string)
+		compByID[id] = c
 	}
-	if parsed.Internal.Components[5]["componentId"] != "mosfet_n" {
-		t.Fatalf("expected mosfet_n, got %+v", parsed.Internal.Components[5])
+	if compByID["R1"]["componentId"] != "resistor" {
+		t.Fatalf("expected resistor, got %+v", compByID["R1"])
+	}
+	if compByID["Q1"]["componentId"] != "bjt_npn" {
+		t.Fatalf("expected bjt_npn, got %+v", compByID["Q1"])
+	}
+	if compByID["M1"]["componentId"] != "mosfet_n" {
+		t.Fatalf("expected mosfet_n, got %+v", compByID["M1"])
+	}
+	for i, w := range parsed.Internal.Wires {
+		from, _ := w["from"].(string)
+		to, _ := w["to"].(string)
+		if _, ok := compByID[from]; !ok {
+			t.Fatalf("wire[%d] from=%q missing in components", i, from)
+		}
+		if _, ok := compByID[to]; !ok {
+			t.Fatalf("wire[%d] to=%q missing in components", i, to)
+		}
+	}
+
+	// Verify a parsed voltage divider runs cleanly through solve_circuit_cli.py
+	divSpice := `
+.SUBCKT VDIV VIN VOUT GND
+R1 VIN VOUT 10k
+R2 VOUT GND 10k
+.ENDS VDIV
+`
+	divMeta := &ICManifest{
+		ID:          "vdiv",
+		PartNumber:  "VDIV",
+		DisplayName: "Voltage Divider",
+		Category:    "analog",
+		Visibility:  "public_open",
+		Schematic: SchematicSpec{
+			Shape: "ic_box",
+			Ports: []ManifestPort{
+				{Name: "VIN", Direction: "in", Side: "left", Order: 0},
+				{Name: "VOUT", Direction: "out", Side: "right", Order: 0},
+				{Name: "GND", Direction: "inout", Side: "bottom", Order: 0},
+			},
+		},
+	}
+	divParsed, err := ParseSpiceSubckt(divSpice, divMeta)
+	if err != nil {
+		t.Fatalf("ParseSpiceSubckt VDIV failed: %v", err)
+	}
+	if err := ValidateConnectivity(divParsed); err != nil {
+		t.Fatalf("VDIV connectivity failed: %v", err)
+	}
+	solverPath := filepath.Join("..", "..", "solver", "solve_circuit_cli.py")
+	tb, err := RunTestbench(context.Background(), solverPath, divParsed)
+	if err != nil || len(tb) == 0 || !tb[0].Passed {
+		t.Fatalf("VDIV RunTestbench failed: tb=%+v err=%v", tb, err)
 	}
 }

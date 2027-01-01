@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -36,16 +37,17 @@ type CatalogPrimitive struct {
 }
 
 type CatalogOfficialIC struct {
-	ID            string         `json:"id"`
-	DBID          string         `json:"dbId,omitempty"`
-	DisplayName   string         `json:"displayName"`
-	Category      string         `json:"category"`
-	RenderType    string         `json:"renderType"`
-	Ports         []CatalogPort  `json:"ports"`
-	DefaultParams map[string]any `json:"defaultParams"`
-	Schematic     map[string]any `json:"schematic,omitempty"`
-	Physical      map[string]any `json:"physical,omitempty"`
-	Limits        map[string]any `json:"limits,omitempty"`
+	ID              string         `json:"id"`
+	DBID            string         `json:"dbId,omitempty"`
+	PartNumber      string         `json:"partNumber,omitempty"`
+	DisplayName     string         `json:"displayName"`
+	Category        string         `json:"category"`
+	RenderType      string         `json:"renderType"`
+	Ports           []CatalogPort  `json:"ports"`
+	DefaultParams   map[string]any `json:"defaultParams"`
+	Schematic       map[string]any `json:"schematic,omitempty"`
+	Physical        map[string]any `json:"physical,omitempty"`
+	Limits          map[string]any `json:"limits,omitempty"`
 	Inspectable     bool           `json:"inspectable"`
 	HiddenInPalette bool           `json:"hiddenInPalette,omitempty"`
 	Visibility      string         `json:"visibility"`
@@ -715,6 +717,18 @@ func make74HCHexNotCatalog() CatalogOfficialIC {
 	}
 }
 
+func decodeNonEmptyJSONMap(raw json.RawMessage) map[string]any {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "{}" || string(trimmed) == "null" {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal(trimmed, &m); err != nil || len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
 func normalizeICKey(s string) string {
 	r := strings.ToLower(strings.TrimSpace(s))
 	r = strings.ReplaceAll(r, "-", "_")
@@ -937,6 +951,18 @@ func catalogHandler(store *CustomICStore, defStore *ComponentDefinitionStore, lo
 						officialICs[idx].Visibility = item.Visibility
 						officialICs[idx].Inspectable = item.Visibility == "public_open"
 						officialICs[idx].Verified = item.Verified
+						if item.PartNumber != "" {
+							officialICs[idx].PartNumber = item.PartNumber
+						}
+						if m := decodeNonEmptyJSONMap(item.Schematic); m != nil {
+							officialICs[idx].Schematic = m
+						}
+						if m := decodeNonEmptyJSONMap(item.Physical); m != nil {
+							officialICs[idx].Physical = m
+						}
+						if m := decodeNonEmptyJSONMap(item.Limits); m != nil {
+							officialICs[idx].Limits = m
+						}
 						continue
 					}
 					ports := make([]CatalogPort, 0, len(item.Ports))
@@ -951,11 +977,15 @@ func catalogHandler(store *CustomICStore, defStore *ComponentDefinitionStore, lo
 					officialICs = append(officialICs, CatalogOfficialIC{
 						ID:            item.ID,
 						DBID:          item.ID,
+						PartNumber:    item.PartNumber,
 						DisplayName:   item.DisplayName,
 						Category:      item.Category,
 						RenderType:    "ic_box",
 						Ports:         ports,
 						DefaultParams: map[string]any{},
+						Schematic:     decodeNonEmptyJSONMap(item.Schematic),
+						Physical:      decodeNonEmptyJSONMap(item.Physical),
+						Limits:        decodeNonEmptyJSONMap(item.Limits),
 						Inspectable:   item.Visibility == "public_open",
 						Visibility:    item.Visibility,
 						Verified:      item.Verified,

@@ -142,9 +142,9 @@ func main() {
 		return
 	}
 
-	// Publish safety guard: reject empty-shell / failed structural checks before writing to Supabase.
-	if len(manifest.Internal.Components) == 0 {
-		fatal("publish aborted: manifest has 0 internal components (pair --datasheet with --spice or --internal)")
+	// Publish safety guard: reject empty-shell, unwired, or failed checks before writing to Supabase.
+	if len(manifest.Internal.Components) == 0 || len(manifest.Internal.Wires) == 0 {
+		fatal("publish aborted: manifest must have non-empty internal components AND wires (pair --datasheet with --spice or --internal)")
 	}
 	for _, r := range tbResults {
 		if !r.Passed {
@@ -178,14 +178,28 @@ func main() {
 	}
 	compBytes, _ := json.Marshal(manifest.Internal.Components)
 	wireBytes, _ := json.Marshal(manifest.Internal.Wires)
+	schBytes, _ := json.Marshal(manifest.Schematic)
+	physBytes, _ := json.Marshal(manifest.Physical)
+	limBytes, _ := json.Marshal(manifest.Limits)
 	req := api.PublishCustomICRequest{
 		DisplayName: manifest.DisplayName,
 		Category:    manifest.Category,
 		Description: manifest.Description,
+		PartNumber:  manifest.PartNumber,
+		Schematic:   schBytes,
+		Physical:    physBytes,
+		Limits:      limBytes,
 		Visibility:  manifest.Visibility,
 		AuthorName:  officialAuthorName,
 		Ports:       ports,
 		Internal:    api.CustomICInternal{Components: compBytes, Wires: wireBytes},
+	}
+	if err := api.ValidateInternalConnectivity(req.Internal, req.Ports); err != nil {
+		fatal("publish aborted: connectivity check failed: %v", err)
+	}
+	verified := api.RunSolverSanityCheck(ctx, req.Internal, req.Ports)
+	if !verified {
+		fatal("publish aborted: solver verification failed for %q", manifest.DisplayName)
 	}
 
 	existingID, found, err := store.FindByAuthorAndName(ctx, officialAuthorID, manifest.DisplayName)
@@ -197,7 +211,6 @@ func main() {
 		return
 	}
 	if found && *force {
-		verified := api.RunSolverSanityCheck(ctx, req.Internal, req.Ports)
 		if _, err := store.OverwriteVersion1(ctx, existingID, req, verified); err != nil {
 			fatal("update failed: %v", err)
 		}

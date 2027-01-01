@@ -39,17 +39,21 @@ type CustomICInternal struct {
 }
 
 type CustomICListItem struct {
-	ID          string         `json:"id"`
-	Version     int            `json:"version"`
-	DisplayName string         `json:"displayName"`
-	AuthorName  string         `json:"authorName"`
-	Category    string         `json:"category"`
-	Description string         `json:"description"`
-	Visibility  string         `json:"visibility"`
-	Verified    bool           `json:"verified"`
-	UsageCount  int            `json:"usageCount"`
-	IsStarred   bool           `json:"isStarred"`
-	Ports       []CustomICPort `json:"ports"`
+	ID          string          `json:"id"`
+	Version     int             `json:"version"`
+	DisplayName string          `json:"displayName"`
+	AuthorName  string          `json:"authorName"`
+	Category    string          `json:"category"`
+	Description string          `json:"description"`
+	PartNumber  string          `json:"partNumber,omitempty"`
+	Schematic   json.RawMessage `json:"schematic,omitempty"`
+	Physical    json.RawMessage `json:"physical,omitempty"`
+	Limits      json.RawMessage `json:"limits,omitempty"`
+	Visibility  string          `json:"visibility"`
+	Verified    bool            `json:"verified"`
+	UsageCount  int             `json:"usageCount"`
+	IsStarred   bool            `json:"isStarred"`
+	Ports       []CustomICPort  `json:"ports"`
 }
 
 type CustomICResolvedVersion struct {
@@ -70,6 +74,10 @@ type PublishCustomICRequest struct {
 	DisplayName string           `json:"displayName"`
 	Category    string           `json:"category"`
 	Description string           `json:"description"`
+	PartNumber  string           `json:"partNumber,omitempty"`
+	Schematic   json.RawMessage  `json:"schematic,omitempty"`
+	Physical    json.RawMessage  `json:"physical,omitempty"`
+	Limits      json.RawMessage  `json:"limits,omitempty"`
 	Visibility  string           `json:"visibility"`
 	Ports       []CustomICPort   `json:"ports"`
 	Internal    CustomICInternal `json:"internal"`
@@ -91,20 +99,24 @@ type CustomICStore struct {
 }
 
 type memCustomIC struct {
-	id           string
-	authorID     string
-	authorName   string
-	displayName  string
-	category     string
-	description  string
-	visibility   string
-	verified     bool
-	forkedFromID string
-	usageCount   int
-	version      int
-	portsJSON    []byte
-	internalEnc  []byte
-	createdAt    time.Time
+	id            string
+	authorID      string
+	authorName    string
+	displayName   string
+	category      string
+	description   string
+	partNumber    string
+	schematicMeta json.RawMessage
+	physicalMeta  json.RawMessage
+	limitsMeta    json.RawMessage
+	visibility    string
+	verified      bool
+	forkedFromID  string
+	usageCount    int
+	version       int
+	portsJSON     []byte
+	internalEnc   []byte
+	createdAt     time.Time
 }
 
 func NewCustomICStore(pool *pgxpool.Pool, cipher *crypto.Cipher) *CustomICStore {
@@ -154,6 +166,14 @@ func (s *CustomICStore) FindByAuthorAndName(ctx context.Context, authorID, displ
 	return id, true, nil
 }
 
+func normalizeJSONObject(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || !json.Valid(trimmed) {
+		return "{}"
+	}
+	return string(trimmed)
+}
+
 // OverwriteVersion1 updates an existing IC's metadata and re-encrypts its
 // version 1 internal netlist (used only by cmd/seed_ics --force).
 func (s *CustomICStore) OverwriteVersion1(ctx context.Context, icID string, req PublishCustomICRequest, verified bool) (*CustomICResolvedVersion, error) {
@@ -184,6 +204,10 @@ func (s *CustomICStore) OverwriteVersion1(ctx context.Context, icID string, req 
 		ic.displayName = strings.TrimSpace(req.DisplayName)
 		ic.category = category
 		ic.description = strings.TrimSpace(req.Description)
+		ic.partNumber = strings.TrimSpace(req.PartNumber)
+		ic.schematicMeta = req.Schematic
+		ic.physicalMeta = req.Physical
+		ic.limitsMeta = req.Limits
 		ic.visibility = req.Visibility
 		ic.verified = verified
 		ic.portsJSON = portsJSON
@@ -208,11 +232,23 @@ func (s *CustomICStore) OverwriteVersion1(ctx context.Context, icID string, req 
 
 	if _, err := tx.Exec(ctx,
 		`UPDATE custom_ics
-		 SET category = $2, description = $3, visibility = $4, verified = $5, updated_at = NOW()
+		 SET category = $2, description = $3, visibility = $4, verified = $5,
+		     part_number = $6, schematic_meta = $7::jsonb, physical_meta = $8::jsonb, limits_meta = $9::jsonb,
+		     updated_at = NOW()
 		 WHERE id = $1`,
 		icID, category, strings.TrimSpace(req.Description), req.Visibility, verified,
+		strings.TrimSpace(req.PartNumber),
+		normalizeJSONObject(req.Schematic), normalizeJSONObject(req.Physical), normalizeJSONObject(req.Limits),
 	); err != nil {
-		return nil, err
+		// Fallback for databases where migration 004 has not been applied yet.
+		if _, err2 := tx.Exec(ctx,
+			`UPDATE custom_ics
+			 SET category = $2, description = $3, visibility = $4, verified = $5, updated_at = NOW()
+			 WHERE id = $1`,
+			icID, category, strings.TrimSpace(req.Description), req.Visibility, verified,
+		); err2 != nil {
+			return nil, err2
+		}
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE custom_ic_versions
@@ -272,18 +308,22 @@ func (s *CustomICStore) Publish(ctx context.Context, authorID, authorName string
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.memICs[id] = &memCustomIC{
-			id:          id,
-			authorID:    authorID,
-			authorName:  authorName,
-			displayName: strings.TrimSpace(req.DisplayName),
-			category:    category,
-			description: strings.TrimSpace(req.Description),
-			visibility:  req.Visibility,
-			verified:    verified,
-			version:     1,
-			portsJSON:   portsJSON,
-			internalEnc: internalEnc,
-			createdAt:   time.Now().UTC(),
+			id:            id,
+			authorID:      authorID,
+			authorName:    authorName,
+			displayName:   strings.TrimSpace(req.DisplayName),
+			category:      category,
+			description:   strings.TrimSpace(req.Description),
+			partNumber:    strings.TrimSpace(req.PartNumber),
+			schematicMeta: req.Schematic,
+			physicalMeta:  req.Physical,
+			limitsMeta:    req.Limits,
+			visibility:    req.Visibility,
+			verified:      verified,
+			version:       1,
+			portsJSON:     portsJSON,
+			internalEnc:   internalEnc,
+			createdAt:     time.Now().UTC(),
 		}
 		return &CustomICResolvedVersion{
 			ID:          id,
@@ -304,11 +344,20 @@ func (s *CustomICStore) Publish(ctx context.Context, authorID, authorName string
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO custom_ics (id, author_id, author_name, display_name, category, description, visibility, verified)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		`INSERT INTO custom_ics (id, author_id, author_name, display_name, category, description, visibility, verified, part_number, schematic_meta, physical_meta, limits_meta)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb)`,
 		id, authorID, authorName, strings.TrimSpace(req.DisplayName), category, strings.TrimSpace(req.Description), req.Visibility, verified,
+		strings.TrimSpace(req.PartNumber),
+		normalizeJSONObject(req.Schematic), normalizeJSONObject(req.Physical), normalizeJSONObject(req.Limits),
 	); err != nil {
-		return nil, err
+		// Fallback for databases where migration 004 has not been applied yet.
+		if _, err2 := tx.Exec(ctx,
+			`INSERT INTO custom_ics (id, author_id, author_name, display_name, category, description, visibility, verified)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			id, authorID, authorName, strings.TrimSpace(req.DisplayName), category, strings.TrimSpace(req.Description), req.Visibility, verified,
+		); err2 != nil {
+			return nil, err2
+		}
 	}
 
 	if _, err := tx.Exec(ctx,
@@ -377,6 +426,10 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 				AuthorName:  ic.authorName,
 				Category:    ic.category,
 				Description: ic.description,
+				PartNumber:  ic.partNumber,
+				Schematic:   ic.schematicMeta,
+				Physical:    ic.physicalMeta,
+				Limits:      ic.limitsMeta,
 				Visibility:  ic.visibility,
 				Verified:    ic.verified,
 				UsageCount:  ic.usageCount,
@@ -388,6 +441,7 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 	}
 
 	var sql string
+	var sqlLegacy string
 	var args []any
 	like := "%" + q + "%"
 
@@ -397,6 +451,18 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 			return items, nil
 		}
 		sql = `
+			SELECT c.id, v.version, c.display_name, c.author_name, c.category, c.description,
+			       c.visibility, c.verified, c.usage_count, true AS is_starred, v.ports_json,
+			       c.part_number, c.schematic_meta, c.physical_meta, c.limits_meta
+			FROM custom_ics c
+			JOIN custom_ic_versions v ON v.ic_id = c.id AND v.version = (
+				SELECT MAX(version) FROM custom_ic_versions WHERE ic_id = c.id
+			)
+			JOIN user_starred_ics st ON st.ic_id = c.id AND st.user_id = $1
+			WHERE ($2 = '%%' OR LOWER(c.display_name || ' ' || c.category || ' ' || c.description || ' ' || c.author_name) LIKE $2)
+			ORDER BY c.usage_count DESC, c.created_at DESC
+			LIMIT 100`
+		sqlLegacy = `
 			SELECT c.id, v.version, c.display_name, c.author_name, c.category, c.description,
 			       c.visibility, c.verified, c.usage_count, true AS is_starred, v.ports_json
 			FROM custom_ics c
@@ -416,6 +482,19 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 			SELECT c.id, v.version, c.display_name, c.author_name, c.category, c.description,
 			       c.visibility, c.verified, c.usage_count,
 			       EXISTS (SELECT 1 FROM user_starred_ics st WHERE st.ic_id = c.id AND st.user_id = $1) AS is_starred,
+			       v.ports_json, c.part_number, c.schematic_meta, c.physical_meta, c.limits_meta
+			FROM custom_ics c
+			JOIN custom_ic_versions v ON v.ic_id = c.id AND v.version = (
+				SELECT MAX(version) FROM custom_ic_versions WHERE ic_id = c.id
+			)
+			WHERE c.author_id = $1
+			  AND ($2 = '%%' OR LOWER(c.display_name || ' ' || c.category || ' ' || c.description || ' ' || c.author_name) LIKE $2)
+			ORDER BY c.created_at DESC
+			LIMIT 100`
+		sqlLegacy = `
+			SELECT c.id, v.version, c.display_name, c.author_name, c.category, c.description,
+			       c.visibility, c.verified, c.usage_count,
+			       EXISTS (SELECT 1 FROM user_starred_ics st WHERE st.ic_id = c.id AND st.user_id = $1) AS is_starred,
 			       v.ports_json
 			FROM custom_ics c
 			JOIN custom_ic_versions v ON v.ic_id = c.id AND v.version = (
@@ -431,6 +510,18 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 			SELECT c.id, v.version, c.display_name, c.author_name, c.category, c.description,
 			       c.visibility, c.verified, c.usage_count,
 			       ($1 <> '' AND EXISTS (SELECT 1 FROM user_starred_ics st WHERE st.ic_id = c.id AND st.user_id = $1)) AS is_starred,
+			       v.ports_json, c.part_number, c.schematic_meta, c.physical_meta, c.limits_meta
+			FROM custom_ics c
+			JOIN custom_ic_versions v ON v.ic_id = c.id AND v.version = (
+				SELECT MAX(version) FROM custom_ic_versions WHERE ic_id = c.id
+			)
+			WHERE ($2 = '%%' OR LOWER(c.display_name || ' ' || c.category || ' ' || c.description || ' ' || c.author_name) LIKE $2)
+			ORDER BY c.usage_count DESC, c.created_at DESC
+			LIMIT 100`
+		sqlLegacy = `
+			SELECT c.id, v.version, c.display_name, c.author_name, c.category, c.description,
+			       c.visibility, c.verified, c.usage_count,
+			       ($1 <> '' AND EXISTS (SELECT 1 FROM user_starred_ics st WHERE st.ic_id = c.id AND st.user_id = $1)) AS is_starred,
 			       v.ports_json
 			FROM custom_ics c
 			JOIN custom_ic_versions v ON v.ic_id = c.id AND v.version = (
@@ -442,21 +533,41 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 		args = []any{userID, like}
 	}
 
+	hasMetaCols := true
 	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
-		return nil, err
+		hasMetaCols = false
+		rows, err = s.pool.Query(ctx, sqlLegacy, args...)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var item CustomICListItem
 		var portsRaw []byte
-		if err := rows.Scan(
-			&item.ID, &item.Version, &item.DisplayName, &item.AuthorName,
-			&item.Category, &item.Description, &item.Visibility, &item.Verified,
-			&item.UsageCount, &item.IsStarred, &portsRaw,
-		); err != nil {
-			return nil, err
+		if hasMetaCols {
+			var schRaw, physRaw, limRaw []byte
+			if err := rows.Scan(
+				&item.ID, &item.Version, &item.DisplayName, &item.AuthorName,
+				&item.Category, &item.Description, &item.Visibility, &item.Verified,
+				&item.UsageCount, &item.IsStarred, &portsRaw,
+				&item.PartNumber, &schRaw, &physRaw, &limRaw,
+			); err != nil {
+				return nil, err
+			}
+			item.Schematic = json.RawMessage(schRaw)
+			item.Physical = json.RawMessage(physRaw)
+			item.Limits = json.RawMessage(limRaw)
+		} else {
+			if err := rows.Scan(
+				&item.ID, &item.Version, &item.DisplayName, &item.AuthorName,
+				&item.Category, &item.Description, &item.Visibility, &item.Verified,
+				&item.UsageCount, &item.IsStarred, &portsRaw,
+			); err != nil {
+				return nil, err
+			}
 		}
 		if err := json.Unmarshal(portsRaw, &item.Ports); err != nil || item.Ports == nil {
 			item.Ports = []CustomICPort{}
@@ -584,12 +695,94 @@ func (s *CustomICStore) IncrementUsage(ctx context.Context, icID string) {
 	_, _ = s.pool.Exec(ctx, `UPDATE custom_ics SET usage_count = usage_count + 1, updated_at = NOW() WHERE id = $1`, icID)
 }
 
-// RunSolverSanityCheck verifies a custom IC's internal netlist using solve_circuit_cli.py:
+// ValidateInternalConnectivity enforces real structural integrity before an IC
+// can be marked verified:
+//  1. At least 1 component AND at least 1 wire.
+//  2. Every wire's `from` and `to` references a valid component/port ID.
+//  3. Every non-NC external port is wired to at least one internal wire.
+func ValidateInternalConnectivity(internal CustomICInternal, ports []CustomICPort) error {
+	var comps []map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(internal.Components), &comps); err != nil || len(comps) == 0 {
+		return errors.New("internal.components must contain at least one component")
+	}
+	var wires []map[string]any
+	if len(bytes.TrimSpace(internal.Wires)) == 0 {
+		return errors.New("internal.wires must contain at least one wire")
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(internal.Wires), &wires); err != nil || len(wires) == 0 {
+		return errors.New("internal.wires must contain at least one wire")
+	}
+
+	compIDs := make(map[string]struct{}, len(comps))
+	portCompByName := make(map[string]string)
+	for _, c := range comps {
+		id := strings.TrimSpace(strField(c, "id"))
+		if id != "" {
+			compIDs[id] = struct{}{}
+		}
+		defID := strings.ToLower(strings.TrimSpace(strField(c, "definitionId")))
+		ctype := strings.ToLower(strings.TrimSpace(strField(c, "type")))
+		if defID == "port" || ctype == "port" {
+			pName := strings.TrimSpace(strField(c, "name"))
+			if pName == "" {
+				if props, ok := c["properties"].(map[string]any); ok {
+					pName = strings.TrimSpace(strField(props, "label"))
+					if pName == "" {
+						pName = strings.TrimSpace(strField(props, "name"))
+					}
+				}
+			}
+			if pName != "" {
+				portCompByName[strings.ToUpper(pName)] = id
+			}
+		}
+	}
+
+	connected := make(map[string]bool, len(compIDs))
+	for i, w := range wires {
+		from := strings.TrimSpace(strField(w, "from"))
+		if from == "" {
+			from = strings.TrimSpace(strField(w, "startComponentId"))
+		}
+		to := strings.TrimSpace(strField(w, "to"))
+		if to == "" {
+			to = strings.TrimSpace(strField(w, "endComponentId"))
+		}
+		if from == "" || to == "" {
+			return fmt.Errorf("wire[%d] is missing from/to endpoint", i)
+		}
+		if _, ok := compIDs[from]; !ok {
+			return fmt.Errorf("wire[%d] references unknown component %q", i, from)
+		}
+		if _, ok := compIDs[to]; !ok {
+			return fmt.Errorf("wire[%d] references unknown component %q", i, to)
+		}
+		connected[from] = true
+		connected[to] = true
+	}
+
+	for _, p := range ports {
+		upper := strings.ToUpper(strings.TrimSpace(p.Name))
+		if upper == "" || upper == "NC" || strings.HasPrefix(upper, "NC_") {
+			continue
+		}
+		if pid, ok := portCompByName[upper]; ok {
+			if !connected[pid] {
+				return fmt.Errorf("external port %q (%s) is not connected to any internal wire", p.Name, pid)
+			}
+		}
+	}
+	return nil
+}
+
+// RunSolverSanityCheck verifies a custom IC's internal netlist using real connectivity
+// validation followed by solve_circuit_cli.py:
+//   - Rejects any empty, unwired, dangling-wire, or disconnected-port IC.
 //   - For digital/sequential ICs containing logic gates, runs analysis="logic" with test inputs.
-//   - For analog ICs (resistors/capacitors/inductors), runs analysis="mna" (attaching a 1V DC
-//     test source across VIN/IN and GND/0 ports when no internal source is present).
+//   - For analog/transistor/sub-IC circuits, runs analysis="mna" (attaching a 5V DC test source
+//     across VIN/IN/V+/VDD and GND/0/V-/VSS ports when no internal source is present).
 func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports []CustomICPort) bool {
-	if len(bytes.TrimSpace(internal.Components)) == 0 {
+	if err := ValidateInternalConnectivity(internal, ports); err != nil {
 		return false
 	}
 
@@ -688,28 +881,8 @@ func RunSolverSanityCheck(ctx context.Context, internal CustomICInternal, ports 
 		return allKnown && len(logicGates) >= 2
 	}
 
-	// 1b. Recognize valid hierarchical subcircuit ICs (referencing lower-level official ICs)
-	// and Level 0 transistor-level ICs (mosfet_p/mosfet_n/bjt_npn/bjt_pnp).
-	hasLevel0Transistor := false
-	hasSubICRef := false
-	for _, c := range comps {
-		defID := strings.ToLower(strings.TrimSpace(strField(c, "definitionId")))
-		ctype := strings.ToLower(strings.TrimSpace(strField(c, "type")))
-		switch defID {
-		case "mosfet_n", "mosfet_p", "bjt_npn", "bjt_pnp", "led", "diode", "zener_diode":
-			hasLevel0Transistor = true
-		case "custom_ic":
-			if strings.TrimSpace(strField(c, "icId")) != "" || strings.TrimSpace(strField(c, "refSlug")) != "" {
-				hasSubICRef = true
-			}
-		}
-		if ctype == "custom_ic" && (strings.TrimSpace(strField(c, "icId")) != "" || strings.TrimSpace(strField(c, "refSlug")) != "") {
-			hasSubICRef = true
-		}
-	}
-	if (hasLevel0Transistor || hasSubICRef) && len(ports) >= 1 {
-		return true
-	}
+	// 1b. No shortcut for transistor/sub-IC circuits: every IC must pass real connectivity
+	// validation (already checked above) AND a real solver run below.
 
 	// 2. Analog circuit check: try direct MNA first.
 	directPayload := map[string]any{
