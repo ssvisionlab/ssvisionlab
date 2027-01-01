@@ -31,6 +31,7 @@ type seedResult struct {
 
 func main() {
 	force := flag.Bool("force", false, "Overwrite existing official ICs (re-encrypts version 1)")
+	cleanStale := flag.Bool("clean-stale", false, "Delete legacy CMOS NOT/NAND/NOR and orphaned duplicate official rows")
 	flag.Parse()
 
 	cfg := config.New()
@@ -60,13 +61,37 @@ func main() {
 	store := api.NewCustomICStore(pool, cipher)
 	catalog := buildStarterCatalog()
 	levelMap := catalogLevels()
+	slugMap := catalogSlugs()
 
 	results := make([]seedResult, 0, len(catalog))
 	hasFailure := false
+	keepIDs := make(map[string]bool, len(catalog))
 
 	for _, req := range catalog {
+		if req.Slug == "" {
+			req.Slug = slugMap[req.DisplayName]
+		}
 		lvl := levelMap[req.DisplayName]
-		existingID, found, err := store.FindByAuthorAndName(ctx, officialAuthorID, req.DisplayName)
+		// Match by canonical (author_id, slug) first, then fall back to display_name (and legacy CMOS names).
+		var existingID string
+		var found bool
+		var err error
+		if req.Slug != "" {
+			existingID, found, err = store.FindByAuthorAndSlug(ctx, officialAuthorID, req.Slug)
+		}
+		if err == nil && !found {
+			existingID, found, err = store.FindByAuthorAndName(ctx, officialAuthorID, req.DisplayName)
+		}
+		if err == nil && !found {
+			legacy := map[string]string{
+				"NOT Gate":  "CMOS NOT",
+				"NAND Gate": "CMOS NAND",
+				"NOR Gate":  "CMOS NOR",
+			}[req.DisplayName]
+			if legacy != "" {
+				existingID, found, err = store.FindByAuthorAndName(ctx, officialAuthorID, legacy)
+			}
+		}
 		if err != nil {
 			hasFailure = true
 			results = append(results, seedResult{req.DisplayName, lvl, req.Visibility, false, "FAILED", err.Error()})
@@ -74,11 +99,13 @@ func main() {
 		}
 
 		if found && !*force {
+			keepIDs[existingID] = true
 			results = append(results, seedResult{req.DisplayName, lvl, req.Visibility, true, "SKIPPED", "already exists"})
 			continue
 		}
 
 		if found && *force {
+			keepIDs[existingID] = true
 			verified := api.RunSolverSanityCheck(ctx, req.Internal, req.Ports)
 			if _, err := store.OverwriteVersion1(ctx, existingID, req, verified); err != nil {
 				hasFailure = true
@@ -95,7 +122,24 @@ func main() {
 			results = append(results, seedResult{req.DisplayName, lvl, req.Visibility, false, "FAILED", err.Error()})
 			continue
 		}
+		keepIDs[published.ID] = true
 		results = append(results, seedResult{req.DisplayName, lvl, req.Visibility, published.Verified, "CREATED", published.ID})
+	}
+
+	if *cleanStale {
+		legacyNames := map[string]bool{"CMOS NOT": true, "CMOS NAND": true, "CMOS NOR": true}
+		if items, err := store.List(ctx, "mine", "", officialAuthorID); err == nil {
+			for _, it := range items {
+				if keepIDs[it.ID] {
+					continue
+				}
+				if legacyNames[it.DisplayName] {
+					if dErr := store.DeleteByID(ctx, it.ID); dErr == nil {
+						results = append(results, seedResult{it.DisplayName, "LEGACY", it.Visibility, false, "DELETED", it.ID})
+					}
+				}
+			}
+		}
 	}
 
 	fmt.Println("\nSSVISIONLAB Official Hierarchical Custom IC Seeder")
@@ -209,6 +253,40 @@ func buildInternal(comps, wires []map[string]any) api.CustomICInternal {
 	return api.CustomICInternal{
 		Components: mustJSON(comps),
 		Wires:      mustJSON(wires),
+	}
+}
+
+func catalogSlugs() map[string]string {
+	return map[string]string{
+		"NOT Gate":                    "cmos_not",
+		"NAND Gate":                   "cmos_nand",
+		"NOR Gate":                    "cmos_nor",
+		"LM741 Op-Amp":                "lm741_opamp",
+		"AND Gate":                    "and_gate",
+		"OR Gate":                     "or_gate",
+		"XOR Gate":                    "xor_gate",
+		"XNOR Gate":                   "xnor_gate",
+		"Buffer Gate":                 "buffer_gate",
+		"Tri-State Buffer":            "tristate_buffer",
+		"SN74HC00 Quad NAND":          "sn74hc00",
+		"SN74HC02 Quad NOR":           "sn74hc02",
+		"SN74HC04 Hex Inverter":       "sn74hc04",
+		"SN74HC08 Quad AND":           "sn74hc08",
+		"SN74HC32 Quad OR":            "sn74hc32",
+		"SN74HC86 Quad XOR":           "sn74hc86",
+		"555 Timer":                   "timer_555",
+		"SR Latch (NOR)":              "sr_latch_nor",
+		"SR Latch (NAND)":             "sr_latch_nand",
+		"D Latch":                     "d_latch",
+		"Half Adder":                  "half_adder",
+		"Full Adder":                  "full_adder",
+		"2-to-4 Decoder":              "decoder_2to4",
+		"2:1 Multiplexer":             "mux_2to1",
+		"Voltage Divider (1:2)":       "voltage_divider_1_2",
+		"RC Low-Pass Filter":          "rc_low_pass_filter",
+		"7-Segment Display (CC)":      "seven_segment_cc",
+		"7-Segment Display (CA)":      "seven_segment_ca",
+		"Protected Logic Core (Demo)": "protected_logic_core_demo",
 	}
 }
 

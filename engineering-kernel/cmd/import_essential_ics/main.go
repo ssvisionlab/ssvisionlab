@@ -154,6 +154,7 @@ func main() {
 		}
 
 		req := api.PublishCustomICRequest{
+			Slug:        e.manifest.ID,
 			DisplayName: e.manifest.DisplayName,
 			Category:    e.manifest.Category,
 			Description: e.manifest.Description,
@@ -166,7 +167,10 @@ func main() {
 			Ports:       apiPorts,
 			Internal:    internal,
 		}
-		existingID, found, err := store.FindByAuthorAndName(ctx, officialAuthorID, req.DisplayName)
+		existingID, found, err := store.FindByAuthorAndSlug(ctx, officialAuthorID, req.Slug)
+		if err == nil && !found {
+			existingID, found, err = store.FindByAuthorAndName(ctx, officialAuthorID, req.DisplayName)
+		}
 		if err != nil {
 			hasFailure = true
 			rows = append(rows, batchRow{e.manifest.PartNumber, len(e.manifest.Internal.Components), len(e.manifest.Internal.Wires), e.manifest.Physical.Package, solverStr, "false (DB_ERR)"})

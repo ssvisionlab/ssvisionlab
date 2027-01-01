@@ -806,6 +806,12 @@ func resolveICByIDSlugOrName(ctx context.Context, store *CustomICStore, idOrSlug
 	if resolved, err := store.ResolveVersion(ctx, trimmed, 0); err == nil {
 		return resolved, nil
 	}
+	// 1b. Direct canonical slug lookup in custom_ics.slug
+	if dbID, found, fErr := store.FindByAuthorAndSlug(ctx, OfficialCatalogAuthorID, trimmed); fErr == nil && found {
+		if resolved, err := store.ResolveVersion(ctx, dbID, 0); err == nil {
+			return resolved, nil
+		}
+	}
 	// 2. Canonical slug / normalized display_name lookup against built-in official catalog
 	if displayName := officialICDisplayNameBySlug(trimmed); displayName != "" {
 		if dbID, found, fErr := store.FindByAuthorAndName(ctx, OfficialCatalogAuthorID, displayName); fErr == nil && found {
@@ -953,13 +959,21 @@ func catalogHandler(store *CustomICStore, defStore *ComponentDefinitionStore, lo
 					log.Warn("catalog: failed to merge DB official ICs", "error", err)
 				}
 			} else if len(dbItems) > 0 {
+				byID := make(map[string]int, len(officialICs))
 				byName := make(map[string]int, len(officialICs))
 				for i, ic := range officialICs {
+					byID[strings.ToLower(ic.ID)] = i
 					byName[strings.ToLower(ic.DisplayName)] = i
 				}
 				for _, item := range dbItems {
-					key := strings.ToLower(strings.TrimSpace(item.DisplayName))
-					if idx, exists := byName[key]; exists {
+					idx, exists := -1, false
+					if item.Slug != "" {
+						idx, exists = byID[strings.ToLower(strings.TrimSpace(item.Slug))]
+					}
+					if !exists {
+						idx, exists = byName[strings.ToLower(strings.TrimSpace(item.DisplayName))]
+					}
+					if exists {
 						officialICs[idx].DBID = item.ID
 						officialICs[idx].Visibility = item.Visibility
 						officialICs[idx].Inspectable = item.Visibility == "public_open"
@@ -987,8 +1001,12 @@ func catalogHandler(store *CustomICStore, defStore *ComponentDefinitionStore, lo
 							Order:     p.Order,
 						})
 					}
+					catID := item.ID
+					if item.Slug != "" {
+						catID = item.Slug
+					}
 					officialICs = append(officialICs, CatalogOfficialIC{
-						ID:            item.ID,
+						ID:            catID,
 						DBID:          item.ID,
 						PartNumber:    item.PartNumber,
 						DisplayName:   item.DisplayName,

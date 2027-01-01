@@ -40,6 +40,7 @@ type CustomICInternal struct {
 
 type CustomICListItem struct {
 	ID          string          `json:"id"`
+	Slug        string          `json:"slug,omitempty"`
 	Version     int             `json:"version"`
 	DisplayName string          `json:"displayName"`
 	AuthorName  string          `json:"authorName"`
@@ -71,6 +72,7 @@ type CustomICResolvedVersion struct {
 // PublishCustomICRequest is the shared request payload used by both the REST API
 // (POST /api/custom-ics/publish) and the official CLI seeder (cmd/seed_ics).
 type PublishCustomICRequest struct {
+	Slug        string           `json:"slug,omitempty"`
 	DisplayName string           `json:"displayName"`
 	Category    string           `json:"category"`
 	Description string           `json:"description"`
@@ -100,6 +102,7 @@ type CustomICStore struct {
 
 type memCustomIC struct {
 	id            string
+	slug          string
 	authorID      string
 	authorName    string
 	displayName   string
@@ -136,6 +139,56 @@ func requesterUserID(c *gin.Context) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+// FindByAuthorAndSlug returns the ID of an existing custom IC with the exact
+// (author_id, slug) pair so renaming display_name updates the same row.
+func (s *CustomICStore) FindByAuthorAndSlug(ctx context.Context, authorID, slug string) (string, bool, error) {
+	cleaned := strings.ToLower(strings.TrimSpace(slug))
+	if cleaned == "" {
+		return "", false, nil
+	}
+	if s.pool == nil {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		for _, ic := range s.memICs {
+			if ic.authorID == authorID && strings.EqualFold(ic.slug, cleaned) {
+				return ic.id, true, nil
+			}
+		}
+		return "", false, nil
+	}
+	var id string
+	err := s.pool.QueryRow(ctx,
+		`SELECT id FROM custom_ics WHERE author_id = $1 AND slug = $2 LIMIT 1`,
+		authorID, cleaned,
+	).Scan(&id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		// Safely treat missing slug column as not found before migration 005 is applied.
+		if strings.Contains(strings.ToLower(err.Error()), "column") && strings.Contains(strings.ToLower(err.Error()), "slug") {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return id, true, nil
+}
+
+// DeleteByID removes an IC row (relying on ON DELETE CASCADE for versions & stars).
+func (s *CustomICStore) DeleteByID(ctx context.Context, icID string) error {
+	if s.pool == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.memICs, icID)
+		for _, stars := range s.memStars {
+			delete(stars, icID)
+		}
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, `DELETE FROM custom_ics WHERE id = $1`, icID)
+	return err
 }
 
 // FindByAuthorAndName returns the ID of an existing custom IC with the exact
@@ -201,6 +254,9 @@ func (s *CustomICStore) OverwriteVersion1(ctx context.Context, icID string, req 
 		if !ok {
 			return nil, ErrCustomICNotFound
 		}
+		if strings.TrimSpace(req.Slug) != "" {
+			ic.slug = strings.ToLower(strings.TrimSpace(req.Slug))
+		}
 		ic.displayName = strings.TrimSpace(req.DisplayName)
 		ic.category = category
 		ic.description = strings.TrimSpace(req.Description)
@@ -230,17 +286,18 @@ func (s *CustomICStore) OverwriteVersion1(ctx context.Context, icID string, req 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	slug := strings.ToLower(strings.TrimSpace(req.Slug))
 	if _, err := tx.Exec(ctx,
 		`UPDATE custom_ics
-		 SET category = $2, description = $3, visibility = $4, verified = $5,
-		     part_number = $6, schematic_meta = $7::jsonb, physical_meta = $8::jsonb, limits_meta = $9::jsonb,
+		 SET display_name = $2, slug = NULLIF($3, ''), category = $4, description = $5, visibility = $6, verified = $7,
+		     part_number = $8, schematic_meta = $9::jsonb, physical_meta = $10::jsonb, limits_meta = $11::jsonb,
 		     updated_at = NOW()
 		 WHERE id = $1`,
-		icID, category, strings.TrimSpace(req.Description), req.Visibility, verified,
+		icID, strings.TrimSpace(req.DisplayName), slug, category, strings.TrimSpace(req.Description), req.Visibility, verified,
 		strings.TrimSpace(req.PartNumber),
 		normalizeJSONObject(req.Schematic), normalizeJSONObject(req.Physical), normalizeJSONObject(req.Limits),
 	); err != nil {
-		// Fallback for databases where migration 004 has not been applied yet.
+		// Fallback for databases where migration 004/005 has not been applied yet.
 		if _, err2 := tx.Exec(ctx,
 			`UPDATE custom_ics
 			 SET category = $2, description = $3, visibility = $4, verified = $5, updated_at = NOW()
@@ -309,6 +366,7 @@ func (s *CustomICStore) Publish(ctx context.Context, authorID, authorName string
 		defer s.mu.Unlock()
 		s.memICs[id] = &memCustomIC{
 			id:            id,
+			slug:          strings.ToLower(strings.TrimSpace(req.Slug)),
 			authorID:      authorID,
 			authorName:    authorName,
 			displayName:   strings.TrimSpace(req.DisplayName),
@@ -343,14 +401,15 @@ func (s *CustomICStore) Publish(ctx context.Context, authorID, authorName string
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	slug := strings.ToLower(strings.TrimSpace(req.Slug))
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO custom_ics (id, author_id, author_name, display_name, category, description, visibility, verified, part_number, schematic_meta, physical_meta, limits_meta)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb)`,
-		id, authorID, authorName, strings.TrimSpace(req.DisplayName), category, strings.TrimSpace(req.Description), req.Visibility, verified,
+		`INSERT INTO custom_ics (id, slug, author_id, author_name, display_name, category, description, visibility, verified, part_number, schematic_meta, physical_meta, limits_meta)
+		 VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, $13::jsonb)`,
+		id, slug, authorID, authorName, strings.TrimSpace(req.DisplayName), category, strings.TrimSpace(req.Description), req.Visibility, verified,
 		strings.TrimSpace(req.PartNumber),
 		normalizeJSONObject(req.Schematic), normalizeJSONObject(req.Physical), normalizeJSONObject(req.Limits),
 	); err != nil {
-		// Fallback for databases where migration 004 has not been applied yet.
+		// Fallback for databases where migration 004/005 has not been applied yet.
 		if _, err2 := tx.Exec(ctx,
 			`INSERT INTO custom_ics (id, author_id, author_name, display_name, category, description, visibility, verified)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -421,6 +480,7 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 			}
 			items = append(items, CustomICListItem{
 				ID:          ic.id,
+				Slug:        ic.slug,
 				Version:     ic.version,
 				DisplayName: ic.displayName,
 				AuthorName:  ic.authorName,
@@ -451,7 +511,7 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 			return items, nil
 		}
 		sql = `
-			SELECT c.id, v.version, c.display_name, c.author_name, c.category, c.description,
+			SELECT c.id, COALESCE(c.slug, ''), v.version, c.display_name, c.author_name, c.category, c.description,
 			       c.visibility, c.verified, c.usage_count, true AS is_starred, v.ports_json,
 			       c.part_number, c.schematic_meta, c.physical_meta, c.limits_meta
 			FROM custom_ics c
@@ -479,7 +539,7 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 			return items, nil
 		}
 		sql = `
-			SELECT c.id, v.version, c.display_name, c.author_name, c.category, c.description,
+			SELECT c.id, COALESCE(c.slug, ''), v.version, c.display_name, c.author_name, c.category, c.description,
 			       c.visibility, c.verified, c.usage_count,
 			       EXISTS (SELECT 1 FROM user_starred_ics st WHERE st.ic_id = c.id AND st.user_id = $1) AS is_starred,
 			       v.ports_json, c.part_number, c.schematic_meta, c.physical_meta, c.limits_meta
@@ -507,7 +567,7 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 		args = []any{userID, like}
 	default:
 		sql = `
-			SELECT c.id, v.version, c.display_name, c.author_name, c.category, c.description,
+			SELECT c.id, COALESCE(c.slug, ''), v.version, c.display_name, c.author_name, c.category, c.description,
 			       c.visibility, c.verified, c.usage_count,
 			       ($1 <> '' AND EXISTS (SELECT 1 FROM user_starred_ics st WHERE st.ic_id = c.id AND st.user_id = $1)) AS is_starred,
 			       v.ports_json, c.part_number, c.schematic_meta, c.physical_meta, c.limits_meta
@@ -550,7 +610,7 @@ func (s *CustomICStore) List(ctx context.Context, scope, query, userID string) (
 		if hasMetaCols {
 			var schRaw, physRaw, limRaw []byte
 			if err := rows.Scan(
-				&item.ID, &item.Version, &item.DisplayName, &item.AuthorName,
+				&item.ID, &item.Slug, &item.Version, &item.DisplayName, &item.AuthorName,
 				&item.Category, &item.Description, &item.Visibility, &item.Verified,
 				&item.UsageCount, &item.IsStarred, &portsRaw,
 				&item.PartNumber, &schRaw, &physRaw, &limRaw,
