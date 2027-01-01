@@ -239,6 +239,9 @@ func catalogHandler(store *CustomICStore, defStore *ComponentDefinitionStore, lo
 				return
 			}
 			for _, item := range dbItems {
+				if strings.EqualFold(strings.TrimSpace(item.Category), "internal_block") {
+					continue
+				}
 				ports := make([]CatalogPort, 0, len(item.Ports))
 				for _, p := range item.Ports {
 					ports = append(ports, CatalogPort{

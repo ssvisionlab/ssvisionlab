@@ -67,9 +67,25 @@ func main() {
 	hasFailure := false
 	keepIDs := make(map[string]bool, len(catalog))
 
+	// Exclude removed demo/educational MODULE entries from seeding.
+	removedSlugs := map[string]bool{
+		"voltage_divider_1_2":       true,
+		"rc_low_pass_filter":        true,
+		"protected_logic_core_demo": true,
+		"half_adder":                true,
+		"full_adder":                true,
+		"mux_2to1":                  true,
+		"decoder_2to4":              true,
+		"sr_latch_nand":             true,
+		"timer_555":                 true,
+	}
+
 	for _, req := range catalog {
 		if req.Slug == "" {
 			req.Slug = slugMap[req.DisplayName]
+		}
+		if removedSlugs[req.Slug] {
+			continue
 		}
 		populateOfficialMetadata(&req)
 		lvl := levelMap[req.DisplayName]
@@ -137,10 +153,18 @@ func main() {
 			"SN74HC138 3-to-8 Decoder":       true,
 			"SN74HC151 8-to-1 Multiplexer":   true,
 			"SN74HC595 8-Bit Shift Register": true,
+			"Voltage Divider (1:2)":          true,
+			"RC Low-Pass Filter":             true,
+			"Protected Logic Core (Demo)":    true,
+			"Half Adder":                     true,
+			"Full Adder":                     true,
+			"2:1 Multiplexer":                true,
+			"2-to-4 Decoder":                 true,
+			"SR Latch (NAND)":                true,
 		}
 		if items, err := store.List(ctx, "mine", "", officialAuthorID); err == nil {
 			for _, it := range items {
-				if staleNames[it.DisplayName] || it.Slug == "timer_555" || it.DisplayName == "555 Timer" {
+				if staleNames[it.DisplayName] || removedSlugs[it.Slug] || it.DisplayName == "555 Timer" {
 					if dErr := store.DeleteByID(ctx, it.ID); dErr == nil {
 						results = append(results, seedResult{it.DisplayName, "STALE", it.Visibility, false, "DELETED", it.ID})
 					}
@@ -356,6 +380,11 @@ func populateOfficialMetadata(req *api.PublishCustomICRequest) {
 		}
 		req.Physical = mustJSON(map[string]any{"package": "DIP-14", "pinCount": 14, "pinMap": pinMap})
 		req.Limits = mustJSON(map[string]any{"vccMin": 2, "vccMax": maxV, "maxPinCurrentMa": 25, "maxPowerMw": 500})
+	case "sr_latch_nor", "d_latch":
+		req.Category = "internal_block"
+		req.Schematic = mustJSON(map[string]any{"shape": "ic_box"})
+		req.Physical = mustJSON(map[string]any{"package": "INTERNAL", "pinCount": len(req.Ports)})
+		req.Limits = mustJSON(map[string]any{"vccMin": 2, "vccMax": 6, "maxPinCurrentMa": 25, "maxPowerMw": 500})
 	default:
 		req.Schematic = mustJSON(map[string]any{"shape": "ic_box"})
 		req.Physical = mustJSON(map[string]any{"package": "MODULE", "pinCount": len(req.Ports)})
