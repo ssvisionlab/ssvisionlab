@@ -154,7 +154,7 @@ func builtinOfficialICs() []CatalogOfficialIC {
 	return []CatalogOfficialIC{
 		// Level 1: CMOS Gates (from mosfet_p + mosfet_n) & Transistor Op-Amp (LM741)
 		{
-			ID: "cmos_not", DisplayName: "CMOS NOT", Category: "digital", RenderType: "symbol",
+			ID: "cmos_not", DisplayName: "NOT Gate", Category: "digital", RenderType: "symbol",
 			Ports: []CatalogPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
 				{Name: "VDD", Direction: "in", Side: "top", Order: 0},
@@ -169,7 +169,7 @@ func builtinOfficialICs() []CatalogOfficialIC {
 			Verified:        true,
 		},
 		{
-			ID: "cmos_nand", DisplayName: "CMOS NAND", Category: "digital", RenderType: "symbol",
+			ID: "cmos_nand", DisplayName: "NAND Gate", Category: "digital", RenderType: "symbol",
 			Ports: []CatalogPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
 				{Name: "B", Direction: "in", Side: "left", Order: 1},
@@ -185,7 +185,7 @@ func builtinOfficialICs() []CatalogOfficialIC {
 			Verified:        true,
 		},
 		{
-			ID: "cmos_nor", DisplayName: "CMOS NOR", Category: "digital", RenderType: "symbol",
+			ID: "cmos_nor", DisplayName: "NOR Gate", Category: "digital", RenderType: "symbol",
 			Ports: []CatalogPort{
 				{Name: "A", Direction: "in", Side: "left", Order: 0},
 				{Name: "B", Direction: "in", Side: "left", Order: 1},
@@ -705,11 +705,11 @@ func officialICDisplayNameBySlug(slug string) string {
 	case "lm741", "opamp", "lm741_opamp":
 		return "LM741 Op-Amp"
 	case "not", "not_gate", "inverter", "inv", "cmos_not":
-		return "CMOS NOT"
+		return "NOT Gate"
 	case "nand", "nand_gate", "cmos_nand":
-		return "CMOS NAND"
+		return "NAND Gate"
 	case "nor", "nor_gate", "cmos_nor":
-		return "CMOS NOR"
+		return "NOR Gate"
 	case "and", "and_gate":
 		return "AND Gate"
 	case "or", "or_gate":
@@ -753,6 +753,17 @@ func resolveICByIDSlugOrName(ctx context.Context, store *CustomICStore, idOrSlug
 	if displayName := officialICDisplayNameBySlug(trimmed); displayName != "" {
 		if dbID, found, fErr := store.FindByAuthorAndName(ctx, OfficialCatalogAuthorID, displayName); fErr == nil && found {
 			return store.ResolveVersion(ctx, dbID, 0)
+		}
+		// Backward compatibility: fall back to legacy "CMOS *" seeded row names if not re-seeded yet.
+		legacyNames := map[string]string{
+			"NOT Gate":  "CMOS NOT",
+			"NAND Gate": "CMOS NAND",
+			"NOR Gate":  "CMOS NOR",
+		}
+		if legacy, ok := legacyNames[displayName]; ok {
+			if dbID, found, fErr := store.FindByAuthorAndName(ctx, OfficialCatalogAuthorID, legacy); fErr == nil && found {
+				return store.ResolveVersion(ctx, dbID, 0)
+			}
 		}
 	}
 	// 3. Direct official display_name lookup

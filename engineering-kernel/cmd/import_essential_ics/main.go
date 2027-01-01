@@ -86,7 +86,7 @@ func main() {
 		store = api.NewCustomICStore(pool, cipher)
 
 		// Tier 1 prerequisite verification.
-		for _, reqName := range []string{"CMOS NOT", "CMOS NAND", "CMOS NOR", "LM741 Op-Amp", "7-Segment Display (CC)", "7-Segment Display (CA)"} {
+		for _, reqName := range []string{"NOT Gate", "NAND Gate", "NOR Gate", "LM741 Op-Amp", "7-Segment Display (CC)", "7-Segment Display (CA)"} {
 			if _, found, err := store.FindByAuthorAndName(ctx, officialAuthorID, reqName); err != nil || !found {
 				fatal("Tier 1 prerequisite %q missing in Supabase (run `go run ./cmd/seed_ics --force` first)", reqName)
 			}

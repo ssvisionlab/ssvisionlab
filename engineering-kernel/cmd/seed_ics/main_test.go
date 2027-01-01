@@ -13,9 +13,9 @@ func TestStarterCatalogGeometryAndNames(t *testing.T) {
 	}
 
 	requiredNames := map[string]bool{
-		"CMOS NOT":                    true,
-		"CMOS NAND":                   true,
-		"CMOS NOR":                    true,
+		"NOT Gate":                    true,
+		"NAND Gate":                   true,
+		"NOR Gate":                    true,
 		"LM741 Op-Amp":                true,
 		"AND Gate":                    true,
 		"OR Gate":                     true,

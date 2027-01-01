@@ -524,19 +524,35 @@ func TestCatalogSeparatesSingleGatesFrom74HCDIP14(t *testing.T) {
 		}
 	}
 
-	// Verify common single-gate slug aliases resolve correctly.
+	// Verify common single-gate slug aliases resolve correctly and contain no "CMOS " prefix.
 	aliasChecks := map[string]string{
-		"nand": "CMOS NAND",
-		"nor":  "CMOS NOR",
-		"not":  "CMOS NOT",
-		"and":  "AND Gate",
-		"or":   "OR Gate",
-		"xor":  "XOR Gate",
-		"xnor": "XNOR Gate",
+		"nand":      "NAND Gate",
+		"cmos_nand": "NAND Gate",
+		"nor":       "NOR Gate",
+		"cmos_nor":  "NOR Gate",
+		"not":       "NOT Gate",
+		"cmos_not":  "NOT Gate",
+		"and":       "AND Gate",
+		"or":        "OR Gate",
+		"xor":       "XOR Gate",
+		"xnor":      "XNOR Gate",
 	}
 	for slug, wantName := range aliasChecks {
-		if got := officialICDisplayNameBySlug(slug); got != wantName {
+		got := officialICDisplayNameBySlug(slug)
+		if got != wantName {
 			t.Fatalf("alias %q resolved to %q, want %q", slug, got, wantName)
+		}
+		if strings.Contains(got, "CMOS ") {
+			t.Fatalf("alias %q still contains CMOS prefix: %q", slug, got)
+		}
+	}
+	for _, gid := range []string{"cmos_not", "cmos_nand", "cmos_nor", "and_gate", "or_gate", "xor_gate", "xnor_gate"} {
+		ic := byID[gid]
+		if strings.Contains(ic.DisplayName, "CMOS ") {
+			t.Fatalf("%s displayName must not contain CMOS prefix, got %q", gid, ic.DisplayName)
+		}
+		if pn, ok := ic.DefaultParams["partNumber"].(string); ok && pn != "" {
+			t.Fatalf("%s partNumber must be empty, got %q", gid, pn)
 		}
 	}
 

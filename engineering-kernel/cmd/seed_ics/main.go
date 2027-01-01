@@ -214,9 +214,9 @@ func buildInternal(comps, wires []map[string]any) api.CustomICInternal {
 
 func catalogLevels() map[string]string {
 	return map[string]string{
-		"CMOS NOT":                    "L1 (MOS)",
-		"CMOS NAND":                   "L1 (MOS)",
-		"CMOS NOR":                    "L1 (MOS)",
+		"NOT Gate":                    "L1 (MOS)",
+		"NAND Gate":                   "L1 (MOS)",
+		"NOR Gate":                    "L1 (MOS)",
 		"LM741 Op-Amp":                "L1 (BJT)",
 		"AND Gate":                    "L2",
 		"OR Gate":                     "L2",
@@ -297,9 +297,9 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 	return []api.PublishCustomICRequest{
 		// ==================== LEVEL 1: CMOS GATES (mosfet_p + mosfet_n) ====================
 		{
-			DisplayName: "CMOS NOT",
+			DisplayName: "NOT Gate",
 			Category:    "digital",
-			Description: "Level 1 CMOS inverter built from 1 PMOS pull-up (MP1) and 1 NMOS pull-down (MN1).",
+			Description: "Level 1 inverter built from 1 PMOS pull-up (MP1) and 1 NMOS pull-down (MN1).",
 			Visibility:  "public_open",
 			AuthorName:  officialAuthorName,
 			Ports: []api.CustomICPort{
@@ -328,9 +328,9 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 			),
 		},
 		{
-			DisplayName: "CMOS NAND",
+			DisplayName: "NAND Gate",
 			Category:    "digital",
-			Description: "Level 1 2-input CMOS NAND gate: 2 parallel PMOS pull-ups + 2 series NMOS pull-downs.",
+			Description: "Level 1 2-input NAND gate: 2 parallel PMOS pull-ups + 2 series NMOS pull-downs.",
 			Visibility:  "public_open",
 			AuthorName:  officialAuthorName,
 			Ports: []api.CustomICPort{
@@ -368,9 +368,9 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 			),
 		},
 		{
-			DisplayName: "CMOS NOR",
+			DisplayName: "NOR Gate",
 			Category:    "digital",
-			Description: "Level 1 2-input CMOS NOR gate: 2 series PMOS pull-ups + 2 parallel NMOS pull-downs.",
+			Description: "Level 1 2-input NOR gate: 2 series PMOS pull-ups + 2 parallel NMOS pull-downs.",
 			Visibility:  "public_open",
 			AuthorName:  officialAuthorName,
 			Ports: []api.CustomICPort{
@@ -483,8 +483,8 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_A", "A", "in", "left", 0, 80, 120),
 					portComp("p_B", "B", "in", "left", 1, 80, 180),
-					subICComp("U1", "cmos_nand", "CMOS NAND", 220, 140, map[string]string{"A": "A", "B": "B", "Y": "N_MID"}),
-					subICComp("U2", "cmos_not", "CMOS NOT", 380, 140, map[string]string{"A": "N_MID", "Y": "Y"}),
+					subICComp("U1", "cmos_nand", "NAND Gate", 220, 140, map[string]string{"A": "A", "B": "B", "Y": "N_MID"}),
+					subICComp("U2", "cmos_not", "NOT Gate", 380, 140, map[string]string{"A": "N_MID", "Y": "Y"}),
 					portComp("p_Y", "Y", "out", "right", 0, 520, 140),
 				},
 				[]map[string]any{
@@ -510,8 +510,8 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_A", "A", "in", "left", 0, 80, 120),
 					portComp("p_B", "B", "in", "left", 1, 80, 180),
-					subICComp("U1", "cmos_nor", "CMOS NOR", 220, 140, map[string]string{"A": "A", "B": "B", "Y": "N_MID"}),
-					subICComp("U2", "cmos_not", "CMOS NOT", 380, 140, map[string]string{"A": "N_MID", "Y": "Y"}),
+					subICComp("U1", "cmos_nor", "NOR Gate", 220, 140, map[string]string{"A": "A", "B": "B", "Y": "N_MID"}),
+					subICComp("U2", "cmos_not", "NOT Gate", 380, 140, map[string]string{"A": "N_MID", "Y": "Y"}),
 					portComp("p_Y", "Y", "out", "right", 0, 520, 140),
 				},
 				[]map[string]any{
@@ -537,10 +537,10 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_A", "A", "in", "left", 0, 80, 120),
 					portComp("p_B", "B", "in", "left", 1, 80, 240),
-					subICComp("U1", "cmos_nand", "CMOS NAND", 220, 180, map[string]string{"A": "A", "B": "B", "Y": "N1"}),
-					subICComp("U2", "cmos_nand", "CMOS NAND", 380, 120, map[string]string{"A": "A", "B": "N1", "Y": "N2"}),
-					subICComp("U3", "cmos_nand", "CMOS NAND", 380, 240, map[string]string{"A": "N1", "B": "B", "Y": "N3"}),
-					subICComp("U4", "cmos_nand", "CMOS NAND", 540, 180, map[string]string{"A": "N2", "B": "N3", "Y": "Y"}),
+					subICComp("U1", "cmos_nand", "NAND Gate", 220, 180, map[string]string{"A": "A", "B": "B", "Y": "N1"}),
+					subICComp("U2", "cmos_nand", "NAND Gate", 380, 120, map[string]string{"A": "A", "B": "N1", "Y": "N2"}),
+					subICComp("U3", "cmos_nand", "NAND Gate", 380, 240, map[string]string{"A": "N1", "B": "B", "Y": "N3"}),
+					subICComp("U4", "cmos_nand", "NAND Gate", 540, 180, map[string]string{"A": "N2", "B": "N3", "Y": "Y"}),
 					portComp("p_Y", "Y", "out", "right", 0, 680, 180),
 				},
 				[]map[string]any{
@@ -572,7 +572,7 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 					portComp("p_A", "A", "in", "left", 0, 80, 120),
 					portComp("p_B", "B", "in", "left", 1, 80, 180),
 					subICComp("U1", "xor_gate", "XOR Gate", 220, 140, map[string]string{"A": "A", "B": "B", "Y": "N_XOR"}),
-					subICComp("U2", "cmos_not", "CMOS NOT", 360, 140, map[string]string{"A": "N_XOR", "Y": "Y"}),
+					subICComp("U2", "cmos_not", "NOT Gate", 360, 140, map[string]string{"A": "N_XOR", "Y": "Y"}),
 					portComp("p_Y", "Y", "out", "right", 0, 480, 140),
 				},
 				[]map[string]any{
@@ -619,7 +619,7 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 					// SR Latch (NOR)
 					subICComp("FF1", "sr_latch_nor", "SR Latch (NOR)", 460, 200, map[string]string{"S": "N_S", "R": "N_R", "Q": "N_Q", "Q_bar": "N_QB"}),
 					// CMOS NOT output buffer
-					subICComp("BUF1", "cmos_not", "CMOS NOT", 580, 200, map[string]string{"A": "N_QB", "VDD": "VCC", "VSS": "GND", "Y": "OUT"}),
+					subICComp("BUF1", "cmos_not", "NOT Gate", 580, 200, map[string]string{"A": "N_QB", "VDD": "VCC", "VSS": "GND", "Y": "OUT"}),
 					// NPN open-collector discharge transistor
 					primComp("Q_DIS", "bjt_npn", 580, 320, 0, map[string]any{"label": "Q_DISCH"}),
 				},
@@ -657,8 +657,8 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_R", "R", "in", "left", 1, 80, 120),
 					portComp("p_S", "S", "in", "left", 0, 80, 240),
-					subICComp("U1", "cmos_nor", "CMOS NOR", 260, 120, map[string]string{"A": "R", "B": "Q_bar", "Y": "Q"}),
-					subICComp("U2", "cmos_nor", "CMOS NOR", 260, 240, map[string]string{"A": "Q", "B": "S", "Y": "Q_bar"}),
+					subICComp("U1", "cmos_nor", "NOR Gate", 260, 120, map[string]string{"A": "R", "B": "Q_bar", "Y": "Q"}),
+					subICComp("U2", "cmos_nor", "NOR Gate", 260, 240, map[string]string{"A": "Q", "B": "S", "Y": "Q_bar"}),
 					portComp("p_Q", "Q", "out", "right", 0, 440, 120),
 					portComp("p_Qbar", "Q_bar", "out", "right", 1, 440, 240),
 				},
@@ -688,8 +688,8 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_Sbar", "S_bar", "in", "left", 0, 80, 120),
 					portComp("p_Rbar", "R_bar", "in", "left", 1, 80, 240),
-					subICComp("U1", "cmos_nand", "CMOS NAND", 260, 120, map[string]string{"A": "S_bar", "B": "Q_bar", "Y": "Q"}),
-					subICComp("U2", "cmos_nand", "CMOS NAND", 260, 240, map[string]string{"A": "Q", "B": "R_bar", "Y": "Q_bar"}),
+					subICComp("U1", "cmos_nand", "NAND Gate", 260, 120, map[string]string{"A": "S_bar", "B": "Q_bar", "Y": "Q"}),
+					subICComp("U2", "cmos_nand", "NAND Gate", 260, 240, map[string]string{"A": "Q", "B": "R_bar", "Y": "Q_bar"}),
 					portComp("p_Q", "Q", "out", "right", 0, 440, 120),
 					portComp("p_Qbar", "Q_bar", "out", "right", 1, 440, 240),
 				},
@@ -719,11 +719,11 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_D", "D", "in", "left", 0, 80, 120),
 					portComp("p_EN", "EN", "in", "left", 1, 80, 200),
-					subICComp("U1", "cmos_not", "CMOS NOT", 180, 260, map[string]string{"A": "D", "Y": "N_DN"}),
-					subICComp("U2", "cmos_nand", "CMOS NAND", 300, 120, map[string]string{"A": "D", "B": "EN", "Y": "N_S"}),
-					subICComp("U3", "cmos_nand", "CMOS NAND", 300, 240, map[string]string{"A": "EN", "B": "N_DN", "Y": "N_R"}),
-					subICComp("U4", "cmos_nand", "CMOS NAND", 460, 120, map[string]string{"A": "N_S", "B": "Q_bar", "Y": "Q"}),
-					subICComp("U5", "cmos_nand", "CMOS NAND", 460, 240, map[string]string{"A": "Q", "B": "N_R", "Y": "Q_bar"}),
+					subICComp("U1", "cmos_not", "NOT Gate", 180, 260, map[string]string{"A": "D", "Y": "N_DN"}),
+					subICComp("U2", "cmos_nand", "NAND Gate", 300, 120, map[string]string{"A": "D", "B": "EN", "Y": "N_S"}),
+					subICComp("U3", "cmos_nand", "NAND Gate", 300, 240, map[string]string{"A": "EN", "B": "N_DN", "Y": "N_R"}),
+					subICComp("U4", "cmos_nand", "NAND Gate", 460, 120, map[string]string{"A": "N_S", "B": "Q_bar", "Y": "Q"}),
+					subICComp("U5", "cmos_nand", "NAND Gate", 460, 240, map[string]string{"A": "Q", "B": "N_R", "Y": "Q_bar"}),
 					portComp("p_Q", "Q", "out", "right", 0, 620, 120),
 					portComp("p_Qbar", "Q_bar", "out", "right", 1, 620, 240),
 				},
@@ -827,8 +827,8 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 				[]map[string]any{
 					portComp("p_A0", "A0", "in", "left", 0, 80, 120),
 					portComp("p_A1", "A1", "in", "left", 1, 80, 280),
-					subICComp("U1", "cmos_not", "CMOS NOT", 180, 160, map[string]string{"A": "A0", "Y": "N_A0"}),
-					subICComp("U2", "cmos_not", "CMOS NOT", 180, 320, map[string]string{"A": "A1", "Y": "N_A1"}),
+					subICComp("U1", "cmos_not", "NOT Gate", 180, 160, map[string]string{"A": "A0", "Y": "N_A0"}),
+					subICComp("U2", "cmos_not", "NOT Gate", 180, 320, map[string]string{"A": "A1", "Y": "N_A1"}),
 					subICComp("U3", "and_gate", "AND Gate", 340, 100, map[string]string{"A": "N_A1", "B": "N_A0", "Y": "Y0"}),
 					subICComp("U4", "and_gate", "AND Gate", 340, 180, map[string]string{"A": "N_A1", "B": "A0", "Y": "Y1"}),
 					subICComp("U5", "and_gate", "AND Gate", 340, 260, map[string]string{"A": "A1", "B": "N_A0", "Y": "Y2"}),
@@ -873,7 +873,7 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 					portComp("p_D0", "D0", "in", "left", 0, 80, 100),
 					portComp("p_D1", "D1", "in", "left", 1, 80, 220),
 					portComp("p_SEL", "SEL", "in", "left", 2, 80, 160),
-					subICComp("U1", "cmos_not", "CMOS NOT", 200, 160, map[string]string{"A": "SEL", "Y": "N_SEL"}),
+					subICComp("U1", "cmos_not", "NOT Gate", 200, 160, map[string]string{"A": "SEL", "Y": "N_SEL"}),
 					subICComp("U2", "and_gate", "AND Gate", 340, 120, map[string]string{"A": "D0", "B": "N_SEL", "Y": "N_0"}),
 					subICComp("U3", "and_gate", "AND Gate", 340, 220, map[string]string{"A": "D1", "B": "SEL", "Y": "N_1"}),
 					subICComp("U4", "or_gate", "OR Gate", 480, 160, map[string]string{"A": "N_0", "B": "N_1", "Y": "Y"}),
@@ -964,7 +964,7 @@ func buildStarterCatalog() []api.PublishCustomICRequest {
 					portComp("p_A", "A", "in", "left", 0, 80, 120),
 					portComp("p_B", "B", "in", "left", 1, 80, 180),
 					subICComp("U1", "xor_gate", "XOR Gate", 220, 140, map[string]string{"A": "A", "B": "B", "Y": "N_XOR"}),
-					subICComp("U2", "cmos_not", "CMOS NOT", 360, 140, map[string]string{"A": "N_XOR", "Y": "Y"}),
+					subICComp("U2", "cmos_not", "NOT Gate", 360, 140, map[string]string{"A": "N_XOR", "Y": "Y"}),
 					portComp("p_Y", "Y", "out", "right", 0, 480, 140),
 				},
 				[]map[string]any{
