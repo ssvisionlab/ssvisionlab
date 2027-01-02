@@ -10,6 +10,7 @@ import {
   filterDuplicateCustomLabDuts,
   getLabDutGroup,
   getLabFaultOptions,
+  getLabSignalGeneratorTargets,
   isDigitalOrMcuDut,
   isLabDigitalDut,
   waitForLabRequest,
@@ -92,6 +93,10 @@ describe('buildLabTestBenchRequest', () => {
     assert.ok(request.components.some((component) => component.id === 'SIGGEN'));
     assert.ok(request.wires.some((wire) => wire.id === 'LAB_W_RSIG_DUT' && wire.toPin === '1'));
     assert.equal(request.probes.croChannels[0]?.nodeKey, 'DUT.1');
+    assert.deepEqual(getLabSignalGeneratorTargets(resistor), {
+      signalPin: '1',
+      scopePin: '2',
+    });
   });
 
   it('rejects multi-pin analog DUTs without a safe default quick-test fixture', () => {
@@ -191,7 +196,7 @@ describe('buildLabTestBenchRequest', () => {
     assert.equal(request.probes.dmm.redNode, undefined);
     assert.equal(request.probes.dmm.blackNode, undefined);
     assert.equal(request.components.find((component) => component.id === 'PSU')?.definitionId, 'dc_current');
-    assert.equal(request.components.find((component) => component.id === 'PSU')?.properties.current, 0.2);
+    assert.equal(request.components.find((component) => component.id === 'PSU')?.properties.current, -0.2);
   });
 
   it('builds a wire DUT fixture with ground and the existing simulator payload shape', () => {

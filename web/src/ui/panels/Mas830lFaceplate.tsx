@@ -80,23 +80,23 @@ export function formatMas830lDisplay(
   }
   if (stop.group === 'ohm' || stop.group === 'cont' || stop.group === 'diode') {
     if (!hasBothProbes || rawValue === null || !Number.isFinite(rawValue)) {
-      return { text: '1', negative: false, unit: stop.unitLabel, hv: false, overRange: true };
+      return { text: 'OL', negative: false, unit: '', hv: false, overRange: true };
     }
     if (stop.group === 'diode') {
       if (rawValue < 0 || rawValue > 2.0) {
-        return { text: '1', negative: false, unit: 'V', hv: false, overRange: true };
+        return { text: 'OL', negative: false, unit: '', hv: false, overRange: true };
       }
       return { text: rawValue.toFixed(3), negative: false, unit: 'V', hv: false, overRange: false };
     }
     if (stop.group === 'cont') {
       if (rawValue >= 1e5) {
-        return { text: '1', negative: false, unit: 'Ω', hv: false, overRange: true };
+        return { text: 'OL', negative: false, unit: '', hv: false, overRange: true };
       }
       return { text: Math.max(0, rawValue).toFixed(1), negative: false, unit: 'Ω', hv: false, overRange: false };
     }
     const maxR = stop.maxRange ?? 20_000;
     if (rawValue >= maxR || rawValue >= 1e7) {
-      return { text: '1', negative: false, unit: stop.unitLabel, hv: false, overRange: true };
+      return { text: 'OL', negative: false, unit: '', hv: false, overRange: true };
     }
     if (stop.id === 'ohm_200') return { text: Math.max(0, rawValue).toFixed(1), negative: false, unit: 'Ω', hv: false, overRange: false };
     if (stop.id === 'ohm_2k') return { text: (Math.max(0, rawValue) / 1000).toFixed(3), negative: false, unit: 'kΩ', hv: false, overRange: false };

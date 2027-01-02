@@ -56,6 +56,15 @@ class RegulatorDevice:
                 "value": 1e12,
             }]
 
+        if fault == "stuck_low":
+            return quiescent_branch + [{
+                "id": f"{cid}__STUCK_LOW",
+                "type": "V",
+                "n1": output_node,
+                "n2": ground_node,
+                "value": 0.0,
+            }]
+
         state = iter_state if isinstance(iter_state, dict) else {}
         target_v = float(state.get("target_v", 0.0))
         driver_node = f"{cid}__DRV"
@@ -90,7 +99,7 @@ class RegulatorDevice:
         output_v = _node_voltage(node_voltages, output_node)
         input_relative = input_v - ground_v
 
-        if fault in ("short", "no_regulation", "missing_ground", "open", "dead", "broken") or props.get("broken"):
+        if fault in ("short", "no_regulation", "missing_ground", "open", "dead", "broken", "stuck_low") or props.get("broken"):
             return {"target_v": 0.0, "mode": fault or "open"}
 
         fixed_output = prop_float(

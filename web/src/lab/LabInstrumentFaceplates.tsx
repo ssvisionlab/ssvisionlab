@@ -25,6 +25,7 @@ interface BenchMultimeterProps {
   continuityBeep: boolean;
   showCroPick: boolean;
   probedHfe?: number | null;
+  isSolving?: boolean;
 }
 
 /**
@@ -44,6 +45,7 @@ export function BenchMultimeterFaceplate({
   continuityBeep,
   showCroPick,
   probedHfe = null,
+  isSolving = false,
 }: BenchMultimeterProps) {
   const [dialStopId, setDialStopId] = useState<string>(() => DEFAULT_STOP_FOR_MODE[dmmMode] || 'dcv_20');
   const [hold, setHold] = useState(false);
@@ -81,13 +83,15 @@ export function BenchMultimeterFaceplate({
     return val;
   })();
 
-  const liveDisplay = formatMas830lDisplay(
-    activeStop,
-    rawValue,
-    Boolean(redPin && blackPin),
-    probedHfe,
-    true,
-  );
+  const liveDisplay = isSolving
+    ? { text: '---', negative: false, unit: '', hv: false, overRange: false }
+    : formatMas830lDisplay(
+        activeStop,
+        rawValue,
+        Boolean(redPin && blackPin),
+        probedHfe,
+        true,
+      );
   const shown = hold && !isOff && heldSnapshot ? heldSnapshot : liveDisplay;
   const sourceTag =
     result?.source === 'backend'

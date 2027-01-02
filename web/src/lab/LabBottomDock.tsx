@@ -309,7 +309,13 @@ export function LabBottomDock(props: LabBottomDockProps) {
   const inKeys = props.inputPins.map((p) => p.name);
   const outKeys = props.outputPins.map((p) => p.name);
   const allChannels = [...inKeys, ...outKeys];
-  const history = props.timingHistory.length > 0 ? props.timingHistory : [];
+  const truthCapture = props.truthTable.map((row) => ({
+    ...row.inputMap,
+    ...row.outputMap,
+  }));
+  const history = truthCapture.length > 1
+    ? truthCapture
+    : props.timingHistory.length > 0 ? props.timingHistory : [];
   const backendLogicTracks =
     props.result?.source === 'backend' && Array.isArray(props.result.logicTracks) && props.result.logicTracks.length > 0
       ? props.result.logicTracks

@@ -71,6 +71,7 @@ class BehavioralDeviceModelTests(unittest.TestCase):
             "short": 12.0,
             "no_regulation": 12.0,
             "missing_ground": 0.0,
+            "stuck_low": 0.0,
         }
         for fault, voltage in expected.items():
             with self.subTest(fault=fault):

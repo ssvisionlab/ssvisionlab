@@ -35,6 +35,7 @@ import {
   classifyIcTesterSlot,
   getLabDutGroup,
   getLabFaultOptions,
+  getLabSignalGeneratorTargets,
   isLabDigitalDut,
   waitForLabRequest,
   type LabDut,
@@ -224,10 +225,33 @@ function getDmmCurrentMa(response: SimulateResponsePayload): number | null {
 }
 
 function getPsuCurrentA(response: SimulateResponsePayload): number | null {
-  const currentA =
-    response.wireTelemetry.LAB_W_PSU_DUT?.currentA ??
-    response.wireTelemetry.LAB_W_PSU_LIMIT?.currentA;
-  return typeof currentA === 'number' && Number.isFinite(currentA) ? Math.abs(currentA) : null;
+  const metricCurrent = (id: string): number => {
+    const metric = response.componentMetrics?.[id];
+    if (!metric || typeof metric !== 'object') return Number.NaN;
+    const currentA = metric.currentA ?? metric.current_a ?? metric.i_a;
+    const currentMa = metric.currentMa ?? metric.current_ma ?? metric.i_ma;
+    if (typeof currentA === 'number') return currentA;
+    return typeof currentMa === 'number' ? currentMa / 1000 : Number.NaN;
+  };
+  const candidateCurrents = [
+    response.wireTelemetry.LAB_W_PSU_DUT?.currentA,
+    response.wireTelemetry.LAB_W_PSU_LIMIT?.currentA,
+    response.nodeTelemetry['PSU.POS']?.currentA,
+    response.nodeTelemetry['PSU.NEG']?.currentA,
+    ...Object.entries(response.nodeTelemetry)
+      .filter(([node]) => node.startsWith('DUT.'))
+      .map(([, telemetry]) => telemetry.currentA),
+    response.dmm.mode === 'a' && response.dmm.value !== null
+      ? response.dmm.value
+      : undefined,
+    metricCurrent('PSU'),
+    metricCurrent('DUT'),
+  ].filter((value): value is number =>
+    typeof value === 'number' && Number.isFinite(value),
+  );
+  return candidateCurrents.length > 0
+    ? Math.max(...candidateCurrents.map(Math.abs))
+    : null;
 }
 
 function getPsuVoltageV(
@@ -800,10 +824,13 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       setPsuMeasuredVoltageV(
         protectionTrip ? 0 : hasPsuPair ? getPsuVoltageV(next, psuPosPin, psuNegPin) : null,
       );
+      const sourceCurrentA = hasPsuPair ? getPsuCurrentA(next) : null;
       const immediateCurrentMa =
-        effectiveDmmMode === 'a'
-          ? getDmmCurrentMa(next) ?? resolveLabLedState(next, fault).currentMa
-          : resolveLabLedState(next, fault).currentMa;
+        sourceCurrentA !== null
+          ? sourceCurrentA * 1000
+          : effectiveDmmMode === 'a'
+            ? getDmmCurrentMa(next) ?? resolveLabLedState(next, fault).currentMa
+            : resolveLabLedState(next, fault).currentMa;
       setBranchCurrentMa(immediateCurrentMa);
       setStatus(
         protectionTrip
@@ -1273,6 +1300,15 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
   const handleSelectDut = (dutId: string | null) => {
     if (!dutId) return;
     setSelectedId(dutId);
+  };
+
+  const handleChangeSigGen = (next: SignalGenSettings) => {
+    setSigGen(next);
+    if (!next.enabled) return;
+    const targets = getLabSignalGeneratorTargets(selectedDut);
+    if (!targets) return;
+    setSigPin((current) => current || targets.signalPin);
+    setCh1Pin((current) => current || targets.scopePin);
   };
 
   const pinLogicStates: Record<string, 0 | 1 | 'Z'> = useMemo(
@@ -1807,7 +1843,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
                 curve={curve}
                 onRunCurveTrace={() => void runCurveTrace()}
                 sigGen={sigGen}
-                onChangeSigGen={setSigGen}
+                onChangeSigGen={handleChangeSigGen}
                 sigPin={sigPin}
                 ch1Pin={ch1Pin}
                 ch2Pin={ch2Pin}
@@ -2016,7 +2052,8 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
                   unlockAudio();
                   setDmmMode(m);
                 }}
-                result={result}
+                result={busy ? null : result}
+                isSolving={busy}
                 redPin={redPin}
                 blackPin={blackPin}
                 ch1Pin={ch1Pin}

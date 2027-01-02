@@ -231,6 +231,26 @@ export function canTraceLabDut(dut: LabDut): boolean {
     && ['Wires', 'Passives', 'Semiconductors'].includes(getLabDutGroup(dut));
 }
 
+export function getLabSignalGeneratorTargets(
+  dut: LabDut,
+): { signalPin: string; scopePin: string } | null {
+  if (isLabDigitalDut(dut)) return null;
+  const ordinaryPins = dut.ports.filter((pin) =>
+    !/^(vcc|vdd|v\+|vss|gnd|ground|v-|v-ee)$/i.test(pin.name),
+  );
+  const signalInput =
+    dut.ports.find((pin) => /^(in|input)$/i.test(pin.direction || '')) ||
+    ordinaryPins.find((pin) => /^(in|vin|a|anode|1)$/i.test(pin.name)) ||
+    ordinaryPins[0];
+  const scopeOutput =
+    dut.ports.find((pin) => /^(out|output|bidir)$/i.test(pin.direction || '')) ||
+    ordinaryPins.find((pin) => /^(out|vout|y|k|cathode|2)$/i.test(pin.name)) ||
+    ordinaryPins.find((pin) => pin.name !== signalInput?.name);
+  return signalInput && scopeOutput
+    ? { signalPin: signalInput.name, scopePin: scopeOutput.name }
+    : null;
+}
+
 function buildKnownPackageLogicRequest(
   dut: LabDut,
   digitalInputs: Record<string, 0 | 1>,
@@ -724,7 +744,7 @@ export function buildLabTestBenchRequest(
         'PSU',
         settings.psuCurrentLimited ? 'dc_current' : 'dc_voltage',
         settings.psuCurrentLimited
-          ? { current: settings.psuCurrentLimitA || 0 }
+          ? { current: -(settings.psuCurrentLimitA || 0) }
           : { voltage: settings.supplyVoltage },
         [
           { id: 'POS', name: 'POS' },

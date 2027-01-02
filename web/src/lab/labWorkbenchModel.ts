@@ -242,7 +242,9 @@ export function buildLocalPreviewResponse(
   } else if (/inductor/.test(family)) {
     rDut = settings.fault === 'open' ? 1e9 : settings.fault === 'short' ? 0.01 : 1.2;
   } else if (/7805/.test(family)) {
-    vDrop = settings.fault === 'open' || settings.fault === 'missing_power' ? 0 : Math.min(5.0, Math.max(0, vs - 1.5));
+    vDrop = settings.fault === 'open' || settings.fault === 'missing_power' || settings.fault === 'stuck_low'
+      ? 0
+      : Math.min(5.0, Math.max(0, vs - 1.5));
     if (vs >= 7 && settings.fault === 'none') vDrop = 5.0;
     rDut = 500;
   }
