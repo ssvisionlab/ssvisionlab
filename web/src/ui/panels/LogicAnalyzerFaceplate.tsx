@@ -10,7 +10,11 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { formatEngineeringValue, type LogicTrackSeries } from '../../core/api/simulateClient';
+import {
+  formatEngineeringValue,
+  formatLogicChannelLabel,
+  type LogicTrackSeries,
+} from '../../core/api/simulateClient';
 
 /**
  * Channel color palette matching the user's PGY-LA-EMBD Timing PlotView reference image.
@@ -199,14 +203,14 @@ function KingstLa1010Pod({
       {/* Main Silver Label Face: Waveform Specs (Left) + 2×10 Pin Header (Right) */}
       <div className="mt-1.5 flex-1 min-h-0 grid grid-cols-[minmax(0,1fr)_auto] gap-1.5 items-stretch">
         {/* Left: Decorative stacked waveforms + specs */}
-        <div className="flex flex-col justify-between min-w-0 py-0.5">
+        <div className="flex flex-col justify-between min-w-0 overflow-hidden py-0.5">
           <svg viewBox="0 0 80 34" className="w-full h-8 shrink-0" aria-hidden="true">
             <path d="M0 7 H6 V2 H12 V7 H18 V2 H24 V7 H30 V2 H36 V7 H42 V2 H48 V7 H54 V2 H60 V7 H66 V2 H72 V7 H80" fill="none" stroke="#c83226" strokeWidth="1.2" />
             <path d="M0 15 H12 V10 H24 V15 H36 V10 H48 V15 H60 V10 H72 V15 H80" fill="none" stroke="#1f2937" strokeWidth="1.2" />
             <path d="M0 23 H20 V18 H40 V23 H60 V18 H80" fill="none" stroke="#1f2937" strokeWidth="1.2" />
             <path d="M0 31 H28 V26 H56 V31 H80" fill="none" stroke="#c83226" strokeWidth="1.2" />
           </svg>
-          <div className="font-mono text-[6.3px] leading-[1.25] text-[#1f2937] font-semibold">
+          <div className="min-w-0 overflow-hidden font-mono text-[5.5px] leading-[1.6] whitespace-nowrap text-[#1f2937] font-semibold">
             <div>100M@3CH / 50M@6CH</div>
             <div>32M@9CH / 16M@16CH</div>
             <div className="text-[#4b5563] mt-0.5">Range: -50~+50V</div>
@@ -515,7 +519,7 @@ export function LogicAnalyzerFaceplate({
               <span>Timing PlotView</span>
               {selectedTrack && (
                 <span className="ml-1 font-mono font-semibold text-slate-600">
-                  · CH{selectedTrack.chIndex + 1} ({selectedTrack.label}):{' '}
+                  · {formatLogicChannelLabel(`CH${selectedTrack.chIndex + 1}`, selectedTrack.label)}:{' '}
                   {selectedTrack.stats.edges} edges
                   {selectedTrack.stats.highPct !== null ? ` · ${selectedTrack.stats.highPct}% duty` : ''}
                   {selectedTrack.stats.freqHz !== null

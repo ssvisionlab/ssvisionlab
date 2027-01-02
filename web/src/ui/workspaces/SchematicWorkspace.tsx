@@ -9,6 +9,7 @@ import { Component } from '../../electronics/component/Component';
 import type { CircuitVerificationStatus } from '../../electronics/electrical/circuitVerification';
 import { useWindowMouseDrag } from '../hooks/useWindowMouseDrag';
 import { DerivationBottomPlayer, DerivationParametersPanel } from '../panels/DerivationWorkspaceDock';
+import { setLabDockOpen, useLabInstruments } from '../panels/labInstrumentsStore';
 
 export interface SchematicWorkspaceProps extends WorkspaceContextData {
   readonly verificationStatus?: CircuitVerificationStatus;
@@ -36,8 +37,18 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
   const [rightDrawerTab, setRightDrawerTab] = React.useState<'components' | 'properties'>('components');
   const [mobilePartsOpen, setMobilePartsOpen] = React.useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = React.useState(false);
+  const lab = useLabInstruments(workspace);
   const attachResizeListeners = useWindowMouseDrag();
   const prevHasSelectionRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (lab.dockOpen) setIsBottomOpen(false);
+  }, [lab.dockOpen]);
+
+  const handleToggleBottomPanel = React.useCallback(() => {
+    setLabDockOpen(false);
+    setIsBottomOpen((prev) => !prev);
+  }, []);
 
   // Design workspace must never run simulation
   React.useEffect(() => {
@@ -78,16 +89,16 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
     const unsubBottomTab = workspace.addEventListener('selectBottomTab' as any, (e: any) => {
       const tab = e?.details?.tab;
       if (tab === 'problems' || tab === 'netlist' || tab === 'console') {
+        setLabDockOpen(false);
         setBottomDefaultTab(tab);
         setIsBottomOpen(true);
       } else if (tab) {
+        setLabDockOpen(false);
         setBottomDefaultTab('problems');
         setIsBottomOpen(true);
       }
     });
-    const unsubToggleBottom = workspace.addEventListener('toggleBottomPanel' as any, () => {
-      setIsBottomOpen((prev) => !prev);
-    });
+    const unsubToggleBottom = workspace.addEventListener('toggleBottomPanel' as any, handleToggleBottomPanel);
     return () => {
       unsubTool();
       unsubExplorer();
@@ -95,7 +106,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
       unsubBottomTab();
       unsubToggleBottom();
     };
-  }, [workspace, rightDrawerTab]);
+  }, [workspace, rightDrawerTab, handleToggleBottomPanel]);
 
   // Handle right panel resizing (drag left border inward/outward)
   const handleRightSidebarResize = (e: React.MouseEvent) => {
@@ -197,7 +208,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
             isRightOpen={isDesktopRightOpen || mobilePartsOpen || mobileInspectorOpen}
             onToggleRightSlide={handleToggleRightSlide}
             isBottomOpen={isBottomOpen}
-            onToggleBottomSlide={() => setIsBottomOpen((prev) => !prev)}
+            onToggleBottomSlide={handleToggleBottomPanel}
             isPartsOpen={mobilePartsOpen}
             onTogglePartsDrawer={() => {
               setMobileInspectorOpen(false);
@@ -213,11 +224,12 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
             onVerifyDesign={onVerifyDesign}
           />
 
-          {/* Docked Non-Overlapping Step-by-Step Derivation Player */}
-          <DerivationBottomPlayer
-            workspace={workspace}
-            onOpenComponentLibrary={handleOpenComponentLibrary}
-          />
+          {!isBottomOpen && (
+            <DerivationBottomPlayer
+              workspace={workspace}
+              onOpenComponentLibrary={handleOpenComponentLibrary}
+            />
+          )}
 
           {/* Verification Bottom Console (Issues, Nets, Log only) */}
           {isBottomOpen && (

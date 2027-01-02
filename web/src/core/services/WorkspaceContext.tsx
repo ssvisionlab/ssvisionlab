@@ -4,6 +4,8 @@ import {
   useWorkbenchStore,
   WorkbenchLayoutState,
 } from '../state/useWorkbenchStore';
+import { useProjectStore } from '../state/useProjectStore';
+import { resolveWorkspaceForProject } from './workspaceRouting';
 
 export type WorkspaceType = 'schematic' | 'logic_simulation' | 'fpga_development' | 'microcontroller';
 
@@ -21,7 +23,9 @@ export const WorkspaceProvider: React.FC<{ readonly children: ReactNode }> = ({ 
   const [activeWorkspaceInternal, setActiveWorkspaceInternal] = useState<WorkspaceType>('schematic');
 
   const storeLayout = useWorkbenchStore((state) => state.layout);
+  const activeProjectId = useProjectStore((state) => state.activeProjectId);
   const currentLayout = storeLayout || defaultWorkbenchLayout;
+  const isLogicSimulatorProject = resolveWorkspaceForProject(activeProjectId) === 'logic_simulation';
 
   const updateLayout = useCallback((_newLayout: Partial<WorkbenchLayoutState>) => {
     // Stubbed until IDE shell is fully integrated
@@ -37,12 +41,14 @@ export const WorkspaceProvider: React.FC<{ readonly children: ReactNode }> = ({ 
         return 'FPGA';
       case 'microcontroller':
         return 'Microcontroller';
-      case 'schematic':
       case 'logic_simulation':
+        return 'Logic Simulator';
+      case 'schematic':
+        return isLogicSimulatorProject ? 'Logic Simulator' : 'Circuit Simulation';
       default:
         return 'Circuit Simulation';
     }
-  }, []);
+  }, [isLogicSimulatorProject]);
 
   const value = useMemo<WorkspaceContextProps>(
     () => ({

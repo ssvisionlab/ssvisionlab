@@ -291,6 +291,13 @@ export interface LocalSavedProjectRecord {
 
 const LOCAL_SAVED_PROJECTS_KEY = 'ssvisionlab_saved_workspace_projects_v1';
 
+export function countPlacedCircuitParts(components: readonly unknown[]): number {
+  return components.filter((component) => {
+    if (!component || typeof component !== 'object' || !('definitionId' in component)) return true;
+    return String(component.definitionId || '').toLowerCase() !== 'wire_junction';
+  }).length;
+}
+
 export function listLocalSavedProjects(
   workspaceType?: Exclude<WorkspaceFamily, 'fpga'>
 ): LocalSavedProjectRecord[] {
@@ -304,7 +311,14 @@ export function listLocalSavedProjects(
         Boolean(item && typeof item.id === 'string' && typeof item.bundleJson === 'string')
     );
     const filtered = workspaceType ? list.filter((item) => item.workspaceType === workspaceType) : list;
-    return filtered.sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt));
+    return filtered
+      .map((item) => {
+        const bundle = parseWorkspaceLocalBundle(item.bundleJson);
+        return bundle.ok
+          ? { ...item, componentCount: countPlacedCircuitParts(bundle.circuit.components) }
+          : item;
+      })
+      .sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt));
   } catch {
     return [];
   }

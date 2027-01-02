@@ -369,7 +369,7 @@ export const DerivationBottomPlayer: React.FC<{
   const effectiveTab =
     lab.activeDockTab === 'derivation' && !hasDerivation ? 'cro' : lab.activeDockTab;
 
-  const isDrawerOpen = lab.dockOpen || (hasDerivation && lab.activeDockTab === 'derivation');
+  const isDrawerOpen = lab.dockOpen;
 
   return (
     <>

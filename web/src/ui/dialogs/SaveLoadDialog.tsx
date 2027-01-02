@@ -36,6 +36,7 @@ import {
   type ProjectOperationState,
 } from '../components/OperationProgressBar';
 import {
+  countPlacedCircuitParts,
   deleteLocalSavedProject,
   downloadProjectBlob,
   isDuplicateProjectName,
@@ -628,7 +629,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
     });
     try {
       const { bundleJson } = buildBundleString(cleanName);
-      const comps = workspace.componentManager.getAllComponents().length;
+      const comps = countPlacedCircuitParts(workspace.componentManager.getAllComponents());
       const wires = workspace.wireManager ? workspace.wireManager.getWires().length : 0;
       const firmwareFileCount =
         localWorkspaceType === 'microcontroller' && embeddedProject?.files
@@ -720,7 +721,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
       status: 'running',
       action: 'import',
       label: `Restoring "${bundle.name}"`,
-      detail: `Loading ${bundle.circuit.components.length} component(s)...`,
+      detail: `Loading ${countPlacedCircuitParts(bundle.circuit.components)} component(s)...`,
       progress: 55,
     });
     try {
@@ -1373,7 +1374,7 @@ export const SaveLoadDialog: React.FC<SaveLoadDialogProps> = ({
                         <div className="flex justify-between gap-2">
                           <span className="text-slate-400">Workspace &amp; Contents</span>
                           <span className="font-mono text-emerald-400 tabular-nums">
-                            {parsedBundle.workspaceType === 'microcontroller' ? 'MCU' : 'Circuit'} · {parsedBundle.circuit.components.length} Parts · {parsedBundle.circuit.wires?.length || 0} Wires
+                            {parsedBundle.workspaceType === 'microcontroller' ? 'MCU' : 'Circuit'} · {countPlacedCircuitParts(parsedBundle.circuit.components)} Parts · {parsedBundle.circuit.wires?.length || 0} Wires
                             {parsedBundle.firmwareFileCount > 0 ? ` · ${parsedBundle.firmwareFileCount} Files` : ''}
                           </span>
                         </div>

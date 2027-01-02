@@ -95,17 +95,23 @@ export const ComponentCard: React.FC<ComponentCardProps> = ({
   const rawPins: any[] = Array.isArray((definition as any).pins) ? (definition as any).pins : [];
   const categoryId = String((definition as any).categoryId || (definition as any).manifest?.categoryId || '');
   const renderType = String((definition as any).metadata?.renderType || (definition as any).manifest?.renderType || '');
+  const catalogMeta = (definition as any).metadata || {};
+  const isSevenSegment =
+    String(catalogMeta.schematic?.shape || renderType).toLowerCase() === 'seven_segment' ||
+    String(catalogMeta.physical?.package || '').toUpperCase() === 'DIP-10-7SEG';
   const isDigitalIc = isMultiPinIcDefinition(definition.id, categoryId, rawPins.length, renderType);
   const cardBadge = resolveCardPartBadge(definition);
 
   // Prefer the full schematic symbol SVG for analog/discrete/gates, and a crisp
   // un-distorted non-scaling-stroke IC package preview for tall multi-pin digital ICs.
-  const rawPreviewSvg = (definition as any).componentSvg || (definition as any).iconSvg;
+  const rawPreviewSvg = isSevenSegment
+    ? (definition as any).iconSvg || (definition as any).componentSvg
+    : (definition as any).componentSvg || (definition as any).iconSvg;
   const previewPinCoords = rawPins.map((p: any) => ({
     x: p?.position?.x ?? p?.definition?.position?.x ?? p?.x ?? 0,
     y: p?.position?.y ?? p?.definition?.position?.y ?? p?.y ?? 0,
   }));
-  const processedSvg = isDigitalIc
+  const processedSvg = isDigitalIc && !isSevenSegment
     ? buildIcThumbnailSvg(rawPins, definition.id, displayLabel)
     : typeof rawPreviewSvg === 'string' && rawPreviewSvg.trim().startsWith('<svg')
       ? (() => {

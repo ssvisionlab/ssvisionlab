@@ -16,9 +16,14 @@ import {
   type SimulateRequestPayload,
   type SimulateResponsePayload,
 } from './simulateClient';
-import { buildLabPrimitiveDefinitions } from '../../electronics/primitives/labPrimitives';
+import {
+  buildLabPrimitiveDefinitions,
+  registerLogicIoPrimitives,
+} from '../../electronics/primitives/labPrimitives';
+import { ComponentRegistry } from '../../electronics/component/ComponentRegistry';
 import { resolvePaletteSectionId } from '../../ui/components/library/useComponentLibrary';
 import { DEFAULT_REAL_WORLD_CONFIG } from './realWorldPhysicsSettings';
+import { countPlacedCircuitParts } from '../utils/projectFileTransfer';
 
 test('synthesizes sine, square, triangle, sawtooth, and pulse accurately', () => {
   const sineCfg = normalizeFunctionGeneratorConfig({
@@ -507,6 +512,29 @@ test('registers required lab primitives without hardcoding catalog ICs', () => {
   assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'logic_output')!), 'logic_outputs');
   assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'cro_probe')!), 'instruments');
   assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'capacitor_electrolytic')!), 'passives');
+});
+
+test('registers native logic input and output primitives in their own palette sections', () => {
+  const registry = new ComponentRegistry();
+  registerLogicIoPrimitives(registry);
+
+  const logicInput = registry.getComponent('logic_toggle');
+  const logicOutput = registry.getComponent('logic_output');
+  assert.ok(logicInput);
+  assert.ok(logicOutput);
+  assert.equal(resolvePaletteSectionId(logicInput), 'logic_inputs');
+  assert.equal(resolvePaletteSectionId(logicOutput), 'logic_outputs');
+});
+
+test('excludes internal wire junctions from placed project part counts', () => {
+  assert.equal(
+    countPlacedCircuitParts([
+      { definitionId: 'logic_toggle' },
+      { definitionId: 'and_gate' },
+      { definitionId: 'wire_junction' },
+    ]),
+    2
+  );
 });
 
 test('explicit CRO channel assignments override the wired channel probe', () => {

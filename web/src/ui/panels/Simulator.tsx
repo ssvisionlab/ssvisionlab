@@ -17,6 +17,7 @@ import { SaveLoadDialog } from '../dialogs/SaveLoadDialog';
 import { EmbeddedPlatformIDE } from './EmbeddedPlatform/EmbeddedPlatformIDE';
 
 import { registerPortPrimitive } from '../../electronics/customIc/customIcSchema';
+import { registerLogicIoPrimitives } from '../../electronics/primitives/labPrimitives';
 import { preloadLocalCustomIcs } from '../../electronics/customIc/customIcService';
 import { loadCatalogWithCache } from '../../storage/catalogClient';
 import { saveProjectRecord } from '../../storage/localVault';
@@ -33,6 +34,7 @@ import type { EmbeddedProject } from './EmbeddedPlatform/types';
 import { FPGAWorkbench } from '../workspaces'; // Runs registration on module load and hosts all windows inside the unified FPGA workbench!
 import { Info, AlertTriangle, CheckCircle, X } from 'lucide-react';
 import {
+  countPlacedCircuitParts,
   downloadProjectBlob,
   sanitizeProjectFilename,
   serializeWorkspaceLocalBundle,
@@ -60,7 +62,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
     const nl = new NetlistGraph();
     const sched = new Scheduler(nl);
 
-    // Register only essential editor infrastructure nodes; all components come from GET /api/catalog
+    // Register essential editor nodes and built-in digital I/O before catalog hydration.
     reg.registerCategory({ id: 'internal', displayName: 'Internal' });
     reg.registerCategory({ id: 'custom_ics', displayName: 'Custom ICs' });
 
@@ -82,6 +84,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
       } as any);
     }
 
+    registerLogicIoPrimitives(reg);
     registerPortPrimitive(reg);
     preloadLocalCustomIcs(reg);
 
@@ -358,7 +361,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
     };
   }, [triggerUpdate]);
 
-  const componentCount = workspace.componentManager.getAllComponents().length;
+  const componentCount = countPlacedCircuitParts(workspace.componentManager.getAllComponents());
   const wireCount = workspace.wireManager ? workspace.wireManager.getWires().length : 0;
 
   // Run simulation solver on updates or simulation toggle

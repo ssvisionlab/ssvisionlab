@@ -148,32 +148,32 @@ function isDigitalLogicOnlyCircuit(components: readonly any[]): boolean {
   });
 }
 
-function sourceDrivesLogicInput(source: any, components: readonly any[], wires: readonly any[]): boolean {
+function sourceDrivesLogicInput(source: any, components: readonly any[], nets: readonly any[]): boolean {
   const positivePins = new Set(['POS', 'POSITIVE', '+', 'V+', '1', 'OUT']);
-  return wires.some((wire) => {
-    const sourcePin =
-      wire.from === source.id
-        ? String(wire.fromPin || '').toUpperCase()
-        : wire.to === source.id
-          ? String(wire.toPin || '').toUpperCase()
-          : '';
-    if (!positivePins.has(sourcePin)) return false;
+  const netByPin = new Map<string, string>();
+  for (const net of nets) {
+    for (const pin of net.pins || []) {
+      netByPin.set(`${pin.componentId}_${String(pin.pinName || '').toUpperCase()}`, net.id);
+    }
+  }
 
-    const targetId = wire.from === source.id ? wire.to : wire.from;
-    const targetPinName = wire.from === source.id ? wire.toPin : wire.fromPin;
-    const target = components.find((comp) => comp.id === targetId);
-    if (!target || !isLogicGate(target)) return false;
+  const sourcePin = (source.pins || []).find((pin: any) =>
+    positivePins.has(String(pin.name || pin.id || '').toUpperCase())
+  );
+  if (!sourcePin) return false;
+  const sourceNet = netByPin.get(`${source.id}_${String(sourcePin.name || sourcePin.id).toUpperCase()}`);
+  if (!sourceNet) return false;
 
-    const pin = (target.pins || []).find(
-      (candidate: any) => String(candidate.name || candidate.id || '').toUpperCase() === String(targetPinName || '').toUpperCase()
-    );
-    if (!pin) return false;
-    const pinName = String(pin.name || pin.id || '').toUpperCase();
-    const pinType = String(pin.electricalType || pin.type || '').toLowerCase();
-    return (
-      ['input', 'clock', 'reset'].includes(pinType) ||
-      (!['Y', 'OUT', 'OUTPUT', 'Q'].includes(pinName) && pin.direction !== 'out')
-    );
+  return components.some((target) => {
+    if (!isLogicGate(target)) return false;
+    return (target.pins || []).some((pin: any) => {
+      const pinName = String(pin.name || pin.id || '').toUpperCase();
+      const pinType = String(pin.electricalType || pin.type || '').toLowerCase();
+      const isInput =
+        ['input', 'clock', 'reset'].includes(pinType) ||
+        (!['Y', 'OUT', 'OUTPUT', 'Q'].includes(pinName) && pin.direction !== 'out');
+      return isInput && netByPin.get(`${target.id}_${pinName}`) === sourceNet;
+    });
   });
 }
 
@@ -409,8 +409,9 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
     });
     const isDigitalLogicCircuit =
       isDigitalLogicOnlyCircuit(components) &&
+      components.some(isLogicGate) &&
       sourceComps.length > 0 &&
-      sourceComps.every((source) => sourceDrivesLogicInput(source, components, wires));
+      sourceComps.some((source) => sourceDrivesLogicInput(source, components, nets));
     if (noStructuralErrorsSoFar && dryClosed.loopState === 'OPEN' && !hasAcReturnPath && !isDigitalLogicCircuit) {
       // Check if an LED is simply under-voltage (e.g. 1.5V battery < 2.0V Vf) or reverse-biased below Vr_max
       const hasUndervoltageOrReverseLed = components.some((c) => {

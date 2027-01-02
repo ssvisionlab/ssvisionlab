@@ -932,18 +932,18 @@ export function buildLocalSimulationSnapshot(
     connectedPins.add(`${w.from}.${w.fromPin}`);
     connectedPins.add(`${w.to}.${w.toPin}`);
   }
+  if (localSolveError) {
+    diagnostics.push({
+      id: 'local-solver-failed',
+      code: 'local_solver_failed',
+      severity: 'warning',
+      message: `Local circuit preview could not solve this circuit: ${localSolveError}`,
+    });
+  }
   for (const c of comps) {
     const defId = String(c.definitionId || '').toLowerCase();
     if (defId === 'wire_junction' || defId === 'cro_probe' || defId === 'logic_probe' || defId === 'logic_analyzer_probe' || defId === 'multimeter_dmm') {
       continue;
-    }
-    if (localSolveError) {
-      diagnostics.push({
-        id: 'local-solver-failed',
-        code: 'local_solver_failed',
-        severity: 'warning',
-        message: `Local circuit preview could not solve this circuit: ${localSolveError}`,
-      });
     }
     const label = String(c.properties?.label || c.id);
     const powerW = localPowerMap[c.id] ?? 0;

@@ -482,4 +482,26 @@ export function registerLabPrimitives(registry: ComponentRegistry): void {
   }
 }
 
+export function registerLogicIoPrimitives(registry: ComponentRegistry): void {
+  const definitions = buildLabPrimitiveDefinitions().filter(
+    (definition) => definition.id === 'logic_toggle' || definition.id === 'logic_output'
+  );
+  const categories = [
+    { id: 'logic_inputs', displayName: 'Logic Inputs' },
+    { id: 'logic_outputs', displayName: 'Logic Outputs' },
+  ];
+
+  for (const category of categories) {
+    if (!registry.getCategory(category.id)) {
+      registry.registerCategory(category);
+    }
+  }
+
+  for (const definition of definitions) {
+    if (!registry.getComponent(definition.id)) {
+      registry.registerComponent(definition as any);
+    }
+  }
+}
+
 export { buildLabPrimitiveDefinitions };

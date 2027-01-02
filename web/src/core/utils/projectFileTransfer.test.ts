@@ -2,7 +2,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   WORKSPACE_BUNDLE_KIND,
+  countPlacedCircuitParts,
   isDuplicateProjectName,
+  listLocalSavedProjects,
   makeUniqueProjectName,
   normalizeProjectName,
   parseWorkspaceLocalBundle,
@@ -108,5 +110,65 @@ describe('projectFileTransfer', () => {
     assert.equal(makeUniqueProjectName('Counter', ['Counter']), 'Counter (2)');
     assert.equal(makeUniqueProjectName('Counter', ['counter', 'Counter (2)']), 'Counter (3)');
     assert.equal(makeUniqueProjectName('SPI Lab', ['Counter']), 'SPI Lab');
+  });
+
+  it('excludes junctions and corrects stale saved-project part counts', () => {
+    assert.equal(
+      countPlacedCircuitParts([
+        { definitionId: 'and_gate' },
+        { definitionId: 'wire_junction' },
+      ]),
+      1
+    );
+
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const bundleJson = JSON.stringify({
+      kind: WORKSPACE_BUNDLE_KIND,
+      schemaVersion: 1,
+      workspaceType: 'circuit',
+      name: 'Logic test',
+      circuit: {
+        version: '1.0.0',
+        camera: { zoom: 1, offset: { x: 0, y: 0 } },
+        components: [
+          { id: 'g1', definitionId: 'and_gate' },
+          { id: 'g2', definitionId: 'xor_gate' },
+          { id: 'j1', definitionId: 'wire_junction' },
+          { id: 'j2', definitionId: 'wire_junction' },
+        ],
+      },
+    });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        localStorage: {
+          getItem: () =>
+            JSON.stringify([
+              {
+                id: 'saved-logic',
+                name: 'Logic test',
+                workspaceType: 'circuit',
+                savedAt: '2025-01-01T00:00:00.000Z',
+                componentCount: 4,
+                wireCount: 3,
+                firmwareFileCount: 0,
+                bundleJson,
+              },
+            ]),
+        },
+      },
+    });
+
+    try {
+      const savedProjects = listLocalSavedProjects('circuit');
+      assert.equal(savedProjects.length, 1);
+      assert.equal(savedProjects[0].componentCount, 2);
+    } finally {
+      if (originalWindow) {
+        Object.defineProperty(globalThis, 'window', originalWindow);
+      } else {
+        Reflect.deleteProperty(globalThis, 'window');
+      }
+    }
   });
 });

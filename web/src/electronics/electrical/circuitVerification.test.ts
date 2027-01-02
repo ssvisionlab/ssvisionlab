@@ -182,6 +182,47 @@ describe('circuitVerification', () => {
     assert.equal(result.violations.some((violation) => violation.ruleId === 'open_circuit_loop'), false);
   });
 
+  it('recognizes a digital source connected to a logic input through a wire junction', () => {
+    const source = {
+      id: 'v1',
+      definitionId: 'dc_voltage',
+      pins: [
+        { id: 'POS', name: 'POS', electricalType: 'power' },
+        { id: 'NEG', name: 'NEG', electricalType: 'ground' },
+      ],
+      properties: { voltage: 5 },
+    };
+    const junction = {
+      id: 'j1',
+      definitionId: 'wire_junction',
+      pins: [{ id: '1', name: '1', electricalType: 'passive' }],
+    };
+    const gate = {
+      id: 'g1',
+      definitionId: 'and_gate',
+      pins: [
+        { id: 'A', name: 'A', electricalType: 'input' },
+        { id: 'B', name: 'B', electricalType: 'input' },
+        { id: 'Y', name: 'Y', electricalType: 'output' },
+      ],
+    };
+    const ground = {
+      id: 'gnd1',
+      definitionId: 'ground',
+      pins: [{ id: 'GND', name: 'GND', electricalType: 'ground' }],
+    };
+    const result = verifyCircuitDesign(
+      [source, junction, gate, ground],
+      [
+        { id: 'w1', from: 'v1', fromPin: 'POS', to: 'j1', toPin: '1' },
+        { id: 'w2', from: 'j1', fromPin: '1', to: 'g1', toPin: 'A' },
+        { id: 'w3', from: 'v1', fromPin: 'NEG', to: 'gnd1', toPin: 'GND' },
+      ]
+    );
+
+    assert.equal(result.violations.some((violation) => violation.ruleId === 'open_circuit_loop'), false);
+  });
+
   it('resolves underscored component IDs in ERC nets and reports reference pins', () => {
     const componentId = 'xor_gate_1798886130775';
     const gate = {
