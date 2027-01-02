@@ -79,3 +79,106 @@ describe('NE555 supply limits', () => {
     assert.equal(overvoltage.activeFaults.some((fault) => fault.componentId === 'U1' && fault.code === 'OV'), true);
   });
 });
+
+describe('op-amp DC solving', () => {
+  it('solves an LM741 inverting summer from connected split supplies', () => {
+    const source = (id: string, voltage: number) => ({
+      id,
+      definitionId: 'dc_voltage',
+      properties: { voltage, internalResistance: 0.1 },
+      pins: [{ id: 'POS', name: 'POS' }, { id: 'NEG', name: 'NEG' }],
+    });
+    const resistor = (id: string) => ({
+      id,
+      definitionId: 'resistor',
+      properties: { resistance: 1000 },
+      pins: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+    });
+    const components = [
+      source('V1', 2),
+      source('V2', 4),
+      source('VP', 12),
+      source('VN', -12),
+      resistor('R1'),
+      resistor('R2'),
+      resistor('RF'),
+      {
+        id: 'U1',
+        definitionId: 'op_amp',
+        properties: { openLoopGain: 200000, icPartNumber: 'LM741' },
+        pins: ['IN+', 'IN-', 'OUT', 'V+', 'V-'].map((name) => ({ id: name, name })),
+      },
+      { id: 'GND', definitionId: 'ground', pins: [{ id: 'GND', name: 'GND' }] },
+    ];
+    const wire = (id: string, from: string, fromPin: string, to: string, toPin: string) => ({
+      id,
+      from,
+      fromPin,
+      to,
+      toPin,
+    });
+    const wires = [
+      wire('W1', 'V1', 'POS', 'R1', '1'),
+      wire('W2', 'R1', '2', 'U1', 'IN-'),
+      wire('W3', 'V2', 'POS', 'R2', '1'),
+      wire('W4', 'R2', '2', 'U1', 'IN-'),
+      wire('W5', 'RF', '1', 'U1', 'OUT'),
+      wire('W6', 'RF', '2', 'U1', 'IN-'),
+      wire('W7', 'U1', 'IN+', 'GND', 'GND'),
+      wire('W8', 'VP', 'POS', 'U1', 'V+'),
+      wire('W9', 'VP', 'NEG', 'GND', 'GND'),
+      wire('W10', 'VN', 'POS', 'U1', 'V-'),
+      wire('W11', 'VN', 'NEG', 'GND', 'GND'),
+      wire('W12', 'V1', 'NEG', 'GND', 'GND'),
+      wire('W13', 'V2', 'NEG', 'GND', 'GND'),
+    ];
+
+    const result = solveRealWorldCircuit(components, wires, { mutateComponents: false });
+    assert.ok(
+      Math.abs(result.componentMetrics.U1.voltageAcrossV + 6) < 0.2,
+      JSON.stringify(result.componentMetrics.U1)
+    );
+    assert.ok(Math.abs(result.componentMetrics.U1.nodeAVoltageV + 6) < 0.2);
+  });
+
+  it('uses the connected single-supply rails for a voltage follower', () => {
+    const source = (id: string, voltage: number) => ({
+      id,
+      definitionId: 'dc_voltage',
+      properties: { voltage, internalResistance: 0.1 },
+      pins: [{ id: 'POS', name: 'POS' }, { id: 'NEG', name: 'NEG' }],
+    });
+    const components = [
+      source('VCC', 5),
+      source('VIN', 2.5),
+      {
+        id: 'U1',
+        definitionId: 'op_amp',
+        properties: { openLoopGain: 100000, outputHeadroom: 0.2, outputResistance: 50 },
+        pins: ['IN+', 'IN-', 'OUT', 'V+', 'V-'].map((name) => ({ id: name, name })),
+      },
+      { id: 'GND', definitionId: 'ground', pins: [{ id: 'GND', name: 'GND' }] },
+    ];
+    const wire = (id: string, from: string, fromPin: string, to: string, toPin: string) => ({
+      id,
+      from,
+      fromPin,
+      to,
+      toPin,
+    });
+    const wires = [
+      wire('W1', 'VCC', 'POS', 'U1', 'V+'),
+      wire('W2', 'VCC', 'NEG', 'GND', 'GND'),
+      wire('W3', 'U1', 'V-', 'GND', 'GND'),
+      wire('W4', 'VIN', 'POS', 'U1', 'IN+'),
+      wire('W5', 'VIN', 'NEG', 'GND', 'GND'),
+      wire('W6', 'U1', 'OUT', 'U1', 'IN-'),
+    ];
+
+    const result = solveRealWorldCircuit(components, wires, { mutateComponents: false });
+    assert.ok(
+      Math.abs(result.componentMetrics.U1.voltageAcrossV - 2.5) < 0.05,
+      JSON.stringify(result.componentMetrics.U1)
+    );
+  });
+});

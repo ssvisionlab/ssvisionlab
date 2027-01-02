@@ -163,6 +163,19 @@ class DeviceCoverageTests(unittest.TestCase):
         self.assertLess(clipped["nodeVoltages"]["OUT"], -10.0)
         self.assertGreater(clipped["nodeVoltages"]["OUT"], -12.0)
 
+        single_supply = solve_mna([
+            {"id": "VP", "type": "V", "n1": "VP", "n2": "0", "value": 5.0},
+            {"id": "VIN", "type": "V", "n1": "VIN", "n2": "0", "value": 2.5},
+            {
+                "id": "U", "type": "opamp_model", "in_pos": "VIN",
+                "in_neg": "OUT", "out": "OUT", "vcc_node": "VP",
+                "vee_node": "0", "properties": {"outputHeadroom": 0.2},
+            },
+            {"id": "RL", "type": "R", "n1": "OUT", "n2": "0", "value": 10000.0},
+        ])
+        self.assertTrue(single_supply["valid"], single_supply)
+        self.assertAlmostEqual(single_supply["nodeVoltages"]["OUT"], 2.5, delta=0.1)
+
         comparator = [
             {"id": "VP", "type": "V", "n1": "VP", "n2": "0", "value": 5.0},
             {"id": "INP", "type": "V", "n1": "INP", "n2": "0", "value": 0.05},
@@ -173,6 +186,62 @@ class DeviceCoverageTests(unittest.TestCase):
         low = solve_mna(comparator, initial_states={"U": {"output": 0.0, "mode": "low"}})
         self.assertGreater(high["nodeVoltages"]["OUT"], 4.5)
         self.assertLess(low["nodeVoltages"]["OUT"], 0.1)
+
+    def test_project_parser_maps_builtin_op_amp_to_behavioral_mna(self):
+        def component(component_id, definition_id, pin_names, properties=None):
+            return {
+                "id": component_id,
+                "definitionId": definition_id,
+                "pins": [{"id": name, "name": name} for name in pin_names],
+                "properties": properties or {},
+            }
+
+        def wire(wire_id, from_id, from_pin, to_id, to_pin):
+            return {
+                "id": wire_id,
+                "from": from_id,
+                "fromPin": from_pin,
+                "to": to_id,
+                "toPin": to_pin,
+            }
+
+        project = {
+            "components": [
+                component("V1", "dc_voltage", ["POS", "NEG"], {"voltage": 2.0}),
+                component("V2", "dc_voltage", ["POS", "NEG"], {"voltage": 4.0}),
+                component("VP", "dc_voltage", ["POS", "NEG"], {"voltage": 12.0}),
+                component("VN", "dc_voltage", ["POS", "NEG"], {"voltage": -12.0}),
+                component("R1", "resistor", ["1", "2"], {"resistance": 1000.0}),
+                component("R2", "resistor", ["1", "2"], {"resistance": 1000.0}),
+                component("RF", "resistor", ["1", "2"], {"resistance": 1000.0}),
+                component("U1", "op_amp", ["IN+", "IN-", "OUT", "V+", "V-"]),
+                component("GND", "ground", ["GND"]),
+            ],
+            "wires": [
+                wire("w1", "V1", "POS", "R1", "1"),
+                wire("w2", "R1", "2", "U1", "IN-"),
+                wire("w3", "V2", "POS", "R2", "1"),
+                wire("w4", "R2", "2", "U1", "IN-"),
+                wire("w5", "RF", "1", "U1", "OUT"),
+                wire("w6", "RF", "2", "U1", "IN-"),
+                wire("w7", "U1", "IN+", "GND", "GND"),
+                wire("w8", "VP", "POS", "U1", "V+"),
+                wire("w9", "VP", "NEG", "GND", "GND"),
+                wire("w10", "VN", "POS", "U1", "V-"),
+                wire("w11", "VN", "NEG", "GND", "GND"),
+                wire("w12", "V1", "NEG", "GND", "GND"),
+                wire("w13", "V2", "NEG", "GND", "GND"),
+            ],
+        }
+        aliases = {}
+        parsed, warnings = parse_project_json(project, node_aliases=aliases)
+        self.assertTrue(any(component["type"] == "opamp_model" for component in parsed))
+        self.assertFalse(any("Skipped 'op_amp'" in warning for warning in warnings))
+
+        result = solve_mna(parsed)
+        self.assertTrue(result["valid"], result)
+        self.assertAlmostEqual(result["nodeVoltages"][aliases["U1.OUT"]], -6.0, delta=0.1)
+        self.assertAlmostEqual(result["nodeVoltages"][aliases["U1.IN-"]], 0.0, delta=0.1)
 
     def test_logic_gate_expansion_and_sn74hc08_package_mapping(self):
         expanded, *_ = expand_primitives([{

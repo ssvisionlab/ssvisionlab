@@ -128,9 +128,17 @@ export class MnaMatrix {
 
   /**
    * Stamps a voltage-controlled voltage source (VCVS) e.g., for Op-Amps
-   * V(out) - V(gnd) = Gain * (V(pos) - V(neg))
+   * V(out) - V(ref) = Gain * (V(pos) - V(neg)) + offset
    */
-  public stampVCVS(out: number, ref: number, pos: number, neg: number, gain: number, branchIdx: number): void {
+  public stampVCVS(
+    out: number,
+    ref: number,
+    pos: number,
+    neg: number,
+    gain: number,
+    branchIdx: number,
+    offset = 0
+  ): void {
     const r_b = (this.numNodes - 1) + branchIdx;
     if (r_b >= this.size) return;
 
@@ -143,5 +151,6 @@ export class MnaMatrix {
     // Intersecting current output
     if (out > 0) this.A[out - 1][r_b] += 1;
     if (ref > 0) this.A[ref - 1][r_b] -= 1;
+    this.B[r_b] += offset;
   }
 }

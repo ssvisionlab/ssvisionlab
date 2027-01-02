@@ -38,7 +38,7 @@ interface ResolvedPin {
   nodeIdx: number;
 }
 
-const MAX_ITERATIONS = 10;
+const MAX_ITERATIONS = 24;
 const CONVERGENCE_EPS = 1e-4;
 const OPEN_CONDUCTANCE = 1e-10;
 const BLEED_CONDUCTANCE = 1e-9;
@@ -71,6 +71,11 @@ function findPinName(comp: any, role: string, fallbackIndex?: number): string | 
     gnd: ['GND', 'GROUND', 'VSS', '0'],
     functionGeneratorOutput: ['OUT', 'OUTPUT', 'SIGNAL', 'POS', '+'],
     functionGeneratorCommon: ['COM', 'GND', 'GROUND', 'NEG', 'V-', '-'],
+    nonInverting: ['IN+', 'IN1+', 'NONINVERTING', 'NON_INVERTING', 'PLUS', '3'],
+    inverting: ['IN-', 'IN1-', 'INVERTING', 'MINUS', '2'],
+    output: ['OUT', 'OUT1', 'OUTPUT', 'Y', '6'],
+    positiveSupply: ['V+', 'VCC', 'VS+', 'VDD', 'VP', '7'],
+    negativeSupply: ['V-', 'VEE', 'VS-', 'VSS', 'VN', '4'],
   };
 
   const candidates = roleMap[role] || [normalizePinToken(role)];
@@ -470,6 +475,14 @@ export function solveRealWorldCircuit(
   }
 
   const sources: SourceMeta[] = [];
+  const opAmps: Array<{
+    comp: any;
+    pins: Record<string, ResolvedPin>;
+    branchIdx: number;
+    driverNode: number;
+    positiveSupplyConnected: boolean;
+    negativeSupplyConnected: boolean;
+  }> = [];
   let maxSourceVoltage = 0;
   let maxAcFreqHz = 0;
 
@@ -523,6 +536,35 @@ export function solveRealWorldCircuit(
       cache.gate = resolvePin(comp, 'gate', 0);
       cache.drain = resolvePin(comp, 'drain', 1);
       cache.source = resolvePin(comp, 'source', 2);
+    } else if (spec.family === 'opamp') {
+      cache.inPos = resolvePin(comp, 'nonInverting', 0);
+      cache.inNeg = resolvePin(comp, 'inverting', 1);
+      cache.output = resolvePin(comp, 'output', 2);
+      const positiveSupplyName = findPinName(comp, 'positiveSupply');
+      const negativeSupplyName = findPinName(comp, 'negativeSupply');
+      if (positiveSupplyName) cache.vcc = resolvePin(comp, 'positiveSupply');
+      if (negativeSupplyName) cache.vee = resolvePin(comp, 'negativeSupply');
+
+      const isPinConnected = (pinName: string | null): boolean =>
+        !!pinName &&
+        (comp.pins?.some((pin: any) =>
+          normalizePinToken(pin.name || pin.id) === normalizePinToken(pinName) && pin.isConnected
+        ) ||
+          wires.some((wire) =>
+            (wire.from === comp.id && normalizePinToken(wire.fromPin) === normalizePinToken(pinName)) ||
+            (wire.to === comp.id && normalizePinToken(wire.toPin) === normalizePinToken(pinName))
+          ));
+
+      if (cache.vcc && cache.vee) {
+        opAmps.push({
+          comp,
+          pins: cache,
+          branchIdx: sources.length + opAmps.length,
+          driverNode: numNodes++,
+          positiveSupplyConnected: isPinConnected(positiveSupplyName),
+          negativeSupplyConnected: isPinConnected(negativeSupplyName),
+        });
+      }
     } else if (spec.family === 'digital') {
       const hasVcc = Array.isArray(comp?.pins) && comp.pins.some((p: any) => ['VCC', 'VDD', '5V', '3V3', 'PWR'].includes(normalizePinToken(p?.name)));
       const hasGnd = Array.isArray(comp?.pins) && comp.pins.some((p: any) => ['GND', 'GROUND', 'VSS'].includes(normalizePinToken(p?.name)));
@@ -546,7 +588,7 @@ export function solveRealWorldCircuit(
   const transistorOn = new Map<string, boolean>();
 
   for (let iter = 0; iter < MAX_ITERATIONS; iter++) {
-    const matrix = new MnaMatrix(numNodes, sources.length);
+    const matrix = new MnaMatrix(numNodes, sources.length + opAmps.length);
 
     // Bleed conductance to ground for floating islands so matrix is strictly well-conditioned
     for (let n = 1; n < numNodes; n++) {
@@ -569,6 +611,67 @@ export function solveRealWorldCircuit(
     for (const s of sources) {
       matrix.stampVoltageSource(s.internalNode, s.negPin.nodeIdx, s.emf, s.branchIdx);
       matrix.stampConductance(s.internalNode, s.posPin.nodeIdx, 1 / s.rInt);
+    }
+
+    for (const amp of opAmps) {
+      const { inPos, inNeg, output, vcc, vee } = amp.pins;
+      if (
+        !inPos || !inNeg || !output || !vcc || !vee ||
+        !amp.positiveSupplyConnected || !amp.negativeSupplyConnected ||
+        iter === 0
+      ) {
+        continue;
+      }
+
+      const props = amp.comp.properties || {};
+      const finiteProperty = (value: unknown, fallback: number): number => {
+        const parsed = typeof value === 'number' ? value : Number.parseFloat(String(value ?? ''));
+        return Number.isFinite(parsed) ? parsed : fallback;
+      };
+      const rawGain = Number(props.openLoopGain ?? props.aol);
+      const gain = Number.isFinite(rawGain) && rawGain > 0
+        ? Math.min(rawGain, 1e7)
+        : 100000;
+      const continuedGain = Math.min(gain, 2 ** Math.max(0, iter - 1));
+      const vccVoltage = nodeVoltages[vcc.nodeIdx] || 0;
+      const veeVoltage = nodeVoltages[vee.nodeIdx] || 0;
+      const headroom = Math.max(0, finiteProperty(props.outputHeadroom ?? props.headroom, 1.5));
+      const lowerRail = veeVoltage + headroom;
+      const upperRail = vccVoltage - headroom;
+      if (lowerRail > upperRail) continue;
+
+      const inputVoltage =
+        (nodeVoltages[inPos.nodeIdx] || 0) -
+        (nodeVoltages[inNeg.nodeIdx] || 0) +
+        finiteProperty(props.inputOffsetVoltage ?? props.input_offset_voltage, 0);
+      const centerVoltage = (upperRail + lowerRail) / 2;
+      const outputSwing = (upperRail - lowerRail) / 2;
+      if (outputSwing <= 0) continue;
+      const normalizedInput = (continuedGain * inputVoltage) / outputSwing;
+      const tanhInput = Math.tanh(normalizedInput);
+      const modelOutput = centerVoltage + outputSwing * tanhInput;
+      const incrementalGain = Math.max(1e-9, continuedGain * (1 - tanhInput * tanhInput));
+      const linearizationOffset =
+        modelOutput -
+        incrementalGain *
+          (inputVoltage - finiteProperty(props.inputOffsetVoltage ?? props.input_offset_voltage, 0));
+      const inputResistance = Math.max(1, finiteProperty(props.inputResistance, 2e6));
+      const outputResistance = Math.max(
+        0.01,
+        finiteProperty(props.outputResistance ?? props.outputImpedance, 75)
+      );
+
+      matrix.stampVCVS(
+        amp.driverNode,
+        0,
+        inPos.nodeIdx,
+        inNeg.nodeIdx,
+        incrementalGain,
+        amp.branchIdx,
+        linearizationOffset
+      );
+      matrix.stampConductance(output.nodeIdx, amp.driverNode, 1 / outputResistance);
+      matrix.stampConductance(inPos.nodeIdx, inNeg.nodeIdx, 1 / inputResistance);
     }
 
     // Stamp passive & nonlinear components
@@ -1266,6 +1369,10 @@ export function solveRealWorldCircuit(
         faultCode = 'UV';
         faultMessage = `IC supply undervoltage (${vDiff.toFixed(2)}V < ${vMin}V min)`;
       }
+    } else if (spec.family === 'opamp' && pins.output) {
+      vA = nodeVoltages[pins.output.nodeIdx] || 0;
+      vB = 0;
+      vDiff = vA;
     }
 
     const cleanCurrentA = Math.abs(currentA) < 5e-7 ? 0 : currentA;

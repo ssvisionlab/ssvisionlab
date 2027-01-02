@@ -138,6 +138,80 @@ class SequentialDeviceTests(unittest.TestCase):
         self.assertGreater(max(discharge), 3.0)
         self.assertLess(min(discharge), 1.0)
 
+    def test_project_parser_ne555_5v_astable_maps_live_probe_nodes(self):
+        def component(component_id, definition_id, pin_names, properties=None):
+            return {
+                "id": component_id,
+                "definitionId": definition_id,
+                "pins": [{"id": name, "name": name} for name in pin_names],
+                "properties": properties or {},
+            }
+
+        def wire(wire_id, from_id, from_pin, to_id, to_pin):
+            return {
+                "id": wire_id,
+                "from": from_id,
+                "fromPin": from_pin,
+                "to": to_id,
+                "toPin": to_pin,
+            }
+
+        project = {
+            "components": [
+                component("V1", "dc_voltage", ["POS", "NEG"], {"voltage": 5.0}),
+                component("RA", "resistor", ["1", "2"], {"resistance": 2800.0}),
+                component("RB", "resistor", ["1", "2"], {"resistance": 5700.0}),
+                component("C1", "capacitor", ["1", "2"], {"capacitance": 100e-9}),
+                component("U1", "ne555", [
+                    "GND", "TRIG", "OUT", "RST_n", "CV", "THRS", "DISCH", "VCC",
+                ]),
+                component("GND", "ground", ["GND"]),
+            ],
+            "wires": [
+                wire("w1", "V1", "POS", "U1", "VCC"),
+                wire("w2", "V1", "POS", "U1", "RST_n"),
+                wire("w3", "V1", "POS", "RA", "1"),
+                wire("w4", "RA", "2", "U1", "DISCH"),
+                wire("w5", "RA", "2", "RB", "1"),
+                wire("w6", "RB", "2", "C1", "1"),
+                wire("w7", "C1", "1", "U1", "TRIG"),
+                wire("w8", "C1", "1", "U1", "THRS"),
+                wire("w9", "C1", "2", "GND", "GND"),
+                wire("w10", "U1", "GND", "GND", "GND"),
+                wire("w11", "V1", "NEG", "GND", "GND"),
+            ],
+        }
+        aliases = {}
+        parsed, warnings = parse_project_json(project, node_aliases=aliases)
+        expanded, sources, _, _, _ = expand_primitives(parsed)
+        self.assertTrue(any(component["type"] == "ne555_model" for component in expanded))
+        self.assertFalse(any("requires TRIG" in warning for warning in warnings))
+
+        transient = solve_transient(
+            expanded,
+            sources,
+            duration_sec=0.02,
+            sample_count=401,
+            probes=[
+                {"id": "OUT", "nodeId": aliases["U1.OUT"]},
+                {"id": "CAP", "nodeId": aliases["C1.1"]},
+            ],
+        )
+        self.assertEqual(transient["failedSteps"], [])
+        output = transient["channels"]["OUT"]["voltages"]
+        capacitor = transient["channels"]["CAP"]["voltages"]
+        self.assertGreater(max(output), 3.5)
+        self.assertLess(min(output), 0.2)
+        self.assertGreater(max(capacitor), 3.0)
+        self.assertLess(min(capacitor), 2.2)
+        transitions = sum(
+            (first > 2.0) != (second > 2.0)
+            for first, second in zip(output, output[1:])
+        )
+        estimated_frequency = transitions / (2 * 0.02)
+        self.assertGreaterEqual(transitions, 30)
+        self.assertAlmostEqual(estimated_frequency, 1000.0, delta=150.0)
+
     def test_9v_ne555_astable_dc_setup_and_transient_solve(self):
         components = [
             {"id": "VCC", "type": "V", "n1": "VCC", "n2": "0", "value": 9.0},

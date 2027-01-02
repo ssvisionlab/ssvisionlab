@@ -6,6 +6,7 @@ import {
   verifyCircuitDesign,
 } from './circuitVerification';
 import { ERCEngine } from './ERCEngine';
+import { getERCPinType } from './ERCRule';
 import { Net } from './Net';
 
 describe('circuitVerification', () => {
@@ -244,6 +245,100 @@ describe('circuitVerification', () => {
     );
 
     assert.equal(result.violations.some((violation) => violation.ruleId === 'open_circuit_loop'), false);
+  });
+
+  it('classifies an op-amp negative supply as a power input', () => {
+    assert.equal(
+      getERCPinType(
+        { name: 'V-', electricalType: 'ground' },
+        { definitionId: 'op_amp' }
+      ),
+      'POWER_IN'
+    );
+  });
+
+  it('accepts a resistor-biased transistor input and a ground-referenced op-amp input', () => {
+    const components = [
+      {
+        id: 'V1',
+        definitionId: 'dc_voltage',
+        pins: [
+          { name: 'POS', electricalType: 'power' },
+          { name: 'NEG', electricalType: 'ground' },
+        ],
+      },
+      { id: 'R1', definitionId: 'resistor', pins: [{ name: '1' }, { name: '2' }] },
+      { id: 'R2', definitionId: 'resistor', pins: [{ name: '1' }, { name: '2' }] },
+      { id: 'Q1', definitionId: 'bjt_npn', pins: [{ name: 'B', direction: 'in' }] },
+      {
+        id: 'U1',
+        definitionId: 'op_amp',
+        pins: [
+          { name: 'IN+', direction: 'in' },
+          { name: 'IN-', direction: 'in' },
+        ],
+      },
+      { id: 'GND', definitionId: 'ground', pins: [{ name: 'GND', electricalType: 'ground' }] },
+    ];
+    const nets = [
+      new Net('supply'),
+      new Net('bias'),
+      new Net('ground'),
+    ];
+    nets[0].addPin('V1_POS');
+    nets[0].addPin('R1_1');
+    nets[1].addPin('R1_2');
+    nets[1].addPin('R2_1');
+    nets[1].addPin('Q1_B');
+    nets[1].addPin('U1_IN-');
+    nets[2].addPin('R2_2');
+    nets[2].addPin('V1_NEG');
+    nets[2].addPin('GND_GND');
+    nets[2].addPin('U1_IN+');
+
+    const floatingRule = new ERCEngine().getRules().find((rule) => rule.id === 'floating_pin');
+    assert.ok(floatingRule);
+    const violations = floatingRule.run(nets, components);
+    assert.equal(violations.some((violation) => violation.componentId === 'Q1' && violation.pinName === 'B'), false);
+    assert.equal(violations.some((violation) => violation.componentId === 'U1' && violation.pinName === 'IN+'), false);
+    assert.equal(violations.some((violation) => violation.componentId === 'U1' && violation.pinName === 'IN-'), false);
+  });
+
+  it('allows a split-supply source whose positive terminal is grounded and return feeds op-amp V-', () => {
+    const components = [
+      {
+        id: 'VNEG',
+        definitionId: 'dc_voltage',
+        pins: [
+          { name: 'POS', electricalType: 'power' },
+          { name: 'NEG', electricalType: 'ground' },
+        ],
+      },
+      { id: 'U1', definitionId: 'op_amp', pins: [{ name: 'V-', electricalType: 'ground' }] },
+      { id: 'GND', definitionId: 'ground', pins: [{ name: 'GND', electricalType: 'ground' }] },
+    ];
+    const groundedPositive = new Net('ground');
+    groundedPositive.addPin('VNEG_POS');
+    groundedPositive.addPin('GND_GND');
+    const negativeRail = new Net('negative-rail');
+    negativeRail.addPin('VNEG_NEG');
+    negativeRail.addPin('U1_V-');
+
+    const shortRule = new ERCEngine().getRules().find((rule) => rule.id === 'power_ground_short');
+    assert.ok(shortRule);
+    assert.equal(
+      shortRule.run([groundedPositive, negativeRail], components).length,
+      0
+    );
+
+    const groundedNegativeRail = new Net('negative-rail-grounded');
+    groundedNegativeRail.addPin('VNEG_NEG');
+    groundedNegativeRail.addPin('U1_V-');
+    groundedNegativeRail.addPin('GND_GND');
+    assert.equal(
+      shortRule.run([groundedPositive, groundedNegativeRail], components).length,
+      1
+    );
   });
 
   it('does not treat an op-amp high-impedance input as an analog open-loop failure', () => {

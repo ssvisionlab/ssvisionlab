@@ -30,6 +30,109 @@ function getComponentLabel(component: any, labels: Map<string, { reference: stri
   );
 }
 
+function isOpAmpNegativeSupplyPin(component: any, pin: any): boolean {
+  const identity = [
+    component?.definitionId,
+    component?.definition?.id,
+    component?.definition?.displayName,
+    component?.name,
+    component?.properties?.icPartNumber,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const pinName = String(pin?.name || '').trim().toUpperCase();
+  return (
+    /op.?amp|lm741|ua741|lm358|tl072|lm324/.test(identity) &&
+    ['V-', 'VEE', 'VS-', 'VN'].includes(pinName)
+  );
+}
+
+function isDrivenSourcePin(component: any, pin: any): boolean {
+  const sourceId = String(component?.definitionId || '').toLowerCase();
+  const sourcePin = String(pin?.name || '').trim().toUpperCase();
+  return (
+    ['battery', 'dc_voltage', 'ac_voltage', 'power_source', 'function_generator', 'digital_clock', 'logic_toggle', 'vcc'].includes(sourceId) &&
+    ['+', 'POS', 'POSITIVE', 'V+', 'OUT', 'CLK', 'Y', 'Q', 'VCC'].includes(sourcePin)
+  );
+}
+
+function hasPassiveDrivenPath(startNet: Net, nets: Net[], components: any[]): boolean {
+  const netByPin = new Map<string, Net>();
+  for (const net of nets) {
+    for (const pinKey of net.connectedPins) netByPin.set(pinKey, net);
+  }
+
+  const visited = new Set<Net>();
+  const pending = [startNet];
+  while (pending.length > 0) {
+    const net = pending.pop()!;
+    if (visited.has(net)) continue;
+    visited.add(net);
+
+    for (const pinKey of net.connectedPins) {
+      const resolved = resolvePinKey(pinKey, components);
+      if (!resolved) continue;
+      const pinType = getERCPinType(resolved.pin, resolved.component);
+      if (
+        pinType === 'GROUND' ||
+        pinType === 'OUTPUT' ||
+        pinType === 'POWER_OUT' ||
+        pinType === 'BIDIRECTIONAL' ||
+        isDrivenSourcePin(resolved.component, resolved.pin)
+      ) {
+        return true;
+      }
+
+      const definitionId = String(resolved.component.definitionId || '').toLowerCase();
+      if (!/resistor|potentiometer|capacitor|inductor|fuse|switch|relay/.test(definitionId)) continue;
+
+      for (const otherPin of resolved.component.pins || []) {
+        if (otherPin === resolved.pin) continue;
+        const otherPinKey = `${resolved.component.id}_${String(otherPin.name || '').toUpperCase()}`;
+        const otherNet = netByPin.get(otherPinKey);
+        if (otherNet && !visited.has(otherNet)) pending.push(otherNet);
+      }
+    }
+  }
+
+  return false;
+}
+
+function isIntentionalNegativeRailReference(
+  nets: Net[],
+  components: any[],
+  powerOutputs: Array<{ componentId: string; pinName: string }>
+): boolean {
+  if (powerOutputs.length === 0) return false;
+  return powerOutputs.every(({ componentId, pinName }) => {
+    const source = components.find((component) => component.id === componentId);
+    const sourceId = String(source?.definitionId || '').toLowerCase();
+    const pin = source?.pins?.find((candidate: any) => candidate.name === pinName);
+    const positivePin = String(pin?.name || '').trim().toUpperCase();
+    if (!['battery', 'dc_voltage', 'ac_voltage', 'power_source'].includes(sourceId)) return false;
+    if (!['+', 'POS', 'POSITIVE', 'V+'].includes(positivePin)) return false;
+
+    const returnPin = (source?.pins || []).find((candidate: any) =>
+      ['-', 'NEG', 'NEGATIVE', 'V-'].includes(String(candidate?.name || '').trim().toUpperCase())
+    );
+    if (!returnPin) return false;
+    const returnPinKey = `${source.id}_${String(returnPin.name).toUpperCase()}`;
+    const returnNet = nets.find((candidate) => candidate.connectedPins.has(returnPinKey));
+    if (!returnNet) return false;
+    const returnNetPins = Array.from(returnNet.connectedPins)
+      .map((pinKey) => resolvePinKey(pinKey, components))
+      .filter((resolved): resolved is { component: any; pin: any } => !!resolved);
+    const hasGroundSymbol = returnNetPins.some(({ component }) =>
+      /ground|gnd/.test(String(component.definitionId || '').toLowerCase())
+    );
+    return (
+      !hasGroundSymbol &&
+      returnNetPins.some(({ component, pin }) => isOpAmpNegativeSupplyPin(component, pin))
+    );
+  });
+}
+
 export class ERCEngine {
   private rules: ERCRule[] = [];
 
@@ -98,7 +201,6 @@ export class ERCEngine {
               } else {
                 // Connected to a net, but check if there are any driving sources on this net
                 let hasDriver = false;
-                let hasTimerRcPath = false;
                 const timerId = String(component.definitionId || '').toLowerCase();
                 const timerPin = String(pin.name || '').trim().toUpperCase();
                 const isTimerThresholdInput =
@@ -111,15 +213,12 @@ export class ERCEngine {
                   if (resolved) {
                     const otherType = getERCPinType(resolved.pin, resolved.component);
                     const sourceId = String(resolved.component.definitionId || '').toLowerCase();
-                    const sourcePin = String(resolved.pin.name || '').trim().toUpperCase();
-                    const isDrivenSourcePin =
-                      ['battery', 'dc_voltage', 'ac_voltage', 'power_source', 'function_generator', 'digital_clock', 'logic_toggle', 'vcc'].includes(sourceId) &&
-                      ['+', 'POS', 'POSITIVE', 'V+', 'OUT', 'CLK', 'Y', 'Q', 'VCC'].includes(sourcePin);
                     if (
                       otherType === 'OUTPUT' ||
                       otherType === 'POWER_OUT' ||
                       otherType === 'BIDIRECTIONAL' ||
-                      isDrivenSourcePin
+                      otherType === 'GROUND' ||
+                      isDrivenSourcePin(resolved.component, resolved.pin)
                     ) {
                       hasDriver = true;
                       break;
@@ -130,9 +229,10 @@ export class ERCEngine {
                     }
                   }
                 }
-                hasTimerRcPath = isTimerThresholdInput && hasResistor && hasCapacitor;
+                hasDriver ||= isTimerThresholdInput && hasResistor && hasCapacitor;
+                hasDriver ||= hasPassiveDrivenPath(associatedNet, nets, components);
 
-                if (!hasDriver && !hasTimerRcPath) {
+                if (!hasDriver) {
                   violations.push({
                     id: `erc_${violationCounter++}`,
                     ruleId: 'floating_pin',
@@ -292,9 +392,15 @@ export class ERCEngine {
             }
           }
 
-          if (powers.length > 0 && grounds.length > 0) {
-            // Check if there is a supply source involved (POWER_OUT) which makes it a critical power short circuit
-            const hasSupplySource = powers.some(p => p.type === 'POWER_OUT');
+          const powerOutputs = powers
+            .filter((power) => power.type === 'POWER_OUT')
+            .map(({ componentId, pinName }) => ({ componentId, pinName }));
+          const intentionalNegativeRail =
+            grounds.length > 0 &&
+            isIntentionalNegativeRailReference(nets, components, powerOutputs);
+
+          if (powerOutputs.length > 0 && grounds.length > 0 && !intentionalNegativeRail) {
+            const hasSupplySource = true;
             violations.push({
               id: `erc_${violationCounter++}`,
               ruleId: 'power_ground_short',

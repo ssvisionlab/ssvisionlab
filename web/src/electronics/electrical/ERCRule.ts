@@ -41,6 +41,22 @@ export function getERCPinType(pin: any, parentComponent: any): ERCPinType {
   const nameUpper = (pin.name || '').toUpperCase();
   const idUpper = (pin.id || '').toUpperCase();
   const typeUpper = (pin.electricalType || pin.type || '').toUpperCase();
+  const parentIdentity = [
+    parentComponent?.definitionId,
+    parentComponent?.definition?.id,
+    parentComponent?.definition?.displayName,
+    parentComponent?.name,
+    parentComponent?.properties?.icPartNumber,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const isOpAmp =
+    /op.?amp|lm741|ua741|lm358|tl072|lm324/.test(parentIdentity);
+
+  if (isOpAmp && ['V-', 'VEE', 'VS-', 'VN'].includes(nameUpper)) {
+    return 'POWER_IN';
+  }
 
   // GROUND
   if (

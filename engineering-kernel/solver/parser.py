@@ -751,7 +751,7 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
                 "value": 0.0,
             })
             warnings.append(f"Approximate {did.upper()} model for '{cid}': threshold latch, reset, output, and discharge switch are modeled; propagation delay, bipolar output stages, and timer tolerances are omitted.")
-        elif did in ("opamp", "opamp_analog", "lm741", "lm741_opamp", "lm358", "lm358_opamp", "instrumentation_amp_analog"):
+        elif did in ("op_amp", "opamp", "opamp_analog", "lm741", "lm741_opamp", "lm358", "lm358_opamp", "instrumentation_amp_analog"):
             in_pos = optional_pin_net(c, ("POS_INPUT", "IN+", "NONINVERTING", "NON_INVERTING", "PLUS", "3"))
             in_neg = optional_pin_net(c, ("NEG_INPUT", "IN-", "INVERTING", "MINUS", "2"))
             out_labels = ("OUTPUT", "OUT", "Y", "6") if did in ("lm741", "lm741_opamp") else ("OUTPUT", "OUT", "Y", "1")
@@ -1173,7 +1173,7 @@ def expand_primitives(components, blown_fuses=None):
                 "properties": _props(c),
                 "value": 0.0,
             })
-        elif raw_type in ("opamp", "opamp_analog", "lm741", "lm741_opamp", "lm358", "lm358_opamp", "comparator", "comparator_analog", "lm393", "lm339"):
+        elif raw_type in ("op_amp", "opamp", "opamp_analog", "lm741", "lm741_opamp", "lm358", "lm358_opamp", "comparator", "comparator_analog", "lm393", "lm339"):
             is_comparator = raw_type in ("comparator", "comparator_analog", "lm393", "lm339")
             model_type = "comparator_model" if is_comparator else "opamp_model"
             mna_comps.append({
