@@ -15,6 +15,7 @@ export interface ApiClientOptions {
 export interface RequestOptions {
   headers?: Record<string, string>;
   silent?: boolean;
+  signal?: AbortSignal;
 }
 
 const KERNEL_COOLDOWN_MS = 20_000;
@@ -62,35 +63,35 @@ class ApiClient {
   public async get<T>(
     endpoint: string,
     headers?: Record<string, string>,
-    requestOptions?: { silent?: boolean }
+    requestOptions?: { silent?: boolean; signal?: AbortSignal }
   ): Promise<T> {
-    return this.request<T>(endpoint, 'GET', undefined, headers, requestOptions?.silent);
+    return this.request<T>(endpoint, 'GET', undefined, headers, requestOptions?.silent, requestOptions?.signal);
   }
 
   public async post<T>(
     endpoint: string,
     payload?: any,
     headers?: Record<string, string>,
-    requestOptions?: { silent?: boolean }
+    requestOptions?: { silent?: boolean; signal?: AbortSignal }
   ): Promise<T> {
-    return this.request<T>(endpoint, 'POST', payload, headers, requestOptions?.silent);
+    return this.request<T>(endpoint, 'POST', payload, headers, requestOptions?.silent, requestOptions?.signal);
   }
 
   public async put<T>(
     endpoint: string,
     payload?: any,
     headers?: Record<string, string>,
-    requestOptions?: { silent?: boolean }
+    requestOptions?: { silent?: boolean; signal?: AbortSignal }
   ): Promise<T> {
-    return this.request<T>(endpoint, 'PUT', payload, headers, requestOptions?.silent);
+    return this.request<T>(endpoint, 'PUT', payload, headers, requestOptions?.silent, requestOptions?.signal);
   }
 
   public async delete<T>(
     endpoint: string,
     headers?: Record<string, string>,
-    requestOptions?: { silent?: boolean }
+    requestOptions?: { silent?: boolean; signal?: AbortSignal }
   ): Promise<T> {
-    return this.request<T>(endpoint, 'DELETE', undefined, headers, requestOptions?.silent);
+    return this.request<T>(endpoint, 'DELETE', undefined, headers, requestOptions?.silent, requestOptions?.signal);
   }
 
   private async request<T>(
@@ -98,7 +99,8 @@ class ApiClient {
     method: string,
     payload?: any,
     customHeaders?: Record<string, string>,
-    silent?: boolean
+    silent?: boolean,
+    signal?: AbortSignal
   ): Promise<T> {
     const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : '/' + endpoint;
     const url = `${this.baseUrl}${normalizedEndpoint}`;
@@ -129,6 +131,7 @@ class ApiClient {
     const options: RequestInit = {
       method,
       headers,
+      ...(signal ? { signal } : {}),
     };
 
     if (hasBody) {
@@ -186,7 +189,13 @@ class ApiClient {
     } catch (err: any) {
       const msg = String(err?.message ?? err);
       const errStatus = Number(err?.status ?? 0);
-      const isClientHttpError = errStatus === 400 || errStatus === 403 || errStatus === 404 || (errStatus >= 400 && errStatus < 500 && errStatus !== 429);
+      const isAbort = err?.name === 'AbortError' || signal?.aborted;
+      const isClientHttpError =
+        isAbort ||
+        errStatus === 400 ||
+        errStatus === 403 ||
+        errStatus === 404 ||
+        (errStatus >= 400 && errStatus < 500 && errStatus !== 429);
       const isNetworkOrUpstream =
         !isClientHttpError &&
         (err instanceof TypeError ||
@@ -199,7 +208,7 @@ class ApiClient {
         this.kernelCooldownUntil = Date.now() + KERNEL_COOLDOWN_MS;
       }
 
-      if (!silent) {
+      if (!silent && !isAbort) {
         if (isNetworkOrUpstream || err instanceof KernelUnavailableError) {
           console.warn(`[ApiClient] Backend unreachable (${method} ${url}):`, msg);
         } else {

@@ -892,11 +892,15 @@ export const PhysicalTwinCard: React.FC<PhysicalTwinCardProps> = ({
     const isIc = kind === 'ic';
     const transistorIdentity = [
       component.definitionId,
+      component.definition?.displayName,
       component.name,
       props.icPartNumber,
       props.partNumber,
+      physical?.partNumber,
     ].filter(Boolean).join(' ').toLowerCase();
-    const isTo220Regulator = isFet && /(?:lm)?(?:7805|317)\b/.test(transistorIdentity);
+    const isTo220Regulator =
+      /(?:lm)?(?:7805|7812|7809|317)\b/.test(transistorIdentity) ||
+      (isFet && (pkgInfo?.pinOrder || []).some((p) => /gnd|adj/i.test(p)));
     const { schematic: cardSchematic } = getComponentCatalogMeta(component);
     const singleGateKey = isIc
       ? normalizeSingleLogicGateKey(component.definitionId) ||
@@ -914,7 +918,9 @@ export const PhysicalTwinCard: React.FC<PhysicalTwinCardProps> = ({
         : icSpec?.packageLabel || pkgInfo?.label || (isFet ? 'TO-220' : isIc ? 'DIP-8' : 'TO-92');
     const pinOrder = isTo220Regulator
       ? ['IN', 'GND', 'OUT']
-      : pkgInfo?.pinOrder || (isFet ? ['G', 'D', 'S'] : ['E', 'B', 'C']);
+      : (pkgInfo?.pinOrder || (isFet ? ['G', 'D', 'S'] : ['E', 'B', 'C'])).map((p) =>
+          /^gnd\/?adj|^adj\/?gnd/i.test(p.trim()) ? 'GND' : p
+        );
     const gateChipMap: Record<string, { part: string; count: number; name: string }> = {
       and: { part: 'SN74HC08', count: 4, name: 'AND' },
       or: { part: 'SN74HC32', count: 4, name: 'OR' },
@@ -1117,14 +1123,17 @@ export const PhysicalTwinCard: React.FC<PhysicalTwinCardProps> = ({
                 <text x="120" y="44" textAnchor="middle" fontSize="10" fontWeight="700" fontFamily="ui-monospace, monospace" fill="#CBD5E1">
                   TO-220
                 </text>
-                {(isTo220Regulator ? [92, 120, 148] : [98, 120, 142]).map((lx, i) => (
-                  <g key={lx}>
-                    <line x1={lx} y1="58" x2={lx} y2="71" stroke="#CBD5E1" strokeWidth="3.5" strokeLinecap="round" />
-                    <text x={lx} y="81" textAnchor="middle" fontSize={isTo220Regulator ? '7.5' : '8.5'} letterSpacing={isTo220Regulator ? '0.2' : undefined} fontFamily="ui-monospace, monospace" fill="#38BDF8">
-                      {pinOrder[i] || i + 1}
-                    </text>
-                  </g>
-                ))}
+                {(isTo220Regulator ? [92, 120, 148] : [98, 120, 142]).map((lx, i) => {
+                  const lblX = isTo220Regulator ? [80, 120, 160][i] : lx;
+                  return (
+                    <g key={lx}>
+                      <line x1={lx} y1="58" x2={lx} y2="71" stroke="#CBD5E1" strokeWidth="3.5" strokeLinecap="round" />
+                      <text x={lblX} y="81" textAnchor="middle" fontSize={isTo220Regulator ? '7.5' : '8.5'} letterSpacing={isTo220Regulator ? '0.2' : undefined} fontFamily="ui-monospace, monospace" fill="#38BDF8">
+                        {pinOrder[i] || i + 1}
+                      </text>
+                    </g>
+                  );
+                })}
               </>
             ) : (
               <>

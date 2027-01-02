@@ -3953,7 +3953,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 const verticalSide: 'left' | 'right' =
                   isVertical && isSource ? 'left' : centerX <= avgX ? 'left' : 'right';
                 const placement = getSmartLabelPlacement(isVertical ? 90 : 0, isGround, verticalSide);
-                const labelVerticalOffset = defLower === 'digital_clock' ? -18 : 0;
+                const labelVerticalOffset = defLower === 'digital_clock' && !isVertical ? 18 : 0;
                 const rawHighlightedForLabel: string[] = Array.isArray((workspace as any).highlightedComponentIds)
                   ? (workspace as any).highlightedComponentIds
                   : [];

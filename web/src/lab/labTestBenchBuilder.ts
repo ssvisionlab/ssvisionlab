@@ -1,5 +1,6 @@
 import type { SimulateRequestPayload } from '../core/api/simulateClient';
 import type { SolveCircuitPayload } from '../core/kernel/EngineeringAPI';
+import { buildComponentLabelMap } from '../editor/workspace/schematicAnnotations';
 import { buildCanvasLogicProblem } from '../electronics/simulation/logicCircuit';
 
 export interface LabDutPort {
@@ -60,6 +61,25 @@ export interface LabTestBenchSettings {
   supplyVoltage: number;
   seriesResistance: number;
   digitalInputs?: Record<string, 0 | 1>;
+  timebase?: {
+    durationSec: number;
+    sampleCount: number;
+  };
+  signalGenerator?: {
+    enabled: boolean;
+    waveform: 'sine' | 'square' | 'triangle' | 'pulse';
+    frequencyHz: number;
+    amplitudeVpp: number;
+    offsetV: number;
+    dutyCyclePct: number;
+  };
+  probeComp?: boolean;
+  psuPosPin?: string;
+  psuNegPin?: string;
+  sigPin?: string;
+  ch1Pin?: string;
+  ch2Pin?: string;
+  logicPins?: Array<{ channel: number; pin: string }>;
 }
 
 function makeComponent(
@@ -155,23 +175,109 @@ export function isLabDigitalDut(dut: LabDut): boolean {
     && dut.ports.some((port) => /^(out|output|bidir)$/i.test(port.direction || ''));
 }
 
+/**
+ * Logic Analyzer is strictly for digital logic ICs, flip-flops/counters, and MCUs —
+ * never for analog parts (wires, resistors, caps, diodes, BJTs, op-amps, etc.).
+ */
+export function isDigitalOrMcuDut(dut: LabDut): boolean {
+  const identity = `${dut.id} ${dut.category} ${dut.displayName}`.toLowerCase();
+  if (/mcu|microcontroller|arduino|esp32|esp8266|atmega|attiny|stm32|pic1|rp2040|8051/.test(identity)) {
+    return true;
+  }
+  return isLabDigitalDut(dut);
+}
+
+/**
+ * Classifies whether a DUT can physically be seated and auto-detected in a
+ * real-world handheld TEXTOOL ZIF Digital IC Tester:
+ * - `'supported'`: standard catalog digital/DIP IC (74xx / 74HC / 74HCT / CD4xxx / logic gate)
+ * - `'custom_unsupported'`: user/custom IC (not present in a real tester's factory ROM database)
+ * - `'not_ic'`: wire, resistor, capacitor, diode, LED, BJT, MOSFET, pot, analog source, etc.
+ */
+export function classifyIcTesterSlot(dut: LabDut): 'supported' | 'custom_unsupported' | 'not_ic' {
+  if (dut.isCustom) return 'custom_unsupported';
+  const group = getLabDutGroup(dut);
+  if (group === 'Wires' || group === 'Passives' || group === 'Sources' || group === 'Semiconductors') {
+    return 'not_ic';
+  }
+  const identity = `${dut.id} ${dut.displayName} ${dut.category}`.toLowerCase();
+  if (/seven.?segment|7.?segment|display/.test(identity)) return 'not_ic';
+  if (
+    group === 'Logic Gates' ||
+    group === 'Standard ICs' ||
+    /sn74|74hc|74hct|74ls|cd4|lm\d|tl\d|ne555|uln\d/.test(identity)
+  ) {
+    return 'supported';
+  }
+  return 'not_ic';
+}
+
 export function canTraceLabDut(dut: LabDut): boolean {
   return dut.ports.length === 2
     && ['Wires', 'Passives', 'Semiconductors'].includes(getLabDutGroup(dut));
 }
 
+function buildPinNetFinder(components: any[], wires: any[]) {
+  const parent = new Map<string, string>();
+  const keyOf = (compId: string, pin: string) => `${compId}_${pin.trim().toUpperCase()}`;
+  const find = (k: string): string => {
+    const cur = parent.get(k);
+    if (!cur) {
+      parent.set(k, k);
+      return k;
+    }
+    if (cur === k) return k;
+    const root = find(cur);
+    parent.set(k, root);
+    return root;
+  };
+  const union = (a: string, b: string) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(rb, ra);
+  };
+  for (const comp of components) {
+    for (const pin of comp.pins || []) {
+      const pname = String(pin?.name || pin?.id || '').trim();
+      if (pname) find(keyOf(String(comp.id), pname));
+    }
+  }
+  for (const wire of wires) {
+    const from = String(wire.from || wire.startComponentId || '');
+    const to = String(wire.to || wire.endComponentId || '');
+    const fromPin = String(wire.fromPin || wire.startPin || '');
+    const toPin = String(wire.toPin || wire.endPin || '');
+    if (from && fromPin && to && toPin) {
+      union(keyOf(from, fromPin), keyOf(to, toPin));
+    }
+  }
+  return { find, keyOf };
+}
+
+function getPortComponentLabel(comp: any): string {
+  return String(
+    comp?.properties?.portName ||
+    comp?.properties?.name ||
+    comp?.properties?.label ||
+    comp?.name ||
+    comp?.id ||
+    ''
+  ).trim();
+}
+
 export function buildLabDigitalSolveRequest(
   dut: LabDut,
   digitalInputs: Record<string, 0 | 1>,
-): { payload: SolveCircuitPayload; outputNodes: Record<string, string> } {
+): { payload: SolveCircuitPayload; outputNodes: Record<string, string>; inputNodes: Record<string, string> } {
   const outputPorts = dut.ports.filter((port) => /^(out|output|bidir)/i.test(port.direction || ''));
-  if (outputPorts.length !== 1) {
-    throw new Error(`${dut.displayName} needs exactly one output pin for the current logic test bench.`);
+  if (outputPorts.length === 0) {
+    throw new Error(`${dut.displayName} does not expose any output pins for the logic test bench.`);
   }
   const internalComponents = dut.internal?.components as any[] | undefined;
-  const internalWires = dut.internal?.wires as any[] | undefined;
-  const components = internalComponents?.length
-    ? internalComponents
+  const internalWires = (dut.internal?.wires as any[] | undefined) || [];
+  const hasInternal = Boolean(internalComponents && internalComponents.length > 0);
+  const components = hasInternal
+    ? internalComponents!
     : [{
         id: 'DUT',
         name: 'DUT',
@@ -185,18 +291,161 @@ export function buildLabDigitalSolveRequest(
             : /^(out|output)/i.test(port.direction || '') ? 'output' : 'bidirectional',
         })),
       }];
-  const problem = buildCanvasLogicProblem(components, internalWires || []);
-  if (!problem || problem.gates.length !== 1) {
-    throw new Error(`${dut.displayName} does not expose a single logic gate supported by the logic evaluator.`);
+  const problem = buildCanvasLogicProblem(components, internalWires);
+  if (!problem || problem.gates.length === 0) {
+    throw new Error(`${dut.displayName} does not expose logic gates supported by the logic evaluator.`);
   }
-  const inputs = { ...problem.inputs };
+
+  const inputs: Record<string, number> = { ...problem.inputs };
+  const inputAliases = new Map<string, string>();
+  const { find, keyOf } = buildPinNetFinder(components, internalWires);
+
+  if (hasInternal) {
+    // Match exact gate IDs emitted by buildCanvasLogicProblem (uses buildComponentLabelMap).
+    const labelMap = buildComponentLabelMap(components);
+    const gateRefOf = (comp: any): string =>
+      labelMap.get(comp.id)?.reference || String(comp?.name || comp?.id || '');
+    const gateOutputNets = new Map<string, string>();
+    const gatePinToNet = new Map<string, string>();
+    for (const comp of components) {
+      const pins: any[] = Array.isArray(comp?.pins) ? comp.pins : [];
+      const outPin = pins.find((p) => /^(y|out|output|q)$/i.test(String(p?.name || p?.id || '').trim()))
+        || pins.find((p) => /^(out|output)$/i.test(String(p?.type || p?.electricalType || '')));
+      const ref = gateRefOf(comp);
+      const matchedGate = problem.gates.find((g) => g.id === ref || g.id === comp.name || g.id === comp.id);
+      if (outPin && matchedGate) {
+        const pname = String(outPin.name || outPin.id || '').trim();
+        if (pname) gateOutputNets.set(find(keyOf(String(comp.id), pname)), matchedGate.id);
+      }
+      for (const p of pins) {
+        const pname = String(p?.name || p?.id || '').trim();
+        if (pname) gatePinToNet.set(`${comp.id}:${pname.toUpperCase()}`, find(keyOf(String(comp.id), pname)));
+      }
+    }
+
+    const inputPorts = dut.ports.filter((port) => /^(in|input)/i.test(port.direction || ''));
+    const inputNetToGateInput = new Map<string, string>();
+    for (const gate of problem.gates) {
+      const comp = components.find((c) => gateRefOf(c) === gate.id || String(c.name || c.id) === gate.id || String(c.id) === gate.id);
+      if (!comp) continue;
+      const pins: any[] = Array.isArray(comp.pins) ? comp.pins : [];
+      const dataPins = pins.filter((p) => {
+        const n = String(p?.name || p?.id || '').trim().toUpperCase();
+        return !/^(Y|OUT|OUTPUT|Q|VCC|VDD|VSS|GND|GROUND|VEE|V\+|V-|OE|EN|ENABLE|NC)$/.test(n)
+          && !/^(output)$/i.test(String(p?.type || p?.electricalType || ''));
+      });
+      dataPins.forEach((p, idx) => {
+        const token = gate.in[idx];
+        if (token && Object.prototype.hasOwnProperty.call(inputs, token)) {
+          const net = find(keyOf(String(comp.id), String(p.name || p.id || '')));
+          inputNetToGateInput.set(net, token);
+        }
+      });
+    }
+
+    for (const port of inputPorts) {
+      if (Object.prototype.hasOwnProperty.call(inputs, port.name)) {
+        inputAliases.set(port.name, port.name);
+        continue;
+      }
+      const normalizedPort = port.name.trim().toLowerCase();
+      const portComp = components.find((c) => {
+        const def = String(c.definitionId || '').toLowerCase();
+        const label = getPortComponentLabel(c).toLowerCase();
+        return (def === 'port' || def === 'logic_toggle' || def === 'input_port')
+          && (label === normalizedPort || String(c.id).toLowerCase() === normalizedPort);
+      });
+      if (portComp && Array.isArray(portComp.pins) && portComp.pins.length > 0) {
+        const pName = String(portComp.pins[0].name || portComp.pins[0].id || '').trim();
+        const net = find(keyOf(String(portComp.id), pName));
+        const mapped = inputNetToGateInput.get(net);
+        if (mapped) {
+          inputAliases.set(port.name, mapped);
+          continue;
+        }
+      }
+      // Fallback: case-insensitive match to an existing problem input key
+      const ciMatch = Object.keys(inputs).find((k) => k.toLowerCase() === normalizedPort);
+      if (ciMatch) inputAliases.set(port.name, ciMatch);
+    }
+
+    for (const [name, value] of Object.entries(digitalInputs)) {
+      const targetKey = inputAliases.get(name) || name;
+      if (!Object.prototype.hasOwnProperty.call(inputs, targetKey)) {
+        // Ignore unmapped external input names silently when multiple internal aliases exist only if already matched
+        if (Object.keys(inputs).length === 0) {
+          throw new Error(`Input pin "${name}" is not connected to a logic input on ${dut.displayName}.`);
+        }
+        continue;
+      }
+      inputs[targetKey] = value;
+    }
+
+    // Map each external output port to its driving gate ID
+    const outputNodes: Record<string, string> = {};
+    for (const port of outputPorts) {
+      const normalizedPort = port.name.trim().toLowerCase();
+      const portComp = components.find((c) => {
+        const def = String(c.definitionId || '').toLowerCase();
+        const label = getPortComponentLabel(c).toLowerCase();
+        return (def === 'port' || def === 'output_port' || def === 'logic_lamp' || def === 'led')
+          && (label === normalizedPort || String(c.id).toLowerCase() === normalizedPort);
+      });
+      if (portComp && Array.isArray(portComp.pins) && portComp.pins.length > 0) {
+        const pName = String(portComp.pins[0].name || portComp.pins[0].id || '').trim();
+        const net = find(keyOf(String(portComp.id), pName));
+        const driver = gateOutputNets.get(net);
+        if (driver) {
+          outputNodes[port.name] = driver;
+          continue;
+        }
+      }
+      // Fallback: single gate or matching gate name/id
+      const directGate = problem.gates.find((g) => g.id.toLowerCase() === normalizedPort)
+        || (problem.gates.length === 1 && outputPorts.length === 1 ? problem.gates[0] : undefined);
+      if (directGate) {
+        outputNodes[port.name] = directGate.id;
+      }
+    }
+
+    if (Object.keys(outputNodes).length === 0) {
+      // Final fallback: pair remaining gates with output ports in declaration order
+      if (problem.gates.length >= outputPorts.length) {
+        outputPorts.forEach((port, idx) => {
+          outputNodes[port.name] = problem.gates[idx].id;
+        });
+      } else {
+        throw new Error(`${dut.displayName} outputs could not be mapped to supported logic gates.`);
+      }
+    }
+
+    return {
+      payload: {
+        analysis: 'logic',
+        gates: problem.gates,
+        inputs,
+        truth_table: false,
+      },
+      outputNodes,
+      inputNodes: Object.fromEntries(inputAliases.entries()),
+    };
+  }
+
   for (const [name, value] of Object.entries(digitalInputs)) {
     if (!Object.prototype.hasOwnProperty.call(inputs, name)) {
       throw new Error(`Input pin "${name}" is not connected to a logic input on ${dut.displayName}.`);
     }
     inputs[name] = value;
   }
-  const outputPin = outputPorts[0].name;
+  const outputNodes: Record<string, string> = {};
+  if (outputPorts.length === 1 && problem.gates.length === 1) {
+    outputNodes[outputPorts[0].name] = problem.gates[0].id;
+  } else {
+    outputPorts.forEach((port, idx) => {
+      const gate = problem.gates[idx] || problem.gates[0];
+      outputNodes[port.name] = gate.id;
+    });
+  }
   return {
     payload: {
       analysis: 'logic',
@@ -204,7 +453,8 @@ export function buildLabDigitalSolveRequest(
       inputs,
       truth_table: false,
     },
-    outputNodes: { [outputPin]: problem.gates[0].id },
+    outputNodes,
+    inputNodes: Object.fromEntries(Object.keys(inputs).map((k) => [k, k])),
   };
 }
 
@@ -238,14 +488,135 @@ export function buildLabTestBenchRequest(
     makeComponent('GND', 'ground', {}, [{ id: 'GND', name: 'GND' }]),
   ];
   const wires = [];
-  const powerPin = ports.find((pin) => /^(vcc|vdd|v\+|vs\+)$/i.test(pin.name));
-  const groundPin = ports.find((pin) => /^(gnd|vss|0v|ground|v-)$/i.test(pin.name));
-  const needsBenchSupply = settings.mode === 'psu'
-    && group !== 'Sources'
-    && (!isDigital || !!powerPin || !!groundPin);
+  const isThreeTerminalRegulator = /(?:lm)?(?:7805|317)\b/i.test(`${dut.id} ${dut.displayName}`);
+  const powerPin = ports.find((pin) =>
+    isThreeTerminalRegulator
+      ? /^(in|vin|vcc|vdd|v\+|vs\+)$/i.test(pin.name)
+      : /^(vcc|vdd|v\+|vs\+)$/i.test(pin.name)
+  );
+  const groundPin = ports.find((pin) => /^(gnd|vss|0v|ground|v-|adj_gnd|gnd\/adj)$/i.test(pin.name));
+  const explicitPsuMode = settings.psuPosPin !== undefined || settings.psuNegPin !== undefined;
+  const psuPosTarget =
+    explicitPsuMode
+      ? (settings.psuPosPin && ports.some((p) => p.name === settings.psuPosPin) ? settings.psuPosPin : '')
+      : (powerPin?.name || redPin);
+  const psuNegTarget =
+    explicitPsuMode
+      ? (settings.psuNegPin && ports.some((p) => p.name === settings.psuNegPin) ? settings.psuNegPin : '')
+      : (groundPin?.name || (ports.length === 2 ? (blackPin === psuPosTarget ? ports.find((pin) => pin.name !== psuPosTarget)?.name || '' : blackPin) : ''));
+  const needsBenchSupply = explicitPsuMode
+    ? settings.mode === 'psu' && settings.supplyVoltage > 0 && Boolean(psuPosTarget && psuNegTarget && psuPosTarget !== psuNegTarget)
+    : settings.mode === 'psu' && group !== 'Sources' && (!isDigital || !!powerPin || !!groundPin);
 
-  if (needsBenchSupply) {
-    const powerTarget = powerPin?.name || redPin;
+  const useProbeComp = Boolean(settings.probeComp);
+  const explicitSigPin = settings.sigPin;
+  const sigTargetPin =
+    explicitSigPin === undefined
+      ? powerPin?.name || redPin
+      : explicitSigPin && explicitSigPin !== 'SIGGEN.OUT' && ports.some((p) => p.name === explicitSigPin)
+        ? explicitSigPin
+        : '';
+  const hasDirectSigLoopback =
+    settings.ch1Pin === 'SIGGEN.OUT' ||
+    settings.ch2Pin === 'SIGGEN.OUT' ||
+    Boolean(settings.logicPins?.some((lp) => lp.pin === 'SIGGEN.OUT'));
+  const useSigGen = Boolean(
+    !useProbeComp &&
+    settings.signalGenerator?.enabled &&
+    (
+      explicitSigPin === undefined
+        ? !isDigital && group !== 'Sources'
+        : Boolean(sigTargetPin) || hasDirectSigLoopback
+    ),
+  );
+  const connectSigToDut = Boolean(useSigGen && sigTargetPin && group !== 'Sources');
+
+  if (useProbeComp) {
+    components.push(
+      makeComponent(
+        'PROBE_COMP_CLK',
+        'digital_clock',
+        {
+          frequency: 1,
+          frequencyUnit: 'kHz',
+          logicHighV: 5,
+          logicLowV: 0,
+          dutyCyclePct: 50,
+          phaseDeg: 0,
+        },
+        [
+          { id: 'OUT', name: 'OUT' },
+          { id: 'GND', name: 'GND' },
+        ],
+      ),
+    );
+    wires.push(makeWire('LAB_W_CAL_GND', 'PROBE_COMP_CLK', 'GND', 'GND', 'GND'));
+  }
+
+  if (useSigGen && settings.signalGenerator) {
+    const sg = settings.signalGenerator;
+    const freqHz = Math.max(1, sg.frequencyHz);
+    const useKhz = freqHz >= 1000;
+    components.push(
+      makeComponent(
+        'SIGGEN',
+        'function_generator',
+        {
+          waveform: sg.waveform,
+          frequency: useKhz ? freqHz / 1000 : freqHz,
+          frequencyUnit: useKhz ? 'kHz' : 'Hz',
+          amplitudeVpp: sg.amplitudeVpp,
+          dcOffsetV: sg.offsetV,
+          dutyCyclePct: sg.dutyCyclePct,
+          phaseDeg: 0,
+        },
+        [
+          { id: 'POS', name: 'POS' },
+          { id: 'NEG', name: 'NEG' },
+        ],
+      ),
+    );
+    wires.push(makeWire('LAB_W_SIG_GND', 'SIGGEN', 'NEG', 'GND', 'GND'));
+    if (connectSigToDut) {
+      if (settings.seriesResistance > 0) {
+        components.push(
+          makeComponent('R_SIG', 'resistor', { resistance: settings.seriesResistance }, [
+            { id: '1', name: '1' },
+            { id: '2', name: '2' },
+          ]),
+        );
+        wires.push(makeWire('LAB_W_SIG_RSIG', 'SIGGEN', 'POS', 'R_SIG', '1'));
+        wires.push(makeWire('LAB_W_RSIG_DUT', 'R_SIG', '2', 'DUT', sigTargetPin));
+      } else {
+        wires.push(makeWire('LAB_W_SIG_DUT', 'SIGGEN', 'POS', 'DUT', sigTargetPin));
+      }
+      if (groundPin && groundPin.name !== sigTargetPin) {
+        wires.push(makeWire('LAB_W_SIG_DUT_RET', 'DUT', groundPin.name, 'GND', 'GND'));
+      } else if (!groundPin && ports.length === 2) {
+        const returnPin = blackPin === sigTargetPin
+          ? ports.find((pin) => pin.name !== sigTargetPin)?.name
+          : blackPin;
+        if (returnPin && returnPin !== sigTargetPin) {
+          // Real-world bench load / 1MΩ scope probe reference (prevents shorting DUT output pin to 0V GND)
+          const isReactive = /capacitor|inductor/i.test(`${dut.id} ${dut.category} ${dut.displayName}`);
+          const loadOhms = isReactive ? 1000 : 10000;
+          components.push(
+            makeComponent('R_SCOPE_LOAD', 'resistor', { resistance: loadOhms }, [
+              { id: '1', name: '1' },
+              { id: '2', name: '2' },
+            ]),
+          );
+          wires.push(makeWire('LAB_W_SIG_DUT_LOAD', 'DUT', returnPin, 'R_SCOPE_LOAD', '1'));
+          wires.push(makeWire('LAB_W_SIG_LOAD_GND', 'R_SCOPE_LOAD', '2', 'GND', 'GND'));
+        }
+      }
+    } else if (!groundPin && ports.length >= 2) {
+      wires.push(makeWire('LAB_W_DUT_GND', 'DUT', blackPin, 'GND', 'GND'));
+    } else if (groundPin) {
+      wires.push(makeWire('LAB_W_DUT_GND', 'DUT', groundPin.name, 'GND', 'GND'));
+    }
+  } else if (needsBenchSupply) {
+    const powerTarget = psuPosTarget || powerPin?.name || redPin;
     components.push(
       makeComponent('PSU', 'dc_voltage', { voltage: settings.supplyVoltage }, [
         { id: 'POS', name: 'POS' },
@@ -264,7 +635,9 @@ export function buildLabTestBenchRequest(
     } else {
       wires.push(makeWire('LAB_W_PSU_DUT', 'PSU', 'POS', 'DUT', powerTarget));
     }
-    if (groundPin) {
+    if (explicitPsuMode && psuNegTarget) {
+      wires.push(makeWire('LAB_W_DUT_GND', 'DUT', psuNegTarget, 'GND', 'GND'));
+    } else if (groundPin) {
       wires.push(makeWire('LAB_W_DUT_GND', 'DUT', groundPin.name, 'GND', 'GND'));
     } else if (ports.length === 2) {
       const returnPin = blackPin === powerTarget ? ports.find((pin) => pin.name !== powerTarget)?.name : blackPin;
@@ -278,6 +651,7 @@ export function buildLabTestBenchRequest(
   if (isDigital) {
     for (const pin of ports) {
       if (!/^(in|input)/i.test(pin.direction || '') || pin.name === powerPin?.name || pin.name === groundPin?.name) continue;
+      if (connectSigToDut && pin.name === sigTargetPin) continue;
       const state = settings.digitalInputs?.[pin.name] ?? 0;
       const sourceId = `IN_${pin.name.replace(/[^A-Za-z0-9_]/g, '_')}`;
       components.push(makeComponent(sourceId, 'dc_voltage', { voltage: state ? settings.supplyVoltage : 0 }, [
@@ -288,21 +662,62 @@ export function buildLabTestBenchRequest(
     }
   }
 
+  const resolveScopeNode = (pin: string | undefined, legacyFallback: string): string | null => {
+    if (pin === undefined) return legacyFallback;
+    if (!pin) return null;
+    if (pin === 'SIGGEN.OUT') return useSigGen ? 'SIGGEN.POS' : null;
+    if (ports.some((p) => p.name === pin)) return `DUT.${pin}`;
+    return null;
+  };
+
+  const ch1Node = useProbeComp
+    ? 'PROBE_COMP_CLK.OUT'
+    : resolveScopeNode(
+        settings.ch1Pin,
+        useSigGen
+          ? 'SIGGEN.POS'
+          : `DUT.${redPin}`,
+      );
+  const ch2Node = useProbeComp
+    ? resolveScopeNode(settings.ch2Pin, `DUT.${redPin}`)
+    : resolveScopeNode(
+        settings.ch2Pin,
+        useSigGen ? `DUT.${redPin}` : `DUT.${blackPin}`,
+      );
+
+  const croChannels: SimulateRequestPayload['probes']['croChannels'] = [];
+  if (ch1Node) croChannels.push({ channel: 'CH1', nodeKey: ch1Node });
+  if (ch2Node) croChannels.push({ channel: 'CH2', nodeKey: ch2Node });
+
+  const logicChannels: SimulateRequestPayload['probes']['logicChannels'] = (settings.logicPins || [])
+    .map(({ channel, pin }) => {
+      if (!pin) return null;
+      if (pin === 'SIGGEN.OUT') {
+        if (!useSigGen) return null;
+        return { id: `la_ch${channel}`, label: `D${channel}·SIG`, nodeKey: 'SIGGEN.POS' };
+      }
+      if (!ports.some((p) => p.name === pin)) return null;
+      return { id: `la_ch${channel}`, label: `D${channel}·${pin}`, nodeKey: `DUT.${pin}` };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
   return {
     components,
     wires,
-    timebase: { durationSec: 0.01, sampleCount: 101 },
+    timebase: settings.timebase
+      ? {
+          durationSec: Math.max(1e-5, settings.timebase.durationSec),
+          sampleCount: Math.max(64, Math.min(512, Math.round(settings.timebase.sampleCount))),
+        }
+      : { durationSec: 0.01, sampleCount: 101 },
     probes: {
-      croChannels: [
-        { channel: 'CH1', nodeKey: `DUT.${redPin}` },
-        { channel: 'CH2', nodeKey: `DUT.${blackPin}` },
-      ],
-      logicChannels: [],
+      croChannels,
+      logicChannels,
       dmm: {
         mode: settings.dmmMode,
         redNode: `DUT.${redPin}`,
         blackNode: `DUT.${blackPin}`,
-        wireId: settings.dmmMode === 'a' && settings.mode === 'psu'
+        wireId: settings.dmmMode === 'a' && settings.mode === 'psu' && !connectSigToDut
           ? settings.seriesResistance > 0 ? 'LAB_W_LIMIT_DUT' : 'LAB_W_PSU_DUT'
           : undefined,
       },

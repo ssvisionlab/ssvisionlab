@@ -47,21 +47,24 @@ function valToNum(v: SolveValue | undefined): number | null {
 
 function fmtShort(v: SolveValue | undefined, unit: string): string {
   if (v === undefined || v === null) return '—';
+  const formatScaled = (num: number): string => {
+    const ax = Math.abs(num);
+    if (unit === 'A') {
+      if (ax >= 1) return `${num.toFixed(3)} A`;
+      if (ax >= 1e-3) return `${(num * 1e3).toFixed(2)} mA`;
+      return `${(num * 1e6).toFixed(1)} µA`;
+    }
+    if (unit === 'W') {
+      if (ax >= 1) return `${num.toFixed(3)} W`;
+      if (ax >= 1e-3) return `${(num * 1e3).toFixed(2)} mW`;
+      return `${(num * 1e6).toFixed(1)} µW`;
+    }
+    return `${num.toFixed(3)} ${unit}`;
+  };
   if (typeof v !== 'number') {
-    return `${v.mag.toFixed(3)} ${unit} ∠${v.deg.toFixed(1)}°`;
+    return `${formatScaled(v.mag)} ∠${v.deg.toFixed(1)}°`;
   }
-  const ax = Math.abs(v);
-  if (unit === 'A') {
-    if (ax >= 1) return `${v.toFixed(3)} A`;
-    if (ax >= 1e-3) return `${(v * 1e3).toFixed(2)} mA`;
-    return `${(v * 1e6).toFixed(1)} µA`;
-  }
-  if (unit === 'W') {
-    if (ax >= 1) return `${v.toFixed(3)} W`;
-    if (ax >= 1e-3) return `${(v * 1e3).toFixed(2)} mW`;
-    return `${(v * 1e6).toFixed(1)} µW`;
-  }
-  return `${v.toFixed(3)} ${unit}`;
+  return formatScaled(v);
 }
 
 export const StoryboardPlayer: React.FC<StoryboardPlayerProps> = ({

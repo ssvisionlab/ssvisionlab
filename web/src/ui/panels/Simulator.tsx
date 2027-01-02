@@ -284,7 +284,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
     };
   }, [workspace, setWorkspace]);
 
-  // Handle active selection synchronization
+  // Handle active selection synchronization & shortcut/command redraws
   useEffect(() => {
     const unsubSelection = workspace.addEventListener('selectionChange', () => {
       const selectedId = Array.from(workspace.selection.selectedComponentIds)[0];
@@ -296,9 +296,24 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
       }
       triggerUpdate();
     });
+    const unsubRestore = workspace.addEventListener('stateRestore' as any, (e: any) => {
+      const reason = e?.details?.reason;
+      if (
+        reason === 'shortcut' ||
+        reason === 'command' ||
+        reason === 'load' ||
+        reason === 'reset' ||
+        reason === 'simulation_step'
+      ) {
+        triggerUpdate();
+      }
+    });
 
-    return unsubSelection;
-  }, [workspace]);
+    return () => {
+      unsubSelection();
+      unsubRestore();
+    };
+  }, [workspace, triggerUpdate]);
 
   // Kernel states synchronization
   useEffect(() => {

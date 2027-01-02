@@ -1,11 +1,12 @@
 {
-  "projectId": "bustling-concord-lc62s",
-  "appId": "1:410182661373:web:4b58b9abe058ec0d817a94",
-  "apiKey": "AIzaSyChfP5Gi6Ul0nEF2yKZhKCWyxFIwNGDK38",
-  "authDomain": "bustling-concord-lc62s.firebaseapp.com",
-  "storageBucket": "bustling-concord-lc62s.firebasestorage.app",
-  "messagingSenderId": "410182661373",
+  "projectId": "gen-lang-client-0924329853",
+  "appId": "1:882732460707:web:5ac881155d237e070eed16",
+  "apiKey": "AIzaSyArMaVv5CyuOWAmJj0J6of-Bz_zvatG-nc",
+  "authDomain": "gen-lang-client-0924329853.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-ssvisionlab-f3417642-cb34-4f6b-ae67-d655661982b2",
+  "storageBucket": "gen-lang-client-0924329853.firebasestorage.app",
+  "messagingSenderId": "882732460707",
   "measurementId": "",
-  "oAuthClientId": "410182661373-rlllufg1p6uu4k11ngea2vsn29cvf899.apps.googleusercontent.com",
+  "oAuthClientId": "882732460707-er01dr2gvcfio91slarl422je0r4m938.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

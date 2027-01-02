@@ -195,7 +195,10 @@ export function buildLiveCircuitSnapshot(
 
     const numericVoltageV = isSrc
       ? defId === 'function_generator'
-        ? parseVoltsValue(comp.properties?.amplitudeVpp, 5) / 2 + parseVoltsValue(comp.properties?.dcOffsetV, 0)
+        ? (parseVoltsValue(comp.properties?.amplitudeVpp, 0) > 0
+            ? parseVoltsValue(comp.properties?.amplitudeVpp, 5) / 2
+            : parseVoltsValue(comp.properties?.amplitude ?? comp.properties?.voltage ?? comp.properties?.value, 5) / 2) +
+          parseVoltsValue(comp.properties?.dcOffsetV, 0)
         : defId === 'digital_clock'
           ? parseVoltsValue(comp.properties?.logicHighV, 5) / 2
           : parseVoltsValue(comp.properties?.voltage ?? comp.properties?.value ?? comp.properties?.amplitude, 5)
@@ -236,24 +239,57 @@ export function buildLiveCircuitSnapshot(
   const grounds = summaries.filter((c) => c.kind === 'ground');
   const loads = summaries.filter((c) => c.kind === 'load');
 
-  const sourceVoltageV =
+  const maxBackendBranchCurrentMa = Math.max(
+    0,
+    ...sources.map((s) => s.currentMa),
+    ...resistors.map((r) => r.currentMa),
+    ...Object.values(backendBranches).map((br: any) => {
+      if (!br) return 0;
+      const cur = typeof br.current_n1_to_n2 === 'number'
+        ? br.current_n1_to_n2
+        : typeof br.current_n1_to_n2 === 'object' && br.current_n1_to_n2
+          ? Number(br.current_n1_to_n2.mag)
+          : 0;
+      return Number.isFinite(cur) ? Math.abs(cur) * 1000 : 0;
+    }),
+  );
+
+  const maxBackendNodeVoltageV = Math.max(
+    0,
+    ...Object.values(activeBackendMna?.nodeVoltages || {}).map((nv: any) => {
+      if (typeof nv === 'number') return Number.isFinite(nv) ? Math.abs(nv) : 0;
+      if (nv && typeof nv === 'object' && 'mag' in nv) {
+        const mag = Number(nv.mag);
+        return Number.isFinite(mag) ? Math.abs(mag) : 0;
+      }
+      return 0;
+    }),
+  );
+
+  const configuredSourceV =
     sources.length > 0
       ? Math.max(...sources.map((s) => s.numericVoltageV ?? s.voltageV))
       : Math.abs(liveSolve.sourceVoltageV || 0);
+  const sourceVoltageV = configuredSourceV > 0.005 ? configuredSourceV : maxBackendNodeVoltageV;
 
   const totalCurrentMa =
     sources.length > 0 && sources[0].currentMa > 0.005
       ? sources[0].currentMa
-      : Math.abs(liveSolve.totalCurrentMa || 0);
+      : maxBackendBranchCurrentMa > 0.005
+        ? maxBackendBranchCurrentMa
+        : Math.abs(liveSolve.totalCurrentMa || 0);
 
   const totalResistanceOhm =
     totalCurrentMa > 0.005 && sourceVoltageV > 0.01
       ? sourceVoltageV / (totalCurrentMa / 1000)
       : resistors.reduce((acc, r) => acc + (r.numericResistanceOhm || 0), 0);
 
+  const backendResistorPowerMw = resistors.reduce((sum, resistor) => sum + resistor.powerMw, 0);
   const totalPowerMw =
     activeBackendMna?.mode === 'AC'
-      ? resistors.reduce((sum, resistor) => sum + resistor.powerMw, 0)
+      ? backendResistorPowerMw > 0.0001
+        ? backendResistorPowerMw
+        : 0.5 * sourceVoltageV * totalCurrentMa
       : liveSolve.totalPowerMw > 0.001
         ? liveSolve.totalPowerMw
         : sourceVoltageV * totalCurrentMa;

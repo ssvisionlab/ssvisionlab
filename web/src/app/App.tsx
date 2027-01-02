@@ -639,7 +639,7 @@ export default function App() {
     <WorkspaceProvider>
       <div className="flex flex-col h-screen w-screen bg-[#060a13] text-slate-300 overflow-hidden font-sans select-none">
             {activeView !== 'playground' && (
-        <header className="h-14 bg-[#070b14]/95 backdrop-blur-md border-b border-[#1b2438] flex items-center justify-between gap-2 px-3 sm:px-6 shrink-0 z-30">
+        <header className={`${activeView === 'lab' ? 'h-[52px]' : 'h-14'} bg-[#070b14]/95 backdrop-blur-md border-b border-[#1b2438] flex items-center justify-between gap-2 px-3 sm:px-6 shrink-0 z-30`}>
           {/* Left Side: Sidebar Toggle, Project Hub Back Button & Logo */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {activeView !== 'entry' && (
@@ -1229,7 +1229,7 @@ export default function App() {
           )}
 
           {/* Minimal footer with compliance links */}
-          {activeView !== 'playground' && (
+          {activeView !== 'playground' && activeView !== 'lab' && (
             <footer className="mt-auto pt-6 pb-16 sm:pb-2 lg:pr-36 flex flex-col gap-3 border-t border-[#1b2438] w-full text-[10px] text-slate-500 relative z-10 select-none font-sans">
               <div className="flex justify-center gap-6 flex-wrap font-bold">
                 <a href="/about" onClick={(e) => { e.preventDefault(); navigateInfoView('about', '/about'); }} className="text-slate-500 hover:text-slate-300 no-underline transition-all">About Us</a>
@@ -1269,7 +1269,7 @@ export default function App() {
         onSignOutKeepLocal={() => void handleConfirmVaultSignOut(false)}
         onSignOutClearLocal={() => void handleConfirmVaultSignOut(true)}
       />
-      {activeView !== 'playground' && (
+      {activeView !== 'playground' && activeView !== 'lab' && (
         <FloatingFeedbackWidget
           userEmail={authUser?.email}
           activePage={activeView}

@@ -936,7 +936,10 @@ function renderLabPrimitivePhysicalBody(comp: Component, simSummary?: any): stri
 
   switch (defId) {
     case 'potentiometer': {
-      const wiper = Math.min(1, Math.max(0, Number(p.wiperPosition ?? 0.5)));
+      const wiper = Math.min(
+        1,
+        Math.max(0, Number(p.wiperPosition ?? p.position ?? p.wiper_position ?? p.wiper ?? 0.5)),
+      );
       const angle = -135 + wiper * 270;
       return `
         <line x1="-40" y1="0" x2="-16" y2="0" stroke="#94A3B8" stroke-width="2.2"/>

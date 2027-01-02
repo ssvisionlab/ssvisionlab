@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "tsx --test src/electronics/electrical/circuitVerification.test.ts src/electronics/electrical/realWorldModel.test.ts src/electronics/customIc/xrayPortLayout.test.ts src/electronics/simulation/canonicalNetlistBuilder.test.ts src/electronics/simulation/logicCircuit.test.ts src/electronics/simulation/analogNetVoltage.test.ts src/ui/panels/derivationStore.test.ts src/ui/panels/dmmPosition.test.ts src/ui/panels/circuitExplainEngine.test.ts src/core/properties/ComponentPropertyMetadata.test.ts src/core/api/simulateClient.test.ts src/storage/catalogClient.test.ts src/core/api/apiConfig.test.ts src/core/api/wsConfig.test.ts src/core/kernel/EngineeringSocket.test.ts src/core/services/navigationFlow.test.ts src/lab/labTestBenchBuilder.test.ts src/lab/labDutVisualModel.test.ts",
+    "test": "tsx --test src/electronics/electrical/circuitVerification.test.ts src/electronics/electrical/realWorldModel.test.ts src/electronics/customIc/xrayPortLayout.test.ts src/electronics/simulation/canonicalNetlistBuilder.test.ts src/electronics/simulation/logicCircuit.test.ts src/electronics/simulation/analogNetVoltage.test.ts src/ui/panels/derivationStore.test.ts src/ui/panels/dmmPosition.test.ts src/ui/panels/circuitExplainEngine.test.ts src/core/properties/ComponentPropertyMetadata.test.ts src/core/api/simulateClient.test.ts src/storage/catalogClient.test.ts src/core/api/apiConfig.test.ts src/core/api/wsConfig.test.ts src/core/kernel/EngineeringSocket.test.ts src/core/services/navigationFlow.test.ts src/lab/labTestBenchBuilder.test.ts src/lab/labDutVisualModel.test.ts src/lab/labWorkbenchModel.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -19,6 +19,7 @@
     "zustand": "^5.0.14"
   },
   "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@tailwindcss/vite": "^4.3.2",
     "@types/node": "^26.1.0",
     "@types/react": "^19.2.17",

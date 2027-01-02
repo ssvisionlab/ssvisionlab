@@ -58,17 +58,33 @@ export function resolveLabLedState(
 ): LabLedState {
   const raw = result?.componentMetrics?.DUT;
   const metric = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
-  const milliampValue = metric.currentMa ?? metric.current_ma;
-  const ampValue = metric.currentA ?? metric.current_a;
+  const milliampValue = metric.currentMa ?? metric.current_ma ?? metric.i_ma;
+  const ampValue = metric.currentA ?? metric.current_a ?? metric.i_a;
   const reportedCurrent = milliampValue !== undefined
     ? Number(milliampValue)
     : ampValue !== undefined ? Number(ampValue) * 1000 : Number.NaN;
+  const dmmUnit = (result?.dmm.unit || '').trim().toLowerCase();
   const dmmCurrentMa = result?.dmm.mode === 'a' && result.dmm.value !== null
-    ? Math.abs(result.dmm.value) * (result.dmm.unit.toLowerCase() === 'a' ? 1000 : 1)
+    ? Math.abs(result.dmm.value) * (dmmUnit === 'a' ? 1000 : dmmUnit === 'µa' || dmmUnit === 'ua' ? 0.001 : 1)
     : null;
+  const wireCandidates = ['LAB_W_LIMIT_DUT', 'LAB_W_PSU_DUT', 'LAB_W_DUT_RETURN', 'LAB_W_DUT_GND'];
+  let wireCurrentMa: number | null = null;
+  if (result?.wireTelemetry) {
+    for (const wireId of wireCandidates) {
+      const wt = result.wireTelemetry[wireId] as { currentA?: number | null; currentMa?: number | null } | undefined;
+      if (wt && typeof wt.currentMa === 'number' && Number.isFinite(wt.currentMa) && Math.abs(wt.currentMa) > 0) {
+        wireCurrentMa = Math.abs(wt.currentMa);
+        break;
+      }
+      if (wt && typeof wt.currentA === 'number' && Number.isFinite(wt.currentA) && Math.abs(wt.currentA) > 0) {
+        wireCurrentMa = Math.abs(wt.currentA) * 1000;
+        break;
+      }
+    }
+  }
   const currentMa = typeof measuredCurrentMa === 'number' && Number.isFinite(measuredCurrentMa)
     ? Math.abs(measuredCurrentMa)
-    : dmmCurrentMa ?? (Number.isFinite(reportedCurrent) ? Math.abs(reportedCurrent) : null);
+    : dmmCurrentMa ?? (Number.isFinite(reportedCurrent) ? Math.abs(reportedCurrent) : wireCurrentMa);
   const broken = fault === 'open' || fault === 'short' || Boolean(metric.broken || metric.blown || metric.shortCircuit);
   const on = !broken && (
     metric.on === true ||

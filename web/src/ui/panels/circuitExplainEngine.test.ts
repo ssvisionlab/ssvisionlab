@@ -30,3 +30,46 @@ test('recognizes signal generators and explains AC phasor current and average re
   assert.match(summary[0].text, /2\.50V ÷ 1\.9kΩ = 1\.33 mA peak/);
   assert.match(summary[1].text, /P_avg = Σ real branch power.*0\.9 mW/);
 });
+
+test('recovers AC source voltage, branch current, and average power from backend AC branches', async () => {
+  const { buildLiveCircuitSnapshot } = await import('./circuitExplainEngine');
+  const workspace = {
+    componentManager: {
+      getAllComponents: () => [
+        {
+          id: 'fg_1',
+          name: 'U1',
+          definitionId: 'function_generator',
+          properties: { amplitudeVpp: 5, frequency: 1, frequencyUnit: 'kHz' },
+          pins: [{ id: 'POS', name: 'POS' }, { id: 'NEG', name: 'NEG' }],
+        },
+        {
+          id: 'r_1',
+          name: 'R1',
+          definitionId: 'resistor',
+          properties: { resistance: '1k' },
+          pins: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+        },
+      ],
+    },
+    wireManager: { getWires: () => [] },
+  };
+  const backendResult: any = {
+    valid: true,
+    mode: 'AC',
+    nodeVoltages: { N001: { mag: 2.117, deg: -32.1 }, N002: { mag: 2.5, deg: 0 } },
+    branches: {
+      R1: {
+        v_drop: { mag: 1.33, deg: 32.1 },
+        current_n1_to_n2: { mag: 0.00133, deg: 32.1 },
+        power_w: 0.000885,
+      },
+    },
+  };
+  const snapshot = buildLiveCircuitSnapshot(workspace, backendResult);
+  assert.ok(snapshot);
+  assert.equal(snapshot.isAcPhasor, true);
+  assert.ok(snapshot.sourceVoltageV >= 2.49);
+  assert.ok(Math.abs(snapshot.totalCurrentMa - 1.33) < 0.01);
+  assert.ok(Math.abs(snapshot.totalPowerMw - 0.885) < 0.01);
+});

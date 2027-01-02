@@ -1028,9 +1028,16 @@ export function normalizeBackendResponse(
         };
       })
     : fallback.diagnostics;
+  const dmmRawCheck = raw.dmm || raw.dmmResult;
+  const hasSolvedDmmReading = dmmRawCheck && dmmRawCheck.value !== null && Number.isFinite(Number(dmmRawCheck.value));
   if (Array.isArray(raw.warnings)) {
     raw.warnings.forEach((warning: unknown, idx: number) => {
       const message = String(warning);
+      const isRegulatorLinearSkip =
+        hasSolvedDmmReading &&
+        /^skipped\s+'(?:lm)?(?:7805|317)'/i.test(message) &&
+        /linear mna/i.test(message);
+      if (isRegulatorLinearSkip) return;
       diagnostics.push({
         id: `solver-warning-${idx}`,
         code: message.toLowerCase().startsWith('skipped') ? 'unsupported_component' : 'solver_warning',
@@ -1154,27 +1161,32 @@ export function buildBackendSimulationRequest(payload: SimulateRequestPayload): 
         ? 'kHz'
         : 'Hz';
 
+    const parseNum = (raw: unknown, fallback: number): number => {
+      if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+      const parsed = Number.parseFloat(String(raw ?? ''));
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
     const isAcGenerator = definitionId === 'function_generator' || Object.prototype.hasOwnProperty.call(AC_GENERATOR_WAVEFORMS, definitionId);
     if (isAcGenerator) {
-      properties.freq_hz = frequencyToHz(frequency, frequencyUnit);
+      properties.freq_hz = frequencyToHz(parseNum(frequency, 1), frequencyUnit);
       properties.amplitude = definitionId === 'function_generator'
-        ? Number(properties.amplitudeVpp ?? 5) / 2
-        : Number(properties.amplitude ?? 5);
+        ? parseNum(properties.amplitudeVpp, 5) / 2
+        : parseNum(properties.amplitude, 5);
       properties.dc_offset = definitionId === 'function_generator'
-        ? Number(properties.dcOffsetV ?? 0)
+        ? parseNum(properties.dcOffsetV, 0)
         : 0;
-      properties.phase_deg = Number(properties.phaseDeg ?? properties.phase ?? 0);
-      properties.duty_cycle = Number(properties.dutyCyclePct ?? 50) / 100;
+      properties.phase_deg = parseNum(properties.phaseDeg ?? properties.phase, 0);
+      properties.duty_cycle = parseNum(properties.dutyCyclePct, 50) / 100;
     } else if (definitionId === 'digital_clock') {
-      properties.freq_hz = frequencyToHz(frequency, frequencyUnit);
-      properties.v_high = Number(properties.logicHighV ?? 5);
-      properties.v_low = Number(properties.logicLowV ?? 0);
-      properties.duty_cycle = Number(properties.dutyCyclePct ?? 50) / 100;
-      properties.phase_deg = Number(properties.phaseDeg ?? 0);
+      properties.freq_hz = frequencyToHz(parseNum(frequency, 1), frequencyUnit);
+      properties.v_high = parseNum(properties.logicHighV, 5);
+      properties.v_low = parseNum(properties.logicLowV, 0);
+      properties.duty_cycle = parseNum(properties.dutyCyclePct, 50) / 100;
+      properties.phase_deg = parseNum(properties.phaseDeg, 0);
     } else if (definitionId === 'logic_toggle') {
-      properties.state = Number(properties.logicState ?? 0);
-      properties.v_high = Number(properties.logicHighV ?? 5);
-      properties.v_low = Number(properties.logicLowV ?? 0);
+      properties.state = parseNum(properties.logicState, 0);
+      properties.v_high = parseNum(properties.logicHighV, 5);
+      properties.v_low = parseNum(properties.logicLowV, 0);
     }
 
     return { ...component, properties };

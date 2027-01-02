@@ -103,7 +103,7 @@ export class ShortcutManager {
   }
 
   private notifyCanvasUpdate(): void {
-    this.workspace.emit('stateRestore', { reason: 'simulation' });
+    this.workspace.emit('stateRestore', { reason: 'shortcut' });
   }
 
   private handleKeyDown(e: KeyboardEvent): void {

@@ -135,12 +135,13 @@ export function LabDutAppearance({ dut, properties, fault, result, branchCurrent
     : {};
   const led = resolveLabLedState(result, fault, branchCurrentMa);
   const ledFamily = /led/i.test(`${dut.id} ${dut.category} ${dut.displayName}`);
+  const hasSolvedData = result?.source === 'backend' || led.currentMa !== null;
   const statusLabel = fault !== 'none'
     ? `Fault · ${fault.replaceAll('_', ' ')}`
-    : result?.source === 'backend'
+    : hasSolvedData
       ? ledFamily ? (led.on ? 'Powered · LED on' : led.broken ? 'LED broken / open' : 'Powered · LED off') : 'Solver result applied'
       : result?.source === 'local_preview' ? 'Preview only · not measured' : 'Ready · run test';
-  const currentMa = Number(metric.currentMa ?? metric.current_ma);
+  const currentMa = Number(metric.currentMa ?? metric.current_ma ?? metric.i_ma);
   const currentLabel = led.currentMa !== null ? `${led.currentMa.toFixed(2)} mA` : Number.isFinite(currentMa) ? `${Math.abs(currentMa).toFixed(2)} mA` : 'Not measured';
   const displayedSvg = view === 'schematic' ? visual.render?.schematicSvg : visual.render?.physicalSvg;
   const propertySummary = Object.entries(properties)

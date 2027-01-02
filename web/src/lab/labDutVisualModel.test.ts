@@ -62,4 +62,36 @@ describe('Component Lab visual model', () => {
     assert.match(thickWire, /stroke-width="12"/);
     assert.match(openWire, /M151 45l8 8-7 5 8 7/);
   });
+
+  it('resolves LED current from wireTelemetry when componentMetrics and DMM are voltage-only', () => {
+    const solved = {
+      source: 'backend',
+      durationSec: 0,
+      sampleCount: 0,
+      dtSec: 0,
+      croTraces: [],
+      logicTracks: [],
+      componentMetrics: {},
+      dmm: {
+        mode: 'vdc',
+        value: 2.3909,
+        unit: 'V',
+        display: '2.3909 V',
+        continuityBeep: false,
+        redNodeLabel: 'A',
+        blackNodeLabel: 'K',
+      },
+      nodeTelemetry: {},
+      wireTelemetry: {
+        LAB_W_LIMIT_DUT: { currentMa: 26.06 } as any,
+      },
+      diagnostics: [],
+      timestampMs: 0,
+    } as SimulateResponsePayload;
+    assert.deepEqual(resolveLabLedState(solved, 'none'), {
+      on: true,
+      broken: false,
+      currentMa: 26.06,
+    });
+  });
 });

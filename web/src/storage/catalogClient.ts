@@ -192,6 +192,23 @@ let catalogState: CatalogState = {
 const stateListeners = new Set<(state: CatalogState) => void>();
 const registeredCatalogIds = new Set<string>();
 let activeLoadPromise: Promise<CatalogState> | null = null;
+let activePayloadPromise: Promise<CatalogIcExtraMeta[]> | null = null;
+let lastFreshCatalogFetchMs = 0;
+let catalogRateLimitedUntilMs = 0;
+const CATALOG_SESSION_TTL_MS = 5 * 60 * 1000;
+const CATALOG_RATE_LIMIT_COOLDOWN_MS = 60 * 1000;
+
+export function getCachedCatalogExtras(): CatalogIcExtraMeta[] {
+  return Object.values(catalogExtrasById).filter((item) => Boolean(item?.id));
+}
+
+export function isCatalogRateLimited(): boolean {
+  return Date.now() < catalogRateLimitedUntilMs;
+}
+
+export function getCatalogRateLimitRemainingSec(): number {
+  return Math.max(0, Math.ceil((catalogRateLimitedUntilMs - Date.now()) / 1000));
+}
 
 function setCatalogState(next: CatalogState): CatalogState {
   catalogState = { ...next };
@@ -809,6 +826,7 @@ export async function loadCatalogWithCache(
       });
 
       if (response.status === 304) {
+        lastFreshCatalogFetchMs = Date.now();
         return setCatalogState({
           status: cachedShells.length > 0 ? 'ready' : 'offline',
           count: cachedShells.length,
@@ -816,6 +834,11 @@ export async function loadCatalogWithCache(
           offline: false,
           etag: cachedEtag,
         });
+      }
+
+      if (response.status === 429) {
+        catalogRateLimitedUntilMs = Date.now() + CATALOG_RATE_LIMIT_COOLDOWN_MS;
+        throw new Error('HTTP 429 Too Many Requests');
       }
 
       if (!response.ok) {
@@ -874,6 +897,9 @@ export async function loadCatalogWithCache(
         await setSyncMeta(CATALOG_ETAG_META_KEY, null);
       }
 
+      lastFreshCatalogFetchMs = Date.now();
+      catalogRateLimitedUntilMs = 0;
+
       return setCatalogState({
         status: 'ready',
         count: shellsOnly.length,
@@ -916,8 +942,210 @@ export async function retryLoadCatalog(
   return loadCatalogWithCache(registry, options);
 }
 
+/**
+ * Reuses already-hydrated in-memory catalog entries (or IndexedDB cache),
+ * deduplicates concurrent GET /api/catalog requests into one shared promise,
+ * and avoids re-fetching while fresh or during a 429 cooldown window.
+ */
+export async function fetchCatalogExtrasShared(
+  options: LoadCatalogOptions & { forceRefresh?: boolean } = {},
+): Promise<{
+  items: CatalogIcExtraMeta[];
+  source: 'memory' | 'indexeddb' | 'network' | 'none';
+  rateLimited: boolean;
+  error?: string;
+}> {
+  const existing = getCachedCatalogExtras();
+  const isFresh = existing.length > 0 && Date.now() - lastFreshCatalogFetchMs < CATALOG_SESSION_TTL_MS;
+  if (!options.forceRefresh && isFresh) {
+    return { items: existing, source: 'memory', rateLimited: false };
+  }
+
+  // Hydrate from IndexedDB before hitting the network if memory is empty
+  let idbItems: CatalogIcExtraMeta[] = existing;
+  if (idbItems.length === 0) {
+    try {
+      const [shells, rawExtras] = await Promise.all([
+        listCatalogShells(),
+        getSyncMeta<Record<string, CatalogIcExtraMeta>>(CATALOG_EXTRAS_META_KEY),
+      ]);
+      if (rawExtras && typeof rawExtras === 'object') {
+        catalogExtrasById = { ...rawExtras };
+      }
+      if (Array.isArray(shells) && shells.length > 0) {
+        for (const shell of shells) {
+          if (isExcludedCatalogBoardEntry(shell)) continue;
+          const prev = catalogExtrasById[shell.id] || {};
+          catalogExtrasById[shell.id] = {
+            ...prev,
+            id: shell.id,
+            displayName: shell.displayName || prev.displayName,
+            catalogCategory: prev.catalogCategory || shell.category,
+            ports: Array.isArray(shell.ports) && shell.ports.length > 0 ? shell.ports : prev.ports,
+          };
+        }
+      }
+      idbItems = getCachedCatalogExtras();
+    } catch {
+      idbItems = [];
+    }
+  }
+
+  if (isCatalogRateLimited()) {
+    return {
+      items: idbItems,
+      source: idbItems.length > 0 ? 'indexeddb' : 'none',
+      rateLimited: true,
+      error: 'HTTP 429 Too Many Requests — using cached catalog during cooldown.',
+    };
+  }
+
+  if (!options.forceRefresh && idbItems.length > 0 && activeLoadPromise) {
+    try {
+      await activeLoadPromise;
+      return { items: getCachedCatalogExtras(), source: 'network', rateLimited: isCatalogRateLimited() };
+    } catch (err: any) {
+      return {
+        items: idbItems,
+        source: 'indexeddb',
+        rateLimited: isCatalogRateLimited(),
+        error: err?.message,
+      };
+    }
+  }
+
+  if (activeLoadPromise) {
+    try {
+      await activeLoadPromise;
+      const items = getCachedCatalogExtras();
+      return {
+        items: items.length > 0 ? items : idbItems,
+        source: items.length > 0 ? 'network' : idbItems.length > 0 ? 'indexeddb' : 'none',
+        rateLimited: isCatalogRateLimited(),
+      };
+    } catch (err: any) {
+      return {
+        items: idbItems,
+        source: idbItems.length > 0 ? 'indexeddb' : 'none',
+        rateLimited: isCatalogRateLimited(),
+        error: err?.message,
+      };
+    }
+  }
+
+  if (activePayloadPromise) {
+    try {
+      const items = await activePayloadPromise;
+      return { items, source: 'network', rateLimited: false };
+    } catch (err: any) {
+      const is429 = isCatalogRateLimited() || /\b429\b/.test(String(err?.message || ''));
+      return {
+        items: idbItems,
+        source: idbItems.length > 0 ? 'indexeddb' : 'none',
+        rateLimited: is429,
+        error: err?.message,
+      };
+    }
+  }
+
+  let caughtError: string | undefined;
+  let caught429 = false;
+  activePayloadPromise = (async () => {
+    const fetcher = options.fetcher || globalThis.fetch.bind(globalThis);
+    const url = getDefaultCatalogEndpointUrl(options.apiBaseUrl);
+    const cachedEtag = await getSyncMeta<string>(CATALOG_ETAG_META_KEY).catch(() => null);
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...(!options.fetcher ? getClientIdentityHeaders() : {}),
+    };
+    if (cachedEtag && idbItems.length > 0 && !options.forceRefresh) {
+      headers['If-None-Match'] = cachedEtag;
+    }
+
+    const response = await fetcher(url, { method: 'GET', headers });
+    if (response.status === 304) {
+      lastFreshCatalogFetchMs = Date.now();
+      return idbItems;
+    }
+    if (response.status === 429) {
+      catalogRateLimitedUntilMs = Date.now() + CATALOG_RATE_LIMIT_COOLDOWN_MS;
+      throw new Error('HTTP 429 Too Many Requests');
+    }
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText || 'Catalog request failed'}`.trim());
+    }
+
+    const payload = await response.json();
+    const items = parseCatalogResponsePayload(payload);
+    const shellsOnly: CatalogIcShell[] = items.map((item) => normalizeCatalogShellRecord(item));
+    const nextExtras: Record<string, CatalogIcExtraMeta> = {};
+    for (const item of items) {
+      nextExtras[item.id] = {
+        id: item.id,
+        displayName: item.displayName,
+        ports: Array.isArray(item.ports) ? item.ports : undefined,
+        version: item.version,
+        params: item.params,
+        ...(item.paramSchema !== undefined ? { paramSchema: item.paramSchema } : {}),
+        ...(item.sortOrder !== undefined ? { sortOrder: item.sortOrder } : {}),
+        ...(item.partNumber ? { partNumber: item.partNumber } : {}),
+        ...(item.catalogSource ? { catalogSource: item.catalogSource } : {}),
+        ...(item.catalogCategory ? { catalogCategory: item.catalogCategory } : {}),
+        description: item.description,
+        tags: item.tags,
+        icPartNumber: item.icPartNumber,
+        visibility: item.visibility,
+        dbId: item.dbId,
+        inspectable: item.inspectable,
+        verified: item.verified,
+        ...(item.isOfficial !== undefined ? { isOfficial: item.isOfficial } : {}),
+        ...(item.authorId ? { authorId: item.authorId } : {}),
+        ...(item.schematic ? { schematic: item.schematic } : {}),
+        ...(item.physical ? { physical: item.physical } : {}),
+        ...(item.limits ? { limits: item.limits } : {}),
+      };
+    }
+
+    catalogExtrasById = nextExtras;
+    lastFreshCatalogFetchMs = Date.now();
+    catalogRateLimitedUntilMs = 0;
+
+    try {
+      await replaceCatalogShells(shellsOnly);
+      await setSyncMeta(CATALOG_EXTRAS_META_KEY, nextExtras);
+      const responseEtag = response.headers?.get?.('etag') || null;
+      if (responseEtag) {
+        await setSyncMeta(CATALOG_ETAG_META_KEY, responseEtag);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+
+    return Object.values(nextExtras);
+  })();
+
+  try {
+    const items = await activePayloadPromise;
+    return { items, source: 'network', rateLimited: false };
+  } catch (err: any) {
+    caughtError = err?.message || 'Backend unreachable';
+    caught429 = isCatalogRateLimited() || /\b429\b/.test(caughtError || '');
+    return {
+      items: idbItems,
+      source: idbItems.length > 0 ? 'indexeddb' : 'none',
+      rateLimited: caught429,
+      error: caughtError,
+    };
+  } finally {
+    activePayloadPromise = null;
+  }
+}
+
 export async function resetCatalogStateForTests(registry?: ComponentRegistry): Promise<void> {
   activeLoadPromise = null;
+  activePayloadPromise = null;
+  lastFreshCatalogFetchMs = 0;
+  catalogRateLimitedUntilMs = 0;
   catalogExtrasById = {};
   if (registry) {
     for (const id of Array.from(registeredCatalogIds)) {

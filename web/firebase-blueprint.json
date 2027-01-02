@@ -1,0 +1,117 @@
+{
+  "entities": {
+    "LabTestRun": {
+      "title": "LabTestRun",
+      "description": "Saved component test bench measurement snapshot belonging to a single user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "dutId": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-.]+$",
+          "description": "Identifier of the device under test."
+        },
+        "dutName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Human-readable name of the device under test."
+        },
+        "fault": {
+          "type": "string",
+          "maxLength": 40,
+          "enum": [
+            "none",
+            "open",
+            "short",
+            "corroded",
+            "leaky",
+            "drifted",
+            "be_short",
+            "ce_short",
+            "stuck_high",
+            "stuck_low",
+            "missing_power"
+          ],
+          "description": "Injected fault mode during the test run."
+        },
+        "readingDisplay": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted measurement readout captured from DMM or solver."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PASS", "WARN", "FAIL"],
+          "description": "Outcome classification of the test run."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the run was recorded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "dutId",
+        "dutName",
+        "fault",
+        "readingDisplay",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Owner-scoped workbench UI preferences synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "beepMuted": {
+          "type": "boolean",
+          "description": "Whether continuity beeper audio is muted."
+        },
+        "dockCollapsed": {
+          "type": "boolean",
+          "description": "Whether the bottom instrument dock starts collapsed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when preferences were last saved."
+        }
+      },
+      "required": ["ownerId", "beepMuted", "dockCollapsed", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/labRuns/{runId}": {
+      "schema": {
+        "$ref": "#/entities/LabTestRun"
+      },
+      "description": "Owner-scoped Component Lab test run snapshots."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": {
+        "$ref": "#/entities/UserPreference"
+      },
+      "description": "Owner-scoped workbench preferences."
+    }
+  }
+}

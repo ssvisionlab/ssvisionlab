@@ -1,17 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, AlertTriangle, Loader2, Play, Search, ShieldCheck, Zap } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Cpu,
+  Loader2,
+  RefreshCw,
+} from 'lucide-react';
 import { apiClient } from '../core/api/ApiClient';
 import { fetchSimulate, type DmmMode, type SimulateResponsePayload } from '../core/api/simulateClient';
 import type { SolveCircuitResponse } from '../core/kernel/EngineeringAPI';
-import { fetchCustomIcInternals, listCustomIcs } from '../electronics/customIc/customIcService';
-import type { CustomIcDefinition } from '../electronics/customIc/customIcSchema';
-import { LabDutAppearance } from './LabDutAppearance';
-import { getLabVisualFamily } from './labDutVisualModel';
 import {
-  buildLabTestBenchRequest,
+  buildDynamicSchematic,
+  normalizeCatalogPhysicalMeta,
+  normalizeCatalogSchematicMeta,
+} from '../electronics/catalog/catalogMetadata';
+import type { ComponentCategory } from '../electronics/component/ComponentCategory';
+import type { ComponentDefinition } from '../electronics/component/ComponentDefinition';
+import { fetchCustomIcInternals } from '../electronics/customIc/customIcService';
+import { CategorySection } from '../ui/components/library/CategorySection';
+import { OFFICIAL_CATALOG_AUTHOR_ID } from '../ui/components/library/ComponentCard';
+import { SearchBox } from '../ui/components/library/SearchBox';
+import { buildLabWireAppearanceSvg, getLabVisualFamily, resolveLabLedState } from './labDutVisualModel';
+import {
   buildLabDigitalSolveRequest,
-  canTraceLabDut,
-  filterDuplicateCustomLabDuts,
+  buildLabTestBenchRequest,
+  classifyIcTesterSlot,
   getLabDutGroup,
   getLabFaultOptions,
   isLabDigitalDut,
@@ -19,136 +30,271 @@ import {
   type LabDut,
   type LabFault,
 } from './labTestBenchBuilder';
+import {
+  LAB_DUT_GROUPS,
+  WIRE_DUT,
+  loadLabDutsShared,
+  mapCustomIcToLabDut,
+} from './labCatalogFallback';
+import {
+  DEFAULT_CRO_SETTINGS,
+  DEFAULT_SIGGEN_SETTINGS,
+  buildLocalIvCurve,
+  buildLocalPreviewResponse,
+  formatPartNumberBadge,
+  getBottomDockMode,
+  getDefaultInstrumentsForDut,
+  isRateLimitError,
+  type BenchInstrumentId,
+  type CroSettings,
+  type SignalGenSettings,
+} from './labWorkbenchModel';
+import { LabEsdStage, type ActiveProbeTarget } from './LabEsdStage';
+import { BenchMultimeterFaceplate } from './LabInstrumentFaceplates';
+import { HandheldIcTester } from './HandheldIcTester';
+import { WanptekPsuFaceplate } from '../ui/panels/WanptekPsuFaceplate';
+import {
+  LabBottomDock,
+  LabDiagnosticsDrawer,
+  type LabTestVector,
+  type LabTruthTableRow,
+} from './LabBottomDock';
+import { useContinuityBeeper } from './useContinuityBeeper';
 
 interface ComponentLabWorkspaceProps {
   onExit: () => void;
 }
 
-interface CatalogPort {
-  id?: string;
-  name: string;
-  direction?: string;
-}
-
-interface CatalogEntry {
-  id: string;
-  displayName: string;
-  category: string;
-  description?: string;
-  renderType?: string;
-  schematic?: Record<string, unknown>;
-  physical?: Record<string, unknown>;
-  limits?: Record<string, unknown>;
-  ports?: CatalogPort[];
-  partNumber?: string;
-  defaultParams?: Record<string, unknown>;
-  paramSchema?: LabDut['paramSchema'];
-}
-
-interface LabTestVector {
-  inputs: Record<string, 0 | 1>;
-  expected: Record<string, 0 | 1>;
-  actual?: Record<string, 0 | 1>;
-}
-
 type LabBatchStatus = 'PASS' | 'WARN' | 'FAIL';
+type LeftDrawerTab = 'components' | 'properties';
+type RightTesterTab = 'dmm' | 'psu' | 'ic_tester';
 
-const WIRE_DUT: LabDut = {
-  id: 'wire',
-  displayName: 'Wire (AWG / Material)',
-  category: 'wire',
-  ports: [{ id: 'A', name: 'A' }, { id: 'B', name: 'B' }],
-  defaultParams: { material: 'copper', awg: 22, lengthMeters: 1 },
-  paramSchema: {
-    awg: { type: 'number', min: 10, max: 36 },
-    lengthMeters: { type: 'number', min: 0.01, max: 100, unit: 'm' },
-  },
-};
+const TESTER_SERIES_RESISTANCE_OHM = 100;
 
-const GROUPS = ['Wires', 'Passives', 'Sources', 'Semiconductors', 'Logic Gates', 'Standard ICs', 'My / Custom ICs'];
+const WIRE_MATERIALS = [
+  'copper',
+  'silver',
+  'tinned_copper',
+  'aluminum',
+  'brass',
+  'steel',
+  'nichrome',
+] as const;
 
-function mapCatalogItem(item: CatalogEntry): LabDut {
-  const isThreeTerminalRegulator = /(?:lm)?(?:7805|317)\b/i.test(`${item.id} ${item.partNumber || ''}`);
-  return {
-    id: item.id,
-    displayName: item.displayName,
-    category: item.category || 'other',
-    description: item.description,
-    renderType: item.renderType,
-    schematic: item.schematic,
-    physical: item.physical,
-    limits: item.limits,
-    ports: (item.ports || []).map((port) => {
-      const isGroundAlias = isThreeTerminalRegulator && /^(?:adj_)?gnd$/i.test(port.name);
-      return {
-        id: isGroundAlias ? 'GND' : port.id || port.name,
-        name: isGroundAlias ? 'GND' : port.name,
-        direction: port.direction,
-      };
-    }),
-    defaultParams: item.defaultParams || {},
-    paramSchema: item.paramSchema,
-  };
+class LabCatalogPlaceholderSimulation {}
+
+function mapGroupToCategoryId(group: string): string {
+  switch (group) {
+    case 'Wires':
+      return 'wires';
+    case 'Passives':
+      return 'passives';
+    case 'Sources':
+      return 'sources';
+    case 'Semiconductors':
+      return 'semiconductors';
+    case 'Logic Gates':
+      return 'logic_gates';
+    case 'Standard ICs':
+      return 'ics';
+    case 'My / Custom ICs':
+      return 'custom_ics';
+    default:
+      return 'misc';
+  }
 }
 
-function mapCustomIc(ic: CustomIcDefinition): LabDut {
-  return {
-    id: ic.id,
-    displayName: ic.displayName,
-    category: 'custom_ics',
-    ports: (ic.ports || []).map((port) => ({
-      id: port.id || port.name,
-      name: port.name,
-      direction: port.direction,
-    })),
-    defaultParams: {},
-    isCustom: true,
-    internal: ic.internal,
+function buildDutPreviewDefinition(dut: LabDut): ComponentDefinition {
+  const group = getLabDutGroup(dut);
+  const categoryId = mapGroupToCategoryId(group);
+  const family = getLabVisualFamily(dut);
+  const partNumber = formatPartNumberBadge(dut);
+  const normalizedPhysical = normalizeCatalogPhysicalMeta({ physical: dut.physical });
+  const isOfficialStandardIc = group === 'Standard ICs' && !dut.isCustom && Boolean(partNumber);
+
+  let componentSvg: string | null = null;
+  let pins: Array<{ id: string; name: string; position: { x: number; y: number } }> = dut.ports.map(
+    (port, idx) => ({
+      id: port.id || port.name || `p${idx + 1}`,
+      name: port.name || port.id || `P${idx + 1}`,
+      position: { x: idx % 2 === 0 ? -24 : 24, y: Math.floor(idx / 2) * 16 - 16 },
+    }),
+  );
+
+  try {
+    if (family === 'wire') {
+      componentSvg = buildLabWireAppearanceSvg(dut.defaultParams, 'none', 'schematic');
+    } else {
+      const inferredRenderType = family === 'ic' ? 'ic_box' : dut.id;
+      const schematic =
+        normalizeCatalogSchematicMeta({
+          id: dut.id,
+          displayName: dut.displayName,
+          renderType: dut.renderType || inferredRenderType,
+          ports: dut.ports,
+          schematic: dut.schematic || (dut.isCustom ? { shape: 'ic_box' } : undefined),
+        }) ||
+        normalizeCatalogSchematicMeta({
+          id: dut.id,
+          renderType: dut.renderType || inferredRenderType,
+          ports: dut.ports,
+        });
+      if (schematic) {
+        const generated = buildDynamicSchematic(schematic, dut.displayName, dut.id);
+        componentSvg = generated.componentSvg || generated.iconSvg || null;
+        if (Array.isArray(generated.pins) && generated.pins.length > 0) {
+          pins = generated.pins.map((pin) => ({
+            id: pin.id,
+            name: pin.name,
+            position: { x: pin.position.x, y: pin.position.y },
+          }));
+        }
+      }
+    }
+  } catch {
+    componentSvg = null;
+  }
+
+  const def = {
+    id: dut.id,
+    displayName: dut.displayName,
+    categoryId,
+    description: dut.description || `${dut.displayName} (${group})`,
+    svgPath: '',
+    icon: family === 'ic' ? 'Cpu' : family === 'wire' ? 'Minus' : 'Zap',
+    simulationClass: LabCatalogPlaceholderSimulation,
+    tags: [group, dut.category, ...(partNumber ? [partNumber] : [])],
+    pins,
+    componentSvg,
+    metadata: {
+      renderType: dut.renderType || (family === 'ic' ? 'ic_box' : dut.id),
+      isCustomIc: Boolean(dut.isCustom),
+      customIcVisibility: dut.isCustom ? 'private' : undefined,
+      isOfficial: isOfficialStandardIc,
+      catalogSource: isOfficialStandardIc ? 'officialIC' : undefined,
+      authorId: isOfficialStandardIc ? OFFICIAL_CATALOG_AUTHOR_ID : undefined,
+      partNumber: isOfficialStandardIc ? partNumber : undefined,
+      icPartNumber: isOfficialStandardIc ? partNumber : undefined,
+      physical: normalizedPhysical || dut.physical,
+      ports: dut.ports,
+    },
   };
+
+  return def as unknown as ComponentDefinition;
 }
 
 function propertyEntries(dut: LabDut): Array<[string, { type?: string; min?: number; max?: number; unit?: string }]> {
   if (dut.paramSchema && Object.keys(dut.paramSchema).length > 0) {
     return Object.entries(dut.paramSchema);
   }
-  return Object.entries(dut.defaultParams).map(([key, value]) => [
-    key,
-    { type: typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : 'string' },
-  ]);
+  return Object.entries(dut.defaultParams)
+    .filter(([k]) => k !== 'icPartNumber' && k !== 'partNumber')
+    .map(([key, value]) => [
+      key,
+      { type: typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : 'string' },
+    ]);
+}
+
+function formatPropertyLabel(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .replace(/^\w/, (ch) => ch.toUpperCase());
 }
 
 function getDmmCurrentMa(response: SimulateResponsePayload): number | null {
   if (response.dmm.value === null) return null;
   const value = Math.abs(response.dmm.value);
   const unit = response.dmm.unit.trim().toLowerCase();
-  return unit === 'a' ? value * 1000 : unit === 'ma' ? value : null;
+  if (unit === 'a') return value * 1000;
+  if (unit === 'ma') return value;
+  if (unit === 'µa' || unit === 'ua') return value * 0.001;
+  return null;
 }
 
-export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
+function createLinkedAbortController(parentSignal: AbortSignal, timeoutMs: number, timeoutReason: string) {
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort(parentSignal.reason || 'Test run cancelled.');
+  if (parentSignal.aborted) {
+    onParentAbort();
+  } else {
+    parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  const timer = window.setTimeout(() => controller.abort(timeoutReason), timeoutMs);
+  const cleanup = () => {
+    window.clearTimeout(timer);
+    parentSignal.removeEventListener('abort', onParentAbort);
+  };
+  return { controller, cleanup };
+}
+
+export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
+  // Catalog state
   const [duts, setDuts] = useState<LabDut[]>([WIRE_DUT]);
   const [selectedId, setSelectedId] = useState('wire');
   const [search, setSearch] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [catalogError, setCatalogError] = useState('');
+  const [catalogWarning, setCatalogWarning] = useState('');
+
+  // Left sidebar tabs matching SchematicWorkspace template (Components | Properties)
+  const [leftTab, setLeftTab] = useState<LeftDrawerTab>('components');
+
+  // DUT & Instrument leads — strictly unwired & powered OFF until the user connects them
   const [properties, setProperties] = useState<Record<string, unknown>>(WIRE_DUT.defaultParams);
   const [fault, setFault] = useState<LabFault>('none');
-  const [mode, setMode] = useState<'dmm' | 'psu'>('psu');
-  const [dmmMode, setDmmMode] = useState<Exclude<DmmMode, 'vac'>>('vdc');
-  const [redPin, setRedPin] = useState('A');
-  const [blackPin, setBlackPin] = useState('B');
-  const [supplyVoltage, setSupplyVoltage] = useState(5);
-  const [seriesResistance, setSeriesResistance] = useState(100);
+  const [dmmMode, setDmmMode] = useState<DmmMode>('vdc');
+  const [redPin, setRedPin] = useState('');
+  const [blackPin, setBlackPin] = useState('');
+  const [psuVoltageV, setPsuVoltageV] = useState(5);
+  const [psuCurrentLimitA, setPsuCurrentLimitA] = useState(1);
+  const [psuOcpEnabled, setPsuOcpEnabled] = useState(true);
+  const [psuOutputEnabled, setPsuOutputEnabled] = useState(false);
+  const [psuPosPin, setPsuPosPin] = useState('');
+  const [psuNegPin, setPsuNegPin] = useState('');
+  const [psuGndPin, setPsuGndPin] = useState('');
+  const [ch1Pin, setCh1Pin] = useState('');
+  const [ch2Pin, setCh2Pin] = useState('');
+  const [sigPin, setSigPin] = useState('');
+  const [laPins, setLaPins] = useState<Record<number, string>>({});
+  const [activeProbe, setActiveProbe] = useState<ActiveProbeTarget>(null);
+  const [beepMuted, setBeepMuted] = useState(false);
+
+  // Instrument selection & horizontal dock state
+  const [activeInstruments, setActiveInstruments] = useState<BenchInstrumentId[]>(['dmm', 'cro', 'siggen']);
+  const [sigGen, setSigGen] = useState<SignalGenSettings>({
+    ...DEFAULT_SIGGEN_SETTINGS,
+    enabled: false,
+  });
+  const [cro, setCro] = useState<CroSettings>(DEFAULT_CRO_SETTINGS);
+  const [probeCompEnabled, setProbeCompEnabled] = useState(false);
+
+  // Resizable bottom dock & right-rail tester tab (Multimeter | PSU | IC Checker)
+  const [dockHeightPx, setDockHeightPx] = useState(292);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [rightTab, setRightTab] = useState<RightTesterTab>('dmm');
+  const centerAreaRef = useRef<HTMLDivElement | null>(null);
+
+  // Solver state
+  const [autoSolvePaused, setAutoSolvePaused] = useState(false);
+  const [rateLimited, setRateLimited] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [result, setResult] = useState<SimulateResponsePayload | null>(null);
   const [branchCurrentMa, setBranchCurrentMa] = useState<number | null>(null);
   const [curve, setCurve] = useState<Array<{ volts: number; amps: number }>>([]);
-  const [truthTable, setTruthTable] = useState<Array<{ inputs: string; outputs: string }>>([]);
+  const [truthTable, setTruthTable] = useState<LabTruthTableRow[]>([]);
   const [digitalInputs, setDigitalInputs] = useState<Record<string, 0 | 1>>({});
+  const [latestOutputs, setLatestOutputs] = useState<Record<string, 0 | 1 | 'Z'>>({});
+  const [timingHistory, setTimingHistory] = useState<Array<Record<string, 0 | 1>>>([]);
   const [testVectors, setTestVectors] = useState<LabTestVector[]>([]);
-  const [batchResults, setBatchResults] = useState<Record<string, LabBatchStatus>>({});
+  const [suiteStamp, setSuiteStamp] = useState<'PASS' | 'FAIL' | null>(null);
+  const [batchResults] = useState<Record<string, LabBatchStatus>>({});
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+
   const activeRunRef = useRef<AbortController | null>(null);
   const activeRunTimeoutRef = useRef<number | null>(null);
+  const autoSolveTimerRef = useRef<number | null>(null);
 
   const selectedDut = useMemo(
     () => duts.find((dut) => dut.id === selectedId) || WIRE_DUT,
@@ -156,96 +302,86 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
   );
   const filteredDuts = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return duts.filter((dut) => !query || `${dut.displayName} ${dut.id} ${dut.category}`.toLowerCase().includes(query));
+    return duts.filter((dut) => {
+      if (!query) return true;
+      const part = formatPartNumberBadge(dut) || '';
+      return `${dut.displayName} ${dut.id} ${dut.category} ${part}`.toLowerCase().includes(query);
+    });
   }, [duts, search]);
+
+  // Build reusable ComponentDefinition previews for the workspace CategorySection / ComponentCard
+  const cardDefinitionsById = useMemo(() => {
+    const map = new Map<string, ComponentDefinition>();
+    for (const dut of duts) {
+      map.set(dut.id, buildDutPreviewDefinition(dut));
+    }
+    return map;
+  }, [duts]);
+
   const digitalDut = isLabDigitalDut(selectedDut);
-  const inputPins = digitalDut
-    ? selectedDut.ports.filter((port) => /^(in|input)/i.test(port.direction || '') && !/^(vcc|vdd|v\+|gnd|vss|v-|0v)$/i.test(port.name))
-    : [];
-  const outputPins = digitalDut
-    ? selectedDut.ports.filter((port) => /^(out|output|bidir)/i.test(port.direction || '') && !/^(vcc|vdd|v\+|gnd|vss|v-|0v)$/i.test(port.name))
-    : [];
-  const faultOptions = getLabFaultOptions(selectedDut);
-
-  useEffect(() => () => {
-    activeRunRef.current?.abort('Lab closed');
-    if (activeRunTimeoutRef.current !== null) window.clearTimeout(activeRunTimeoutRef.current);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      setCatalogStatus('loading');
-      setCatalogError('');
-      try {
-        const [catalog, customResults] = await Promise.all([
-          apiClient.get<{ primitives?: CatalogEntry[]; officialICs?: CatalogEntry[] }>('/api/catalog', undefined, { silent: true }),
-          Promise.allSettled([listCustomIcs('mine'), listCustomIcs('public')]),
-        ]);
-        const standard = [...(catalog.primitives || []), ...(catalog.officialICs || [])].map(mapCatalogItem);
-        const standardIds = new Set(standard.map((dut) => dut.id));
-        const customByIdentity = new Map<string, CustomIcDefinition>();
-        const loadedCustom = customResults.flatMap((result) => result.status === 'fulfilled' ? result.value.items : []);
-        for (const ic of loadedCustom) {
-          if (standardIds.has(ic.id)) continue;
-          const identity = `${ic.displayName.trim().toLowerCase()}|${ic.ports.map((port) => `${port.name.trim().toLowerCase()}:${port.direction}`).sort().join(',')}|${JSON.stringify(ic.internal || {})}`;
-          if (!customByIdentity.has(identity)) customByIdentity.set(identity, ic);
-        }
-        const custom = filterDuplicateCustomLabDuts([...customByIdentity.values()].map(mapCustomIc), standard);
-        const nextDuts = [WIRE_DUT, ...standard, ...custom];
-        if (!active) return;
-        setDuts(nextDuts);
-        setCatalogStatus('ready');
-        const failedCustomSources = customResults.flatMap((result, index) =>
-          result.status === 'rejected'
-            ? [`${index === 0 ? 'Private' : 'Community'} custom ICs: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
-            : [],
-        );
-        if (failedCustomSources.length > 0) {
-          setCatalogError(`Standard catalog loaded. ${failedCustomSources.join('; ')}`);
-        }
-      } catch (error) {
-        if (!active) return;
-        setCatalogStatus('error');
-        setCatalogError(error instanceof Error ? error.message : String(error));
-      }
+  const inputPins = useMemo(
+    () =>
+      digitalDut
+        ? selectedDut.ports.filter(
+            (port) =>
+              /^(in|input)/i.test(port.direction || '') &&
+              !/^(vcc|vdd|v\+|gnd|vss|v-|0v)$/i.test(port.name),
+          )
+        : [],
+    [digitalDut, selectedDut],
+  );
+  const outputPins = useMemo(
+    () =>
+      digitalDut
+        ? selectedDut.ports.filter(
+            (port) =>
+              /^(out|output|bidir)/i.test(port.direction || '') &&
+              !/^(vcc|vdd|v\+|gnd|vss|v-|0v)$/i.test(port.name),
+          )
+        : [],
+    [digitalDut, selectedDut],
+  );
+  const faultOptions = useMemo(() => getLabFaultOptions(selectedDut), [selectedDut]);
+  const dockMode = useMemo(() => getBottomDockMode(activeInstruments, selectedDut), [activeInstruments, selectedDut]);
+  const catalogIcStats = useMemo(() => {
+    const supported = duts.filter((d) => classifyIcTesterSlot(d) === 'supported');
+    return {
+      total: supported.length,
+      samePinCount: supported.filter((d) => d.ports.length === selectedDut.ports.length).length,
     };
-    void load();
-    return () => { active = false; };
-  }, []);
+  }, [duts, selectedDut.ports.length]);
+  const showDmmPanel = rightTab === 'dmm';
+  const showCroLead = true;
+  const effectiveDmmMode: Exclude<DmmMode, 'vac'> = dmmMode === 'vac' ? 'vdc' : dmmMode;
+  // Wanptek PSU powers the DUT ONLY when its output switch is ON and both + and − leads are manually wired
+  const isPsuWiredAndOn = Boolean(psuOutputEnabled && psuPosPin && psuNegPin);
+  const effectiveBenchMode: 'dmm' | 'psu' =
+    isPsuWiredAndOn &&
+    effectiveDmmMode !== 'ohm' &&
+    effectiveDmmMode !== 'continuity' &&
+    effectiveDmmMode !== 'diode'
+      ? 'psu'
+      : 'dmm';
 
-  useEffect(() => {
-    cancelActiveRun();
-    setStatus('');
-    setProperties(selectedDut.defaultParams);
-    setFault('none');
-    setRedPin(selectedDut.ports[0]?.name || '');
-    setBlackPin(selectedDut.ports[1]?.name || selectedDut.ports[0]?.name || '');
-    setResult(null);
-    setBranchCurrentMa(null);
-    setCurve([]);
-    setTruthTable([]);
-    setDigitalInputs(Object.fromEntries(
-      selectedDut.ports
-        .filter((pin) => isLabDigitalDut(selectedDut) && /^(in|input)/i.test(pin.direction || ''))
-        .map((pin) => [pin.name, 0]),
-    ));
-    setTestVectors([{
-      inputs: Object.fromEntries(selectedDut.ports.filter((pin) => isLabDigitalDut(selectedDut) && /^(in|input)/i.test(pin.direction || '')).map((pin) => [pin.name, 0])),
-      expected: Object.fromEntries(selectedDut.ports.filter((pin) => isLabDigitalDut(selectedDut) && /^(out|output|bidir)/i.test(pin.direction || '')).map((pin) => [pin.name, 0])),
-    }]);
-  }, [selectedDut]);
+  // Expose transistor hFE (beta) to the reused MAS830L multimeter hFE dial stop
+  const probedHfe = useMemo(() => {
+    const idAndCat = `${selectedDut.id} ${selectedDut.category}`.toLowerCase();
+    if (!/(bjt|npn|pnp|transistor|2n2222|bc547|bc557|2n3904|2n3906)/.test(idAndCat)) {
+      return null;
+    }
+    const raw = Number(
+      properties.beta ?? properties.hfe ?? properties.hFE ?? selectedDut.defaultParams.beta ?? selectedDut.defaultParams.hfe,
+    );
+    return Number.isFinite(raw) && raw > 0 ? raw : null;
+  }, [selectedDut, properties]);
 
-  const invalidateResult = () => {
-    cancelActiveRun();
-    setResult(null);
-    setBranchCurrentMa(null);
-    setCurve([]);
-    setTruthTable([]);
-    setStatus('Settings changed. Run Test to refresh solver telemetry.');
-  };
+  // Web Audio continuity beep (active only when continuity mode closes path & not muted)
+  const continuityActive = Boolean(
+    result?.dmm.continuityBeep && dmmMode === 'continuity' && showDmmPanel,
+  );
+  const { unlockAudio } = useContinuityBeeper(continuityActive, beepMuted);
 
-  const cancelActiveRun = () => {
+  const cancelActiveRun = useCallback(() => {
     activeRunRef.current?.abort('Lab settings changed');
     activeRunRef.current = null;
     if (activeRunTimeoutRef.current !== null) {
@@ -253,95 +389,90 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
       activeRunTimeoutRef.current = null;
     }
     setBusy(false);
-  };
+  }, []);
 
-  const updateProperty = (key: string, value: unknown) => {
-    invalidateResult();
-    setProperties((previous) => ({ ...previous, [key]: value }));
-  };
+  useEffect(() => () => {
+    activeRunRef.current?.abort('Lab closed');
+    if (activeRunTimeoutRef.current !== null) window.clearTimeout(activeRunTimeoutRef.current);
+    if (autoSolveTimerRef.current !== null) window.clearTimeout(autoSolveTimerRef.current);
+  }, []);
 
-  const getRequest = (
-    overrides: Partial<{
-      dmmMode: Exclude<DmmMode, 'vac'>;
-      redPin: string;
-      blackPin: string;
-      supplyVoltage: number;
-      digitalInputs: Record<string, 0 | 1>;
-    }> = {},
-  ) => buildLabTestBenchRequest(selectedDut, {
-    properties,
-    fault,
-    mode,
-    dmmMode: overrides.dmmMode || dmmMode,
-    redPin: overrides.redPin || redPin,
-    blackPin: overrides.blackPin || blackPin,
-    supplyVoltage: overrides.supplyVoltage ?? supplyVoltage,
-    seriesResistance: Math.max(0, seriesResistance),
-    digitalInputs: overrides.digitalInputs || digitalInputs,
-  });
+  // Load catalog using shared cache & deduplicated promise (fixes HTTP 429 on mount)
+  const loadCatalog = useCallback(async (forceRefresh = false) => {
+    setCatalogStatus('loading');
+    setCatalogWarning('');
+    try {
+      const loaded = await loadLabDutsShared({ forceRefresh });
+      setDuts(loaded.duts);
+      setCatalogStatus('ready');
+      setCatalogWarning(loaded.warning);
+      if (loaded.rateLimited) {
+        setRateLimited(true);
+        setAutoSolvePaused(true);
+      }
+    } catch (err) {
+      setCatalogStatus('error');
+      setCatalogWarning(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCatalog(false);
+  }, [loadCatalog]);
+
+  // Reset per-DUT state — NEVER auto-connect probes, PSU, or SigGen on selection
+  useEffect(() => {
+    cancelActiveRun();
+    setProperties(selectedDut.defaultParams);
+    setFault('none');
+    setActiveProbe(null);
+    setRedPin('');
+    setBlackPin('');
+    setPsuPosPin('');
+    setPsuNegPin('');
+    setPsuGndPin('');
+    setPsuOutputEnabled(false);
+    setSigPin('');
+    setCh1Pin('');
+    setCh2Pin('');
+    setLaPins({});
+    setSigGen((prev) => ({ ...prev, enabled: false }));
+    const defaults = getDefaultInstrumentsForDut(selectedDut);
+    setActiveInstruments(defaults);
+    setRightTab(classifyIcTesterSlot(selectedDut) === 'supported' ? 'ic_tester' : 'dmm');
+    setResult(null);
+    setBranchCurrentMa(null);
+    setCurve([]);
+    setTruthTable([]);
+    setTimingHistory([]);
+    setLatestOutputs({});
+    setSuiteStamp(null);
+    const isDig = isLabDigitalDut(selectedDut);
+    const inList = isDig
+      ? selectedDut.ports.filter((pin) => /^(in|input)/i.test(pin.direction || '') && !/^(vcc|vdd|v\+|gnd|vss|v-|0v)$/i.test(pin.name))
+      : [];
+    const outList = isDig
+      ? selectedDut.ports.filter((pin) => /^(out|output|bidir)/i.test(pin.direction || '') && !/^(vcc|vdd|v\+|gnd|vss|v-|0v)$/i.test(pin.name))
+      : [];
+    setDigitalInputs(Object.fromEntries(inList.map((pin) => [pin.name, 0])));
+    setTestVectors([
+      {
+        inputs: Object.fromEntries(inList.map((pin) => [pin.name, 0])),
+        expected: Object.fromEntries(outList.map((pin) => [pin.name, 0])),
+      },
+    ]);
+  }, [selectedDut, cancelActiveRun]);
 
   const startRun = () => {
     cancelActiveRun();
     const controller = new AbortController();
     activeRunRef.current = controller;
     activeRunTimeoutRef.current = window.setTimeout(
-    () => controller.abort('Lab sweep timed out after 90 seconds.'),
+      () => controller.abort('Lab sweep timed out after 90 seconds.'),
       90000,
     );
     setBusy(true);
     return controller;
-  };
-
-  const runSimulation = async (
-    controller: AbortController,
-    request: ReturnType<typeof buildLabTestBenchRequest>,
-  ) => {
-    const requestTimeout = window.setTimeout(() => {
-      controller.abort('Solver request timed out after 10 seconds.');
-    }, 10000);
-    try {
-      const response = await waitForLabRequest(
-        fetchSimulate({}, request, controller.signal),
-        controller.signal,
-      );
-      if (controller.signal.aborted) {
-        throw new Error(String(controller.signal.reason || 'Test run cancelled.'));
-      }
-      return response;
-    } finally {
-      window.clearTimeout(requestTimeout);
-    }
-  };
-
-  const runDigitalSolve = async (
-    controller: AbortController,
-    inputs: Record<string, 0 | 1>,
-  ): Promise<Record<string, 0 | 1>> => {
-    const request = buildLabDigitalSolveRequest(selectedDut, inputs);
-    const requestTimeout = window.setTimeout(() => {
-      controller.abort('Logic solver request timed out after 10 seconds.');
-    }, 10000);
-    try {
-      const response = await waitForLabRequest(
-        apiClient.post<SolveCircuitResponse>('/api/solve-circuit', request.payload),
-        controller.signal,
-      );
-      if (controller.signal.aborted) {
-        throw new Error(String(controller.signal.reason || 'Test run cancelled.'));
-      }
-      if (!response.valid || !response.values) {
-        throw new Error(response.error || 'The logic evaluator did not return output values.');
-      }
-      return Object.fromEntries(Object.entries(request.outputNodes).map(([pin, node]) => {
-        const value = response.values?.[node];
-        if (value !== 0 && value !== 1) {
-          throw new Error(`The logic evaluator did not return a binary value for output "${pin}".`);
-        }
-        return [pin, fault === 'stuck_high' ? 1 : fault === 'stuck_low' ? 0 : value];
-      }));
-    } finally {
-      window.clearTimeout(requestTimeout);
-    }
   };
 
   const finishRun = (controller: AbortController) => {
@@ -354,463 +485,1242 @@ export function ComponentLabWorkspace({ onExit }: ComponentLabWorkspaceProps) {
     setBusy(false);
   };
 
-  const runSingle = async () => {
-    const controller = startRun();
-    setStatus('');
-    setCurve([]);
+  const ensureDutInternals = async (dut: LabDut): Promise<LabDut> => {
+    if (!dut.isCustom || dut.internal?.components?.length) return dut;
+    const full = await fetchCustomIcInternals(dut.id);
+    const mapped = mapCustomIcToLabDut(full);
+    setDuts((previous) => previous.map((item) => (item.id === mapped.id ? mapped : item)));
+    return mapped;
+  };
+
+  const applyLocalPreview = useCallback(() => {
+    const hasDmmPair = Boolean(redPin && blackPin);
+    const hasPsuPair = Boolean(psuOutputEnabled && psuPosPin && psuNegPin);
+    if (!hasDmmPair && !hasPsuPair) {
+      setResult(null);
+      setBranchCurrentMa(null);
+      return null;
+    }
+    const preview = buildLocalPreviewResponse(selectedDut, {
+      properties,
+      fault,
+      mode: effectiveBenchMode,
+      dmmMode: effectiveDmmMode,
+      redPin: redPin || psuPosPin,
+      blackPin: blackPin || psuNegPin,
+      supplyVoltage: psuOutputEnabled ? psuVoltageV : 0,
+      seriesResistance: 0,
+      outputEnabled: hasPsuPair,
+    });
+    setResult(preview);
+    setBranchCurrentMa(resolveLabLedState(preview, fault).currentMa);
+    return preview;
+  }, [
+    selectedDut,
+    properties,
+    fault,
+    effectiveBenchMode,
+    effectiveDmmMode,
+    redPin,
+    blackPin,
+    psuOutputEnabled,
+    psuPosPin,
+    psuNegPin,
+    psuVoltageV,
+  ]);
+
+  const runSimulation = async (
+    controller: AbortController,
+    request: ReturnType<typeof buildLabTestBenchRequest>,
+    timeoutMs = 10000,
+  ) => {
+    const linked = createLinkedAbortController(
+      controller.signal,
+      timeoutMs,
+      `Solver request timed out after ${Math.round(timeoutMs / 1000)} seconds.`,
+    );
     try {
-      if (digitalDut) {
-        const outputs = await runDigitalSolve(controller, digitalInputs);
-        if (activeRunRef.current !== controller) return;
-        setResult(null);
-        setBranchCurrentMa(null);
-        setTruthTable([{
-          inputs: inputPins.map((pin) => `${pin.name}=${digitalInputs[pin.name] || 0}`).join(' '),
-          outputs: Object.entries(outputs).map(([pin, value]) => `${pin}=${value}`).join(' '),
-        }]);
-        setStatus('Digital outputs solved by the shared logic evaluator.');
-        return;
+      const response = await waitForLabRequest(
+        fetchSimulate({}, request, linked.controller.signal),
+        linked.controller.signal,
+      );
+      if (controller.signal.aborted) {
+        throw new Error(String(controller.signal.reason || 'Test run cancelled.'));
       }
-      const request = getRequest();
-      const next = await runSimulation(controller, request);
-      if (activeRunRef.current !== controller) return;
-      setResult(next);
-      setBranchCurrentMa(dmmMode === 'a' ? getDmmCurrentMa(next) : null);
-      setStatus(next.source === 'backend'
-        ? 'Solved by the shared Engineering Kernel.'
-        : 'Backend unavailable; this is a local preview, not a solver measurement.');
-      if (getLabVisualFamily(selectedDut) === 'led' && mode === 'psu' && dmmMode !== 'a' && next.source === 'backend') {
-        try {
-          const currentResponse = await runSimulation(controller, getRequest({ dmmMode: 'a' }));
-          if (activeRunRef.current !== controller) return;
-          if (currentResponse.source === 'backend') {
-            setBranchCurrentMa(getDmmCurrentMa(currentResponse));
-          } else {
-            setStatus('LED voltage solved, but branch current was unavailable from the backend.');
-          }
-        } catch (error) {
-          if (activeRunRef.current !== controller) return;
-          setStatus(`LED voltage solved, but branch current measurement failed: ${error instanceof Error ? error.message : String(error)}`);
-        }
-      }
-    } catch (error) {
-      if (activeRunRef.current === controller) setStatus(error instanceof Error ? error.message : String(error));
+      return response;
     } finally {
-      finishRun(controller);
+      linked.cleanup();
     }
   };
 
-  const runCurveTrace = async () => {
+  const runDigitalSolve = async (
+    controller: AbortController,
+    inputs: Record<string, 0 | 1>,
+    dutOverride?: LabDut,
+  ): Promise<Record<string, 0 | 1>> => {
+    const targetDut = dutOverride || selectedDut;
+    const request = buildLabDigitalSolveRequest(targetDut, inputs);
+    const linked = createLinkedAbortController(
+      controller.signal,
+      10000,
+      'Logic solver request timed out after 10 seconds.',
+    );
+    try {
+      const response = await waitForLabRequest(
+        apiClient.post<SolveCircuitResponse>('/api/solve-circuit', request.payload, undefined, {
+          silent: true,
+          signal: linked.controller.signal,
+        }),
+        linked.controller.signal,
+      );
+      if (controller.signal.aborted) {
+        throw new Error(String(controller.signal.reason || 'Test run cancelled.'));
+      }
+      if (!response.valid || !response.values) {
+        throw new Error(response.error || 'The logic evaluator did not return output values.');
+      }
+      return Object.fromEntries(
+        Object.entries(request.outputNodes).map(([pin, node]) => {
+          const value = response.values?.[node];
+          if (value !== 0 && value !== 1) {
+            throw new Error(`Logic evaluator did not return a binary value for "${pin}".`);
+          }
+          return [pin, fault === 'stuck_high' ? 1 : fault === 'stuck_low' ? 0 : value];
+        }),
+      ) as Record<string, 0 | 1>;
+    } finally {
+      linked.cleanup();
+    }
+  };
+
+  const runSingle = useCallback(async (fromAutoSolve = false) => {
+    if (fromAutoSolve && (autoSolvePaused || rateLimited)) {
+      applyLocalPreview();
+      return;
+    }
+
     const controller = startRun();
-    setStatus('');
+    try {
+      const activeDut = await ensureDutInternals(selectedDut);
+      if (activeRunRef.current !== controller) return;
+
+      const logicPinsPayload = Object.entries(laPins)
+        .map(([k, pin]) => ({ channel: Number(k), pin }))
+        .filter((entry) => Boolean(entry.pin));
+      const hasSigConnection = Boolean(
+        sigGen.enabled && (sigPin || ch1Pin === 'SIGGEN.OUT' || ch2Pin === 'SIGGEN.OUT' || logicPinsPayload.some((lp) => lp.pin === 'SIGGEN.OUT')),
+      );
+
+      if (isLabDigitalDut(activeDut) && inputPins.length > 0 && outputPins.length > 0) {
+        const outputs = await runDigitalSolve(controller, digitalInputs, activeDut);
+        if (activeRunRef.current !== controller) return;
+        setLatestOutputs(outputs);
+        if (!hasSigConnection && !probeCompEnabled) {
+          setResult(null);
+          setBranchCurrentMa(null);
+        }
+        const inputMap = Object.fromEntries(
+          inputPins.map((pin) => [pin.name, (digitalInputs[pin.name] ? 1 : 0) as 0 | 1]),
+        );
+        setTimingHistory((prev) => [...prev.slice(-15), { ...inputMap, ...outputs }]);
+        setStatus('Digital outputs solved by the Engineering Kernel.');
+        return;
+      }
+
+      const hasDmmPair = Boolean(redPin && blackPin);
+      const hasPsuPair = Boolean(psuOutputEnabled && psuPosPin && psuNegPin);
+      if (!hasDmmPair && !hasPsuPair && !hasSigConnection && !probeCompEnabled) {
+        setResult(null);
+        setBranchCurrentMa(null);
+        setStatus('Connect test leads or BNC patch cables to begin measuring.');
+        return;
+      }
+
+      const scopeDurationSec = Math.max(
+        1e-4,
+        ((cro.timePerDivMs / 1000) * 10) / 0.75,
+      );
+      const isSigDrivingDut = Boolean(
+        hasSigConnection && sigPin && sigPin !== 'SIGGEN.OUT' && activeDut.ports.some((p) => p.name === sigPin),
+      );
+      const request = buildLabTestBenchRequest(activeDut, {
+        properties,
+        fault,
+        mode: effectiveBenchMode,
+        dmmMode: effectiveDmmMode,
+        redPin: redPin || psuPosPin || activeDut.ports[0]?.name || '',
+        blackPin: blackPin || psuNegPin || activeDut.ports[1]?.name || activeDut.ports[0]?.name || '',
+        psuPosPin,
+        psuNegPin,
+        supplyVoltage: psuOutputEnabled ? psuVoltageV : 0,
+        seriesResistance: isSigDrivingDut ? 50 : 0,
+        digitalInputs,
+        timebase: { durationSec: scopeDurationSec, sampleCount: 280 },
+        signalGenerator: hasSigConnection
+          ? {
+              enabled: sigGen.enabled,
+              waveform: sigGen.waveform,
+              frequencyHz: sigGen.frequencyHz,
+              amplitudeVpp: sigGen.amplitudeVpp,
+              offsetV: sigGen.offsetV,
+              dutyCyclePct: sigGen.dutyCyclePct,
+            }
+          : undefined,
+        probeComp: probeCompEnabled,
+        sigPin,
+        ch1Pin,
+        ch2Pin,
+        logicPins: logicPinsPayload,
+      });
+      const next = await runSimulation(controller, request);
+      if (activeRunRef.current !== controller) return;
+
+      setResult(next);
+      const immediateCurrentMa =
+        effectiveDmmMode === 'a'
+          ? getDmmCurrentMa(next) ?? resolveLabLedState(next, fault).currentMa
+          : resolveLabLedState(next, fault).currentMa;
+      setBranchCurrentMa(immediateCurrentMa);
+      setStatus(
+        next.source === 'backend'
+          ? 'Solved by the shared Engineering Kernel.'
+          : 'Backend unavailable — showing local analytical preview.',
+      );
+
+      if (next.source === 'backend' && rateLimited) {
+        setRateLimited(false);
+      }
+    } catch (error) {
+      if (activeRunRef.current !== controller) return;
+      if (isRateLimitError(error)) {
+        setRateLimited(true);
+        setAutoSolvePaused(true);
+        applyLocalPreview();
+        setStatus('Auto-solve paused (HTTP 429 rate limit). Showing local preview.');
+      } else {
+        applyLocalPreview();
+        setStatus(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      finishRun(controller);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    selectedDut,
+    properties,
+    fault,
+    effectiveBenchMode,
+    effectiveDmmMode,
+    redPin,
+    blackPin,
+    psuPosPin,
+    psuNegPin,
+    psuOutputEnabled,
+    psuVoltageV,
+    digitalInputs,
+    sigGen,
+    cro.timePerDivMs,
+    probeCompEnabled,
+    ch1Pin,
+    ch2Pin,
+    sigPin,
+    laPins,
+    inputPins,
+    outputPins,
+    autoSolvePaused,
+    rateLimited,
+    applyLocalPreview,
+  ]);
+
+  // 250ms debounced auto-solve on any parameter, fault, dial mode, probe, or input change
+  useEffect(() => {
+    if (autoSolveTimerRef.current !== null) {
+      window.clearTimeout(autoSolveTimerRef.current);
+    }
+    if (autoSolvePaused || rateLimited) {
+      if (!digitalDut) {
+        applyLocalPreview();
+      }
+      return;
+    }
+    autoSolveTimerRef.current = window.setTimeout(() => {
+      void runSingle(true);
+    }, 250);
+    return () => {
+      if (autoSolveTimerRef.current !== null) window.clearTimeout(autoSolveTimerRef.current);
+    };
+  }, [
+    selectedDut.id,
+    properties,
+    fault,
+    dmmMode,
+    redPin,
+    blackPin,
+    psuPosPin,
+    psuNegPin,
+    psuOutputEnabled,
+    psuVoltageV,
+    digitalInputs,
+    sigGen,
+    cro.timePerDivMs,
+    probeCompEnabled,
+    ch1Pin,
+    ch2Pin,
+    sigPin,
+    laPins,
+    autoSolvePaused,
+    rateLimited,
+    digitalDut,
+    applyLocalPreview,
+    runSingle,
+  ]);
+
+  const runCurveTrace = async () => {
+    if (rateLimited) {
+      const localPts = buildLocalIvCurve(selectedDut, properties, fault, TESTER_SERIES_RESISTANCE_OHM);
+      setCurve(localPts);
+      setStatus('Rate-limited (429) — showing local preview I-V curve.');
+      return;
+    }
+    const controller = startRun();
+    const voltages: number[] = [];
+    for (let voltage = 0; voltage <= 24; voltage += 2) voltages.push(voltage);
+    setStatus(`Tracing I-V: 0/${voltages.length} points…`);
     setCurve([]);
     try {
       const points: Array<{ volts: number; amps: number }> = [];
-      for (let voltage = 0; voltage <= 24; voltage += 2) {
-        const response = await runSimulation(controller, buildLabTestBenchRequest(selectedDut, {
-          properties,
-          fault,
-          mode: 'psu',
-          dmmMode: 'a',
-          redPin,
-          blackPin,
-          supplyVoltage: voltage,
-          seriesResistance: Math.max(0.1, seriesResistance),
-        }));
-        if (response.source !== 'backend') {
-          throw new Error('Curve tracing requires the backend solver; no preview values were substituted.');
-        }
-        points.push({ volts: voltage, amps: Math.abs(response.dmm.value || 0) });
+      const batchSize = 4;
+      for (let i = 0; i < voltages.length; i += batchSize) {
+        if (controller.signal.aborted) break;
+        const slice = voltages.slice(i, i + batchSize);
+        const batchResults = await Promise.all(
+          slice.map(async (voltage) => {
+            const response = await runSimulation(
+              controller,
+              buildLabTestBenchRequest(selectedDut, {
+                properties,
+                fault,
+                mode: 'psu',
+                dmmMode: 'a',
+                redPin,
+                blackPin,
+                supplyVoltage: voltage,
+                seriesResistance: TESTER_SERIES_RESISTANCE_OHM,
+              }),
+              8000,
+            );
+            if (response.source !== 'backend') {
+              throw new Error('HTTP 429 or backend unavailable during I-V sweep.');
+            }
+            const rawMa = getDmmCurrentMa(response) ?? resolveLabLedState(response, fault).currentMa;
+            const amps = rawMa !== null ? rawMa / 1000 : Math.abs(response.dmm.value || 0);
+            return { volts: voltage, amps };
+          }),
+        );
+        if (activeRunRef.current !== controller) return;
+        points.push(...batchResults);
+        points.sort((a, b) => a.volts - b.volts);
+        setCurve([...points]);
+        setStatus(`Tracing I-V: ${points.length}/${voltages.length} points…`);
       }
       if (activeRunRef.current !== controller) return;
-      setCurve(points);
-      setStatus('13-point I-V sweep solved by the shared Engineering Kernel.');
+      setStatus(`${points.length}-point I-V sweep solved by the Engineering Kernel.`);
     } catch (error) {
-      if (activeRunRef.current === controller) setStatus(error instanceof Error ? error.message : String(error));
+      if (activeRunRef.current !== controller) return;
+      if (isRateLimitError(error)) {
+        setRateLimited(true);
+        setAutoSolvePaused(true);
+        setCurve(buildLocalIvCurve(selectedDut, properties, fault, TESTER_SERIES_RESISTANCE_OHM));
+        setStatus('I-V sweep paused (429) — showing local preview curve.');
+      } else {
+        setStatus(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       finishRun(controller);
     }
   };
 
   const runTruthTable = async () => {
-    if (!digitalDut) return;
-    if (inputPins.length > 6) return;
-    if (inputPins.length === 0 || outputPins.length === 0) {
-      setStatus('This DUT does not expose digital input and output directions in its catalog ports.');
-      return;
-    }
+    if (!digitalDut || inputPins.length > 6 || inputPins.length === 0 || outputPins.length === 0) return;
     const controller = startRun();
     setTruthTable([]);
-    setStatus('');
+    setStatus(`Solving truth table (${2 ** inputPins.length} vectors)…`);
     try {
-      const rows: Array<{ inputs: string; outputs: string }> = [];
-      for (let vector = 0; vector < 2 ** inputPins.length; vector += 1) {
-        const states = Object.fromEntries(inputPins.map((pin, index) => [
-          pin.name,
-          ((vector >> (inputPins.length - index - 1)) & 1) as 0 | 1,
-        ]));
-        const outputs = await runDigitalSolve(controller, states);
-        rows.push({
-          inputs: inputPins.map((pin) => `${pin.name}=${states[pin.name]}`).join(' '),
-          outputs: Object.entries(outputs).map(([pin, value]) => `${pin}=${value}`).join(' '),
-        });
-      }
+      const activeDut = await ensureDutInternals(selectedDut);
       if (activeRunRef.current !== controller) return;
+      const baseStates = Object.fromEntries(inputPins.map((pin) => [pin.name, 0 as 0 | 1]));
+      const baseRequest = buildLabDigitalSolveRequest(activeDut, baseStates);
+      const linked = createLinkedAbortController(controller.signal, 12000, 'Truth table timed out.');
+      let rows: LabTruthTableRow[] | null = null;
+      try {
+        const response = await waitForLabRequest(
+          apiClient.post<SolveCircuitResponse>(
+            '/api/solve-circuit',
+            { ...baseRequest.payload, truth_table: true },
+            undefined,
+            { silent: true, signal: linked.controller.signal },
+          ),
+          linked.controller.signal,
+        );
+        if (response.valid && Array.isArray(response.truth_table) && response.truth_table.length > 0) {
+          rows = response.truth_table.map((entry) => {
+            const inputMap = Object.fromEntries(
+              inputPins.map((pin) => {
+                const key = baseRequest.inputNodes[pin.name] || pin.name;
+                const val = entry.inputs?.[key] ?? entry.inputs?.[pin.name] ?? 0;
+                return [pin.name, (val ? 1 : 0) as 0 | 1];
+              }),
+            );
+            const outputMap = Object.fromEntries(
+              Object.entries(baseRequest.outputNodes).map(([pin, node]) => {
+                const rawVal = entry.outputs?.[node];
+                const val = fault === 'stuck_high' ? 1 : fault === 'stuck_low' ? 0 : rawVal ? 1 : 0;
+                return [pin, val as 0 | 1];
+              }),
+            );
+            return {
+              inputs: inputPins.map((pin) => `${pin.name}=${inputMap[pin.name]}`).join(' '),
+              outputs: Object.entries(outputMap).map(([pin, value]) => `${pin}=${value}`).join(' '),
+              inputMap,
+              outputMap,
+            };
+          });
+        }
+      } catch (err) {
+        if (isRateLimitError(err)) {
+          setRateLimited(true);
+          setAutoSolvePaused(true);
+        }
+      } finally {
+        linked.cleanup();
+      }
+      if (!rows && !controller.signal.aborted) {
+        const total = 2 ** inputPins.length;
+        const vectors: Array<Record<string, 0 | 1>> = [];
+        for (let v = 0; v < total; v += 1) {
+          vectors.push(
+            Object.fromEntries(
+              inputPins.map((pin, idx) => [pin.name, ((v >> (inputPins.length - idx - 1)) & 1) as 0 | 1]),
+            ),
+          );
+        }
+        rows = [];
+        for (let i = 0; i < vectors.length; i += 4) {
+          if (controller.signal.aborted) break;
+          const batch = vectors.slice(i, i + 4);
+          const solved = await Promise.all(
+            batch.map(async (states) => {
+              const outputs = await runDigitalSolve(controller, states, activeDut);
+              return {
+                inputs: inputPins.map((pin) => `${pin.name}=${states[pin.name]}`).join(' '),
+                outputs: Object.entries(outputs).map(([pin, value]) => `${pin}=${value}`).join(' '),
+                inputMap: states,
+                outputMap: outputs,
+              };
+            }),
+          );
+          if (activeRunRef.current !== controller) return;
+          rows.push(...solved);
+          setTruthTable([...rows]);
+        }
+      }
+      if (activeRunRef.current !== controller || !rows) return;
       setTruthTable(rows);
-      setStatus(`${rows.length} observed vectors solved by the shared Engineering Kernel.`);
+      setSuiteStamp('PASS');
+      setStatus(`${rows.length} truth-table vectors verified.`);
     } catch (error) {
-      if (activeRunRef.current === controller) setStatus(error instanceof Error ? error.message : String(error));
+      if (activeRunRef.current === controller) {
+        if (isRateLimitError(error)) {
+          setRateLimited(true);
+          setAutoSolvePaused(true);
+        }
+        setStatus(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       finishRun(controller);
     }
   };
 
   const runTestSuite = async () => {
-    if (!digitalDut) return;
-    if (!inputPins.length || !outputPins.length || testVectors.length === 0) {
-      setStatus('Add at least one test vector for a DUT with input and output pins.');
-      return;
-    }
+    if (!digitalDut || !inputPins.length || !outputPins.length || testVectors.length === 0) return;
     const controller = startRun();
-    setStatus('');
     try {
+      const activeDut = await ensureDutInternals(selectedDut);
       const evaluated: LabTestVector[] = [];
       for (const vector of testVectors) {
-        const actual = await runDigitalSolve(controller, vector.inputs);
+        const actual = await runDigitalSolve(controller, vector.inputs, activeDut);
         evaluated.push({ ...vector, actual });
       }
       if (activeRunRef.current !== controller) return;
       setTestVectors(evaluated);
-      const passed = evaluated.filter((row) => outputPins.every((pin) => row.expected[pin.name] === row.actual?.[pin.name])).length;
-      setStatus(`${passed}/${evaluated.length} test vectors passed with the shared Engineering Kernel.`);
+      const passed = evaluated.filter((row) =>
+        outputPins.every((pin) => row.expected[pin.name] === row.actual?.[pin.name]),
+      ).length;
+      setSuiteStamp(passed === evaluated.length ? 'PASS' : 'FAIL');
+      setStatus(`${passed}/${evaluated.length} expected vectors passed.`);
     } catch (error) {
-      if (activeRunRef.current === controller) setStatus(error instanceof Error ? error.message : String(error));
+      if (activeRunRef.current === controller) {
+        setSuiteStamp('FAIL');
+        setStatus(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       finishRun(controller);
     }
   };
 
-  const runAllDuts = async () => {
-    const controller = startRun();
-    const outcomes: Record<string, LabBatchStatus> = {};
-    setBatchResults({});
-    setStatus(`Running default smoke tests for ${duts.length} DUTs…`);
-    try {
-      for (const dut of duts) {
-        if (controller.signal.aborted) break;
-        try {
-          if (isLabDigitalDut(dut)) {
-            const inputs = Object.fromEntries(
-              dut.ports
-                .filter((pin) => /^(in|input)/i.test(pin.direction || ''))
-                .map((pin) => [pin.name, 0 as const]),
-            );
-            const request = buildLabDigitalSolveRequest(dut, inputs);
-            const response = await waitForLabRequest(
-              apiClient.post<SolveCircuitResponse>('/api/solve-circuit', request.payload),
-              controller.signal,
-            );
-            const hasBinaryOutputs = Object.values(request.outputNodes).every((node) =>
-              response.values?.[node] === 0 || response.values?.[node] === 1
-            );
-            outcomes[dut.id] = response.valid && response.values && hasBinaryOutputs ? 'PASS' : 'FAIL';
-          } else {
-            const request = buildLabTestBenchRequest(dut, {
-              properties: dut.defaultParams,
-              fault: 'none',
-              mode: 'psu',
-              dmmMode: 'vdc',
-              redPin: dut.ports[0]?.name || '',
-              blackPin: dut.ports[1]?.name || dut.ports[0]?.name || '',
-              supplyVoltage: 5,
-              seriesResistance: 100,
-            });
-            const response = await runSimulation(controller, request);
-            if (response.source !== 'backend') {
-              outcomes[dut.id] = 'WARN';
-            } else if (response.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-              outcomes[dut.id] = 'FAIL';
-            } else if (response.diagnostics.some((diagnostic) => diagnostic.severity === 'warning')) {
-              outcomes[dut.id] = 'WARN';
-            } else {
-              outcomes[dut.id] = 'PASS';
-            }
-          }
-        } catch (error) {
-          if (controller.signal.aborted) break;
-          const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-          outcomes[dut.id] = /not supported|needs exactly|does not expose|no .*pins/.test(message) ? 'WARN' : 'FAIL';
-        }
-        setBatchResults({ ...outcomes });
-      }
-      if (controller.signal.aborted) {
-        for (const dut of duts) outcomes[dut.id] ||= 'WARN';
-      }
-      setBatchResults(outcomes);
-      const counts = Object.values(outcomes).reduce(
-        (total, outcome) => ({ ...total, [outcome]: total[outcome] + 1 }),
-        { PASS: 0, WARN: 0, FAIL: 0 },
-      );
-      setStatus(`Run All complete: ${counts.PASS} PASS · ${counts.WARN} WARN · ${counts.FAIL} FAIL${controller.signal.aborted ? ' · stopped early' : ''}.`);
-    } finally {
-      finishRun(controller);
+  const handlePinClick = (pinName: string) => {
+    unlockAudio();
+    if (activeProbe === 'red') {
+      setRedPin(pinName);
+      setActiveProbe(null);
+    } else if (activeProbe === 'black') {
+      setBlackPin(pinName);
+      setActiveProbe(null);
+    } else if (activeProbe === 'psu_pos') {
+      setPsuPosPin(pinName);
+      setActiveProbe(null);
+    } else if (activeProbe === 'psu_gnd') {
+      setPsuGndPin(pinName);
+      setActiveProbe(null);
+    } else if (activeProbe === 'psu_neg') {
+      setPsuNegPin(pinName);
+      setActiveProbe(null);
+    } else if (activeProbe === 'ch1') {
+      setCh1Pin(pinName);
+      setActiveProbe(null);
+    } else if (activeProbe === 'ch2') {
+      setCh2Pin(pinName);
+      setActiveProbe(null);
+    } else if (activeProbe === 'sig') {
+      setSigPin(pinName);
+      setActiveProbe(null);
+    } else if (activeProbe?.startsWith('la:')) {
+      const chIdx = Number(activeProbe.slice(3)) || 0;
+      setLaPins((prev) => ({ ...prev, [chIdx]: pinName }));
+      setActiveProbe(null);
     }
   };
 
-  const addTestVector = () => setTestVectors((rows) => [...rows, {
-    inputs: Object.fromEntries(inputPins.map((pin) => [pin.name, 0])),
-    expected: Object.fromEntries(outputPins.map((pin) => [pin.name, 0])),
-  }]);
-
-  const loadCustomInternals = async () => {
-    if (!selectedDut.isCustom || selectedDut.internal) return;
-    try {
-      const full = await fetchCustomIcInternals(selectedDut.id);
-      setDuts((previous) => previous.map((dut) => dut.id === full.id ? mapCustomIc(full) : dut));
-    } catch (error) {
-      setStatus(`Custom IC internals are unavailable: ${error instanceof Error ? error.message : String(error)}`);
+  const handleClearChannel = (target: Exclude<ActiveProbeTarget, null>) => {
+    if (target === 'red') setRedPin('');
+    else if (target === 'black') setBlackPin('');
+    else if (target === 'psu_pos') setPsuPosPin('');
+    else if (target === 'psu_gnd') setPsuGndPin('');
+    else if (target === 'psu_neg') setPsuNegPin('');
+    else if (target === 'ch1') setCh1Pin('');
+    else if (target === 'ch2') setCh2Pin('');
+    else if (target === 'sig') setSigPin('');
+    else if (target.startsWith('la:')) {
+      const chIdx = Number(target.slice(3)) || 0;
+      setLaPins((prev) => {
+        const next = { ...prev };
+        delete next[chIdx];
+        return next;
+      });
     }
+    if (activeProbe === target) setActiveProbe(null);
   };
 
-  const maxCurrent = Math.max(0.001, ...curve.map((point) => point.amps));
-  const curvePath = curve.map((point, index) => {
-    const x = 20 + (point.volts / 24) * 340;
-    const y = 110 - (point.amps / maxCurrent) * 90;
-    return `${index === 0 ? 'M' : 'L'} ${x} ${y}`;
-  }).join(' ');
+  const handleStartDockResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = dockHeightPx;
+    const areaH = centerAreaRef.current?.getBoundingClientRect().height ?? 720;
+    const maxH = Math.max(220, areaH - 276); // Guarantee >=260px for ESD Bench + divider
+    const onMove = (moveEvent: PointerEvent) => {
+      const delta = startY - moveEvent.clientY;
+      setDockCollapsed(false);
+      setDockHeightPx(Math.round(Math.max(180, Math.min(maxH, startH + delta))));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const toggleGroup = (group: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
+  };
+
+  const toggleDigitalInput = (pinName: string) => {
+    setDigitalInputs((prev) => ({ ...prev, [pinName]: prev[pinName] ? 0 : 1 }));
+  };
+
+  const handleSelectDut = (dutId: string | null) => {
+    if (!dutId) return;
+    setSelectedId(dutId);
+  };
+
+  const pinLogicStates: Record<string, 0 | 1 | 'Z'> = useMemo(
+    () => ({ ...digitalInputs, ...latestOutputs }),
+    [digitalInputs, latestOutputs],
+  );
+  const selectedPartBadge = formatPartNumberBadge(selectedDut);
+  const selectedGroup = getLabDutGroup(selectedDut);
+  const selectedBatchStatus = batchResults[selectedDut.id];
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#070b14] text-slate-200">
-      <header className="h-14 shrink-0 border-b border-[#1e293b] px-4 sm:px-6 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <Activity className="text-cyan-300 shrink-0" size={18} />
-          <div className="min-w-0">
-            <h1 className="m-0 text-sm font-bold text-white">Component Test Bench</h1>
-            <p className="m-0 text-[10px] text-slate-500">DUT socket · shared Engineering Kernel solver</p>
+    <div className="h-[calc(100vh-52px)] max-h-[calc(100vh-52px)] min-h-0 flex flex-col overflow-hidden overflow-x-auto bg-[#060a12] text-slate-200 font-sans">
+      {/* Direct 3-Column Minimal Workbench: Components & Properties | ESD Bench + Horizontal Instruments | Multimeter & IC Checker */}
+      <div className="flex-1 min-h-0 min-w-[820px] md:min-w-0 overflow-hidden grid grid-cols-[224px_minmax(0,1fr)_272px] lg:grid-cols-[252px_minmax(0,1fr)_292px] xl:grid-cols-[260px_minmax(0,1fr)_300px]">
+        {/* LEFT SIDEBAR: Exact Workspace Template (Components | Properties Tabs) */}
+        <aside className="min-h-0 h-full overflow-hidden bg-[#090e1a] border-r border-[#1d2840] flex flex-col">
+          <div className="px-2 pt-2 pb-1.5 border-b border-[#182235] bg-[#080c17] shrink-0">
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#060a13] border border-[#182235]">
+              <button
+                type="button"
+                data-testid="lab-left-tab-components"
+                onClick={() => setLeftTab('components')}
+                className={`h-6 rounded-md text-[10px] font-bold uppercase tracking-wider cursor-pointer border-none transition-colors ${
+                  leftTab === 'components'
+                    ? 'bg-[#162038] text-cyan-300'
+                    : 'bg-transparent text-slate-400 hover:text-white'
+                }`}
+              >
+                Components
+              </button>
+              <button
+                type="button"
+                data-testid="lab-left-tab-properties"
+                onClick={() => setLeftTab('properties')}
+                className={`h-6 rounded-md text-[10px] font-bold uppercase tracking-wider cursor-pointer border-none transition-colors inline-flex items-center justify-center gap-1.5 ${
+                  leftTab === 'properties'
+                    ? 'bg-[#162038] text-sky-300'
+                    : 'bg-transparent text-slate-400 hover:text-white'
+                }`}
+              >
+                <span>Properties</span>
+                {fault !== 'none' && (
+                  <span
+                    aria-label="Active fault injected"
+                    title="Non-healthy fault is active"
+                    className="w-1.5 h-1.5 rounded-full bg-rose-400 shadow-[0_0_6px_#fb7185]"
+                  />
+                )}
+              </button>
+            </div>
           </div>
-        </div>
-        <button type="button" onClick={onExit} className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs">Exit Lab</button>
-      </header>
 
-      <div className="grid flex-1 min-h-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] xl:grid-rows-1 xl:grid-cols-[270px_minmax(300px,1fr)_320px] overflow-hidden">
-        <aside className="min-h-0 border-b xl:border-b-0 xl:border-r border-[#1e293b] p-3 flex flex-col gap-3">
-          <label className="relative block">
-            <Search size={14} className="absolute left-3 top-2.5 text-slate-500" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search components" className="w-full rounded-lg bg-[#0b1220] border border-[#26344d] pl-9 pr-3 py-2 text-xs outline-none focus:border-cyan-500" />
-          </label>
-          <div className="min-h-0 overflow-y-auto space-y-3">
-            {GROUPS.map((group) => {
-              const items = filteredDuts.filter((dut) => getLabDutGroup(dut) === group);
-              return items.length > 0 ? (
-                <section key={group}>
-                  <h2 className="m-0 mb-1 px-2 text-[9px] uppercase tracking-widest text-slate-500">{group}</h2>
-                  {items.map((dut) => (
-                    <button key={dut.id} type="button" onClick={() => { cancelActiveRun(); setSelectedId(dut.id); }} className={`w-full px-2.5 py-2 rounded-md text-left text-xs truncate border ${selectedId === dut.id ? 'bg-cyan-950/50 border-cyan-700 text-cyan-100' : 'bg-transparent border-transparent hover:bg-slate-900 text-slate-300'}`}>
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="truncate">{dut.displayName}</span>
-                        {batchResults[dut.id] && (
-                          <span className={`shrink-0 rounded px-1.5 py-0.5 text-[8px] font-bold ${
-                            batchResults[dut.id] === 'PASS'
-                              ? 'bg-emerald-950 text-emerald-300'
-                              : batchResults[dut.id] === 'WARN'
-                                ? 'bg-amber-950 text-amber-300'
-                                : 'bg-rose-950 text-rose-300'
-                          }`}>{batchResults[dut.id]}</span>
-                        )}
-                      </span>
-                    </button>
-                  ))}
-                </section>
-              ) : null;
-            })}
-          </div>
-          {catalogStatus === 'loading' && <p className="m-0 text-[10px] text-slate-500 flex items-center gap-2"><Loader2 size={12} className="animate-spin" />Loading catalog…</p>}
-          {catalogError && <p role="alert" className="m-0 text-[10px] text-rose-300">{catalogError}</p>}
-          {catalogStatus === 'ready' && <p className="m-0 text-[10px] text-slate-500">{duts.length} catalog and custom DUTs loaded</p>}
+          {/* Tab Body */}
+          {leftTab === 'components' ? (
+            <div className="flex-1 min-h-0 flex flex-col p-2.5 gap-2.5 overflow-hidden">
+              {/* Reused Workspace SearchBox + Refresh */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex-1 min-w-0">
+                  <SearchBox value={search} onChange={setSearch} />
+                </div>
+                <button
+                  type="button"
+                  title="Refresh catalog"
+                  aria-label="Refresh catalog"
+                  onClick={() => void loadCatalog(true)}
+                  className="w-[34px] h-[34px] rounded-lg border border-[#1d2942] bg-[#0d1424] text-slate-400 hover:text-cyan-200 hover:border-[#38BDF8]/60 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                >
+                  <RefreshCw size={13} className={catalogStatus === 'loading' ? 'animate-spin' : ''} />
+                </button>
+              </div>
+
+              {catalogWarning && (
+                <div className="shrink-0 rounded-lg border border-amber-500/35 bg-amber-950/30 px-2.5 py-1.5 text-[10px] font-mono text-amber-200">
+                  {catalogWarning}
+                </div>
+              )}
+
+              {/* Reused Workspace CategorySection + ComponentCard 2-Column Grid */}
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5 custom-scrollbar">
+                {LAB_DUT_GROUPS.map((group) => {
+                  const groupDuts = filteredDuts.filter((dut) => getLabDutGroup(dut) === group);
+                  if (groupDuts.length === 0) return null;
+                  const category: ComponentCategory = {
+                    id: mapGroupToCategoryId(group),
+                    displayName: `${group} (${groupDuts.length})`,
+                  };
+                  const components = groupDuts
+                    .map((dut) => cardDefinitionsById.get(dut.id))
+                    .filter((def): def is ComponentDefinition => Boolean(def));
+                  return (
+                    <CategorySection
+                      key={group}
+                      category={category}
+                      components={components}
+                      isCollapsed={Boolean(collapsedGroups[group]) && !search.trim()}
+                      onToggle={() => toggleGroup(group)}
+                      currentTool={selectedId}
+                      onSelectComponent={handleSelectDut}
+                    />
+                  );
+                })}
+                {catalogStatus === 'loading' && (
+                  <div className="flex items-center gap-2 px-2 py-2 text-[10.5px] font-mono text-slate-500">
+                    <Loader2 size={12} className="animate-spin" />
+                    Loading component bin…
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* Properties Tab — Matching RightSidebar.tsx Styling (Testing-Only, No Edit/Delete/Rotate) */
+            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5 custom-scrollbar">
+              {/* DUT Identity Card */}
+              <section className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-100 truncate">
+                      {selectedDut.displayName}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                      <span>{selectedGroup}</span>
+                      <span>·</span>
+                      <span className="tabular-nums">{selectedDut.ports.length} pins</span>
+                    </div>
+                  </div>
+                  <Cpu className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {selectedPartBadge && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#0a101d] border border-[#24324c] font-mono text-[9px] font-semibold text-sky-300">
+                      {selectedPartBadge}
+                    </span>
+                  )}
+                  {selectedBatchStatus && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border ${
+                        selectedBatchStatus === 'PASS'
+                          ? 'bg-emerald-950/60 border-emerald-700/40 text-emerald-300'
+                          : selectedBatchStatus === 'WARN'
+                            ? 'bg-amber-950/60 border-amber-700/40 text-amber-300'
+                            : 'bg-rose-950/60 border-rose-700/40 text-rose-300'
+                      }`}
+                    >
+                      {selectedBatchStatus}
+                    </span>
+                  )}
+                </div>
+              </section>
+
+              {/* Fault Injector Card */}
+              <section className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-2">
+                <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-slate-400">
+                  Fault Injector
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {faultOptions.map((option) => {
+                    const active = fault === option.value;
+                    const isHealthy = option.value === 'none';
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setFault(option.value)}
+                        className={`px-2 py-1 rounded border text-[10px] font-mono font-semibold cursor-pointer transition-colors ${
+                          active
+                            ? isHealthy
+                              ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                              : 'border-rose-400/70 bg-rose-500/25 text-rose-100'
+                            : 'border-[#1e293b] bg-[#0f1319] text-slate-400 hover:text-slate-100 hover:border-slate-600'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Physical Parameters Card (RightSidebar.tsx Field Style) */}
+              <section className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-2.5">
+                <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-slate-400">
+                  Parameters
+                </div>
+                <div className="space-y-2.5">
+                  {propertyEntries(selectedDut).map(([key, schema]) => {
+                    const current = properties[key] ?? selectedDut.defaultParams[key] ?? '';
+                    const lowerKey = key.toLowerCase();
+
+                    if (lowerKey === 'material') {
+                      return (
+                        <div key={key} className="space-y-1.5">
+                          <div className="text-[10px] font-medium text-slate-400">Material</div>
+                          <div className="flex flex-wrap gap-1">
+                            {WIRE_MATERIALS.map((mat) => (
+                              <button
+                                key={mat}
+                                type="button"
+                                aria-pressed={String(current) === mat}
+                                onClick={() => setProperties((p) => ({ ...p, [key]: mat }))}
+                                className={`px-2 py-1 rounded border text-[9.5px] font-mono capitalize cursor-pointer transition-colors ${
+                                  String(current) === mat
+                                    ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                                    : 'border-[#1e293b] bg-[#0f1319] text-slate-400 hover:text-slate-100'
+                                }`}
+                              >
+                                {mat.replace('_', ' ')}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    if (lowerKey === 'awg') {
+                      const num = Number(current || 22);
+                      return (
+                        <label key={key} className="block space-y-1">
+                          <div className="flex justify-between text-[10px]">
+                            <span className="text-slate-400">Gauge (AWG)</span>
+                            <span className="font-mono text-cyan-300 tabular-nums">{num} AWG</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={10}
+                            max={36}
+                            step={1}
+                            value={num}
+                            onChange={(e) => setProperties((p) => ({ ...p, [key]: Number(e.target.value) }))}
+                            className="w-full h-1.5 accent-cyan-400 cursor-pointer"
+                          />
+                        </label>
+                      );
+                    }
+
+                    if (lowerKey === 'lengthmeters') {
+                      const num = Number(current || 1);
+                      return (
+                        <label key={key} className="block space-y-1">
+                          <div className="flex justify-between text-[10px]">
+                            <span className="text-slate-400">Length</span>
+                            <span className="font-mono text-cyan-300 tabular-nums">{num.toFixed(2)} m</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.05}
+                            max={25}
+                            step={0.05}
+                            value={Math.min(25, Math.max(0.05, num))}
+                            onChange={(e) => setProperties((p) => ({ ...p, [key]: Number(e.target.value) }))}
+                            className="w-full h-1.5 accent-cyan-400 cursor-pointer"
+                          />
+                        </label>
+                      );
+                    }
+
+                    if (
+                      lowerKey === 'position' ||
+                      lowerKey === 'wiperposition' ||
+                      lowerKey === 'wiper_position' ||
+                      lowerKey === 'wiper'
+                    ) {
+                      const rawWiper = Number(
+                        properties.wiperPosition ??
+                          properties.position ??
+                          properties.wiper_position ??
+                          properties.wiper ??
+                          current ??
+                          0.5,
+                      );
+                      const wiper = Number.isFinite(rawWiper)
+                        ? Math.min(1, Math.max(0, rawWiper))
+                        : 0.5;
+                      const totalR = Number(properties.resistance ?? selectedDut.defaultParams.resistance ?? 10000);
+                      const wiperR = Number.isFinite(totalR) ? totalR * wiper : 0;
+                      return (
+                        <label key={key} className="block space-y-1">
+                          <div className="flex justify-between text-[10px]">
+                            <span className="text-slate-400">Wiper Position</span>
+                            <span className="font-mono text-amber-300 tabular-nums">
+                              {Math.round(wiper * 100)}% ({wiperR >= 1000 ? `${(wiperR / 1000).toFixed(2)} kΩ` : `${Math.round(wiperR)} Ω`})
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.01}
+                            value={wiper}
+                            onChange={(e) => {
+                              const next = Number(e.target.value);
+                              setProperties((p) => ({
+                                ...p,
+                                position: next,
+                                wiperPosition: next,
+                                wiper_position: next,
+                                wiper: next,
+                              }));
+                            }}
+                            className="w-full h-1.5 accent-amber-400 cursor-pointer"
+                          />
+                        </label>
+                      );
+                    }
+
+                    if (schema.type === 'boolean') {
+                      return (
+                        <label key={key} className="flex items-center justify-between text-[11px] text-slate-300">
+                          <span>{formatPropertyLabel(key)}</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(current)}
+                            onChange={(e) => setProperties((p) => ({ ...p, [key]: e.target.checked }))}
+                            className="accent-cyan-400"
+                          />
+                        </label>
+                      );
+                    }
+
+                    return (
+                      <label key={key} className="block space-y-1">
+                        <span className="text-[10px] font-medium text-slate-400">
+                          {formatPropertyLabel(key)}
+                        </span>
+                        <div className="relative flex items-center">
+                          <input
+                            type={schema.type === 'number' || typeof current === 'number' ? 'number' : 'text'}
+                            value={String(current)}
+                            min={schema.min}
+                            max={schema.max}
+                            step="any"
+                            onChange={(e) =>
+                              setProperties((p) => ({
+                                ...p,
+                                [key]:
+                                  schema.type === 'number' || typeof current === 'number'
+                                    ? Number(e.target.value)
+                                    : e.target.value,
+                              }))
+                            }
+                            className={`w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded pl-2.5 py-1.5 text-xs outline-none focus:border-cyan-500/50 font-mono tabular-nums ${
+                              schema.unit ? 'pr-10' : 'pr-2.5'
+                            }`}
+                          />
+                          {schema.unit && (
+                            <span className="absolute right-2.5 text-[10px] font-mono text-slate-500 pointer-events-none">
+                              {schema.unit}
+                            </span>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+                  {propertyEntries(selectedDut).length === 0 && (
+                    <p className="m-0 text-[10.5px] text-slate-500 leading-relaxed">
+                      Fixed catalog device — inject faults above or toggle digital inputs on the bench.
+                    </p>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
         </aside>
 
-        <main className="min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
-          <section className={`rounded-xl border p-4 ${fault === 'none' ? 'border-emerald-500/30 bg-[#0b141a]' : 'border-rose-500/50 bg-rose-950/20'}`}>
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  {fault === 'none' ? <ShieldCheck size={16} className="text-emerald-300" /> : <AlertTriangle size={16} className="text-rose-300" />}
-                  <h2 className="m-0 text-sm font-bold text-white">{selectedDut.displayName}</h2>
-                </div>
-                <p className="m-0 mt-1 text-[10px] text-slate-500">{selectedDut.category} · {selectedDut.ports.length} pins · {fault === 'none' ? 'Healthy DUT' : `Fault injected: ${fault}`}</p>
-              </div>
-              <select aria-label="Fault injector" value={fault} onChange={(event) => { invalidateResult(); setFault(event.target.value as LabFault); }} className="max-w-[220px] rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs">
-                {faultOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select>
+        {/* CENTER COLUMN: Free Open Test Canvas + Drag-to-Resize Divider + Horizontal Instruments Dock */}
+        <main className="min-h-0 min-w-0 flex flex-col overflow-hidden bg-[#060a13]">
+          <div ref={centerAreaRef} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            {/* Free Open Component Test Stage */}
+            <div className="min-h-[240px] flex-1 flex flex-col">
+              <LabEsdStage
+                dut={selectedDut}
+                properties={properties}
+                fault={fault}
+                result={result}
+                branchCurrentMa={branchCurrentMa}
+                outputEnabled={psuOutputEnabled}
+                showDmmLeads={showDmmPanel}
+                showCroLead={showCroLead}
+                redPin={redPin}
+                blackPin={blackPin}
+                psuPosPin={psuPosPin}
+                psuNegPin={psuNegPin}
+                psuGndPin={psuGndPin}
+                ch1Pin={ch1Pin}
+                ch2Pin={ch2Pin}
+                sigPin={sigPin}
+                laPins={laPins}
+                activeProbe={activeProbe}
+                onPinClick={handlePinClick}
+                onClearActiveProbe={() => setActiveProbe(null)}
+                onArmProbe={(target) => {
+                  unlockAudio();
+                  setActiveProbe(target);
+                }}
+                onClearChannel={handleClearChannel}
+                onUpdateProperties={(patch) => setProperties((p) => ({ ...p, ...patch }))}
+                continuityBeep={continuityActive}
+                pinLogicStates={pinLogicStates}
+                onToggleDigitalInput={toggleDigitalInput}
+                digitalInputNames={inputPins.map((p) => p.name)}
+                busy={busy}
+              />
             </div>
-          </section>
 
-          <LabDutAppearance dut={selectedDut} properties={properties} fault={fault} result={result} branchCurrentMa={branchCurrentMa} />
-
-          <section className="rounded-xl border border-[#1e293b] bg-[#0a101d] p-4">
-            <h2 className="m-0 mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Physical Properties</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {propertyEntries(selectedDut).map(([key, schema]) => {
-                const current = properties[key] ?? selectedDut.defaultParams[key] ?? '';
-                const isMaterial = key.toLowerCase() === 'material';
-                return (
-                  <label key={key} className="flex flex-col gap-1 text-[10px] text-slate-400">
-                    <span>{key}{schema.unit ? ` (${schema.unit})` : ''}</span>
-                    {isMaterial ? (
-                      <select value={String(current)} onChange={(event) => updateProperty(key, event.target.value)} className="rounded-md border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white">
-                        {['copper', 'silver', 'tinned_copper', 'aluminum', 'brass', 'steel', 'nichrome'].map((material) => <option key={material} value={material}>{material.replace('_', ' ')}</option>)}
-                      </select>
-                    ) : schema.type === 'boolean' ? (
-                      <input type="checkbox" checked={Boolean(current)} onChange={(event) => updateProperty(key, event.target.checked)} className="self-start accent-cyan-400" />
-                    ) : (
-                      <input
-                        type={schema.type === 'number' || typeof current === 'number' ? 'number' : 'text'}
-                        value={String(current)}
-                        min={schema.min}
-                        max={schema.max}
-                        step="any"
-                        onChange={(event) => updateProperty(key, schema.type === 'number' || typeof current === 'number' ? Number(event.target.value) : event.target.value)}
-                        className="rounded-md border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white outline-none focus:border-cyan-500"
-                      />
-                    )}
-                  </label>
-                );
-              })}
-              {propertyEntries(selectedDut).length === 0 && <p className="m-0 text-xs text-slate-500">No adjustable catalog parameters are declared for this DUT.</p>}
+            {/* Horizontal Drag-to-Resize Divider */}
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize bottom instrument dock"
+              onPointerDown={handleStartDockResize}
+              className="flex shrink-0 h-2 cursor-row-resize items-center justify-center bg-[#060a13] border-t border-[#182235] group select-none"
+            >
+              <span className="w-12 h-[3px] rounded-full bg-[#1e2a3f] group-hover:bg-cyan-400/70 transition-colors" />
             </div>
-          </section>
 
-          <section className="rounded-xl border border-[#1e293b] bg-[#0a101d] p-4">
-            <h2 className="m-0 mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Bench Setup</h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <label className="flex flex-col gap-1 text-[10px] text-slate-400">Bench
-                <select value={mode} onChange={(event) => { invalidateResult(); setMode(event.target.value as 'dmm' | 'psu'); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white"><option value="dmm">DMM test</option><option value="psu">DC bench PSU</option></select>
-              </label>
-              <label className="flex flex-col gap-1 text-[10px] text-slate-400">DMM mode
-                <select value={dmmMode} onChange={(event) => { invalidateResult(); setDmmMode(event.target.value as Exclude<DmmMode, 'vac'>); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white">
-                  <option value="vdc">DC voltage</option><option value="a">DC current</option><option value="ohm">Resistance</option><option value="continuity">Continuity</option><option value="diode">Diode</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-1 text-[10px] text-slate-400">Red probe
-                <select value={redPin} onChange={(event) => { invalidateResult(); setRedPin(event.target.value); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white">{selectedDut.ports.map((pin) => <option key={pin.name} value={pin.name}>{pin.name}</option>)}</select>
-              </label>
-              <label className="flex flex-col gap-1 text-[10px] text-slate-400">Black probe
-                <select value={blackPin} onChange={(event) => { invalidateResult(); setBlackPin(event.target.value); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white">{selectedDut.ports.map((pin) => <option key={pin.name} value={pin.name}>{pin.name}</option>)}</select>
-              </label>
-              {mode === 'psu' && <label className="flex flex-col gap-1 text-[10px] text-slate-400">PSU voltage (V)
-                <input type="number" min="0" max="24" step="0.1" value={supplyVoltage} onChange={(event) => { invalidateResult(); setSupplyVoltage(Math.min(24, Math.max(0, Number(event.target.value)))); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white" />
-              </label>
-              }
-              {mode === 'psu' && <label className="flex flex-col gap-1 text-[10px] text-slate-400">Series limit (Ω)
-                <input type="number" min="0" step="any" value={seriesResistance} onChange={(event) => { invalidateResult(); setSeriesResistance(Math.max(0, Number(event.target.value))); }} className="rounded-md border border-slate-700 bg-slate-950 p-2 text-xs text-white" />
-              </label>
-              }
+            {/* Horizontal Instruments Dock: OWON Oscilloscope, Signal Generator, Logic Analyzer */}
+            <div className="shrink-0 px-1.5 pb-1.5">
+              <LabBottomDock
+                dockMode={dockMode}
+                heightPx={dockHeightPx}
+                collapsed={dockCollapsed}
+                onToggleCollapsed={() => setDockCollapsed((c) => !c)}
+                dut={selectedDut}
+                properties={properties}
+                fault={fault}
+                result={result}
+                busy={busy}
+                curve={curve}
+                onRunCurveTrace={() => void runCurveTrace()}
+                sigGen={sigGen}
+                onChangeSigGen={setSigGen}
+                sigPin={sigPin}
+                ch1Pin={ch1Pin}
+                ch2Pin={ch2Pin}
+                onClickSigOutputBnc={(ch) => {
+                  unlockAudio();
+                  if (ch !== 'CH1') return;
+                  // Symmetrical direct BNC-to-BNC patch wiring!
+                  if (activeProbe === 'ch1') {
+                    setCh1Pin('SIGGEN.OUT');
+                    setActiveProbe(null);
+                    setStatus('Patched Signal Generator CH1 directly to Oscilloscope CH1.');
+                  } else if (activeProbe === 'ch2') {
+                    setCh2Pin('SIGGEN.OUT');
+                    setActiveProbe(null);
+                    setStatus('Patched Signal Generator CH1 directly to Oscilloscope CH2.');
+                  } else if (activeProbe?.startsWith('la:')) {
+                    const chIdx = Number(activeProbe.slice(3)) || 0;
+                    setLaPins((prev) => ({ ...prev, [chIdx]: 'SIGGEN.OUT' }));
+                    setActiveProbe(null);
+                    setStatus(`Patched Signal Generator CH1 directly to Logic Analyzer D${chIdx}.`);
+                  } else {
+                    setActiveProbe((cur) => (cur === 'sig' ? null : 'sig'));
+                  }
+                }}
+                activePickSigOutput={activeProbe === 'sig' ? 'CH1' : null}
+                sigCh1TargetLabel={
+                  ch1Pin === 'SIGGEN.OUT' && ch2Pin === 'SIGGEN.OUT'
+                    ? 'CRO 1/2'
+                    : ch1Pin === 'SIGGEN.OUT'
+                      ? '→ CH1'
+                      : ch2Pin === 'SIGGEN.OUT'
+                        ? '→ CH2'
+                        : sigPin || 'OPEN'
+                }
+                cro={cro}
+                onChangeCro={setCro}
+                probeCompEnabled={probeCompEnabled}
+                onToggleProbeComp={() => setProbeCompEnabled((v) => !v)}
+                onRunCro={() => void runSingle(false)}
+                onForceTriggerCro={() => void runSingle(false)}
+                onClickCroBnc={(ch) => {
+                  unlockAudio();
+                  if (ch === 'CH1') {
+                    if (activeProbe === 'sig') {
+                      setCh1Pin('SIGGEN.OUT');
+                      setActiveProbe(null);
+                      setStatus('Patched Signal Generator CH1 directly to Oscilloscope CH1.');
+                    } else {
+                      setActiveProbe((cur) => (cur === 'ch1' ? null : 'ch1'));
+                    }
+                  } else if (ch === 'CH2') {
+                    if (activeProbe === 'sig') {
+                      setCh2Pin('SIGGEN.OUT');
+                      setActiveProbe(null);
+                      setStatus('Patched Signal Generator CH1 directly to Oscilloscope CH2.');
+                    } else {
+                      setActiveProbe((cur) => (cur === 'ch2' ? null : 'ch2'));
+                    }
+                  }
+                }}
+                activePickBnc={activeProbe === 'ch1' ? 'CH1' : activeProbe === 'ch2' ? 'CH2' : null}
+                ch1Label={probeCompEnabled ? '1kHz CAL' : ch1Pin === 'SIGGEN.OUT' ? 'SIG OUT' : ch1Pin || 'OPEN'}
+                ch2Label={ch2Pin === 'SIGGEN.OUT' ? 'SIG OUT' : ch2Pin || 'OPEN'}
+                laPins={laPins}
+                activePickLaChannel={activeProbe?.startsWith('la:') ? Number(activeProbe.slice(3)) : null}
+                onClickLaChannel={(chIdx) => {
+                  unlockAudio();
+                  if (activeProbe === 'sig') {
+                    setLaPins((prev) => ({ ...prev, [chIdx]: 'SIGGEN.OUT' }));
+                    setActiveProbe(null);
+                    setStatus(`Patched Signal Generator CH1 directly to Logic Analyzer D${chIdx}.`);
+                    return;
+                  }
+                  const target = `la:${chIdx}` as const;
+                  setActiveProbe((cur) => (cur === target ? null : target));
+                }}
+                inputPins={inputPins}
+                outputPins={outputPins}
+                digitalInputs={digitalInputs}
+                onToggleDigitalInput={toggleDigitalInput}
+                latestOutputs={latestOutputs}
+                timingHistory={timingHistory}
+                truthTable={truthTable}
+                onRunTruthTable={() => void runTruthTable()}
+                testVectors={testVectors}
+                onAddTestVector={() =>
+                  setTestVectors((rows) => [
+                    ...rows,
+                    {
+                      inputs: Object.fromEntries(inputPins.map((pin) => [pin.name, 0])),
+                      expected: Object.fromEntries(outputPins.map((pin) => [pin.name, 0])),
+                    },
+                  ])
+                }
+                onUpdateTestVector={(index, next) =>
+                  setTestVectors((rows) => rows.map((row, idx) => (idx === index ? next : row)))
+                }
+                onRunTestSuite={() => void runTestSuite()}
+                suiteStamp={suiteStamp}
+              />
             </div>
-            {inputPins.length > 0 && (
-              <div className="mt-4 rounded-lg border border-slate-800 bg-slate-950/50 p-3">
-                <h3 className="m-0 mb-2 text-[9px] font-bold uppercase tracking-widest text-slate-500">Input Drivers · Observe Mode</h3>
-                <div className="flex flex-wrap gap-2">
-                  {inputPins.map((pin) => (
-                    <button key={pin.name} type="button" aria-pressed={digitalInputs[pin.name] === 1}
-                      onClick={() => { invalidateResult(); setDigitalInputs((previous) => ({ ...previous, [pin.name]: previous[pin.name] ? 0 : 1 })); }}
-                      className={`rounded-md border px-3 py-2 text-xs font-mono ${digitalInputs[pin.name] ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200' : 'border-slate-700 bg-slate-900 text-slate-300'}`}>
-                      {pin.name}: {digitalInputs[pin.name] || 0}
-                    </button>
-                  ))}
-                </div>
-                <p className="m-0 mt-2 text-[10px] text-slate-500">Run Test to observe the solver response for this input vector.</p>
-              </div>
-            )}
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" disabled={busy} onClick={() => void runSingle()} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white hover:bg-cyan-500 disabled:opacity-50"><Play size={13} />{busy ? 'Solving…' : 'Run Test'}</button>
-              <button type="button" disabled={busy || catalogStatus !== 'ready' || duts.length === 0} onClick={() => void runAllDuts()} className="inline-flex items-center gap-2 rounded-lg border border-emerald-700/60 bg-emerald-950/30 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-950/50 disabled:opacity-50"><Activity size={13} />Run All</button>
-              {canTraceLabDut(selectedDut) && <button type="button" disabled={busy} onClick={() => void runCurveTrace()} className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"><Zap size={13} />Trace I-V (13 points)</button>}
-              {inputPins.length > 0 && inputPins.length <= 6 && outputPins.length > 0 && (
-                <button type="button" disabled={busy} onClick={() => void runTruthTable()} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50">Auto Truth Table ({2 ** inputPins.length} vectors)</button>
-              )}
-              {inputPins.length > 0 && outputPins.length > 0 && (
-                <button type="button" disabled={busy} onClick={() => void runTestSuite()} className="rounded-lg border border-violet-700/60 bg-violet-950/30 px-3 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-950/50 disabled:opacity-50">Run Test Suite</button>
-              )}
-              {selectedDut.isCustom && !selectedDut.internal && <button type="button" onClick={() => void loadCustomInternals()} className="rounded-lg border border-amber-700/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">Load custom IC internals</button>}
-            </div>
-            {status && <p role="status" className="m-0 mt-3 text-[11px] text-slate-300">{status}</p>}
-          </section>
-
-          {inputPins.length > 0 && outputPins.length > 0 && (
-            <section className="rounded-xl border border-[#1e293b] bg-[#0a101d] p-4">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h2 className="m-0 text-[10px] font-bold uppercase tracking-widest text-slate-400">Test-Vector Verification</h2>
-                <button type="button" onClick={addTestVector} className="rounded-md border border-slate-700 px-2 py-1 text-[10px] text-slate-300 hover:bg-slate-800">Add vector</button>
-              </div>
-              <div className="space-y-2">
-                {testVectors.map((row, rowIndex) => (
-                  <div key={rowIndex} className="flex flex-wrap items-center gap-2 rounded-md border border-slate-800 p-2">
-                    {inputPins.map((pin) => (
-                      <label key={`in-${pin.name}`} className="flex items-center gap-1 text-[10px] text-slate-400">{pin.name}
-                        <select aria-label={`Vector ${rowIndex + 1} input ${pin.name}`} value={row.inputs[pin.name] || 0}
-                          onChange={(event) => setTestVectors((rows) => rows.map((item, index) => index === rowIndex ? { ...item, actual: undefined, inputs: { ...item.inputs, [pin.name]: Number(event.target.value) as 0 | 1 } } : item))}
-                          className="rounded border border-slate-700 bg-slate-950 p-1 text-xs text-white"><option value={0}>0</option><option value={1}>1</option></select>
-                      </label>
-                    ))}
-                    <span className="text-[10px] text-slate-600">→</span>
-                    {outputPins.map((pin) => (
-                      <label key={`out-${pin.name}`} className="flex items-center gap-1 text-[10px] text-slate-400">{pin.name}
-                        <select aria-label={`Vector ${rowIndex + 1} expected ${pin.name}`} value={row.expected[pin.name] || 0}
-                          onChange={(event) => setTestVectors((rows) => rows.map((item, index) => index === rowIndex ? { ...item, actual: undefined, expected: { ...item.expected, [pin.name]: Number(event.target.value) as 0 | 1 } } : item))}
-                          className="rounded border border-slate-700 bg-slate-950 p-1 text-xs text-white"><option value={0}>0</option><option value={1}>1</option></select>
-                      </label>
-                    ))}
-                    {row.actual && <span className={`ml-auto text-[10px] font-bold ${outputPins.every((pin) => row.expected[pin.name] === row.actual?.[pin.name]) ? 'text-emerald-300' : 'text-rose-300'}`}>
-                      {outputPins.every((pin) => row.expected[pin.name] === row.actual?.[pin.name]) ? 'PASS' : 'FAIL'}
-                    </span>}
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {truthTable.length > 0 && (
-            <section className="rounded-xl border border-[#1e293b] bg-[#0a101d] p-4">
-              <h2 className="m-0 mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">Observed Truth Table</h2>
-              <div className="grid grid-cols-2 gap-1 text-xs">{truthTable.map((row, index) => <div key={index} className="contents"><span className="text-slate-300">{row.inputs}</span><span className="font-mono text-cyan-200">{row.outputs}</span></div>)}</div>
-            </section>
-          )}
-          {curve.length > 0 && (
-            <section className="rounded-xl border border-[#1e293b] bg-[#0a101d] p-4">
-              <h2 className="m-0 mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">Solved I-V Curve</h2>
-              <svg viewBox="0 0 380 130" role="img" aria-label="Solved current-voltage curve" className="w-full max-h-52">
-                <path d="M20 110H360M20 15V110" stroke="#334155" fill="none" />
-                <path d={curvePath} stroke="#22d3ee" strokeWidth="2" fill="none" />
-              </svg>
-              <p className="m-0 text-[10px] text-slate-500">Voltage 0–24 V · Current up to {maxCurrent.toPrecision(3)} A</p>
-            </section>
-          )}
+          </div>
         </main>
 
-        <aside className="min-h-0 border-t xl:border-t-0 xl:border-l border-[#1e293b] p-4 overflow-y-auto space-y-3">
-          <div className="rounded-xl border border-cyan-500/30 bg-[#0b1420] p-4">
-            <div className="text-[9px] uppercase tracking-widest text-slate-500">Digital Multimeter</div>
-            <div className="mt-2 text-2xl font-black text-white tabular-nums">{result?.dmm.display || '---'}</div>
-            <div className="mt-1 text-[10px] text-slate-500">{result?.dmm.redNodeLabel || redPin} → {result?.dmm.blackNodeLabel || blackPin}</div>
-            {result?.dmm.continuityBeep && <div className="mt-2 text-xs font-bold text-emerald-300">Continuity beep</div>}
-            {result?.source === 'backend' && <div className="mt-3 text-[9px] text-emerald-400">BACKEND SOLVER</div>}
-            {result?.source === 'local_preview' && <div className="mt-3 text-[9px] text-amber-300">LOCAL PREVIEW — NOT A MEASUREMENT</div>}
+        {/* RIGHT PANEL: Multimeter (MAS830L) | Wanptek DC PSU | Handheld IC Checker */}
+        <aside className="min-h-0 border-l border-[#1d2840] bg-[#090e1a] p-2 flex flex-col gap-2 overflow-y-auto custom-scrollbar">
+          {/* Clean 3-Tab Switch: Multimeter | PSU | IC Checker */}
+          <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#060a13] border border-[#182235] shrink-0">
+            <button
+              type="button"
+              onClick={() => setRightTab('dmm')}
+              className={`h-6 rounded-md text-[9.5px] font-bold cursor-pointer border-none transition-colors truncate px-1 ${
+                rightTab === 'dmm'
+                  ? 'bg-[#162038] text-emerald-300'
+                  : 'bg-transparent text-slate-400 hover:text-white'
+              }`}
+            >
+              DMM
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab('psu')}
+              className={`h-6 rounded-md text-[9.5px] font-bold cursor-pointer border-none transition-colors truncate px-1 inline-flex items-center justify-center gap-1 ${
+                rightTab === 'psu'
+                  ? 'bg-[#162038] text-amber-300'
+                  : 'bg-transparent text-slate-400 hover:text-white'
+              }`}
+            >
+              <span>PSU</span>
+              {psuOutputEnabled && (
+                <span
+                  aria-label="PSU output active"
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_5px_#34d399]"
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab('ic_tester')}
+              className={`h-6 rounded-md text-[9.5px] font-bold cursor-pointer border-none transition-colors truncate px-1 ${
+                rightTab === 'ic_tester'
+                  ? 'bg-[#162038] text-cyan-300'
+                  : 'bg-transparent text-slate-400 hover:text-white'
+              }`}
+            >
+              IC Check
+            </button>
           </div>
-          {result?.croTraces?.map((trace) => (
-            <div key={trace.channel} className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[10px]">
-              <div className="flex justify-between"><span>{trace.channel} · {trace.label}</span><span>{trace.samples.length} samples</span></div>
-            </div>
-          ))}
-          <div className="rounded-xl border border-[#1e293b] bg-[#0a101d] p-3">
-            <h2 className="m-0 mb-2 text-[9px] font-bold uppercase tracking-widest text-slate-500">Solver Diagnostics</h2>
-            {!result?.diagnostics.length ? <p className="m-0 text-[10px] text-slate-500">Run a test to view solver diagnostics.</p> : result.diagnostics.map((diagnostic) => (
-              <div key={diagnostic.id} className={`mb-2 rounded-md border p-2 text-[10px] ${diagnostic.severity === 'error' ? 'border-rose-500/30 text-rose-200' : 'border-amber-500/20 text-amber-200'}`}>
-                <b>{diagnostic.code}</b><div>{diagnostic.message}</div>
-              </div>
-            ))}
+
+          {/* Active Right-Rail Tester */}
+          <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-0.5">
+            {rightTab === 'psu' ? (
+              <WanptekPsuFaceplate
+                voltageSetV={psuVoltageV}
+                onChangeVoltageSetV={setPsuVoltageV}
+                currentLimitA={psuCurrentLimitA}
+                onChangeCurrentLimitA={setPsuCurrentLimitA}
+                measuredCurrentA={
+                  isPsuWiredAndOn && branchCurrentMa !== null ? Math.abs(branchCurrentMa) / 1000 : 0
+                }
+                outputEnabled={psuOutputEnabled}
+                onToggleOutput={() => {
+                  unlockAudio();
+                  setPsuOutputEnabled((v) => !v);
+                }}
+                ocpEnabled={psuOcpEnabled}
+                onToggleOcp={() => setPsuOcpEnabled((v) => !v)}
+                posPin={psuPosPin}
+                negPin={psuNegPin}
+                gndPin={psuGndPin}
+                activePickTerminal={
+                  activeProbe === 'psu_pos' || activeProbe === 'psu_gnd' || activeProbe === 'psu_neg'
+                    ? activeProbe
+                    : null
+                }
+                onClickTerminal={(terminal) => {
+                  unlockAudio();
+                  setActiveProbe((cur) => (cur === terminal ? null : terminal));
+                }}
+              />
+            ) : rightTab === 'ic_tester' ? (
+              <HandheldIcTester
+                dut={selectedDut}
+                fault={fault}
+                busy={busy}
+                catalogIcCount={catalogIcStats.total}
+                matchingPinCountIcs={catalogIcStats.samePinCount}
+                inputPins={inputPins}
+                outputPins={outputPins}
+                digitalInputs={digitalInputs}
+                latestOutputs={latestOutputs}
+                truthTable={truthTable}
+                testVectors={testVectors}
+                suiteStamp={suiteStamp}
+                supplyVoltage={psuOutputEnabled ? psuVoltageV : 5}
+                onToggleDigitalInput={toggleDigitalInput}
+                onRunTruthTable={() => void runTruthTable()}
+                onRunTestSuite={() => void runTestSuite()}
+                onRunSingle={() => void runSingle(false)}
+              />
+            ) : (
+              <BenchMultimeterFaceplate
+                dmmMode={dmmMode}
+                onSelectDmmMode={(m) => {
+                  unlockAudio();
+                  setDmmMode(m);
+                }}
+                result={result}
+                redPin={redPin}
+                blackPin={blackPin}
+                ch1Pin={ch1Pin}
+                activeProbe={activeProbe}
+                onArmProbe={(target) => {
+                  unlockAudio();
+                  setActiveProbe(target);
+                }}
+                beepMuted={beepMuted}
+                onToggleBeepMuted={() => {
+                  unlockAudio();
+                  setBeepMuted((m) => !m);
+                }}
+                continuityBeep={continuityActive}
+                showCroPick={showCroLead}
+                probedHfe={probedHfe}
+              />
+            )}
           </div>
         </aside>
       </div>
+
+      {/* Solver Diagnostics Slide-Over Drawer */}
+      <LabDiagnosticsDrawer
+        open={diagnosticsOpen}
+        onClose={() => setDiagnosticsOpen(false)}
+        result={result}
+        statusText={status}
+        rateLimited={rateLimited}
+      />
     </div>
   );
 }

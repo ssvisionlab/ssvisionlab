@@ -4,9 +4,11 @@ import {
   buildLabDigitalSolveRequest,
   buildLabTestBenchRequest,
   canTraceLabDut,
+  classifyIcTesterSlot,
   filterDuplicateCustomLabDuts,
   getLabDutGroup,
   getLabFaultOptions,
+  isDigitalOrMcuDut,
   isLabDigitalDut,
   waitForLabRequest,
   type LabDut,
@@ -230,5 +232,297 @@ describe('buildLabTestBenchRequest', () => {
     };
     const faults = getLabFaultOptions(bjt).map((fault) => fault.value);
     assert.deepEqual(faults, ['none', 'open', 'be_open', 'be_short', 'bc_short', 'ce_short']);
+  });
+
+  it('builds a multi-output logic request for a Half Adder custom IC', () => {
+    const halfAdder: LabDut = {
+      id: 'custom_half_adder',
+      displayName: 'Half Adder',
+      category: 'custom_ics',
+      isCustom: true,
+      ports: [
+        { id: 'A', name: 'A', direction: 'input' },
+        { id: 'B', name: 'B', direction: 'input' },
+        { id: 'S', name: 'S', direction: 'output' },
+        { id: 'C', name: 'C', direction: 'output' },
+      ],
+      defaultParams: {},
+      internal: {
+        components: [
+          { id: 'P_A', name: 'A', definitionId: 'port', properties: { portName: 'A' }, pins: [{ id: '1', name: '1' }] },
+          { id: 'P_B', name: 'B', definitionId: 'port', properties: { portName: 'B' }, pins: [{ id: '1', name: '1' }] },
+          {
+            id: 'G_XOR',
+            name: 'U1',
+            definitionId: 'xor_gate',
+            pins: [
+              { id: 'A', name: 'A', electricalType: 'input' },
+              { id: 'B', name: 'B', electricalType: 'input' },
+              { id: 'Y', name: 'Y', electricalType: 'output' },
+            ],
+          },
+          {
+            id: 'G_AND',
+            name: 'U2',
+            definitionId: 'and_gate',
+            pins: [
+              { id: 'A', name: 'A', electricalType: 'input' },
+              { id: 'B', name: 'B', electricalType: 'input' },
+              { id: 'Y', name: 'Y', electricalType: 'output' },
+            ],
+          },
+          { id: 'P_S', name: 'S', definitionId: 'port', properties: { portName: 'S' }, pins: [{ id: '1', name: '1' }] },
+          { id: 'P_C', name: 'C', definitionId: 'port', properties: { portName: 'C' }, pins: [{ id: '1', name: '1' }] },
+        ],
+        wires: [
+          { id: 'W1', from: 'P_A', fromPin: '1', to: 'G_XOR', toPin: 'A' },
+          { id: 'W2', from: 'P_A', fromPin: '1', to: 'G_AND', toPin: 'A' },
+          { id: 'W3', from: 'P_B', fromPin: '1', to: 'G_XOR', toPin: 'B' },
+          { id: 'W4', from: 'P_B', fromPin: '1', to: 'G_AND', toPin: 'B' },
+          { id: 'W5', from: 'G_XOR', fromPin: 'Y', to: 'P_S', toPin: '1' },
+          { id: 'W6', from: 'G_AND', fromPin: 'Y', to: 'P_C', toPin: '1' },
+        ],
+      },
+    };
+    const result = buildLabDigitalSolveRequest(halfAdder, { A: 1, B: 0 });
+    assert.equal(result.payload.analysis, 'logic');
+    assert.equal(result.payload.gates?.length, 2);
+    const sumGate = result.payload.gates?.find((g) => g.id === result.outputNodes.S);
+    const carryGate = result.payload.gates?.find((g) => g.id === result.outputNodes.C);
+    assert.equal(sumGate?.type, 'XOR');
+    assert.equal(carryGate?.type, 'AND');
+    assert.equal(result.payload.inputs?.[result.inputNodes.A], 1);
+    assert.equal(result.payload.inputs?.[result.inputNodes.B], 0);
+  });
+
+  it('wires LM7805 IN to the bench supply and GND to ground even when red probe is OUT', () => {
+    const regulator: LabDut = {
+      id: 'lm7805',
+      displayName: 'LM7805 Regulator',
+      category: 'analog IC',
+      ports: [
+        { id: 'IN', name: 'IN' },
+        { id: 'GND', name: 'GND' },
+        { id: 'OUT', name: 'OUT' },
+      ],
+      defaultParams: {},
+    };
+    const request = buildLabTestBenchRequest(regulator, {
+      ...settings,
+      redPin: 'OUT',
+      blackPin: 'GND',
+      supplyVoltage: 9,
+      seriesResistance: 0,
+    });
+    assert.ok(request.wires.some((wire) => wire.to === 'DUT' && wire.toPin === 'IN' && wire.from === 'PSU'));
+    assert.ok(request.wires.some((wire) => wire.from === 'DUT' && wire.fromPin === 'GND' && wire.to === 'GND'));
+  });
+
+  it('injects a real 1kHz digital_clock source when PROBE COMP is enabled', () => {
+    const cap: LabDut = {
+      id: 'capacitor',
+      displayName: 'Capacitor',
+      category: 'Passives',
+      ports: [
+        { id: '1', name: '1' },
+        { id: '2', name: '2' },
+      ],
+      defaultParams: { capacitance: 1e-6 },
+    };
+    const request = buildLabTestBenchRequest(cap, {
+      properties: { capacitance: 1e-6 },
+      fault: 'none',
+      mode: 'psu',
+      dmmMode: 'vdc',
+      redPin: '1',
+      blackPin: '2',
+      supplyVoltage: 5,
+      seriesResistance: 100,
+      probeComp: true,
+      timebase: { durationSec: 0.005, sampleCount: 280 },
+    });
+    const clk = request.components.find((c) => c.id === 'PROBE_COMP_CLK');
+    assert.ok(clk);
+    assert.equal(clk?.definitionId, 'digital_clock');
+    assert.equal(clk?.properties.frequency, 1);
+    assert.equal(clk?.properties.frequencyUnit, 'kHz');
+    assert.equal(clk?.properties.logicHighV, 5);
+    assert.equal(request.probes.croChannels[0]?.nodeKey, 'PROBE_COMP_CLK.OUT');
+    assert.equal(request.timebase.sampleCount, 280);
+  });
+
+  it('injects a real function_generator source when Signal Gen is active on reactive DUTs', () => {
+    const cap: LabDut = {
+      id: 'capacitor',
+      displayName: 'Capacitor',
+      category: 'Passives',
+      ports: [
+        { id: '1', name: '1' },
+        { id: '2', name: '2' },
+      ],
+      defaultParams: { capacitance: 1e-6 },
+    };
+    const request = buildLabTestBenchRequest(cap, {
+      properties: { capacitance: 1e-6 },
+      fault: 'none',
+      mode: 'psu',
+      dmmMode: 'vdc',
+      redPin: '1',
+      blackPin: '2',
+      supplyVoltage: 5,
+      seriesResistance: 100,
+      signalGenerator: {
+        enabled: true,
+        waveform: 'sine',
+        frequencyHz: 2000,
+        amplitudeVpp: 4,
+        offsetV: 0,
+        dutyCyclePct: 50,
+      },
+      timebase: { durationSec: 0.004, sampleCount: 256 },
+    });
+    const sig = request.components.find((c) => c.id === 'SIGGEN');
+    assert.ok(sig);
+    assert.equal(sig?.definitionId, 'function_generator');
+    assert.equal(sig?.properties.frequency, 2);
+    assert.equal(sig?.properties.frequencyUnit, 'kHz');
+    assert.equal(request.probes.croChannels[0]?.nodeKey, 'SIGGEN.POS');
+    assert.equal(request.probes.croChannels[1]?.nodeKey, 'DUT.1');
+    assert.equal(request.timebase.sampleCount, 256);
+  });
+
+  it('terminates a SigGen-driven wire with a high-Z scope load instead of shorting pin B to GND', () => {
+    const wire: LabDut = {
+      id: 'wire',
+      displayName: 'Wire',
+      category: 'wire',
+      ports: [
+        { id: 'A', name: 'A' },
+        { id: 'B', name: 'B' },
+      ],
+      defaultParams: { awg: 22, material: 'copper', lengthMeters: 1 },
+    };
+    const request = buildLabTestBenchRequest(wire, {
+      ...settings,
+      seriesResistance: 50,
+      sigPin: 'A',
+      ch1Pin: 'B',
+      ch2Pin: 'A',
+      logicPins: [{ channel: 0, pin: 'B' }],
+      signalGenerator: {
+        enabled: true,
+        waveform: 'sine',
+        frequencyHz: 1000,
+        amplitudeVpp: 5,
+        offsetV: 0,
+        dutyCyclePct: 50,
+      },
+      timebase: { durationSec: 0.005, sampleCount: 240 },
+    });
+    assert.ok(request.wires.some((w) => w.to === 'DUT' && w.toPin === 'A' && w.id === 'LAB_W_RSIG_DUT'));
+    assert.ok(request.components.some((c) => c.id === 'R_SCOPE_LOAD'));
+    assert.ok(!request.wires.some((w) => w.from === 'DUT' && w.fromPin === 'B' && w.to === 'GND'));
+    assert.equal(request.probes.croChannels.find((c) => c.channel === 'CH1')?.nodeKey, 'DUT.B');
+    assert.equal(request.probes.croChannels.find((c) => c.channel === 'CH2')?.nodeKey, 'DUT.A');
+    assert.deepEqual(request.probes.logicChannels, [{ id: 'la_ch0', label: 'D0·B', nodeKey: 'DUT.B' }]);
+  });
+
+  it('supports direct SIGGEN.OUT loopback to Oscilloscope CH1 and Logic Analyzer', () => {
+    const wire: LabDut = {
+      id: 'wire',
+      displayName: 'Wire',
+      category: 'wire',
+      ports: [
+        { id: 'A', name: 'A' },
+        { id: 'B', name: 'B' },
+      ],
+      defaultParams: {},
+    };
+    const request = buildLabTestBenchRequest(wire, {
+      ...settings,
+      sigPin: '',
+      ch1Pin: 'SIGGEN.OUT',
+      ch2Pin: '',
+      logicPins: [{ channel: 2, pin: 'SIGGEN.OUT' }],
+      signalGenerator: {
+        enabled: true,
+        waveform: 'square',
+        frequencyHz: 1000,
+        amplitudeVpp: 5,
+        offsetV: 2.5,
+        dutyCyclePct: 50,
+      },
+    });
+    assert.ok(request.components.some((c) => c.id === 'SIGGEN'));
+    assert.ok(!request.wires.some((w) => w.id === 'LAB_W_SIG_DUT' || w.id === 'LAB_W_RSIG_DUT'));
+    assert.deepEqual(request.probes.croChannels, [{ channel: 'CH1', nodeKey: 'SIGGEN.POS' }]);
+    assert.deepEqual(request.probes.logicChannels, [{ id: 'la_ch2', label: 'D2·SIG', nodeKey: 'SIGGEN.POS' }]);
+  });
+
+  it('classifies IC tester slots and gates Logic Analyzer to digital/MCU parts only', () => {
+    const wire: LabDut = {
+      id: 'wire',
+      displayName: 'Wire',
+      category: 'wire',
+      ports: [{ id: 'A', name: 'A' }, { id: 'B', name: 'B' }],
+      defaultParams: {},
+    };
+    const resistor: LabDut = {
+      id: 'resistor',
+      displayName: 'Resistor',
+      category: 'passives',
+      ports: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+      defaultParams: {},
+    };
+    const customIc: LabDut = {
+      id: 'my_custom_alu',
+      displayName: 'My Custom ALU',
+      category: 'custom_ics',
+      isCustom: true,
+      ports: [{ id: 'A', name: 'A', direction: 'in' }, { id: 'Y', name: 'Y', direction: 'out' }],
+      defaultParams: {},
+    };
+    const ic7408: LabDut = {
+      id: 'sn74hc08',
+      displayName: 'Quad AND',
+      category: 'logic IC',
+      ports: [{ id: '1A', name: '1A', direction: 'in' }, { id: '1Y', name: '1Y', direction: 'out' }],
+      defaultParams: {},
+    };
+    const mcu: LabDut = {
+      id: 'atmega328p',
+      displayName: 'ATmega328P MCU',
+      category: 'microcontroller',
+      ports: [{ id: 'PB0', name: 'PB0' }, { id: 'PB1', name: 'PB1' }],
+      defaultParams: {},
+    };
+
+    assert.equal(classifyIcTesterSlot(wire), 'not_ic');
+    assert.equal(classifyIcTesterSlot(resistor), 'not_ic');
+    assert.equal(classifyIcTesterSlot(customIc), 'custom_unsupported');
+    assert.equal(classifyIcTesterSlot(ic7408), 'supported');
+
+    assert.equal(isDigitalOrMcuDut(wire), false);
+    assert.equal(isDigitalOrMcuDut(resistor), false);
+    assert.equal(isDigitalOrMcuDut(ic7408), true);
+    assert.equal(isDigitalOrMcuDut(mcu), true);
+  });
+
+  it('omits bench PSU when psuPosPin and psuNegPin are explicitly empty strings', () => {
+    const resistor: LabDut = {
+      id: 'resistor',
+      displayName: 'Resistor',
+      category: 'passives',
+      ports: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+      defaultParams: { resistance: 1000 },
+    };
+    const request = buildLabTestBenchRequest(resistor, {
+      ...settings,
+      redPin: '1',
+      blackPin: '2',
+      psuPosPin: '',
+      psuNegPin: '',
+    });
+    assert.equal(request.components.some((c) => c.id === 'PSU'), false);
   });
 });

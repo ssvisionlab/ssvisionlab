@@ -976,6 +976,7 @@ export class UpdateComponentPropertiesCommand implements Command {
         comp.setVisibility(delta.newVisibility);
       }
     });
+    this.workspace.emit('stateRestore', { reason: 'command' });
     this.onUpdate?.();
   }
 
@@ -1022,6 +1023,7 @@ export class UpdateComponentPropertiesCommand implements Command {
         comp.setVisibility(delta.previousVisibility);
       }
     });
+    this.workspace.emit('stateRestore', { reason: 'command' });
     this.onUpdate?.();
   }
 

@@ -1,0 +1,110 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened global primitives
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerifiedOrAnon() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'anonymous'
+      );
+    }
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Validation blueprint: LabTestRun
+    function isValidLabRun(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'dutId', 'dutName', 'fault', 'readingDisplay', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'dutId', 'dutName', 'fault', 'readingDisplay', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.dutId is string && data.dutId.size() > 0 && data.dutId.size() <= 120 && data.dutId.matches('^[a-zA-Z0-9_\\-.]+$')
+        && data.dutName is string && data.dutName.size() > 0 && data.dutName.size() <= 120
+        && data.fault is string && data.fault.size() <= 40
+        && data.fault in ['none', 'open', 'short', 'corroded', 'leaky', 'drifted', 'be_short', 'ce_short', 'stuck_high', 'stuck_low', 'missing_power']
+        && data.readingDisplay is string && data.readingDisplay.size() <= 64
+        && data.status is string && data.status in ['PASS', 'WARN', 'FAIL']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: UserPreference
+    function isValidUserPreference(data, userId) {
+      return data.keys().hasAll(['ownerId', 'beepMuted', 'dockCollapsed', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'beepMuted', 'dockCollapsed', 'updatedAt'])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.beepMuted is bool
+        && data.dockCollapsed is bool
+        && data.updatedAt is timestamp;
+    }
+
+    // Owner-scoped Component Lab test run snapshots
+    match /users/{userId}/labRuns/{runId} {
+      allow get: if isValidId(userId) && isValidId(runId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedOrAnon()
+        && isValidId(userId)
+        && isValidId(runId)
+        && isOwner(userId)
+        && isValidLabRun(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOrAnon()
+        && isValidId(userId)
+        && isValidId(runId)
+        && isOwner(userId)
+        && isValidLabRun(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'dutName', 'fault', 'readingDisplay', 'status', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedOrAnon() && isValidId(userId) && isValidId(runId) && isOwner(userId);
+    }
+
+    // Owner-scoped workbench UI preferences
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedOrAnon()
+        && isValidId(userId)
+        && isValidId(prefId)
+        && isOwner(userId)
+        && isValidUserPreference(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOrAnon()
+        && isValidId(userId)
+        && isValidId(prefId)
+        && isOwner(userId)
+        && isValidUserPreference(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'beepMuted', 'dockCollapsed', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedOrAnon() && isValidId(userId) && isValidId(prefId) && isOwner(userId);
+    }
+  }
+}
