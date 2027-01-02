@@ -25,7 +25,13 @@ import { OFFICIAL_CATALOG_AUTHOR_ID } from '../ui/components/library/ComponentCa
 import { RealWorldPhysicsPopover } from '../ui/components/RealWorldPhysicsPopover';
 import { useRealWorldPhysicsSettings } from '../core/api/realWorldPhysicsSettings';
 import { SearchBox } from '../ui/components/library/SearchBox';
-import { buildLabWireAppearanceSvg, getLabVisualFamily, resolveLabLedState } from './labDutVisualModel';
+import {
+  buildLabWireAppearanceSvg,
+  getLabVisualFamily,
+  resolveLabDutOutputCurrentMa,
+  resolveLabLedState,
+  resolveLabPsuCurrentA,
+} from './labDutVisualModel';
 import {
   buildLabDigitalSolveRequest,
   buildLabQuickTestRequest,
@@ -223,41 +229,6 @@ function getDmmCurrentMa(response: SimulateResponsePayload): number | null {
   if (unit === 'ma') return value;
   if (unit === 'µa' || unit === 'ua') return value * 0.001;
   return null;
-}
-
-function getPsuCurrentA(response: SimulateResponsePayload): number | null {
-  const metricCurrent = (id: string): number => {
-    const metric = response.componentMetrics?.[id];
-    if (!metric || typeof metric !== 'object') return Number.NaN;
-    const currentA = metric.currentA ?? metric.current_a ?? metric.i_a;
-    const currentMa = metric.currentMa ?? metric.current_ma ?? metric.i_ma;
-    if (typeof currentA === 'number') return currentA;
-    return typeof currentMa === 'number' ? currentMa / 1000 : Number.NaN;
-  };
-  const candidateCurrents = [
-    response.branchCurrents?.PSU,
-    response.wireTelemetry.LAB_W_PSU_DUT?.currentA,
-    response.wireTelemetry.LAB_W_PSU_LIMIT?.currentA,
-    response.nodeTelemetry['PSU.POS']?.currentA,
-    response.nodeTelemetry['PSU.NEG']?.currentA,
-    ...Object.entries(response.nodeTelemetry)
-      .filter(([node]) => node.startsWith('DUT.'))
-      .map(([, telemetry]) => telemetry.currentA),
-    response.dmm.mode === 'a' && response.dmm.value !== null
-      ? response.dmm.unit.trim().toLowerCase() === 'ma'
-        ? response.dmm.value / 1000
-        : response.dmm.unit.trim().toLowerCase() === 'µa' || response.dmm.unit.trim().toLowerCase() === 'ua'
-          ? response.dmm.value / 1e6
-          : response.dmm.value
-      : undefined,
-    metricCurrent('PSU'),
-    metricCurrent('DUT'),
-  ].filter((value): value is number =>
-    typeof value === 'number' && Number.isFinite(value),
-  );
-  return candidateCurrents.length > 0
-    ? Math.max(...candidateCurrents.map(Math.abs))
-    : null;
 }
 
 function getPsuVoltageV(
@@ -605,7 +576,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
         };
     setResult(visiblePreview);
     setBranchCurrentMa(resolveLabLedState(preview, fault).currentMa);
-    setPsuMeasuredCurrentA(hasPsuPair ? getPsuCurrentA(visiblePreview) : null);
+    setPsuMeasuredCurrentA(hasPsuPair ? resolveLabPsuCurrentA(visiblePreview) : null);
     setPsuMeasuredVoltageV(hasPsuPair ? getPsuVoltageV(visiblePreview, psuPosPin, psuNegPin) : null);
     return visiblePreview;
   }, [
@@ -807,7 +778,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       if (activeRunRef.current !== controller) return;
 
       let protectionTrip = false;
-      const initialPsuCurrentA = hasPsuPair ? getPsuCurrentA(next) : null;
+      const initialPsuCurrentA = hasPsuPair ? resolveLabPsuCurrentA(next) : null;
       if (
         hasPsuPair &&
         initialPsuCurrentA !== null &&
@@ -829,17 +800,20 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       }
 
       setResult(next);
-      setPsuMeasuredCurrentA(protectionTrip ? 0 : hasPsuPair ? getPsuCurrentA(next) : null);
+      setPsuMeasuredCurrentA(protectionTrip ? 0 : hasPsuPair ? resolveLabPsuCurrentA(next) : null);
       setPsuMeasuredVoltageV(
         protectionTrip ? 0 : hasPsuPair ? getPsuVoltageV(next, psuPosPin, psuNegPin) : null,
       );
-      const sourceCurrentA = hasPsuPair ? getPsuCurrentA(next) : null;
+      const sourceCurrentA = hasPsuPair ? resolveLabPsuCurrentA(next) : null;
+      const dutOutputCurrentMa = resolveLabDutOutputCurrentMa(next, activeDut);
       const immediateCurrentMa =
-        sourceCurrentA !== null
-          ? sourceCurrentA * 1000
-          : effectiveDmmMode === 'a'
-            ? getDmmCurrentMa(next) ?? resolveLabLedState(next, fault).currentMa
-            : resolveLabLedState(next, fault).currentMa;
+        dutOutputCurrentMa !== null
+          ? dutOutputCurrentMa
+          : sourceCurrentA !== null
+            ? sourceCurrentA * 1000
+            : effectiveDmmMode === 'a'
+              ? getDmmCurrentMa(next) ?? resolveLabLedState(next, fault).currentMa
+              : resolveLabLedState(next, fault).currentMa;
       setBranchCurrentMa(immediateCurrentMa);
       setStatus(
         protectionTrip
@@ -1184,7 +1158,9 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       if (activeRunRef.current !== controller) return;
       setResult(next);
       const measuredCurrentMa =
-        getDmmCurrentMa(next) ?? resolveLabLedState(next, fault).currentMa;
+        resolveLabDutOutputCurrentMa(next, activeDut) ??
+        getDmmCurrentMa(next) ??
+        resolveLabLedState(next, fault).currentMa;
       setBranchCurrentMa(measuredCurrentMa);
       setStatus(
         next.source === 'backend'

@@ -105,6 +105,25 @@ class BehavioralDeviceModelTests(unittest.TestCase):
         self.assertAlmostEqual(response["nodeVoltages"][response["nodeAliases"]["U1.OUT"]], 5.0, delta=0.02)
         self.assertFalse(any("Skipped 'lm7805'" in warning for warning in response.get("warnings", [])))
 
+        project = {
+            "components": [
+                {"id": "VIN", "definitionId": "dc_voltage", "properties": {"voltage": 12}, "pins": [{"name": "+"}, {"name": "-"}]},
+                {"id": "U1", "definitionId": "lm7805", "properties": {"fault": "stuck_low"}, "pins": [{"name": "IN"}, {"name": "GND"}, {"name": "OUT"}]},
+                {"id": "RL", "definitionId": "resistor", "properties": {"resistance": 1000}, "pins": [{"name": "1"}, {"name": "2"}]},
+                {"id": "GND", "definitionId": "ground", "pins": [{"name": "GND"}]},
+            ],
+            "wires": [
+                {"id": "w1", "from": "VIN", "fromPin": "+", "to": "U1", "toPin": "IN"},
+                {"id": "w2", "from": "VIN", "fromPin": "-", "to": "GND", "toPin": "GND"},
+                {"id": "w3", "from": "U1", "fromPin": "GND", "to": "GND", "toPin": "GND"},
+                {"id": "w4", "from": "U1", "fromPin": "OUT", "to": "RL", "toPin": "1"},
+                {"id": "w5", "from": "RL", "fromPin": "2", "to": "GND", "toPin": "GND"},
+            ],
+        }
+        faulted = run_solver({"analysis": "mna", "project": project})
+        self.assertTrue(faulted["valid"], faulted)
+        self.assertAlmostEqual(faulted["nodeVoltages"][faulted["nodeAliases"]["U1.OUT"]], 0.0, delta=0.01)
+
     def test_opamp_clips_to_supply_and_loaded_output_droops(self):
         response = solve_netlist([
             {"id": "VP", "type": "V", "n1": "VP", "n2": "0", "value": 5.0},

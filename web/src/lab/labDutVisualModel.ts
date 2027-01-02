@@ -7,6 +7,58 @@ export interface LabLedState {
   currentMa: number | null;
 }
 
+export function resolveLabPsuCurrentA(result: SimulateResponsePayload): number | null {
+  const metricCurrent = (id: string): number => {
+    const metric = result.componentMetrics?.[id];
+    if (!metric || typeof metric !== 'object') return Number.NaN;
+    const currentA = metric.currentA ?? metric.current_a ?? metric.i_a;
+    const currentMa = metric.currentMa ?? metric.current_ma ?? metric.i_ma;
+    if (typeof currentA === 'number') return currentA;
+    return typeof currentMa === 'number' ? currentMa / 1000 : Number.NaN;
+  };
+  const sourceBranchCurrents = Object.entries(result.branchCurrents || {})
+    .filter(([id]) => id === 'PSU' || id.startsWith('PSU_'))
+    .map(([, current]) => current);
+  const candidateCurrents = [
+    ...sourceBranchCurrents,
+    result.wireTelemetry.LAB_W_PSU_DUT?.currentA,
+    result.wireTelemetry.LAB_W_PSU_LIMIT?.currentA,
+    result.nodeTelemetry['PSU.POS']?.currentA,
+    result.nodeTelemetry['PSU.NEG']?.currentA,
+    ...Object.entries(result.nodeTelemetry)
+      .filter(([node]) => node.startsWith('DUT.'))
+      .map(([, telemetry]) => telemetry.currentA),
+    result.dmm.mode === 'a' && result.dmm.value !== null
+      ? result.dmm.unit.trim().toLowerCase() === 'ma'
+        ? result.dmm.value / 1000
+        : result.dmm.unit.trim().toLowerCase() === 'µa' || result.dmm.unit.trim().toLowerCase() === 'ua'
+          ? result.dmm.value / 1e6
+          : result.dmm.value
+      : undefined,
+    metricCurrent('PSU'),
+    metricCurrent('DUT'),
+  ].filter((value): value is number =>
+    typeof value === 'number' && Number.isFinite(value),
+  );
+  return candidateCurrents.length > 0
+    ? Math.max(...candidateCurrents.map(Math.abs))
+    : null;
+}
+
+export function resolveLabDutOutputCurrentMa(
+  result: SimulateResponsePayload,
+  dut: LabDut,
+): number | null {
+  if (!/(?:lm)?(?:7805|317)\b/i.test(`${dut.id} ${dut.displayName}`)) return null;
+  for (const branchId of ['DUT__ROUT', 'DUT__OPEN', 'DUT__PASS', 'DUT__STUCK_LOW', 'DUT__UNGROUNDED']) {
+    const current = result.branchCurrents?.[branchId];
+    if (typeof current === 'number' && Number.isFinite(current)) {
+      return Math.abs(current) * 1000;
+    }
+  }
+  return null;
+}
+
 export function buildLabWireAppearanceSvg(
   properties: Record<string, unknown>,
   fault: LabFault,
@@ -68,6 +120,10 @@ export function resolveLabLedState(
     ? Math.abs(result.dmm.value) * (dmmUnit === 'a' ? 1000 : dmmUnit === 'µa' || dmmUnit === 'ua' ? 0.001 : 1)
     : null;
   const wireCandidates = ['LAB_W_LIMIT_DUT', 'LAB_W_PSU_DUT', 'LAB_W_DUT_RETURN', 'LAB_W_DUT_GND'];
+  const componentBranchCurrentMa = ['DUT', 'DUT__D_VF', 'DUT__DZ_VZ']
+    .map((branchId) => result?.branchCurrents?.[branchId])
+    .filter((current): current is number => typeof current === 'number' && Number.isFinite(current))
+    .reduce<number | null>((maximum, current) => Math.max(maximum ?? 0, Math.abs(current) * 1000), null);
   let wireCurrentMa: number | null = null;
   if (result?.wireTelemetry) {
     for (const wireId of wireCandidates) {
@@ -82,9 +138,16 @@ export function resolveLabLedState(
       }
     }
   }
-  const currentMa = typeof measuredCurrentMa === 'number' && Number.isFinite(measuredCurrentMa)
-    ? Math.abs(measuredCurrentMa)
-    : dmmCurrentMa ?? (Number.isFinite(reportedCurrent) ? Math.abs(reportedCurrent) : wireCurrentMa);
+  const currentCandidates = [
+    measuredCurrentMa,
+    dmmCurrentMa,
+    Number.isFinite(reportedCurrent) ? reportedCurrent : null,
+    componentBranchCurrentMa,
+    wireCurrentMa,
+  ].filter((current): current is number => typeof current === 'number' && Number.isFinite(current));
+  const currentMa = currentCandidates.length > 0
+    ? Math.max(...currentCandidates.map(Math.abs))
+    : null;
   const broken = fault === 'open' || fault === 'short' || Boolean(metric.broken || metric.blown || metric.shortCircuit);
   const on = !broken && (
     metric.on === true ||

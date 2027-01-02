@@ -33,6 +33,12 @@ function pad16(text: string): string {
   return clean.padEnd(16, ' ');
 }
 
+export function formatIcTesterStatusLine(partName: string, status: string): string {
+  const cleanStatus = status.slice(0, 6);
+  const nameLength = Math.max(1, 15 - cleanStatus.length);
+  return pad16(`${partName.slice(0, nameLength)} ${cleanStatus}`);
+}
+
 /**
  * Reusable handheld Digital IC Tester faceplate modeled directly after the
  * classic cream-housing TEXTOOL ZIF IC Tester with 16×2 yellow-green backlit LCD
@@ -179,7 +185,7 @@ export function HandheldIcTester({
         : catalogIcCount > 0
           ? dbSummary
           : outSummary || `VCC ${supplyVoltage.toFixed(1)}V ${dut.ports.length}P`;
-    return [pad16(`${shortPart.slice(0, 9)} ${statusWord}`), pad16(line2Text)];
+    return [formatIcTesterStatusLine(shortPart, statusWord), pad16(line2Text)];
   }, [
     powerOn,
     lcdNotice,

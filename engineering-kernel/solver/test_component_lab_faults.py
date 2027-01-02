@@ -90,6 +90,37 @@ class ComponentLabFaultTests(unittest.TestCase):
         self.assertIn("DUT.2", voltage["nodeAliases"])
         self.assertEqual(set(voltage["transient"]["channels"]), {"cro_CH1", "cro_CH2", "__dmm_pos", "__dmm_neg"})
 
+    def test_lab_short_and_led_current_reach_psu_source_branch(self):
+        def solve(definition_id, properties, pins, connections, voltage):
+            components = [
+                {"id": "DUT", "definitionId": definition_id, "properties": properties, "pins": [{"name": pin} for pin in pins]},
+                {"id": "PSU", "definitionId": "dc_voltage", "properties": {"voltage": voltage}, "pins": [{"name": "POS"}, {"name": "NEG"}]},
+                {"id": "GND", "definitionId": "ground", "properties": {}, "pins": [{"name": "GND"}]},
+            ]
+            wires = [
+                {"id": "LAB_W_PSU_DUT", "from": "PSU", "fromPin": "POS", "to": "DUT", "toPin": connections[0]},
+                {"id": "LAB_W_DUT_RETURN", "from": "DUT", "fromPin": connections[1], "to": "GND", "toPin": "GND"},
+                {"id": "LAB_W_PSU_GND", "from": "PSU", "fromPin": "NEG", "to": "GND", "toPin": "GND"},
+            ]
+            return run_solver({
+                "analysis": {"mode": "transient", "durationSec": 0.01, "sampleCount": 101, "probes": []},
+                "project": {"components": components, "wires": wires},
+            })
+
+        shorted = solve(
+            "resistor", {"resistance": 1000, "fault": "short"}, ["1", "2"], ["1", "2"], 5,
+        )
+        self.assertTrue(shorted["valid"], shorted)
+        self.assertGreater(abs(shorted["branches"]["PSU"]["i"]), 1.0)
+        self.assertGreater(abs(shorted["branches"]["DUT"]["i"]), 1.0)
+
+        led = solve(
+            "led", {"forwardVoltage": 2.0, "rOn": 15}, ["A", "K"], ["A", "K"], 5,
+        )
+        self.assertTrue(led["valid"], led)
+        self.assertGreater(abs(led["branches"]["PSU"]["i"]), 0.001)
+        self.assertGreater(abs(led["branches"]["DUT"]["i"]), 0.001)
+
     def test_custom_ic_lab_socket_resolves_declared_port_bindings(self):
         project = {
             "components": [

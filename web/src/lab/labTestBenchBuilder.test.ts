@@ -608,6 +608,16 @@ describe('buildLabTestBenchRequest', () => {
     });
     assert.ok(request.wires.some((wire) => wire.to === 'DUT' && wire.toPin === 'IN' && wire.from === 'PSU'));
     assert.ok(request.wires.some((wire) => wire.from === 'DUT' && wire.fromPin === 'GND' && wire.to === 'GND'));
+
+    const stuckLow = buildLabTestBenchRequest(regulator, {
+      ...settings,
+      fault: 'stuck_low',
+      redPin: 'OUT',
+      blackPin: 'GND',
+      supplyVoltage: 9,
+      seriesResistance: 0,
+    });
+    assert.equal(stuckLow.components[0].properties.fault, 'stuck_low');
   });
 
   it('injects a real 1kHz digital_clock source when PROBE COMP is enabled', () => {
