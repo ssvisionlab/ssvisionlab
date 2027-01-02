@@ -10,6 +10,28 @@ set -a && source .env && set +a
 go run ./cmd/server
 ```
 
+## Real-World Circuit Physics
+
+`POST /api/simulate` remains ideal by default. Opt into modeled tolerances, thermal effects, noise, and instrument loading with `include_real_world: true` and an optional `real_world_config` object:
+
+```json
+{
+  "include_real_world": true,
+  "real_world_config": {
+    "ambient_temp_c": 25,
+    "enable_tolerance": true,
+    "enable_thermal_drift": true,
+    "enable_noise": true,
+    "mains_freq_hz": 50,
+    "mains_hum_vrms": 0.015,
+    "bandwidth_hz": 1000000,
+    "seed": 123
+  }
+}
+```
+
+Noise is repeatable for a fixed seed; omit `seed` to derive stable per-component streams. Set `enable_noise` to `false` to disable stochastic effects while retaining enabled deterministic physical models. Real-world responses include `actualValues` and `noiseMetrics` for inspection.
+
 ## Database Setup (Supabase PostgreSQL)
 
 1. Run **all three required SQL migrations in exact order** in your Supabase SQL Editor before starting the server with `APP_ENV=production`:
