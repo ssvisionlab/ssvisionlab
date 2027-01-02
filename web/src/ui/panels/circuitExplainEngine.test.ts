@@ -73,3 +73,41 @@ test('recovers AC source voltage, branch current, and average power from backend
   assert.ok(Math.abs(snapshot.totalCurrentMa - 1.33) < 0.01);
   assert.ok(Math.abs(snapshot.totalPowerMw - 0.885) < 0.01);
 });
+
+test('keeps DC power consistent with the displayed source voltage and current', async () => {
+  const { buildLiveCircuitSnapshot } = await import('./circuitExplainEngine');
+  const workspace = {
+    componentManager: {
+      getAllComponents: () => [
+        {
+          id: 'v1',
+          name: 'V1',
+          definitionId: 'dc_voltage',
+          properties: { voltage: 9 },
+          pins: [{ id: 'POS', name: 'POS' }, { id: 'NEG', name: 'NEG' }],
+        },
+        {
+          id: 'r1',
+          name: 'R1',
+          definitionId: 'resistor',
+          properties: { resistance: '30k' },
+          pins: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+        },
+      ],
+    },
+    wireManager: { getWires: () => [] },
+  };
+  const snapshot = buildLiveCircuitSnapshot(workspace, {
+    valid: true,
+    mode: 'DC',
+    branches: {
+      V1: { current_n1_to_n2: -0.0003, power_w: -0.0018 },
+      R1: { current_n1_to_n2: 0.0003, power_w: 0.0018 },
+    },
+  } as any);
+
+  assert.ok(snapshot);
+  assert.equal(snapshot.totalCurrentMa, 0.3);
+  assert.ok(Math.abs(snapshot.totalPowerMw - 2.7) < 1e-9);
+  assert.match(buildExplainSummary(snapshot, 'student')[1].text, /9\.00V × 300 µA = 2\.7 mW/);
+});

@@ -19,7 +19,6 @@ import {
   Zap,
   Waves,
 } from 'lucide-react';
-import type { SolveValue } from '../../core/kernel/EngineeringAPI';
 import {
   computeCircuitDesignSignature,
   verifyCircuitDesign,
@@ -33,6 +32,7 @@ import type { ExplainLevel } from './circuitExplainEngine';
 import {
   closeDerivationSession,
   extractPrimaryMna,
+  formatSolveParameterValue,
   formatSceneEquation,
   getDerivationState,
   setDerivationExplainLevel,
@@ -107,26 +107,6 @@ export function useDerivationSession(workspace?: any): DerivationSessionState {
     return { ...snap, isOpen: false };
   }
   return snap;
-}
-
-function formatParamValue(val: SolveValue | undefined, unit: 'V' | 'A' | 'W'): string {
-  if (val === undefined || val === null) return '—';
-  if (typeof val !== 'number') {
-    return `${val.mag.toFixed(3)} ${unit} ∠${val.deg.toFixed(1)}°`;
-  }
-  if (!Number.isFinite(val)) return '—';
-  const ax = Math.abs(val);
-  if (unit === 'A') {
-    if (ax >= 1) return `${val.toFixed(3)} A`;
-    if (ax >= 1e-3) return `${(val * 1e3).toFixed(2)} mA`;
-    return `${(val * 1e6).toFixed(1)} µA`;
-  }
-  if (unit === 'W') {
-    if (ax >= 1) return `${val.toFixed(3)} W`;
-    if (ax >= 1e-3) return `${(val * 1e3).toFixed(2)} mW`;
-    return `${(val * 1e6).toFixed(1)} µW`;
-  }
-  return `${val.toFixed(3)} V`;
 }
 
 /**
@@ -891,7 +871,7 @@ export const DerivationParametersPanel: React.FC<{ workspace?: any }> = ({ works
               nodeEntries.map(([node, v]) => (
                 <div key={node} className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-mono">
                   <span className="text-slate-300 truncate">{node}</span>
-                  <span className="text-sky-300 font-semibold tabular-nums">{formatParamValue(v, 'V')}</span>
+                  <span className="text-sky-300 font-semibold tabular-nums">{formatSolveParameterValue(v, 'V')}</span>
                 </div>
               ))
             )}
@@ -914,15 +894,15 @@ export const DerivationParametersPanel: React.FC<{ workspace?: any }> = ({ works
                     <div className="flex items-center justify-between">
                       <span className="text-slate-200 font-semibold truncate">{id}</span>
                       <span className="text-emerald-300 tabular-nums">
-                        {formatParamValue(b.current_n1_to_n2, 'A')}
+                        {formatSolveParameterValue(b.current_n1_to_n2, 'A')}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[10px]">
                       <span className="text-slate-400">
-                        ΔV {formatParamValue(b.v_drop, 'V')}
+                        ΔV {formatSolveParameterValue(b.v_drop, 'V')}
                       </span>
                       <span className={overheated ? 'text-amber-300 font-bold tabular-nums' : 'text-slate-300 tabular-nums'}>
-                        P {formatParamValue(b.power_w, 'W')}
+                        P {formatSolveParameterValue(b.power_w, 'W')}
                       </span>
                     </div>
                   </div>

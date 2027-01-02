@@ -8,7 +8,7 @@ import { ComponentManager } from '../../electronics/component/ComponentManager';
 import { ComponentRenderer } from '../../core/services/render/ComponentRenderer';
 import { Workspace } from '../../editor/workspace/Workspace';
 import { ProjectSerializer } from '../../editor/workspace/ProjectSerializer';
-import { clearDmmReading } from './labInstrumentsStore';
+import { clearDmmReading, resetLabSimulation } from './labInstrumentsStore';
 import { Component } from '../../electronics/component/Component';
 
 // Shell UI Parts
@@ -225,6 +225,9 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
 
   // Simulation states
   const [isSimulating, setIsSimulatingState] = useState(false);
+  const [simulationStatus, setSimulationStatus] = useState<
+    'RUNNING' | 'PAUSED' | 'STEPPING' | 'RESETTING' | 'STOPPED'
+  >('STOPPED');
 
   const setIsSimulating = React.useCallback((simulating: boolean) => {
     const simEngine = SimulationEngine.getInstance();
@@ -301,6 +304,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
     });
     const unsubRestore = workspace.addEventListener('stateRestore' as any, (e: any) => {
       const reason = e?.details?.reason;
+      if (reason === 'reset') resetLabSimulation(workspace);
       if (
         reason === 'shortcut' ||
         reason === 'command' ||
@@ -326,6 +330,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
       const state = kernel.getState();
       const nextSimulating = state === 'RUNNING' || state === 'PAUSED' || state === 'STEPPING';
       setIsSimulatingState((prev) => (prev === nextSimulating ? prev : nextSimulating));
+      setSimulationStatus((prev) => (prev === state ? prev : state));
       if (shouldRender) {
         triggerUpdate();
       }
@@ -337,9 +342,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
     };
 
     const handleTickEvent = () => {
-      if (kernel.getState() === 'RUNNING') {
-        syncStateFromKernel(true);
-      }
+      syncStateFromKernel(true);
     };
 
     syncStateFromKernel(false);
@@ -540,7 +543,7 @@ export const Simulator: React.FC<SimulatorProps> = ({ onRequestExitToHub, exitGu
           workspace={workspace}
           cursorPosition={{ x: 0, y: 0 }}
           selectedComponentName={selectedComponent ? selectedComponent.name : null}
-          isSimulating={isSimulating}
+          simulationStatus={simulationStatus}
           projectName={projectName}
         />
       )}

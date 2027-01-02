@@ -128,6 +128,12 @@ class SequentialDevice:
         props = _props(component)
         current = iter_state if isinstance(iter_state, dict) else {}
         committed = committed_state if isinstance(committed_state, dict) else {}
+        if (
+            kind == "ne555_model"
+            and getattr(ctx, "mode", "dc") != "transient"
+            and component.get("trigger") == component.get("threshold")
+        ):
+            return current
         if not _powered(component, node_voltages):
             return current
         ground = _node_voltage(node_voltages, component.get("gnd_node", "0"))

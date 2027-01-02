@@ -44,3 +44,38 @@ describe('solveRealWorldCircuit transient capacitor current', () => {
     );
   });
 });
+
+describe('NE555 supply limits', () => {
+  it('keeps a 9V NE555 powered and trips only above its 16V maximum', () => {
+    const source = {
+      id: 'V1',
+      definitionId: 'dc_voltage',
+      properties: { voltage: 9 },
+      pins: [{ id: 'POS', name: 'POS' }, { id: 'NEG', name: 'NEG' }],
+    };
+    const timer = {
+      id: 'U1',
+      definitionId: 'ne555',
+      properties: {},
+      pins: [
+        { id: 'VCC', name: 'VCC' },
+        { id: 'GND', name: 'GND' },
+        { id: 'TRIG', name: 'TRIG', direction: 'in' },
+        { id: 'THRS', name: 'THRS', direction: 'in' },
+      ],
+    };
+    const wires = [
+      { id: 'W1', from: 'V1', fromPin: 'POS', to: 'U1', toPin: 'VCC' },
+      { id: 'W2', from: 'V1', fromPin: 'NEG', to: 'U1', toPin: 'GND' },
+    ];
+
+    const nineVolt = solveRealWorldCircuit([source, timer], wires, { mutateComponents: false });
+    assert.equal(nineVolt.componentMetrics.U1.broken, false);
+    assert.equal(nineVolt.activeFaults.some((fault) => fault.componentId === 'U1' && fault.code === 'OV'), false);
+
+    source.properties.voltage = 17;
+    const overvoltage = solveRealWorldCircuit([source, timer], wires, { mutateComponents: false });
+    assert.equal(overvoltage.componentMetrics.U1.faultCode, 'OV');
+    assert.equal(overvoltage.activeFaults.some((fault) => fault.componentId === 'U1' && fault.code === 'OV'), true);
+  });
+});

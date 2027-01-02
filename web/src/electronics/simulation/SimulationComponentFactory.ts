@@ -6,6 +6,7 @@ import { SwitchSimulationComponent } from './components/SwitchSimulationComponen
 import { LedSimulationComponent } from './components/LedSimulationComponent';
 import { ResistorSimulationComponent } from './components/ResistorSimulationComponent';
 import { GroundSimulationComponent } from './components/GroundSimulationComponent';
+import { LogicToggleSimulationComponent } from './components/LogicToggleSimulationComponent';
 import { NotGateSimulationComponent } from './components/NotGateSimulationComponent';
 import { BufferGateSimulationComponent } from './components/BufferGateSimulationComponent';
 import { AndGateSimulationComponent } from './components/AndGateSimulationComponent';
@@ -103,6 +104,7 @@ export class SimulationComponentFactory {
     ['led', (comp) => new LedSimulationComponent(comp)],
     ['resistor', (comp) => new ResistorSimulationComponent(comp)],
     ['ground', (comp) => new GroundSimulationComponent(comp)],
+    ['logic_toggle', (comp) => new LogicToggleSimulationComponent(comp)],
     ['not_gate', (comp) => new NotGateSimulationComponent(comp)],
     ['buffer_gate', (comp) => new BufferGateSimulationComponent(comp)],
     ['and_gate', (comp) => new AndGateSimulationComponent(comp)],

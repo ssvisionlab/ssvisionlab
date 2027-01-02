@@ -2,10 +2,28 @@ import unittest
 
 from engine.nonlinear import solve_mna
 from engine.transient import solve_transient
-from parser import parse_project_json
+from parser import expand_primitives, parse_project_json
 
 
 class SequentialDeviceTests(unittest.TestCase):
+    def test_logic_toggle_drives_each_state_and_supplies_implicit_ground(self):
+        for logic_state, expected_voltage in ((0, 0.0), (1, 5.0)):
+            parsed, _ = parse_project_json({
+                "components": [{
+                    "id": "U1",
+                    "definitionId": "logic_toggle",
+                    "properties": {"logicState": logic_state},
+                    "pins": [{"id": "OUT", "name": "OUT"}],
+                }],
+                "wires": [],
+            })
+            expanded = expand_primitives(parsed)[0]
+            self.assertEqual(expanded[0]["n2"], "0")
+            self.assertEqual(expanded[0]["value"], expected_voltage)
+            result = solve_mna(expanded)
+            self.assertTrue(result["valid"], result)
+            self.assertAlmostEqual(result["nodeVoltages"]["N001"], expected_voltage, places=6)
+
     def test_project_parser_maps_both_74hc74_flip_flops_and_ne555(self):
         flip_flop_pins = [
             "CLR_n", "D", "CLK", "PRE_n", "Q", "Q_n", "GND",
@@ -119,6 +137,36 @@ class SequentialDeviceTests(unittest.TestCase):
         discharge = transient["channels"]["DISCH"]["voltages"]
         self.assertGreater(max(discharge), 3.0)
         self.assertLess(min(discharge), 1.0)
+
+    def test_9v_ne555_astable_dc_setup_and_transient_solve(self):
+        components = [
+            {"id": "VCC", "type": "V", "n1": "VCC", "n2": "0", "value": 9.0},
+            {"id": "RESET", "type": "V", "n1": "RESET", "n2": "0", "value": 9.0},
+            {"id": "R1", "type": "R", "n1": "VCC", "n2": "DISCH", "value": 10000.0},
+            {"id": "R2", "type": "R", "n1": "DISCH", "n2": "CAP", "value": 10000.0},
+            {"id": "C1", "type": "C", "n1": "CAP", "n2": "0", "value": 100e-9},
+            {
+                "id": "T1", "type": "ne555_model", "trigger": "CAP", "threshold": "CAP",
+                "out": "OUT", "reset": "RESET", "discharge": "DISCH",
+                "vcc_node": "VCC", "gnd_node": "0", "n1": "CAP", "n2": "CAP",
+            },
+            {"id": "ROUT", "type": "R", "n1": "OUT", "n2": "0", "value": 10000.0},
+        ]
+
+        operating_point = solve_mna(components)
+        self.assertTrue(operating_point["valid"], operating_point)
+
+        transient = solve_transient(
+            components,
+            {},
+            duration_sec=0.02,
+            sample_count=1001,
+            probes=[{"id": "OUT", "nodeId": "OUT"}, {"id": "CAP", "nodeId": "CAP"}],
+        )
+        self.assertEqual(transient["failedSteps"], [])
+        self.assertGreater(max(transient["channels"]["OUT"]["voltages"]), 7.0)
+        self.assertLess(min(transient["channels"]["OUT"]["voltages"]), 0.2)
+        self.assertAlmostEqual(transient["channels"]["OUT"]["metrics"]["freqHz"], 480.0, delta=40.0)
 
     def test_unimplemented_sequential_ic_still_warns_explicitly(self):
         _, warnings = parse_project_json({

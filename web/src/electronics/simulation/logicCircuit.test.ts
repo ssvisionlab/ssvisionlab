@@ -1,8 +1,39 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCanvasLogicProblem } from './logicCircuit';
+import { Component } from '../component/Component';
+import { SignalState } from './SignalState';
+import { SimulationComponentFactory } from './SimulationComponentFactory';
+import { LogicToggleSimulationComponent } from './components/LogicToggleSimulationComponent';
+import { SimulationContext } from './SimulationContext';
 
 describe('buildCanvasLogicProblem', () => {
+  it('registers Logic Input toggles as live HIGH/LOW net drivers', () => {
+    const component = {
+      id: 'U1',
+      definitionId: 'logic_toggle',
+      properties: { logicState: 1 },
+      pins: [{ name: 'OUT', definition: { id: 'out', electricalType: 'output' } }],
+    } as unknown as Component;
+    const drivers: Array<{ componentId: string; pinName: string; state: SignalState }> = [];
+    const context = {
+      netManager: { getPinNet: () => ({ id: 'net-u1-out' }) },
+      netStateManager: { addDriver: (_netId: string, driver: typeof drivers[number]) => drivers.push(driver) },
+    } as unknown as SimulationContext;
+
+    const simulationComponent = SimulationComponentFactory.create(component);
+    assert.ok(simulationComponent instanceof LogicToggleSimulationComponent);
+
+    simulationComponent.evaluate(context);
+    simulationComponent.commit(context);
+    assert.equal(drivers.at(-1)?.state, SignalState.HIGH);
+
+    component.properties.logicState = 0;
+    simulationComponent.evaluate(context);
+    simulationComponent.commit(context);
+    assert.equal(drivers.at(-1)?.state, SignalState.LOW);
+  });
+
   it('maps wired gate outputs to downstream gates and leaves open inputs as truth-table inputs', () => {
     const components = [
       {

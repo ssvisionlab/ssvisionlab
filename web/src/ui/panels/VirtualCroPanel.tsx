@@ -14,6 +14,7 @@ import {
   updateCroSettings,
   useLabInstruments,
 } from './labInstrumentsStore';
+import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
 import { OwonSmartDsCro } from './OwonSmartDsCro';
 import { LogicAnalyzerFaceplate } from './LogicAnalyzerFaceplate';
 
@@ -42,6 +43,19 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
   const traces = response?.croTraces || [];
   const logicTracks = response?.logicTracks || [];
   const dtSec = response?.dtSec || (lab.cro.timePerDivSec * 10) / 239;
+  const components = workspace?.componentManager?.getAllComponents?.() || [];
+  const componentLabels = buildComponentLabelMap(components);
+  const croNodeOptions = components.flatMap((component: any) =>
+    (component.pins || []).flatMap((pin: any) => {
+      const pinName = String(pin.name || pin.id || '').trim();
+      if (!pinName) return [];
+      const reference = componentLabels.get(component.id)?.reference || component.name || component.id;
+      return [{
+        value: `${component.id}.${pinName}`,
+        label: `${reference}.${pinName}`,
+      }];
+    })
+  );
 
   // Trigger initial capture or refresh when timebase changes while running
   useEffect(() => {
@@ -85,6 +99,32 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
 
   return (
     <div ref={containerRef} className="flex-1 min-h-0 min-w-0 flex flex-col bg-[#080d18] p-1.5 overflow-auto">
+      <div className="flex items-center gap-2 px-1 pb-1 shrink-0">
+        {(['CH1', 'CH2'] as const).map((channel) => (
+          <label key={channel} className="flex min-w-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-wide text-slate-400">
+            {channel}
+            <select
+              aria-label={`${channel} source`}
+              value={lab.cro.nodeAssignments[channel] || ''}
+              onChange={(event) => {
+                updateCroSettings({
+                  nodeAssignments: {
+                    ...lab.cro.nodeAssignments,
+                    [channel]: event.target.value || undefined,
+                  },
+                });
+                void runLabSimulationRequest(workspace);
+              }}
+              className="min-w-0 max-w-[180px] rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[10px] normal-case text-slate-200"
+            >
+              <option value="">Auto select</option>
+              {croNodeOptions.map((option: { value: string; label: string }) => (
+                <option key={`${channel}-${option.value}`} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </div>
       <OwonSmartDsCro
         compact
         traces={traces}

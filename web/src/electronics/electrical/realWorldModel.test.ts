@@ -66,6 +66,15 @@ describe('bench source output controls', () => {
   });
 });
 
+describe('timer supply ratings', () => {
+  it('uses the NE555 operating supply range instead of generic 5V logic limits', () => {
+    const spec = getRealWorldSpec({ definitionId: 'ne555' });
+    assert.equal(spec.family, 'digital');
+    assert.equal(spec.vccMinV, 4.5);
+    assert.equal(spec.vccMaxV, 16);
+  });
+});
+
 describe('resistor series expansion', () => {
   it('normalizes generated values without floating-point artifacts', () => {
     const values = StandardsManager.getInstance().getExpandedDecadicValues('E12');

@@ -39,12 +39,15 @@ export interface FunctionGeneratorConfig {
   dutyCyclePct: number;
 }
 
-function formatNodeDisplayLabel(nodeKey: string, components: readonly any[]): string {
+export function formatNodeDisplayLabel(nodeKey: string, components: readonly any[]): string {
   const dotIndex = nodeKey.lastIndexOf('.');
-  if (dotIndex < 1) return nodeKey;
+  const labelMap = buildComponentLabelMap(components);
+  if (dotIndex < 1) {
+    return labelMap.get(nodeKey)?.reference || nodeKey;
+  }
   const componentId = nodeKey.slice(0, dotIndex);
   const pinName = nodeKey.slice(dotIndex + 1);
-  const reference = buildComponentLabelMap(components).get(componentId)?.reference || componentId;
+  const reference = labelMap.get(componentId)?.reference || componentId;
   return `${reference}.${pinName}`;
 }
 

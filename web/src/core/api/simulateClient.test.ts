@@ -9,6 +9,7 @@ import {
   findCroTriggerStartIndex,
   formatDmmDisplay,
   formatLogicChannelLabel,
+  formatNodeDisplayLabel,
   normalizeBackendResponse,
   normalizeFunctionGeneratorConfig,
   serializeCircuitForSimulate,
@@ -119,6 +120,18 @@ test('DMM continuity beep and diagnostic severity classification', () => {
 test('logic analyzer channel labels never wrap a channel label twice', () => {
   assert.equal(formatLogicChannelLabel('CH1', 'AND'), 'CH1 (AND)');
   assert.equal(formatLogicChannelLabel('CH1', 'CH1 (AND)'), 'CH1 (AND)');
+});
+
+test('CRO labels resolve a raw source component ID to its reference designator', () => {
+  assert.equal(
+    formatNodeDisplayLabel('digital_clock_123', [{
+      id: 'digital_clock_123',
+      name: 'U5',
+      definitionId: 'digital_clock',
+      pins: [],
+    }]),
+    'U1'
+  );
 });
 
 test('adapts instrument payloads to the backend transient solver contract', () => {

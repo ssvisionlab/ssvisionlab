@@ -148,6 +148,12 @@ export function resetLabSimulation(workspace?: any): void {
     simTick: state.simTick + 1,
     probeMode: false,
     croPickTarget: null,
+    cro: {
+      ...state.cro,
+      nodeAssignments: {},
+      runMode: 'stop',
+      singleArmed: false,
+    },
     dmm: {
       ...state.dmm,
       redNode: null,

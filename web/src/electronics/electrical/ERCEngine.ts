@@ -98,6 +98,14 @@ export class ERCEngine {
               } else {
                 // Connected to a net, but check if there are any driving sources on this net
                 let hasDriver = false;
+                let hasTimerRcPath = false;
+                const timerId = String(component.definitionId || '').toLowerCase();
+                const timerPin = String(pin.name || '').trim().toUpperCase();
+                const isTimerThresholdInput =
+                  timerId.includes('555') &&
+                  ['TRIG', 'THRS', 'THRESH', 'THRESHOLD'].includes(timerPin);
+                let hasResistor = false;
+                let hasCapacitor = false;
                 for (const otherPinKey of Array.from(associatedNet.connectedPins)) {
                   const resolved = resolvePinKey(otherPinKey, components);
                   if (resolved) {
@@ -116,10 +124,15 @@ export class ERCEngine {
                       hasDriver = true;
                       break;
                     }
+                    if (isTimerThresholdInput) {
+                      hasResistor ||= sourceId.includes('resistor');
+                      hasCapacitor ||= sourceId.includes('capacitor');
+                    }
                   }
                 }
+                hasTimerRcPath = isTimerThresholdInput && hasResistor && hasCapacitor;
 
-                if (!hasDriver) {
+                if (!hasDriver && !hasTimerRcPath) {
                   violations.push({
                     id: `erc_${violationCounter++}`,
                     ruleId: 'floating_pin',

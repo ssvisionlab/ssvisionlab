@@ -290,9 +290,7 @@ export function buildLiveCircuitSnapshot(
       ? backendResistorPowerMw > 0.0001
         ? backendResistorPowerMw
         : 0.5 * sourceVoltageV * totalCurrentMa
-      : liveSolve.totalPowerMw > 0.001
-        ? liveSolve.totalPowerMw
-        : sourceVoltageV * totalCurrentMa;
+      : sourceVoltageV * totalCurrentMa;
 
   return {
     sourceVoltageV,

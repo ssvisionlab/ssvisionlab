@@ -60,6 +60,30 @@ export function extractPrimaryMna(res: SolveCircuitResponse | null | undefined):
   return null;
 }
 
+export function formatSolveParameterValue(
+  val: SolveValue | undefined,
+  unit: 'V' | 'A' | 'W'
+): string {
+  if (val === undefined || val === null) return '—';
+  const magnitude = typeof val === 'number' ? val : val.mag;
+  if (!Number.isFinite(magnitude)) return '—';
+  const abs = Math.abs(magnitude);
+  const formatted = unit === 'A'
+    ? abs >= 1
+      ? `${magnitude.toFixed(4)} A`
+      : abs >= 1e-3
+        ? `${(magnitude * 1e3).toFixed(3)} mA`
+        : `${(magnitude * 1e6).toFixed(2)} µA`
+    : unit === 'W'
+      ? abs >= 1
+        ? `${magnitude.toFixed(4)} W`
+        : abs >= 1e-3
+          ? `${(magnitude * 1e3).toFixed(3)} mW`
+          : `${(magnitude * 1e6).toFixed(2)} µW`
+      : `${magnitude.toFixed(3)} V`;
+  return typeof val === 'number' ? formatted : `${formatted} ∠${val.deg.toFixed(1)}°`;
+}
+
 export function resolveHighlightedComponentIdSet(
   workspace: any,
   rawTokens: readonly string[] | undefined | null

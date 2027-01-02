@@ -511,6 +511,15 @@ export function getRealWorldSpec(comp: any): RealWorldComponentSpec {
   const defId = (comp?.definitionId || '').toLowerCase();
   const props = comp?.properties || {};
 
+  if (defId.includes('555')) {
+    return {
+      family: 'digital',
+      vccMaxV: 16,
+      vccMinV: 4.5,
+      maxCurrentA: 0.04,
+    };
+  }
+
   if (defId === 'battery') {
     const chemistry = String(getProp(props, 'chemistry') || 'Alkaline');
     const voltage = parseElectricalValue(getProp(props, 'voltage', 'voltage_value'), 9);

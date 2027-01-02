@@ -5,7 +5,7 @@ interface StatusBarProps {
   readonly workspace: Workspace;
   readonly cursorPosition: { readonly x: number; readonly y: number };
   readonly selectedComponentName: string | null;
-  readonly isSimulating: boolean;
+  readonly simulationStatus: 'RUNNING' | 'PAUSED' | 'STEPPING' | 'RESETTING' | 'STOPPED';
   readonly projectName: string;
 }
 
@@ -13,18 +13,36 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   workspace,
   cursorPosition,
   selectedComponentName,
-  isSimulating,
+  simulationStatus,
   projectName
 }) => {
   const zoomPercent = Math.round(workspace.camera.zoom * 100);
   const activeTool = (workspace as any).currentTool || 'SELECT';
   const selectionCount = workspace.selection.selectedComponentIds.length;
+  const simulationColor = simulationStatus === 'RUNNING'
+    ? 'text-emerald-500'
+    : simulationStatus === 'PAUSED'
+      ? 'text-amber-400'
+      : simulationStatus === 'STEPPING'
+        ? 'text-cyan-400'
+        : simulationStatus === 'RESETTING'
+          ? 'text-sky-400'
+        : 'text-slate-500';
+  const simulationDotColor = simulationStatus === 'RUNNING'
+    ? 'bg-emerald-500'
+    : simulationStatus === 'PAUSED'
+      ? 'bg-amber-400'
+      : simulationStatus === 'STEPPING'
+        ? 'bg-cyan-400'
+        : simulationStatus === 'RESETTING'
+          ? 'bg-sky-400'
+        : 'bg-slate-500';
 
   return (
     <div className="hidden md:flex h-6 bg-[#0f1319] border-t border-[#1e293b] items-center justify-between px-4 text-[10px] text-[#64748b] select-none font-mono overflow-hidden">
       {/* Left Area: Project & Component Context */}
       <div className="flex items-center space-x-2 min-w-0">
-        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isSimulating ? 'bg-emerald-500' : 'bg-slate-500'}`} />
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${simulationDotColor}`} />
         <span className="text-slate-400 font-bold max-w-[110px] sm:max-w-[150px] truncate" title={projectName}>
           {projectName}
         </span>
@@ -91,8 +109,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
         <div className="flex items-center space-x-1">
           <span className="text-[#334155]">SIM:</span>
-          <span className={isSimulating ? 'text-emerald-500 font-semibold' : 'text-slate-500'}>
-            {isSimulating ? 'RUNNING' : 'IDLE'}
+          <span className={`${simulationColor} font-semibold`}>
+            {simulationStatus}
           </span>
         </div>
 

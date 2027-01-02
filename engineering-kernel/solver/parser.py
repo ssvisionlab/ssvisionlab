@@ -1226,13 +1226,19 @@ def expand_primitives(components, blown_fuses=None):
             props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
             spec = {
                 "kind": "logic_toggle",
-                "state": int(c.get("state", props.get("state", 0))),
+                "state": int(c.get("state", props.get("logicState", props.get("state", 0)))),
                 "v_high": _float_val(c, "v_high", "vHigh", default=5.0),
                 "v_low": _float_val(c, "v_low", "vLow", default=0.0),
             }
             waveform_sources[cid] = spec
             v0 = eval_waveform(spec, 0.0)
-            mna_comps.append({"id": cid, "type": "V", "n1": n1, "n2": n2, "value": v0})
+            mna_comps.append({
+                "id": cid,
+                "type": "V",
+                "n1": n1,
+                "n2": "0",
+                "value": v0,
+            })
         elif raw_type == "function_generator":
             props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
             spec = {

@@ -5,6 +5,39 @@ import { ERCEngine } from './ERCEngine';
 import { Net } from './Net';
 
 describe('circuitVerification', () => {
+  it('does not flag 555 trigger and threshold nets with an RC timing path as floating', () => {
+    const timer = {
+      id: 'U1',
+      definitionId: 'ne555',
+      pins: [
+        { id: 'TRIG', name: 'TRIG', direction: 'in' },
+        { id: 'THRS', name: 'THRS', direction: 'in' },
+      ],
+    };
+    const resistor = {
+      id: 'R1',
+      definitionId: 'resistor',
+      pins: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+    };
+    const capacitor = {
+      id: 'C1',
+      definitionId: 'capacitor',
+      pins: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+    };
+    const timingNet = new Net('timing');
+    ['U1_TRIG', 'U1_THRS', 'R1_2', 'C1_1'].forEach((pinKey) => timingNet.addPin(pinKey));
+
+    const violations = new ERCEngine().run([timingNet], [timer, resistor, capacitor]);
+    assert.equal(
+      violations.filter((violation) =>
+        violation.ruleId === 'floating_pin' &&
+        violation.componentId === 'U1' &&
+        ['TRIG', 'THRS'].includes(violation.pinName || '')
+      ).length,
+      0
+    );
+  });
+
   it('fails verification when circuit has no parts or no wires', () => {
     const empty = verifyCircuitDesign([], []);
     assert.equal(empty.passed, false);
