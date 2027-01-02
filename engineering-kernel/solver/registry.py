@@ -47,6 +47,8 @@ _DEVICE_MODEL_ALLOWLIST = {
     "zener_model": ("devices.diode", "DiodeDevice"),
     "opamp_model": ("devices.opamp", "OpAmpDevice"),
     "comparator_model": ("devices.opamp", "OpAmpDevice"),
+    "lm7805_model": ("devices.regulator", "RegulatorDevice"),
+    "lm317_model": ("devices.regulator", "RegulatorDevice"),
     "bjt_npn_model": ("devices.bjt", "BjtDevice"),
     "bjt_pnp_model": ("devices.bjt", "BjtDevice"),
     "mosfet_n_model": ("devices.mosfet", "MosfetDevice"),

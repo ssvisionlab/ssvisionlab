@@ -25,6 +25,85 @@ def solve_netlist(components):
 
 
 class BehavioralDeviceModelTests(unittest.TestCase):
+    def test_linear_regulator_regulates_with_dropout_quiescent_current_and_current_limit(self):
+        components = [
+            {"id": "VIN", "type": "V", "n1": "IN", "n2": "0", "value": 12.0},
+            {
+                "id": "U1", "type": "lm7805_model", "in_node": "IN",
+                "gnd_node": "0", "out": "OUT", "n1": "IN", "n2": "OUT",
+            },
+            {"id": "RL", "type": "R", "n1": "OUT", "n2": "0", "value": 1000.0},
+        ]
+        regulated = solve_netlist(components)
+        self.assertTrue(regulated["valid"], regulated)
+        self.assertAlmostEqual(regulated["nodeVoltages"]["OUT"], 5.0, delta=0.01)
+        self.assertAlmostEqual(regulated["branches"]["U1__IQ"]["i"], 0.005, delta=1e-6)
+        self.assertTrue(regulated["behavioralModelsConverged"])
+
+        components[0]["value"] = 6.0
+        dropout = solve_netlist(components)
+        self.assertTrue(dropout["valid"], dropout)
+        self.assertAlmostEqual(dropout["nodeVoltages"]["OUT"], 4.0, delta=0.02)
+
+        components[0]["value"] = 12.0
+        components[2]["value"] = 1.0
+        limited = solve_netlist(components)
+        self.assertTrue(limited["valid"], limited)
+        self.assertLessEqual(limited["branches"]["U1__ROUT"]["i"], 1.50001)
+        self.assertGreater(limited["branches"]["U1__ROUT"]["i"], 1.49)
+
+    def test_lm317_uses_adjustment_ratio_and_regulator_fault_modes(self):
+        base = [
+            {"id": "VIN", "type": "V", "n1": "IN", "n2": "0", "value": 12.0},
+            {
+                "id": "U1", "type": "lm317_model", "in_node": "IN",
+                "gnd_node": "0", "out": "OUT", "n1": "IN", "n2": "OUT",
+                "properties": {"r1": 240.0, "r2": 720.0},
+            },
+            {"id": "RL", "type": "R", "n1": "OUT", "n2": "0", "value": 1000.0},
+        ]
+        adjusted = solve_netlist(base)
+        self.assertTrue(adjusted["valid"], adjusted)
+        self.assertAlmostEqual(adjusted["nodeVoltages"]["OUT"], 5.036, delta=0.02)
+
+        expected = {
+            "open": 0.0,
+            "short": 12.0,
+            "no_regulation": 12.0,
+            "missing_ground": 0.0,
+        }
+        for fault, voltage in expected.items():
+            with self.subTest(fault=fault):
+                components = [dict(component) for component in base]
+                components[1]["type"] = "lm7805_model"
+                components[1]["properties"] = {"fault": fault}
+                result = solve_netlist(components)
+                self.assertTrue(result["valid"], result)
+                self.assertAlmostEqual(result["nodeVoltages"]["OUT"], voltage, delta=0.1)
+
+    def test_project_catalog_regulator_is_routed_to_behavioral_model_without_skip_warning(self):
+        response = run_solver({
+            "analysis": "mna",
+            "project": {
+                "components": [
+                    {"id": "VIN", "definitionId": "dc_voltage", "properties": {"voltage": 12}, "pins": [{"name": "+"}, {"name": "-"}]},
+                    {"id": "U1", "definitionId": "lm7805", "pins": [{"name": "IN"}, {"name": "GND"}, {"name": "OUT"}]},
+                    {"id": "RL", "definitionId": "resistor", "properties": {"resistance": 1000}, "pins": [{"name": "1"}, {"name": "2"}]},
+                    {"id": "GND", "definitionId": "ground", "pins": [{"name": "GND"}]},
+                ],
+                "wires": [
+                    {"id": "w1", "from": "VIN", "fromPin": "+", "to": "U1", "toPin": "IN"},
+                    {"id": "w2", "from": "VIN", "fromPin": "-", "to": "GND", "toPin": "GND"},
+                    {"id": "w3", "from": "U1", "fromPin": "GND", "to": "GND", "toPin": "GND"},
+                    {"id": "w4", "from": "U1", "fromPin": "OUT", "to": "RL", "toPin": "1"},
+                    {"id": "w5", "from": "RL", "fromPin": "2", "to": "GND", "toPin": "GND"},
+                ],
+            },
+        })
+        self.assertTrue(response["valid"], response)
+        self.assertAlmostEqual(response["nodeVoltages"][response["nodeAliases"]["U1.OUT"]], 5.0, delta=0.02)
+        self.assertFalse(any("Skipped 'lm7805'" in warning for warning in response.get("warnings", [])))
+
     def test_opamp_clips_to_supply_and_loaded_output_droops(self):
         response = solve_netlist([
             {"id": "VP", "type": "V", "n1": "VP", "n2": "0", "value": 5.0},

@@ -767,6 +767,25 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
                 "vcc_node": vcc, "vee_node": vee, "properties": comparator_props,
                 "n1": in_pos, "n2": in_neg, "value": 0.0,
             })
+        elif did in ("lm7805", "lm317"):
+            input_node = optional_pin_net(c, ("IN", "INPUT", "VIN", "1"))
+            ground_node = optional_pin_net(c, ("GND", "GROUND", "COM", "ADJ_GND", "2"))
+            output_node = optional_pin_net(c, ("OUT", "OUTPUT", "VOUT", "3"))
+            if not input_node or not ground_node or not output_node:
+                warnings.append(f"Skipped '{did}' ({cid}): regulator model requires IN, GND/ADJ, and OUT terminals.")
+                continue
+            model_type = "lm317_model" if did == "lm317" else "lm7805_model"
+            mna_comps.append({
+                "id": str(c["id"]),
+                "type": model_type,
+                "in_node": input_node,
+                "gnd_node": ground_node,
+                "out": output_node,
+                "n1": input_node,
+                "n2": output_node,
+                "properties": props,
+                "value": 0.0,
+            })
         elif did in ("and", "nand", "or", "nor", "xor", "xnor", "not", "buffer", "tri_state_buffer"):
             output = optional_pin_net(c, ("Y", "OUT", "OUTPUT", "Q"))
             excluded = {"VCC", "VDD", "VSS", "GND", "GROUND", "VEE", "OE", "EN", "ENABLE", "Y", "OUT", "OUTPUT", "Q"}
@@ -913,7 +932,23 @@ def expand_primitives(components, blown_fuses=None):
         val = _float_val(c, "value", "resistance", "capacitance", "inductance", "voltage", "current", default=0.0)
         p_rating = _float_val(c, "powerRatingW", "power_rating_w", "maxPowerW", default=0.25)
 
-        if raw_type in ("r", "resistor"):
+        if raw_type in ("lm7805", "lm7805_model", "lm317", "lm317_model"):
+            model_type = "lm317_model" if raw_type.startswith("lm317") else "lm7805_model"
+            input_node = _norm_node(c.get("in_node", c.get("vin", n1)))
+            ground_node = _norm_node(c.get("gnd_node", c.get("ground", "0")))
+            output_node = _norm_node(c.get("out", c.get("vout", n2)))
+            mna_comps.append({
+                "id": cid,
+                "type": model_type,
+                "in_node": input_node,
+                "gnd_node": ground_node,
+                "out": output_node,
+                "n1": input_node,
+                "n2": output_node,
+                "properties": _props(c),
+                "value": 0.0,
+            })
+        elif raw_type in ("r", "resistor"):
             r = max(1e-6, val if val > 0 else 1000.0)
             fault = _fault(c)
             if fault == "drifted":
