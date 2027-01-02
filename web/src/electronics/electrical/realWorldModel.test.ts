@@ -27,6 +27,7 @@ import {
   isInteractiveControlDefinitionId,
   isSwitchClosed,
   isSwitchDefinitionId,
+  getRealWorldSpec,
   normalizeDutyCyclePercent,
   toggleInteractiveComponent,
 } from './realWorldSpecs';
@@ -43,6 +44,27 @@ import {
   resolveSevenSegmentStates,
 } from '../../core/services/render/physicalComponentSvg';
 import { StandardsManager } from '../../core/standards/StandardsManager';
+
+describe('bench source output controls', () => {
+  it('turns off the DC source and function-generator output without changing their source family', () => {
+    const dc = getRealWorldSpec({
+      definitionId: 'dc_voltage',
+      properties: { voltage: 5, outputEnabled: false },
+    });
+    assert.equal(dc.family, 'source_dc');
+    assert.equal(dc.nominalVoltageV, 0);
+    assert.ok((dc.internalResistanceOhm ?? 0) > 1e8);
+
+    const generator = getRealWorldSpec({
+      definitionId: 'function_generator',
+      properties: { amplitudeVpp: 5, dcOffsetV: 1, outputEnabled: false },
+    });
+    assert.equal(generator.family, 'source_ac');
+    assert.equal(generator.amplitudeV, 0);
+    assert.equal(generator.dcOffsetV, 0);
+    assert.ok((generator.internalResistanceOhm ?? 0) > 1e8);
+  });
+});
 
 describe('resistor series expansion', () => {
   it('normalizes generated values without floating-point artifacts', () => {

@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { computeCircuitDesignSignature, verifyCircuitDesign } from './circuitVerification';
+import { ERCEngine } from './ERCEngine';
+import { Net } from './Net';
 
 describe('circuitVerification', () => {
   it('fails verification when circuit has no parts or no wires', () => {
@@ -141,6 +143,85 @@ describe('circuitVerification', () => {
       ]
     );
     assert.equal(result.violations.some((violation) => violation.ruleId === 'open_circuit_loop'), false);
+  });
+
+  it('does not treat a source driving logic inputs as an analog open-loop failure', () => {
+    const source = (id: string) => ({
+      id,
+      definitionId: 'dc_voltage',
+      pins: [
+        { id: 'pos', name: 'POS', electricalType: 'power' },
+        { id: 'neg', name: 'NEG', electricalType: 'ground' },
+      ],
+      properties: { voltage: 5 },
+    });
+    const gate = {
+      id: 'g1',
+      definitionId: 'and_gate',
+      pins: [
+        { id: 'a', name: 'A', electricalType: 'input' },
+        { id: 'b', name: 'B', electricalType: 'input' },
+        { id: 'y', name: 'Y', electricalType: 'output' },
+      ],
+    };
+    const ground = {
+      id: 'gnd1',
+      definitionId: 'ground',
+      pins: [{ id: 'gnd', name: 'GND', electricalType: 'ground' }],
+    };
+    const result = verifyCircuitDesign(
+      [source('v1'), source('v2'), gate, ground],
+      [
+        { id: 'w1', from: 'v1', fromPin: 'POS', to: 'g1', toPin: 'A' },
+        { id: 'w2', from: 'v2', fromPin: 'POS', to: 'g1', toPin: 'B' },
+        { id: 'w3', from: 'v1', fromPin: 'NEG', to: 'gnd1', toPin: 'GND' },
+        { id: 'w4', from: 'v2', fromPin: 'NEG', to: 'gnd1', toPin: 'GND' },
+      ]
+    );
+
+    assert.equal(result.violations.some((violation) => violation.ruleId === 'open_circuit_loop'), false);
+  });
+
+  it('resolves underscored component IDs in ERC nets and reports reference pins', () => {
+    const componentId = 'xor_gate_1798886130775';
+    const gate = {
+      id: componentId,
+      definitionId: 'xor_gate',
+      properties: { reference: 'G1' },
+      pins: [{ id: 'B', name: 'B', electricalType: 'input' }],
+    };
+    const net = new Net('net_isolated');
+    net.addPin(`${componentId}_B`);
+
+    const violations = new ERCEngine().run([net], [gate]);
+    const isolated = violations.find((violation) => violation.ruleId === 'isolated_net');
+
+    assert.ok(isolated);
+    assert.match(isolated.description, /G1\.B/);
+    assert.doesNotMatch(isolated.description, /xor_gate_1798886130775/);
+  });
+
+  it('recognizes a connected voltage source as a driver for a digital input', () => {
+    const source = {
+      id: 'V1',
+      definitionId: 'dc_voltage',
+      pins: [{ id: 'POS', name: 'POS', electricalType: 'power' }],
+    };
+    const gate = {
+      id: 'xor_gate_1798886130775',
+      definitionId: 'xor_gate',
+      pins: [{ id: 'B', name: 'B', electricalType: 'input' }],
+    };
+    const net = new Net('net_logic');
+    net.addPin('V1_POS');
+    net.addPin(`${gate.id}_B`);
+
+    const violations = new ERCEngine().run([net], [source, gate]);
+
+    assert.equal(
+      violations.some((violation) => violation.ruleId === 'floating_pin' && violation.pinName === 'B'),
+      false
+    );
   });
 
   it('changes topology signature when parts, values, or wires change', () => {

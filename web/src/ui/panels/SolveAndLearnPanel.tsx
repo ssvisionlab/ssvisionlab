@@ -323,6 +323,23 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
         const inputs = canvasProblem?.inputs || JSON.parse(inputsJson);
         setLastProjectData(undefined);
         const res = await api.solveCircuit({ analysis: 'logic', gates, inputs, truth_table: true });
+        if (workspace && res.valid && res.values) {
+          const labels = buildComponentLabelMap(canvasComponents);
+          let updatedOutput = false;
+          for (const component of canvasComponents) {
+            if (String(component.definitionId || '').toLowerCase() !== 'logic_output') continue;
+            const outputName = labels.get(component.id)?.reference || component.name || component.id;
+            const value = res.values[outputName];
+            if (value !== 0 && value !== 1) continue;
+            if (Number(component.properties?.logicState ?? 0) === value) continue;
+            component.properties = { ...(component.properties || {}), logicState: value };
+            updatedOutput = true;
+          }
+          if (updatedOutput) {
+            workspace.emit('stateRestore', { reason: 'simulation' });
+            workspace.updateRender?.();
+          }
+        }
         setResult(res);
         if (workspace && (res.valid || (res.storyboard && res.storyboard.length > 0) || (res.steps && res.steps.length > 0))) {
           openDerivationSession(workspace, res, explainLevel);

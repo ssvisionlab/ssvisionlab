@@ -15,7 +15,7 @@ export interface ERCRule {
   name: string;
   description: string;
   enabled: boolean;
-  run(nets: Net[], components: any[]): ERCViolation[];
+  run(nets: Net[], components: any[], labels?: Map<string, { reference: string }>): ERCViolation[];
 }
 
 /**

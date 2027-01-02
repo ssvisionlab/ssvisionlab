@@ -16,12 +16,18 @@ import {
   AlertTriangle,
   Crosshair,
   ChevronDown,
+  Zap,
+  Waves,
 } from 'lucide-react';
 import type { SolveValue } from '../../core/kernel/EngineeringAPI';
 import {
   computeCircuitDesignSignature,
   verifyCircuitDesign,
 } from '../../electronics/electrical/circuitVerification';
+import { parseElectricalValue } from '../../electronics/electrical/realWorldSpecs';
+import { UpdateComponentPropertiesCommand } from '../../editor/commands/Command';
+import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
+import { DEFAULT_SIGGEN_SETTINGS, type SignalGenSettings } from '../../lab/labWorkbenchModel';
 import type { SimulationDiagnostic } from '../../core/api/simulateClient';
 import type { ExplainLevel } from './circuitExplainEngine';
 import {
@@ -37,8 +43,11 @@ import {
 } from './derivationStore';
 import { VirtualCroPanel, DiagnosticsListPanel } from './VirtualCroPanel';
 import { FloatingDmmWidget } from './FloatingDmmWidget';
+import { WanptekPsuFaceplate } from './WanptekPsuFaceplate';
+import { SiglentSdg2042xGenerator } from './SiglentSdg2042xGenerator';
 import {
   openLabDock,
+  refreshLabSimulationLocal,
   setDmmOpen,
   setLabDockHeight,
   setLabDockOpen,
@@ -49,6 +58,19 @@ import {
 
 type PlaybackSpeed = 0.5 | 1 | 2;
 const SPEEDS: readonly PlaybackSpeed[] = [0.5, 1, 2];
+
+function updateSourceProperties(workspace: any, component: any, patch: Record<string, unknown>): void {
+  const nextProperties = { ...(component.properties || {}), ...patch };
+  workspace.commandManager.execute(
+    new UpdateComponentPropertiesCommand(
+      workspace,
+      [{ componentId: component.id, newProperties: nextProperties }],
+      () => {
+        refreshLabSimulationLocal(workspace);
+      }
+    )
+  );
+}
 
 export function useDerivationSession(workspace?: any): DerivationSessionState {
   const [snap, setSnap] = useState<DerivationSessionState>(() => getDerivationState());
@@ -141,7 +163,11 @@ const ColorCodedEquation: React.FC<{ equation: string }> = ({ equation }) => {
   );
 };
 
-export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom' | 'side' }> = ({ workspace, dock = 'bottom' }) => {
+export const DerivationBottomPlayer: React.FC<{
+  workspace?: any;
+  dock?: 'bottom' | 'side';
+  onOpenComponentLibrary?: () => void;
+}> = ({ workspace, dock = 'bottom', onOpenComponentLibrary }) => {
   const isSideDock = dock === 'side';
   const session = useDerivationSession(workspace);
   const lab = useLabInstruments(workspace);
@@ -158,6 +184,95 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom'
   const simulationDiagnostics = lab.lastResponse?.diagnostics || [];
   const components = workspace?.componentManager?.getAllComponents?.() || [];
   const wires = workspace?.wireManager?.getWires?.() || [];
+  const componentLabels = useMemo(() => buildComponentLabelMap(components), [components]);
+  const selectedIds = new Set<string>(workspace?.selection?.selectedComponentIds || []);
+  const dcSources = components.filter((component: any) =>
+    ['dc_voltage', 'power_source'].includes(String(component.definitionId || '').toLowerCase())
+  );
+  const functionGenerators = components.filter(
+    (component: any) => String(component.definitionId || '').toLowerCase() === 'function_generator'
+  );
+  const psuSource = dcSources.find((component: any) => selectedIds.has(component.id)) || dcSources[0] || null;
+  const sigGenSource =
+    functionGenerators.find((component: any) => selectedIds.has(component.id)) || functionGenerators[0] || null;
+  const psuProperties = psuSource?.properties || {};
+  const sigGenProperties = sigGenSource?.properties || {};
+  const psuVoltageV = parseElectricalValue(psuProperties.voltage, 5);
+  const psuCurrentLimitA = Math.max(0.1, parseElectricalValue(psuProperties.maxSafeCurrent, 3));
+  const psuOutputEnabled = psuProperties.outputEnabled !== false;
+  const psuOcpEnabled = psuProperties.ocpEnabled !== false;
+  const psuProtectionTripped = psuProperties.protectionTripped === true;
+  const simulationMetrics = {
+    ...(lab.lastResponse?.componentMetrics || {}),
+    ...(workspace?.simulationSummary?.componentMetrics || {}),
+  };
+  const psuMetrics = psuSource ? simulationMetrics[psuSource.id] : undefined;
+  const psuMeasuredCurrentA =
+    typeof psuMetrics?.currentMa === 'number' ? Math.abs(psuMetrics.currentMa) / 1000 : null;
+  const psuMeasuredVoltageV =
+    typeof psuMetrics?.voltageAcrossV === 'number'
+      ? Math.abs(psuMetrics.voltageAcrossV)
+      : psuOutputEnabled
+        ? psuVoltageV
+        : 0;
+  const frequencyMultipliers: Record<string, number> = { Hz: 1, kHz: 1e3, MHz: 1e6 };
+  const sigGenFrequencyHz =
+    sigGenProperties.freq_hz !== undefined || sigGenProperties.frequencyHz !== undefined
+      ? parseElectricalValue(sigGenProperties.freq_hz ?? sigGenProperties.frequencyHz, 1000)
+      : parseElectricalValue(sigGenProperties.frequency, 1) *
+        (frequencyMultipliers[String(sigGenProperties.frequencyUnit || 'kHz')] || 1e3);
+  const sigGenWaveform = ['sine', 'square', 'triangle', 'pulse'].includes(
+    String(sigGenProperties.waveform || '').toLowerCase()
+  )
+    ? (String(sigGenProperties.waveform).toLowerCase() as SignalGenSettings['waveform'])
+    : DEFAULT_SIGGEN_SETTINGS.waveform;
+  const sigGenSettings: SignalGenSettings = sigGenSource
+    ? {
+        enabled: sigGenProperties.outputEnabled !== false,
+        waveform: sigGenWaveform,
+        frequencyHz: sigGenFrequencyHz,
+        amplitudeVpp: parseElectricalValue(sigGenProperties.amplitudeVpp, 5),
+        offsetV: parseElectricalValue(sigGenProperties.dcOffsetV, 0),
+        dutyCyclePct: parseElectricalValue(sigGenProperties.dutyCyclePct, 50),
+      }
+    : DEFAULT_SIGGEN_SETTINGS;
+  const getConnectedPinLabel = (component: any, pin: any): string => {
+    const pinName = String(pin?.name || pin?.id || '');
+    const wire = wires.find((candidate: any) =>
+      (candidate.from === component.id && candidate.fromPin === pinName) ||
+      (candidate.to === component.id && candidate.toPin === pinName)
+    );
+    if (!wire) return '';
+    const otherId = wire.from === component.id ? wire.to : wire.from;
+    const otherPin = wire.from === component.id ? wire.toPin : wire.fromPin;
+    const otherComponent = components.find((candidate: any) => candidate.id === otherId);
+    const reference = componentLabels.get(otherId)?.reference || otherComponent?.name || otherId;
+    return `${reference}.${otherPin}`;
+  };
+  const psuPins = psuSource?.pins || [];
+  const positivePin =
+    psuPins.find((pin: any) => /^(POS|V\+|OUT|OUTPUT|\+)/i.test(String(pin.name || pin.id || ''))) || psuPins[0];
+  const negativePin =
+    psuPins.find((pin: any) => /^(NEG|V-|COM|GND|−|-)/i.test(String(pin.name || pin.id || ''))) ||
+    psuPins.find((pin: any) => pin !== positivePin);
+  const currentLimitExceeded =
+    psuMeasuredCurrentA !== null && psuMeasuredCurrentA > psuCurrentLimitA;
+
+  useEffect(() => {
+    if (!psuSource || !psuOutputEnabled || !psuOcpEnabled || psuProtectionTripped || !currentLimitExceeded) return;
+    updateSourceProperties(workspace, psuSource, {
+      outputEnabled: false,
+      protectionTripped: true,
+    });
+  }, [
+    workspace,
+    psuSource,
+    psuOutputEnabled,
+    psuOcpEnabled,
+    psuProtectionTripped,
+    currentLimitExceeded,
+  ]);
+
   const designSignature = workspace ? computeCircuitDesignSignature(components, wires) : '';
   const designDiagnostics = useMemo<SimulationDiagnostic[]>(
     () => workspace
@@ -266,7 +381,7 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom'
         style={!isSideDock && isDrawerOpen ? { height: lab.dockHeightPx } : undefined}
         className={
           isSideDock
-            ? 'shrink-0 bg-[#080d18] border-b border-[#1d2840] flex flex-col select-none'
+            ? 'flex-1 min-h-0 bg-[#080d18] border-b border-[#1d2840] flex flex-col select-none overflow-hidden'
             : 'shrink-0 bg-[#080d18] border-t border-[#1d2840] flex flex-col select-none z-20'
         }
       >
@@ -300,6 +415,32 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom'
             >
               <Activity className="w-3 h-3" />
               Virtual CRO
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openLabDock('psu')}
+              className={`h-6 px-2 rounded text-[10px] font-semibold inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap transition-colors ${
+                isDrawerOpen && effectiveTab === 'psu'
+                  ? 'bg-rose-500/10 border-rose-400/50 text-rose-300'
+                  : 'bg-transparent border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#0f172a]'
+              }`}
+            >
+              <Zap className="w-3 h-3" />
+              Bench PSU
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openLabDock('siggen')}
+              className={`h-6 px-2 rounded text-[10px] font-semibold inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap transition-colors ${
+                isDrawerOpen && effectiveTab === 'siggen'
+                  ? 'bg-orange-500/10 border-orange-400/50 text-orange-300'
+                  : 'bg-transparent border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#0f172a]'
+              }`}
+            >
+              <Waves className="w-3 h-3" />
+              Signal Gen
             </button>
 
             <button
@@ -356,6 +497,20 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom'
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
+              data-testid="open-component-library"
+              onClick={() => {
+                if (onOpenComponentLibrary) {
+                  onOpenComponentLibrary();
+                } else {
+                  workspace?.emit?.('toggleExplorerPanel', { open: true });
+                }
+              }}
+              className="h-6 px-2 rounded text-[10px] font-semibold inline-flex items-center gap-1 border border-[#1d2840] bg-transparent text-slate-400 hover:text-slate-200 cursor-pointer whitespace-nowrap"
+            >
+              Components
+            </button>
+            <button
+              type="button"
               onClick={() => setDmmOpen(!lab.dmm.open)}
               className={`h-6 px-2 rounded text-[10px] font-semibold inline-flex items-center gap-1 border cursor-pointer whitespace-nowrap ${
                 lab.dmm.open
@@ -396,19 +551,120 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom'
 
         {/* Active Dock Body */}
         {isDrawerOpen && effectiveTab === 'cro' && (
-          <div className={isSideDock ? 'h-[250px] overflow-auto border-b border-[#182235]' : 'contents'}>
+          <div className={isSideDock ? 'flex-1 min-h-0 overflow-auto border-b border-[#182235]' : 'contents'}>
             <VirtualCroPanel workspace={workspace} mode="cro" />
           </div>
         )}
 
+        {isDrawerOpen && effectiveTab === 'psu' && (
+          <div className="flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center gap-2 p-2">
+            {psuSource ? (
+              <>
+                <div className="w-full max-w-[720px] flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] text-slate-400">
+                  <span>
+                    Controls <strong className="text-slate-200">{componentLabels.get(psuSource.id)?.reference || psuSource.name || psuSource.id}</strong>
+                  </span>
+                  <span>Wire the source pins directly on the canvas.</span>
+                </div>
+                <div className="w-full max-w-[720px]">
+                  <WanptekPsuFaceplate
+                    voltageSetV={psuVoltageV}
+                    onChangeVoltageSetV={(voltage) => updateSourceProperties(workspace, psuSource, { voltage })}
+                    currentLimitA={psuCurrentLimitA}
+                    onChangeCurrentLimitA={(currentLimit) =>
+                      updateSourceProperties(workspace, psuSource, { maxSafeCurrent: currentLimit })
+                    }
+                    measuredCurrentA={psuMeasuredCurrentA}
+                    measuredVoltageV={psuMeasuredVoltageV}
+                    protectionTripped={psuProtectionTripped}
+                    outputEnabled={psuOutputEnabled}
+                    onToggleOutput={() =>
+                      updateSourceProperties(workspace, psuSource, {
+                        outputEnabled: !psuOutputEnabled,
+                        protectionTripped: false,
+                      })
+                    }
+                    ocpEnabled={psuOcpEnabled}
+                    onToggleOcp={() =>
+                      updateSourceProperties(workspace, psuSource, { ocpEnabled: !psuOcpEnabled })
+                    }
+                    posPin={getConnectedPinLabel(psuSource, positivePin)}
+                    negPin={getConnectedPinLabel(psuSource, negativePin)}
+                    gndPin=""
+                    activePickTerminal={null}
+                    groundReferencePick={false}
+                    onClickTerminal={() => {
+                      workspace?.selection?.clear?.();
+                      workspace?.selection?.select?.(psuSource.id);
+                      workspace?.updateRender?.();
+                    }}
+                    readOnlyTerminals
+                    className="mx-auto"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="max-w-md rounded-lg border border-[#26344d] bg-[#0b1220] p-4 text-center">
+                <div className="text-sm font-semibold text-slate-100">Place a DC Voltage Source to use the bench PSU</div>
+                <p className="mt-1 text-xs text-slate-400">
+                  Add a DC Voltage Source from the Components panel. Its voltage, output switch, current limit, and OCP are controlled here.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {isDrawerOpen && effectiveTab === 'siggen' && (
+          <div className="flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center gap-2 p-2">
+            {sigGenSource ? (
+              <>
+                <div className="w-full max-w-[700px] flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] text-slate-400">
+                  <span>
+                    Controls <strong className="text-slate-200">{componentLabels.get(sigGenSource.id)?.reference || sigGenSource.name || sigGenSource.id}</strong>
+                  </span>
+                  <span>Use its OUT and COM pins on the canvas to connect the waveform.</span>
+                </div>
+                <div className="w-full max-w-[700px] min-h-[260px] aspect-[35/13] flex justify-center">
+                  <SiglentSdg2042xGenerator
+                    sigGen={sigGenSettings}
+                    onChangeSigGen={(next) =>
+                      updateSourceProperties(workspace, sigGenSource, {
+                        waveform: next.waveform,
+                        frequency: next.frequencyHz,
+                        frequencyUnit: 'Hz',
+                        frequencyHz: next.frequencyHz,
+                        amplitudeVpp: next.amplitudeVpp,
+                        dcOffsetV: next.offsetV,
+                        dutyCyclePct: next.dutyCyclePct,
+                        outputEnabled: next.enabled,
+                      })
+                    }
+                    targetLabel={componentLabels.get(sigGenSource.id)?.reference || sigGenSource.name || 'Function Generator'}
+                    ch1TargetLabel={componentLabels.get(sigGenSource.id)?.reference || sigGenSource.name || 'Function Generator'}
+                    ch2TargetLabel="AUX"
+                    className="w-full h-full min-h-[260px]"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="max-w-md rounded-lg border border-[#26344d] bg-[#0b1220] p-4 text-center">
+                <div className="text-sm font-semibold text-slate-100">Place a Function Generator to use the signal generator</div>
+                <p className="mt-1 text-xs text-slate-400">
+                  Add a Function Generator from the Components panel. Its waveform, frequency, amplitude, offset, and output switch are controlled here.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
         {isDrawerOpen && effectiveTab === 'logic' && (
-          <div className={isSideDock ? 'h-[250px] overflow-auto border-b border-[#182235]' : 'contents'}>
+          <div className={isSideDock ? 'flex-1 min-h-0 overflow-auto border-b border-[#182235]' : 'contents'}>
             <VirtualCroPanel workspace={workspace} mode="logic" />
           </div>
         )}
 
         {isDrawerOpen && effectiveTab === 'diagnostics' && (
-          <div className={isSideDock ? 'max-h-[220px] overflow-auto border-b border-[#182235]' : 'contents'}>
+          <div className={isSideDock ? 'flex-1 min-h-0 overflow-auto border-b border-[#182235]' : 'contents'}>
             <DiagnosticsListPanel workspace={workspace} diagnostics={diagnostics} />
           </div>
         )}
@@ -416,7 +672,7 @@ export const DerivationBottomPlayer: React.FC<{ workspace?: any; dock?: 'bottom'
         {isDrawerOpen && effectiveTab === 'derivation' && hasDerivation && activeScene && (
           <div
             data-testid="derivation-bottom-player"
-            className="flex-1 overflow-y-auto px-3 py-2 flex flex-col gap-2"
+            className="flex-1 min-h-0 overflow-y-auto px-3 py-2 flex flex-col gap-2"
           >
             {/* Top Row: Title + Level Pills + Step Counter + Controls */}
             <div className="flex flex-wrap items-center justify-between gap-2">

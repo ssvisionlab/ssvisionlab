@@ -193,6 +193,12 @@ export const CRO_CHANNEL_COLORS: Record<CroChannelId, string> = {
 
 export const LOGIC_TRACK_COLORS = ['#38BDF8', '#34D399', '#FBBF24', '#F472B6', '#A78BFA', '#FB923C'] as const;
 
+export function formatLogicChannelLabel(channel: string, label: string): string {
+  const channelPrefix = new RegExp(`^${channel}\\s*\\(\\s*(.*?)\\s*\\)$`, 'i');
+  const normalized = String(label || '').trim().replace(channelPrefix, '$1');
+  return `${channel} (${normalized || channel})`;
+}
+
 const AC_GENERATOR_WAVEFORMS: Record<string, WaveformType> = {
   ac_voltage: 'sine',
   sine_generator: 'sine',
@@ -214,16 +220,17 @@ export function frequencyToHz(frequency: number, unit: FrequencyUnit = 'Hz'): nu
 }
 
 export function normalizeFunctionGeneratorConfig(props: Record<string, any> = {}): FunctionGeneratorConfig {
+  const outputEnabled = props.outputEnabled !== false;
   const wf = String(props.waveform || 'sine').toLowerCase();
   const waveform: WaveformType =
     wf === 'square' || wf === 'triangle' || wf === 'sawtooth' || wf === 'pulse' ? wf : 'sine';
   const unitRaw = String(props.frequencyUnit || 'kHz');
   const frequencyUnit: FrequencyUnit = unitRaw === 'Hz' || unitRaw === 'MHz' ? unitRaw : 'kHz';
   const frequency = Number.isFinite(Number(props.frequency)) ? Math.max(0.01, Number(props.frequency)) : 1;
-  const amplitudeVpp = Number.isFinite(Number(props.amplitudeVpp))
+  const amplitudeVpp = outputEnabled && Number.isFinite(Number(props.amplitudeVpp))
     ? Math.max(0, Number(props.amplitudeVpp))
-    : 5;
-  const dcOffsetV = Number.isFinite(Number(props.dcOffsetV)) ? Number(props.dcOffsetV) : 0;
+    : outputEnabled ? 5 : 0;
+  const dcOffsetV = outputEnabled && Number.isFinite(Number(props.dcOffsetV)) ? Number(props.dcOffsetV) : 0;
   const phaseDeg = Number.isFinite(Number(props.phaseDeg)) ? Number(props.phaseDeg) : 0;
   const dutyCyclePct = Number.isFinite(Number(props.dutyCyclePct))
     ? Math.min(99, Math.max(1, normalizeDutyCyclePercent(props.dutyCyclePct)))
@@ -826,7 +833,7 @@ export function buildLocalSimulationSnapshot(
       );
       logicTracks.push({
         id: tr.channel,
-        label: `${tr.channel} (${tr.label})`,
+        label: formatLogicChannelLabel(tr.channel, tr.label),
         color: tr.color,
         states,
       });
@@ -1105,7 +1112,7 @@ export function normalizeBackendResponse(
     const channelData = rawChannels[`CH_${trace.nodeId}`] as any;
     return {
       id: trace.channel,
-      label: `${trace.channel} (${trace.label})`,
+      label: formatLogicChannelLabel(trace.channel, trace.label),
       color: trace.color,
       states: Array.isArray(channelData?.logicStates)
         ? channelData.logicStates.map((value: unknown) => value === '1' ? '1' : value === '0' ? '0' : 'Z')
@@ -1292,46 +1299,60 @@ export function buildBackendSimulationRequest(
   physicsSettings: RealWorldPhysicsSettings = getRealWorldPhysicsSettings(),
   seedOverride?: number,
 ): SolverSimulationRequest {
-  const solverComponents = payload.components.map((component) => {
-    const properties = { ...component.properties };
-    const definitionId = component.definitionId.toLowerCase();
-    const frequency = Number(properties.frequency ?? 1);
-    const frequencyUnit = properties.frequencyUnit === 'Hz' || properties.frequencyUnit === 'kHz' || properties.frequencyUnit === 'MHz'
-      ? properties.frequencyUnit
-      : definitionId === 'function_generator' || definitionId === 'digital_clock'
-        ? 'kHz'
-        : 'Hz';
+  const solverComponents = payload.components
+    .filter((component) => {
+      const definitionId = component.definitionId.toLowerCase();
+      const isBenchSource = [
+        'dc_voltage',
+        'power_source',
+        'voltage_ref_analog',
+        'function_generator',
+      ].includes(definitionId);
+      return !isBenchSource || component.properties.outputEnabled !== false;
+    })
+    .map((component) => {
+      const properties = { ...component.properties };
+      const definitionId = component.definitionId.toLowerCase();
+      const frequency = Number(properties.frequency ?? 1);
+      const frequencyUnit =
+        properties.frequencyUnit === 'Hz' || properties.frequencyUnit === 'kHz' || properties.frequencyUnit === 'MHz'
+          ? properties.frequencyUnit
+          : definitionId === 'function_generator' || definitionId === 'digital_clock'
+            ? 'kHz'
+            : 'Hz';
 
-    const parseNum = (raw: unknown, fallback: number): number => {
-      if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-      const parsed = Number.parseFloat(String(raw ?? ''));
-      return Number.isFinite(parsed) ? parsed : fallback;
-    };
-    const isAcGenerator = definitionId === 'function_generator' || Object.prototype.hasOwnProperty.call(AC_GENERATOR_WAVEFORMS, definitionId);
-    if (isAcGenerator) {
-      properties.freq_hz = frequencyToHz(parseNum(frequency, 1), frequencyUnit);
-      properties.amplitude = definitionId === 'function_generator'
-        ? parseNum(properties.amplitudeVpp, 5) / 2
-        : parseNum(properties.amplitude, 5);
-      properties.dc_offset = definitionId === 'function_generator'
-        ? parseNum(properties.dcOffsetV, 0)
-        : 0;
-      properties.phase_deg = parseNum(properties.phaseDeg ?? properties.phase, 0);
-      properties.duty_cycle = parseNum(properties.dutyCyclePct, 50) / 100;
-    } else if (definitionId === 'digital_clock') {
-      properties.freq_hz = frequencyToHz(parseNum(frequency, 1), frequencyUnit);
-      properties.v_high = parseNum(properties.logicHighV, 5);
-      properties.v_low = parseNum(properties.logicLowV, 0);
-      properties.duty_cycle = parseNum(properties.dutyCyclePct, 50) / 100;
-      properties.phase_deg = parseNum(properties.phaseDeg, 0);
-    } else if (definitionId === 'logic_toggle') {
-      properties.state = parseNum(properties.logicState, 0);
-      properties.v_high = parseNum(properties.logicHighV, 5);
-      properties.v_low = parseNum(properties.logicLowV, 0);
-    }
+      const parseNum = (raw: unknown, fallback: number): number => {
+        if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+        const parsed = Number.parseFloat(String(raw ?? ''));
+        return Number.isFinite(parsed) ? parsed : fallback;
+      };
+      const isAcGenerator =
+        definitionId === 'function_generator' ||
+        Object.prototype.hasOwnProperty.call(AC_GENERATOR_WAVEFORMS, definitionId);
+      if (isAcGenerator) {
+        properties.freq_hz = frequencyToHz(parseNum(frequency, 1), frequencyUnit);
+        properties.amplitude = definitionId === 'function_generator'
+          ? parseNum(properties.amplitudeVpp, 5) / 2
+          : parseNum(properties.amplitude, 5);
+        properties.dc_offset = definitionId === 'function_generator'
+          ? parseNum(properties.dcOffsetV, 0)
+          : 0;
+        properties.phase_deg = parseNum(properties.phaseDeg ?? properties.phase, 0);
+        properties.duty_cycle = parseNum(properties.dutyCyclePct, 50) / 100;
+      } else if (definitionId === 'digital_clock') {
+        properties.freq_hz = frequencyToHz(parseNum(frequency, 1), frequencyUnit);
+        properties.v_high = parseNum(properties.logicHighV, 5);
+        properties.v_low = parseNum(properties.logicLowV, 0);
+        properties.duty_cycle = parseNum(properties.dutyCyclePct, 50) / 100;
+        properties.phase_deg = parseNum(properties.phaseDeg, 0);
+      } else if (definitionId === 'logic_toggle') {
+        properties.state = parseNum(properties.logicState, 0);
+        properties.v_high = parseNum(properties.logicHighV, 5);
+        properties.v_low = parseNum(properties.logicLowV, 0);
+      }
 
-    return { ...component, properties };
-  });
+      return { ...component, properties };
+    });
   const probes = [
     ...payload.probes.croChannels.map((probe) => ({
       id: `cro_${probe.channel}`,

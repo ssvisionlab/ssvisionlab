@@ -997,6 +997,15 @@ function renderLabPrimitivePhysicalBody(comp: Component, simSummary?: any): stri
         <text x="${hi ? '4' : '-12'}" y="3" text-anchor="middle" font-size="10" font-family="ui-monospace, monospace" font-weight="700" fill="#F8FAFC">${hi ? '1' : '0'}</text>
       `;
     }
+    case 'logic_output': {
+      const hi = Number(p.logicState ?? 0) === 1;
+      return `
+        <line x1="-40" y1="0" x2="-18" y2="0" stroke="${hi ? '#34D399' : '#64748B'}" stroke-width="2.2"/>
+        <circle cx="0" cy="0" r="18" fill="${hi ? '#064E3B' : '#0B1120'}" stroke="${hi ? '#34D399' : '#475569'}" stroke-width="1.8"/>
+        <circle cx="0" cy="0" r="11" fill="${hi ? '#10B981' : '#334155'}" fill-opacity="${hi ? '0.9' : '1'}"/>
+        <text x="0" y="1" text-anchor="middle" dominant-baseline="central" font-size="12" font-family="ui-monospace, monospace" font-weight="700" fill="#F8FAFC">${hi ? '1' : '0'}</text>
+      `;
+    }
     case 'spdt_switch': {
       const throwB = String(p.activeThrow || 'A').toUpperCase() === 'B';
       return `
@@ -1097,6 +1106,7 @@ export function canRenderPhysicalOverride(comp: Component): boolean {
       'digital_clock',
       'vcc',
       'logic_toggle',
+      'logic_output',
       'spdt_switch',
       'logic_lamp',
       'buzzer',

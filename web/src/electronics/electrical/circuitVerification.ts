@@ -47,10 +47,13 @@ export function computeCircuitDesignSignature(components: readonly any[], wires:
       delete props.faultCode;
       delete props.faultMessage;
       delete props._sim;
+      delete props.outputEnabled;
+      delete props.protectionTripped;
       if (
         isSwitchDefinitionId(defId) ||
         defId === 'logic_toggle' ||
-        defId === 'spdt_switch'
+        defId === 'spdt_switch' ||
+        defId === 'logic_output'
       ) {
         delete props.closed;
         delete props.isClosed;
@@ -96,6 +99,82 @@ function getCompPinsConnectedSet(wires: readonly any[]): Map<string, Set<string>
     map.get(w.to)!.add((w.toPin || '').toUpperCase());
   }
   return map;
+}
+
+const LOGIC_GATE_IDS = new Set([
+  'and',
+  'and_gate',
+  'nand',
+  'nand_gate',
+  'or',
+  'or_gate',
+  'nor',
+  'nor_gate',
+  'xor',
+  'xor_gate',
+  'xnor',
+  'xnor_gate',
+  'not',
+  'not_gate',
+  'inverter',
+  'buffer',
+  'buffer_gate',
+  'logic_gate',
+]);
+
+const DIGITAL_ONLY_COMPONENT_IDS = new Set([
+  'ground',
+  'gnd',
+  'wire_junction',
+  'logic_toggle',
+  'logic_output',
+  'logic_probe',
+  'logic_analyzer_probe',
+  'digital_clock',
+  ...LOGIC_GATE_IDS,
+]);
+
+function isLogicGate(comp: any): boolean {
+  return LOGIC_GATE_IDS.has(String(comp?.definitionId || '').toLowerCase());
+}
+
+function isDigitalLogicOnlyCircuit(components: readonly any[]): boolean {
+  return components.every((comp) => {
+    const definitionId = String(comp?.definitionId || '').toLowerCase();
+    return (
+      DIGITAL_ONLY_COMPONENT_IDS.has(definitionId) ||
+      ['source_dc', 'source_ac', 'source_current'].includes(getRealWorldSpec(comp).family)
+    );
+  });
+}
+
+function sourceDrivesLogicInput(source: any, components: readonly any[], wires: readonly any[]): boolean {
+  const positivePins = new Set(['POS', 'POSITIVE', '+', 'V+', '1', 'OUT']);
+  return wires.some((wire) => {
+    const sourcePin =
+      wire.from === source.id
+        ? String(wire.fromPin || '').toUpperCase()
+        : wire.to === source.id
+          ? String(wire.toPin || '').toUpperCase()
+          : '';
+    if (!positivePins.has(sourcePin)) return false;
+
+    const targetId = wire.from === source.id ? wire.to : wire.from;
+    const targetPinName = wire.from === source.id ? wire.toPin : wire.fromPin;
+    const target = components.find((comp) => comp.id === targetId);
+    if (!target || !isLogicGate(target)) return false;
+
+    const pin = (target.pins || []).find(
+      (candidate: any) => String(candidate.name || candidate.id || '').toUpperCase() === String(targetPinName || '').toUpperCase()
+    );
+    if (!pin) return false;
+    const pinName = String(pin.name || pin.id || '').toUpperCase();
+    const pinType = String(pin.electricalType || pin.type || '').toLowerCase();
+    return (
+      ['input', 'clock', 'reset'].includes(pinType) ||
+      (!['Y', 'OUT', 'OUTPUT', 'Q'].includes(pinName) && pin.direction !== 'out')
+    );
+  });
 }
 
 function hasAcLoadPath(
@@ -328,7 +407,11 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
       const spec = getRealWorldSpec(src);
       return spec.family === 'source_ac' && (spec.frequencyHz || 0) > 0 && hasAcLoadPath(src, components, nets);
     });
-    if (noStructuralErrorsSoFar && dryClosed.loopState === 'OPEN' && !hasAcReturnPath) {
+    const isDigitalLogicCircuit =
+      isDigitalLogicOnlyCircuit(components) &&
+      sourceComps.length > 0 &&
+      sourceComps.every((source) => sourceDrivesLogicInput(source, components, wires));
+    if (noStructuralErrorsSoFar && dryClosed.loopState === 'OPEN' && !hasAcReturnPath && !isDigitalLogicCircuit) {
       // Check if an LED is simply under-voltage (e.g. 1.5V battery < 2.0V Vf) or reverse-biased below Vr_max
       const hasUndervoltageOrReverseLed = components.some((c) => {
         if (getRealWorldSpec(c).family !== 'led') return false;

@@ -424,7 +424,13 @@ export function SiglentSdg2042xGenerator({
             type="button"
             aria-label="Toggle SDG 2042X power"
             aria-pressed={powerOn}
-            onClick={() => setPowerOn((p) => !p)}
+            onClick={() => {
+              const nextPowerOn = !powerOn;
+              setPowerOn(nextPowerOn);
+              if (!nextPowerOn && sigGen.enabled) {
+                onChangeSigGen({ ...sigGen, enabled: false });
+              }
+            }}
             className={`w-4 h-7 rounded-[4px] border text-[8px] font-bold flex flex-col items-center justify-center gap-0.5 cursor-pointer shadow-sm ${
               powerOn
                 ? 'bg-[#e5e7eb] border-[#64748b] text-emerald-600'

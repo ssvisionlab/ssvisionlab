@@ -68,7 +68,6 @@ import {
   getWireRoleLabel,
 } from '../../editor/workspace/schematicTheme';
 import { PhysicalTwinCard } from './PhysicalTwinCard';
-import { FunctionGeneratorCard } from './FunctionGeneratorCard';
 import { refreshLabSimulationLocal } from './labInstrumentsStore';
 import {
   canPeekCustomIc,
@@ -736,6 +735,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     const reference = labelInfo?.reference || activeComp.definition.displayName;
     const metadata = activeComp.metadata || {};
     const properties = activeComp.properties || {};
+    const isFunctionGenerator = activeComp.definitionId.toLowerCase() === 'function_generator';
 
     const handleRotationChange = (val: number) => {
       const prevTransform = JSON.parse(JSON.stringify(activeComp.transform));
@@ -1416,28 +1416,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             );
           })()}
 
-          {/* Benchtop Function Generator Control Card */}
-          {activeComp.definitionId.toLowerCase() === 'function_generator' && (
-            <FunctionGeneratorCard
-              properties={properties}
-              onChangeProp={(key, value) => {
-                const prevProperties = JSON.parse(JSON.stringify(activeComp.properties || {}));
-                const nextProperties = { ...prevProperties, [key]: value };
-                workspace.commandManager.execute(
-                  new UpdateComponentPropertiesCommand(
-                    workspace,
-                    [{ componentId: activeComp.id, previousProperties: prevProperties, newProperties: nextProperties }],
-                    () => {
-                      workspace.emit('stateRestore', { reason: 'simulation' });
-                      refreshLabSimulationLocal(workspace);
-                      onUpdate();
-                    }
-                  )
-                );
-              }}
-            />
-          )}
-
           {/* Interactive Logic Toggle (0/1) Quick Control */}
           {activeComp.definitionId.toLowerCase() === 'logic_toggle' && (
             <div className="rounded-lg border border-[#22304a] bg-[#0B1120] p-2.5 flex items-center justify-between">
@@ -1677,101 +1655,112 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 </div>
               </div>
 
-              <div className="h-px bg-[#1e293b]/70" />
+              {isFunctionGenerator ? (
+                <div
+                  data-testid="function-generator-lab-hint"
+                  className="rounded-lg border border-orange-400/20 bg-orange-400/5 px-2.5 py-2 text-[10px] leading-relaxed text-slate-300"
+                >
+                  Control waveform, frequency, amplitude, and output from the Signal Gen tab in the lab dock.
+                </div>
+              ) : (
+                <>
+                  <div className="h-px bg-[#1e293b]/70" />
 
-              {/* Electrical & Device Values */}
-              <div className="space-y-2.5">
-                <div className="text-[11px] font-semibold text-slate-300">Params</div>
+                  {/* Electrical & Device Values */}
+                  <div className="space-y-2.5">
+                    <div className="text-[11px] font-semibold text-slate-300">Params</div>
 
-                {parameterSchemas.map((schema) => (
-                  <div key={schema.key} className="grid grid-cols-3 gap-2 items-center">
-                    <span className="text-[11px] text-slate-400 col-span-1 truncate" title={schema.description}>
-                      {schema.displayName}
-                    </span>
-                    <div className="col-span-2 flex items-center">{renderSchemaPropertyField(schema)}</div>
-                  </div>
-                ))}
-
-                {fallbackKeys.map((key) => {
-                  const val = properties[key] !== undefined ? properties[key] : metadata[key];
-                  const adhocSchema: ComponentPropertySchema = {
-                    key,
-                    displayName: key,
-                    type: typeof val === 'number' ? 'number' : typeof val === 'boolean' ? 'boolean' : 'text',
-                    defaultValue: val,
-                    category: 'Electrical',
-                    editable: true,
-                    target: properties[key] !== undefined ? 'PROPERTY' : 'METADATA',
-                  };
-                  return (
-                    <div key={key} className="grid grid-cols-3 gap-2 items-center">
-                      <span className="text-[11px] text-slate-400 col-span-1 truncate" title={key}>
-                        {key}
-                      </span>
-                      <div className="col-span-2 flex items-center gap-1">
-                        {renderSchemaPropertyField(adhocSchema)}
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteParam(key, metadata[key] !== undefined)}
-                          className="text-rose-400 hover:text-rose-300 px-1 text-xs font-bold cursor-pointer bg-transparent border-none"
-                          title="Delete Parameter"
-                        >
-                          ×
-                        </button>
+                    {parameterSchemas.map((schema) => (
+                      <div key={schema.key} className="grid grid-cols-3 gap-2 items-center">
+                        <span className="text-[11px] text-slate-400 col-span-1 truncate" title={schema.description}>
+                          {schema.displayName}
+                        </span>
+                        <div className="col-span-2 flex items-center">{renderSchemaPropertyField(schema)}</div>
                       </div>
-                    </div>
-                  );
-                })}
+                    ))}
 
-                {showAddParam ? (
-                  <div className="p-2 border border-[#1e293b] rounded-lg space-y-2 bg-[#0b0f19]/60">
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <input
-                        type="text"
-                        placeholder="Name"
-                        value={newParamKey}
-                        onChange={(e) => setNewParamKey(e.target.value)}
-                        className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2 py-1 text-[11px] outline-none font-mono"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Value"
-                        value={newParamVal}
-                        onChange={(e) => setNewParamVal(e.target.value)}
-                        className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2 py-1 text-[11px] outline-none font-mono"
-                      />
-                    </div>
-                    <div className="flex justify-end gap-2">
+                    {fallbackKeys.map((key) => {
+                      const val = properties[key] !== undefined ? properties[key] : metadata[key];
+                      const adhocSchema: ComponentPropertySchema = {
+                        key,
+                        displayName: key,
+                        type: typeof val === 'number' ? 'number' : typeof val === 'boolean' ? 'boolean' : 'text',
+                        defaultValue: val,
+                        category: 'Electrical',
+                        editable: true,
+                        target: properties[key] !== undefined ? 'PROPERTY' : 'METADATA',
+                      };
+                      return (
+                        <div key={key} className="grid grid-cols-3 gap-2 items-center">
+                          <span className="text-[11px] text-slate-400 col-span-1 truncate" title={key}>
+                            {key}
+                          </span>
+                          <div className="col-span-2 flex items-center gap-1">
+                            {renderSchemaPropertyField(adhocSchema)}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteParam(key, metadata[key] !== undefined)}
+                              className="text-rose-400 hover:text-rose-300 px-1 text-xs font-bold cursor-pointer bg-transparent border-none"
+                              title="Delete Parameter"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {showAddParam ? (
+                      <div className="p-2 border border-[#1e293b] rounded-lg space-y-2 bg-[#0b0f19]/60">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            type="text"
+                            placeholder="Name"
+                            value={newParamKey}
+                            onChange={(e) => setNewParamKey(e.target.value)}
+                            className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2 py-1 text-[11px] outline-none font-mono"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Value"
+                            value={newParamVal}
+                            onChange={(e) => setNewParamVal(e.target.value)}
+                            className="w-full bg-[#0f1319] text-slate-200 border border-[#1e293b] rounded px-2 py-1 text-[11px] outline-none font-mono"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowAddParam(false)}
+                            className="text-[11px] px-2 py-1 text-slate-400 hover:text-slate-200 bg-transparent border-none cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleAddParam}
+                            className="text-[11px] px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded border-none cursor-pointer font-semibold"
+                          >
+                            Add
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
                       <button
                         type="button"
-                        onClick={() => setShowAddParam(false)}
-                        className="text-[11px] px-2 py-1 text-slate-400 hover:text-slate-200 bg-transparent border-none cursor-pointer"
+                        onClick={() => setShowAddParam(true)}
+                        title="Add Param"
+                        aria-label="Add Param"
+                        className="w-full h-8 border border-dashed border-[#1e293b] hover:border-cyan-500/40 rounded text-slate-400 hover:text-cyan-300 flex items-center justify-center transition-colors bg-transparent cursor-pointer"
                       >
-                        Cancel
+                        <Plus className="w-3.5 h-3.5" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={handleAddParam}
-                        className="text-[11px] px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded border-none cursor-pointer font-semibold"
-                      >
-                        Add
-                      </button>
-                    </div>
+                    )}
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShowAddParam(true)}
-                    title="Add Param"
-                    aria-label="Add Param"
-                    className="w-full h-8 border border-dashed border-[#1e293b] hover:border-cyan-500/40 rounded text-slate-400 hover:text-cyan-300 flex items-center justify-center transition-colors bg-transparent cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
 
-              <div className="h-px bg-[#1e293b]/70" />
+                  <div className="h-px bg-[#1e293b]/70" />
+                </>
+              )}
             </>
           )}
 

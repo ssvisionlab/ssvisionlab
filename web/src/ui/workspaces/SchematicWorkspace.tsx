@@ -55,7 +55,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
     });
     const unsubExplorer = workspace.addEventListener('toggleExplorerPanel' as any, (e: any) => {
       const explicitOpen = typeof e?.details?.open === 'boolean' ? e.details.open : null;
-      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      if (typeof window !== 'undefined' && window.innerWidth < 1280) {
         setMobileInspectorOpen(false);
         setMobilePartsOpen(prev => (explicitOpen !== null ? explicitOpen : !prev));
       } else {
@@ -148,9 +148,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
     prevHasSelectionRef.current = hasSelection;
     if (hasSelection && !prev) {
       setRightDrawerTab('properties');
-      if (typeof window !== 'undefined' && window.innerWidth < 1280) {
-        setMobileInspectorOpen(true);
-      } else {
+      if (typeof window === 'undefined' || window.innerWidth >= 1280) {
         setIsDesktopRightOpen(true);
       }
     } else if (!hasSelection && prev) {
@@ -169,6 +167,16 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
       }
     } else {
       setIsDesktopRightOpen((prev) => !prev);
+    }
+  };
+
+  const handleOpenComponentLibrary = () => {
+    setMobileInspectorOpen(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 1280) {
+      setMobilePartsOpen(true);
+    } else {
+      setRightDrawerTab('components');
+      setIsDesktopRightOpen(true);
     }
   };
 
@@ -206,7 +214,10 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
           />
 
           {/* Docked Non-Overlapping Step-by-Step Derivation Player */}
-          <DerivationBottomPlayer workspace={workspace} />
+          <DerivationBottomPlayer
+            workspace={workspace}
+            onOpenComponentLibrary={handleOpenComponentLibrary}
+          />
 
           {/* Verification Bottom Console (Issues, Nets, Log only) */}
           {isBottomOpen && (
@@ -288,7 +299,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
           </div>
         )}
 
-        {/* Mobile Slide-Over Component Library (< md, right-docked) */}
+        {/* Slide-Over Component Library (< xl, right-docked) */}
         {!isSimulating && mobilePartsOpen && (
           <>
             <div
@@ -312,7 +323,7 @@ export const SchematicWorkspace: React.FC<SchematicWorkspaceProps> = ({
           </>
         )}
 
-        {/* Mobile Slide-Over Properties Inspector (< md) — opens on explicit Inspect tap */}
+        {/* Slide-Over Properties Inspector (< xl) — opens on explicit Inspect tap */}
         {mobileInspectorOpen && (
           <>
             <div

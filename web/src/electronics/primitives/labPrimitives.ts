@@ -174,8 +174,8 @@ function buildLabPrimitiveDefinitions(): LabPrimitiveDefinition[] {
     },
     {
       id: 'logic_toggle',
-      displayName: 'Logic Toggle',
-      categoryId: 'inputs_outputs',
+      displayName: 'Logic Input (0/1)',
+      categoryId: 'logic_inputs',
       description: 'Interactive binary input switch toggling between logic 0 (LOW) and 1 (HIGH)',
       svgPath: '',
       icon: '',
@@ -195,6 +195,31 @@ function buildLabPrimitiveDefinitions(): LabPrimitiveDefinition[] {
       ],
       normalizedBounds: { x: -40, y: -22, width: 80, height: 44 },
       visibleBounds: { x: -26, y: -18, width: 66, height: 36 },
+    },
+    {
+      id: 'logic_output',
+      displayName: 'Logic Output Indicator',
+      categoryId: 'logic_outputs',
+      description: 'Digital output indicator that displays the solved logic state of its input net',
+      svgPath: '',
+      icon: '',
+      simulationClass: class {},
+      tags: ['output', 'logic', 'indicator', 'digital', 'display'],
+      metadata: {
+        keywords: ['logic output', 'output indicator', 'digital output'],
+        defaultProperties: { logicState: 0 },
+      },
+      componentSvg: `<svg viewBox="-40 -24 80 48" width="80" height="48" xmlns="http://www.w3.org/2000/svg">
+        <line x1="-40" y1="0" x2="-18" y2="0" stroke="${FG}" stroke-width="${S}" stroke-linecap="round"/>
+        <circle cx="0" cy="0" r="18" fill="#0B1120" stroke="${ACCENT}" stroke-width="${S}"/>
+        <circle cx="0" cy="0" r="11" fill="#334155"/>
+        <text x="0" y="1" text-anchor="middle" dominant-baseline="central" font-size="12" font-family="ui-monospace, monospace" font-weight="700" fill="${FG}">0</text>
+      </svg>`,
+      pins: [
+        { id: 'IN', name: 'IN', position: { x: -40, y: 0 }, type: 'input', electricalType: 'input', side: 'left' } as any,
+      ],
+      normalizedBounds: { x: -40, y: -24, width: 80, height: 48 },
+      visibleBounds: { x: -40, y: -20, width: 58, height: 40 },
     },
     {
       id: 'spdt_switch',
@@ -439,6 +464,12 @@ function buildLabPrimitiveDefinitions(): LabPrimitiveDefinition[] {
 export function registerLabPrimitives(registry: ComponentRegistry): void {
   if (!registry.getCategory('inputs_outputs')) {
     registry.registerCategory({ id: 'inputs_outputs', displayName: 'Inputs & Outputs' });
+  }
+  if (!registry.getCategory('logic_inputs')) {
+    registry.registerCategory({ id: 'logic_inputs', displayName: 'Logic Inputs' });
+  }
+  if (!registry.getCategory('logic_outputs')) {
+    registry.registerCategory({ id: 'logic_outputs', displayName: 'Logic Outputs' });
   }
   if (!registry.getCategory('instruments')) {
     registry.registerCategory({ id: 'instruments', displayName: 'Instruments & Probes' });

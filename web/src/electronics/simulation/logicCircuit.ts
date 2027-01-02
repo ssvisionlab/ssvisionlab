@@ -172,5 +172,37 @@ export function buildCanvasLogicProblem(
     }),
   }));
 
-  return { gates: logicGates, inputs: primaryInputs };
+  const outputGates: LogicGateInput[] = components
+    .filter((comp) => String(comp.definitionId || '').toLowerCase() === 'logic_output')
+    .map((comp) => {
+      const outputPin = (comp.pins || []).find((pin: any) => pinName(pin).toUpperCase() === 'IN')
+        || (comp.pins || [])[0];
+      if (!outputPin) return null;
+
+      const net = find(pinKey(comp.id, pinName(outputPin)));
+      const driver = outputDrivers.get(net);
+      if (driver) {
+        return {
+          id: labels.get(comp.id)?.reference || comp.name || comp.id,
+          type: 'BUFFER',
+          in: [driver],
+        };
+      }
+
+      let inputName = inputNamesByNet.get(net);
+      if (!inputName) {
+        const toggle = toggleInputs.get(net);
+        inputName = uniqueInputName(toggle?.name || pinName(outputPin) || 'IN');
+        inputNamesByNet.set(net, inputName);
+        if (toggle) primaryInputs[inputName] = toggle.value;
+      }
+      return {
+        id: labels.get(comp.id)?.reference || comp.name || comp.id,
+        type: 'BUFFER',
+        in: [inputName],
+      };
+    })
+    .filter((gate): gate is LogicGateInput => gate !== null);
+
+  return { gates: [...logicGates, ...outputGates], inputs: primaryInputs };
 }

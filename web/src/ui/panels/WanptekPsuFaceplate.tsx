@@ -20,6 +20,7 @@ export interface WanptekPsuFaceplateProps {
   activePickTerminal: WanptekTerminal | null;
   groundReferencePick?: boolean;
   onClickTerminal: (terminal: WanptekTerminal) => void;
+  readOnlyTerminals?: boolean;
   className?: string;
 }
 
@@ -107,6 +108,7 @@ function BindingPost({
   pinLabel,
   active,
   groundReferencePick = false,
+  readOnly = false,
   onClick,
 }: {
   terminal: WanptekTerminal;
@@ -115,6 +117,7 @@ function BindingPost({
   pinLabel: string;
   active: boolean;
   groundReferencePick?: boolean;
+  readOnly?: boolean;
   onClick: (terminal: WanptekTerminal) => void;
 }) {
   const wired = Boolean(pinLabel);
@@ -124,15 +127,20 @@ function BindingPost({
         type="button"
         aria-label={`Wanptek PSU ${symbol} terminal (${pinLabel || 'unwired'})`}
         aria-pressed={active}
+        disabled={readOnly}
         title={
-          groundReferencePick
+          readOnly
+            ? 'Wire the placed DC supply component pins on the canvas'
+            : groundReferencePick
             ? 'Click to connect the armed instrument lead to PSU common ground'
             : active
               ? `Click any component pin to attach PSU ${symbol}`
               : `Click to pick up PSU ${symbol} lead (${wired ? `connected to ${pinLabel}` : 'open'})`
         }
         onClick={() => onClick(terminal)}
-        className={`relative w-[36px] h-[36px] rounded-full p-0 border-[3px] cursor-pointer flex items-center justify-center transition-transform ${
+        className={`relative w-[36px] h-[36px] rounded-full p-0 border-[3px] ${
+          readOnly ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
+        } flex items-center justify-center transition-transform ${
           active ? 'scale-105 animate-pulse' : 'hover:scale-105'
         }`}
         style={{
@@ -191,6 +199,7 @@ export function WanptekPsuFaceplate({
   activePickTerminal,
   groundReferencePick = false,
   onClickTerminal,
+  readOnlyTerminals = false,
   className = '',
 }: WanptekPsuFaceplateProps) {
   const [powerOn, setPowerOn] = useState(true);
@@ -460,6 +469,7 @@ export function WanptekPsuFaceplate({
             pinLabel={posPin}
             active={activePickTerminal === 'psu_pos'}
             groundReferencePick={false}
+            readOnly={readOnlyTerminals}
             onClick={onClickTerminal}
           />
           <BindingPost
@@ -469,6 +479,7 @@ export function WanptekPsuFaceplate({
             pinLabel={gndPin}
             active={activePickTerminal === 'psu_gnd'}
             groundReferencePick={groundReferencePick}
+            readOnly={readOnlyTerminals}
             onClick={onClickTerminal}
           />
           <BindingPost
@@ -478,6 +489,7 @@ export function WanptekPsuFaceplate({
             pinLabel={negPin}
             active={activePickTerminal === 'psu_neg'}
             groundReferencePick={false}
+            readOnly={readOnlyTerminals}
             onClick={onClickTerminal}
           />
         </div>

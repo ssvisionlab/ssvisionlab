@@ -15,7 +15,7 @@ import {
 } from '../../core/api/simulateClient';
 import { getRealWorldPhysicsSettings } from '../../core/api/realWorldPhysicsSettings';
 
-export type LabDockTab = 'derivation' | 'cro' | 'logic' | 'diagnostics';
+export type LabDockTab = 'derivation' | 'cro' | 'logic' | 'diagnostics' | 'psu' | 'siggen';
 
 export interface CroChannelState {
   enabled: boolean;
@@ -66,7 +66,7 @@ export interface LabInstrumentsState {
 const DEFAULT_STATE: LabInstrumentsState = {
   dockOpen: false,
   activeDockTab: 'cro',
-  dockHeightPx: 256,
+  dockHeightPx: 340,
   cro: {
     timePerDivSec: 0.0005, // 500 us/div (10 divs = 5 ms window)
     channels: {
@@ -188,7 +188,7 @@ export function setLabDockTab(tab: LabDockTab): void {
 }
 
 export function setLabDockHeight(heightPx: number): void {
-  state = { ...state, dockHeightPx: Math.min(460, Math.max(170, Math.round(heightPx))) };
+  state = { ...state, dockHeightPx: Math.min(460, Math.max(320, Math.round(heightPx))) };
   emit();
 }
 

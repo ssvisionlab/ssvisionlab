@@ -1,23 +1,33 @@
 import { Net } from './Net';
 import { ERCViolation } from './ERCViolation';
 import { ERCRule, getERCPinType, ERCPinType } from './ERCRule';
+import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
 
 /**
  * Resolves a pinKey (e.g. "componentId_PINNAME") into the component and pin instances.
  */
 function resolvePinKey(pinKey: string, components: any[]): { component: any; pin: any } | null {
-  const parts = pinKey.split('_');
-  if (parts.length < 2) return null;
-  const componentId = parts[0];
-  const pinNameUpper = parts.slice(1).join('_').toUpperCase();
-
-  const component = components.find(c => c.id === componentId);
+  const component = [...components]
+    .filter((candidate) => pinKey.startsWith(`${candidate.id}_`))
+    .sort((a, b) => String(b.id).length - String(a.id).length)[0];
   if (!component) return null;
 
+  const pinNameUpper = pinKey.slice(String(component.id).length + 1).toUpperCase();
   const pin = (component.pins || []).find((p: any) => (p.name || '').toUpperCase() === pinNameUpper);
   if (!pin) return null;
 
   return { component, pin };
+}
+
+function getComponentLabel(component: any, labels: Map<string, { reference: string }>): string {
+  if (!component) return 'unknown';
+  return (
+    labels.get(component.id)?.reference ||
+    component.name ||
+    component.definition?.displayName ||
+    component.definitionId ||
+    component.id
+  );
 }
 
 export class ERCEngine {
@@ -37,10 +47,11 @@ export class ERCEngine {
 
   public run(nets: Net[], components: any[]): ERCViolation[] {
     const violations: ERCViolation[] = [];
+    const labels = buildComponentLabelMap(components);
     for (const rule of this.rules) {
       if (rule.enabled) {
         try {
-          violations.push(...rule.run(nets, components));
+          violations.push(...rule.run(nets, components, labels));
         } catch (e) {
           console.error(`Error running ERC rule "${rule.name}" (${rule.id}):`, e);
         }
@@ -91,7 +102,17 @@ export class ERCEngine {
                   const resolved = resolvePinKey(otherPinKey, components);
                   if (resolved) {
                     const otherType = getERCPinType(resolved.pin, resolved.component);
-                    if (otherType === 'OUTPUT' || otherType === 'POWER_OUT' || otherType === 'BIDIRECTIONAL') {
+                    const sourceId = String(resolved.component.definitionId || '').toLowerCase();
+                    const sourcePin = String(resolved.pin.name || '').trim().toUpperCase();
+                    const isDrivenSourcePin =
+                      ['battery', 'dc_voltage', 'ac_voltage', 'power_source', 'function_generator', 'digital_clock', 'logic_toggle', 'vcc'].includes(sourceId) &&
+                      ['+', 'POS', 'POSITIVE', 'V+', 'OUT', 'CLK', 'Y', 'Q', 'VCC'].includes(sourcePin);
+                    if (
+                      otherType === 'OUTPUT' ||
+                      otherType === 'POWER_OUT' ||
+                      otherType === 'BIDIRECTIONAL' ||
+                      isDrivenSourcePin
+                    ) {
                       hasDriver = true;
                       break;
                     }
@@ -125,7 +146,7 @@ export class ERCEngine {
       name: 'Isolated Nets Check',
       description: 'Detects nets that only have a single connected pin, meaning the net leads nowhere.',
       enabled: true,
-      run: (nets: Net[], components: any[]): ERCViolation[] => {
+      run: (nets: Net[], components: any[], labels?: Map<string, { reference: string }>): ERCViolation[] => {
         const violations: ERCViolation[] = [];
 
         for (const net of nets) {
@@ -138,7 +159,7 @@ export class ERCEngine {
               ruleId: 'isolated_net',
               ruleName: 'Isolated Nets Check',
               severity: 'WARNING',
-              description: `Isolated Net: Net "${net.id}" is connected to only one pin ("${resolved?.pin?.name || pinKey}" on component "${resolved?.component?.id || 'unknown'}"). It is electrically isolated.`,
+              description: `Isolated Net: Net "${net.id}" is connected to only one pin ("${getComponentLabel(resolved?.component, labels || new Map())}.${resolved?.pin?.name || pinKey}"). It is electrically isolated.`,
               componentId: resolved?.component?.id || 'unknown',
               pinName: resolved?.pin?.name,
               netId: net.id

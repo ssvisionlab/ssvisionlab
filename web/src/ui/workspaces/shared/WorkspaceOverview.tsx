@@ -517,7 +517,7 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
         </section>
 
         {/* 4 KPI Cards Row */}
-        <section className="grid grid-cols-1 @[540px]:grid-cols-2 @[1020px]:grid-cols-4 gap-4">
+        <section className="grid min-w-0 grid-cols-1 @[540px]:grid-cols-2 @[1260px]:grid-cols-4 gap-4">
           <div className="rounded-2xl bg-[#0b111f] border border-[#1d2942] px-5 py-5 flex items-center gap-4 min-w-0">
             <div className="w-11 h-11 rounded-xl bg-[#181e42] border border-[#2b346a] flex items-center justify-center shrink-0">
               <Cpu size={19} className={isMcu ? 'text-amber-300' : 'text-indigo-300'} />
@@ -590,7 +590,7 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 @[600px]:grid-cols-2 @[1220px]:grid-cols-4 gap-4">
+          <div className="grid min-w-0 grid-cols-1 @[600px]:grid-cols-2 @[1300px]:grid-cols-4 gap-4">
             {steps.map((step, index) => {
               const isStepLocked = !hasLoadedProject;
               return (

@@ -8,6 +8,7 @@ import {
   computeWaveformMetrics,
   findCroTriggerStartIndex,
   formatDmmDisplay,
+  formatLogicChannelLabel,
   normalizeBackendResponse,
   normalizeFunctionGeneratorConfig,
   serializeCircuitForSimulate,
@@ -43,6 +44,16 @@ test('synthesizes sine, square, triangle, sawtooth, and pulse accurately', () =>
   });
   assert.equal(synthesizeFunctionGeneratorSample(sqCfg, 0.0001), 5);
   assert.equal(synthesizeFunctionGeneratorSample(sqCfg, 0.0005), 0);
+
+  const disabledCfg = normalizeFunctionGeneratorConfig({
+    waveform: 'sine',
+    frequency: 1,
+    frequencyUnit: 'kHz',
+    amplitudeVpp: 5,
+    dcOffsetV: 2,
+    outputEnabled: false,
+  });
+  assert.equal(synthesizeFunctionGeneratorSample(disabledCfg, 0), 0);
 });
 
 test('computes Vpp, Vrms, frequency, and period for a sine wave', () => {
@@ -98,6 +109,11 @@ test('DMM continuity beep and diagnostic severity classification', () => {
   assert.equal(classifyDiagnosticSeverity('overcurrent'), 'error');
   assert.equal(classifyDiagnosticSeverity('floating_node'), 'warning');
   assert.equal(classifyDiagnosticSeverity('power_exceeded'), 'warning');
+});
+
+test('logic analyzer channel labels never wrap a channel label twice', () => {
+  assert.equal(formatLogicChannelLabel('CH1', 'AND'), 'CH1 (AND)');
+  assert.equal(formatLogicChannelLabel('CH1', 'CH1 (AND)'), 'CH1 (AND)');
 });
 
 test('adapts instrument payloads to the backend transient solver contract', () => {
@@ -334,6 +350,42 @@ test('adapts instrument payloads to the backend transient solver contract', () =
   assert.equal(realWorldRequest.real_world_config?.seed, 47);
 });
 
+test('disabled bench sources are disconnected from backend transient solves', () => {
+  const payload: SimulateRequestPayload = {
+    components: [
+      {
+        id: 'psu',
+        definitionId: 'dc_voltage',
+        properties: { voltage: 5, outputEnabled: false },
+        pins: [{ id: '+', name: '+' }, { id: '-', name: '-' }],
+      },
+      {
+        id: 'siggen',
+        definitionId: 'function_generator',
+        properties: { amplitudeVpp: 5, outputEnabled: false },
+        pins: [{ id: 'OUT', name: 'OUT' }, { id: 'COM', name: 'COM' }],
+      },
+      {
+        id: 'r1',
+        definitionId: 'resistor',
+        properties: { resistance: 1000 },
+        pins: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+      },
+    ],
+    wires: [{ id: 'w1', from: 'psu', fromPin: '+', to: 'r1', toPin: '1' }],
+    timebase: { durationSec: 0.001, sampleCount: 2 },
+    probes: {
+      croChannels: [],
+      logicChannels: [],
+      dmm: { mode: 'vdc' },
+    },
+  };
+
+  const request = buildBackendSimulationRequest(payload);
+  assert.deepEqual(request.project.components.map((component) => component.id), ['r1']);
+  assert.equal(request.project.wires.length, 1);
+});
+
 test('scope averaging reduces independent capture noise while preserving the mean trace', () => {
   const base: SimulateResponsePayload = {
     source: 'backend',
@@ -451,7 +503,8 @@ test('registers required lab primitives without hardcoding catalog ICs', () => {
   // Verify palette section assignment
   assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'op_amp')!), 'semiconductors');
   assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'function_generator')!), 'sources');
-  assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'logic_toggle')!), 'inputs_outputs');
+  assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'logic_toggle')!), 'logic_inputs');
+  assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'logic_output')!), 'logic_outputs');
   assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'cro_probe')!), 'instruments');
   assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'capacitor_electrolytic')!), 'passives');
 });

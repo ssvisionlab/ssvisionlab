@@ -527,8 +527,13 @@ export function getRealWorldSpec(comp: any): RealWorldComponentSpec {
   }
 
   if (defId === 'dc_voltage' || defId === 'voltage_ref_analog' || defId === 'power_source') {
-    const voltage = parseElectricalValue(getProp(props, 'voltage', 'v_ref', 'voltage_value'), defId === 'voltage_ref_analog' ? 2.5 : 5);
-    const rInt = Math.max(0.01, parseElectricalValue(getProp(props, 'internalResistance', 'internal_resistance'), 0.1));
+    const outputEnabled = props.outputEnabled !== false;
+    const voltage = outputEnabled
+      ? parseElectricalValue(getProp(props, 'voltage', 'v_ref', 'voltage_value'), defId === 'voltage_ref_analog' ? 2.5 : 5)
+      : 0;
+    const rInt = outputEnabled
+      ? Math.max(0.01, parseElectricalValue(getProp(props, 'internalResistance', 'internal_resistance'), 0.1))
+      : 1e9;
     const maxSafeCurrent = Math.max(0.1, parseElectricalValue(getProp(props, 'maxSafeCurrent', 'maxCurrent', 'max_current'), 3.0));
     return {
       family: 'source_dc',
@@ -539,6 +544,7 @@ export function getRealWorldSpec(comp: any): RealWorldComponentSpec {
   }
 
   if (defId === 'function_generator') {
+    const outputEnabled = props.outputEnabled !== false;
     const frequencyHz = getProp(props, 'freq_hz', 'frequencyHz');
     const frequencyMultipliers: Record<string, number> = { Hz: 1, kHz: 1e3, MHz: 1e6 };
     const frequencyUnit = String(getProp(props, 'frequencyUnit') || 'kHz');
@@ -546,15 +552,17 @@ export function getRealWorldSpec(comp: any): RealWorldComponentSpec {
       ? parseElectricalValue(frequencyHz, 1000)
       : parseElectricalValue(getProp(props, 'frequency'), 1) *
         (frequencyMultipliers[frequencyUnit] || 1e3);
-    const amplitudeVpp = parseElectricalValue(getProp(props, 'amplitudeVpp', 'amplitude'), 5);
+    const amplitudeVpp = outputEnabled ? parseElectricalValue(getProp(props, 'amplitudeVpp', 'amplitude'), 5) : 0;
     return {
       family: 'source_ac',
       amplitudeV: amplitudeVpp / 2,
-      nominalVoltageV: parseElectricalValue(getProp(props, 'dcOffsetV', 'dc_offset'), 0),
+      nominalVoltageV: outputEnabled ? parseElectricalValue(getProp(props, 'dcOffsetV', 'dc_offset'), 0) : 0,
       frequencyHz: frequency,
-      internalResistanceOhm: Math.max(0.01, parseElectricalValue(getProp(props, 'internalResistance', 'internal_resistance'), 0.5)),
+      internalResistanceOhm: outputEnabled
+        ? Math.max(0.01, parseElectricalValue(getProp(props, 'internalResistance', 'internal_resistance'), 0.5))
+        : 1e9,
       maxSafeCurrentA: parseElectricalValue(getProp(props, 'maxSafeCurrent', 'maxCurrent'), 2.0),
-      dcOffsetV: parseElectricalValue(getProp(props, 'dcOffsetV', 'dc_offset'), 0),
+      dcOffsetV: outputEnabled ? parseElectricalValue(getProp(props, 'dcOffsetV', 'dc_offset'), 0) : 0,
       phaseDeg: parseElectricalValue(getProp(props, 'phaseDeg', 'phase_deg', 'phase'), 0),
       waveform: String(getProp(props, 'waveform', 'shape') || 'sine').toLowerCase(),
       dutyCyclePct: normalizeDutyCyclePercent(getProp(props, 'dutyCyclePct', 'duty_cycle')),
