@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { classifyIcTesterSlot, type LabDut, type LabFault } from './labTestBenchBuilder';
+import { classifyIcTesterSlot, isLabDigitalDut, type LabDut, type LabFault } from './labTestBenchBuilder';
 import { formatPartNumberBadge } from './labWorkbenchModel';
 import type { LabTestVector, LabTruthTableRow } from './LabBottomDock';
 
@@ -67,6 +67,8 @@ export function HandheldIcTester({
   const slotStatus = useMemo(() => classifyIcTesterSlot(dut), [dut]);
   const socketEmpty = slotStatus === 'not_ic';
   const isCustomUnsupported = slotStatus === 'custom_unsupported';
+  const canSimulateCustomLogic = isCustomUnsupported && isLabDigitalDut(dut);
+  const testerBlocked = isCustomUnsupported && !canSimulateCustomLogic;
   const mode = TESTER_MODES[modeIndex];
   const partLabel = (formatPartNumberBadge(dut) || dut.displayName).toUpperCase();
   const shortPart = partLabel.slice(0, 10);
@@ -95,7 +97,7 @@ export function HandheldIcTester({
     if (socketEmpty) {
       return [pad16('NO IC IN SOCKET'), pad16('INSERT DIP IC')];
     }
-    if (isCustomUnsupported) {
+    if (testerBlocked) {
       return [pad16('UNKNOWN / CUSTOM'), pad16('NOT IN IC DB')];
     }
     if (!zifLocked) {
@@ -167,7 +169,7 @@ export function HandheldIcTester({
     const statusWord =
       fault !== 'none'
         ? fault.toUpperCase().replace(/_/g, ' ').slice(0, 6)
-        : suiteStamp || (truthTable.length > 0 ? 'PASS' : `${allPins.length}P`);
+        : suiteStamp || (canSimulateCustomLogic ? 'CUSTOM' : truthTable.length > 0 ? 'PASS' : `${allPins.length}P`);
     const outSummary = outputPins
       .map((p) => `${p.name}:${latestOutputs[p.name] ?? '-'}`)
       .join(' ');
@@ -182,7 +184,7 @@ export function HandheldIcTester({
     powerOn,
     lcdNotice,
     socketEmpty,
-    isCustomUnsupported,
+    testerBlocked,
     zifLocked,
     busy,
     mode,
@@ -200,6 +202,7 @@ export function HandheldIcTester({
     testVectors,
     suiteStamp,
     fault,
+    canSimulateCustomLogic,
     allPins.length,
   ]);
 
@@ -213,7 +216,7 @@ export function HandheldIcTester({
       flashNotice('NOT AN IC!');
       return;
     }
-    if (isCustomUnsupported) {
+    if (testerBlocked) {
       flashNotice('CUSTOM UNSUPPRTD');
       return;
     }
@@ -222,7 +225,7 @@ export function HandheldIcTester({
       return;
     }
     if (mode === 'TEST' || mode === 'TRUTH') {
-      if (inputPins.length > 0 && outputPins.length > 0 && inputPins.length <= 6) {
+      if (inputPins.length > 0 && outputPins.length > 0) {
         onRunTruthTable();
       } else {
         onRunSingle();
@@ -388,21 +391,21 @@ export function HandheldIcTester({
                             <button
                               key={`l-${pin.name}`}
                               type="button"
-                              onClick={() => isIn && !isCustomUnsupported && onToggleDigitalInput(pin.name)}
-                              disabled={!isIn || isCustomUnsupported}
+                              onClick={() => isIn && !testerBlocked && onToggleDigitalInput(pin.name)}
+                              disabled={!isIn || testerBlocked}
                               title={`${pin.name} (${isIn ? 'click to toggle input' : pin.direction || 'pin'})`}
                               className={`h-[7px] w-full rounded-[1px] border-none p-0 flex items-center justify-center ${
-                                isIn && !isCustomUnsupported ? 'cursor-pointer' : 'cursor-default'
+                                isIn && !testerBlocked ? 'cursor-pointer' : 'cursor-default'
                               }`}
                               style={{
-                                background: zifLocked && !isCustomUnsupported
+                                background: zifLocked && !testerBlocked
                                   ? isHi
                                     ? '#4ade80'
                                     : isZ
                                       ? '#fbbf24'
                                       : '#caa14a'
                                   : '#8a6f33',
-                                boxShadow: isHi && zifLocked && !isCustomUnsupported ? '0 0 4px #4ade80' : 'none',
+                                boxShadow: isHi && zifLocked && !testerBlocked ? '0 0 4px #4ade80' : 'none',
                               }}
                             />
                           );
@@ -458,21 +461,21 @@ export function HandheldIcTester({
                             <button
                               key={`r-${pin.name}`}
                               type="button"
-                              onClick={() => isIn && !isCustomUnsupported && onToggleDigitalInput(pin.name)}
-                              disabled={!isIn || isCustomUnsupported}
+                              onClick={() => isIn && !testerBlocked && onToggleDigitalInput(pin.name)}
+                              disabled={!isIn || testerBlocked}
                               title={`${pin.name} (${isIn ? 'click to toggle input' : pin.direction || 'pin'})`}
                               className={`h-[7px] w-full rounded-[1px] border-none p-0 flex items-center justify-center ${
-                                isIn && !isCustomUnsupported ? 'cursor-pointer' : 'cursor-default'
+                                isIn && !testerBlocked ? 'cursor-pointer' : 'cursor-default'
                               }`}
                               style={{
-                                background: zifLocked && !isCustomUnsupported
+                                background: zifLocked && !testerBlocked
                                   ? isHi
                                     ? '#4ade80'
                                     : isZ
                                       ? '#fbbf24'
                                       : '#caa14a'
                                   : '#8a6f33',
-                                boxShadow: isHi && zifLocked && !isCustomUnsupported ? '0 0 4px #4ade80' : 'none',
+                                boxShadow: isHi && zifLocked && !testerBlocked ? '0 0 4px #4ade80' : 'none',
                               }}
                             />
                           );
@@ -526,12 +529,12 @@ export function HandheldIcTester({
                     flashNotice('NOT AN IC!');
                     return;
                   }
-                  if (isCustomUnsupported) {
+                  if (testerBlocked) {
                     flashNotice('CUSTOM UNSUPPRTD');
                     return;
                   }
                   setModeIndex(1);
-                  if (zifLocked && inputPins.length > 0 && outputPins.length > 0 && inputPins.length <= 6) {
+                  if (zifLocked && inputPins.length > 0 && outputPins.length > 0) {
                     onRunTruthTable();
                   } else {
                     flashNotice('PIN MODE');

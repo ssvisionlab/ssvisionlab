@@ -16,6 +16,8 @@ export type CardPartBadge =
   | { readonly kind: 'local'; readonly label: string }
   | { readonly kind: 'community'; readonly label: string };
 
+export type ComponentTestStatus = 'PASS' | 'WARN' | 'FAIL';
+
 /**
  * Resolves the top-left badge for a component palette card.
  * - Blue official part-number badge appears ONLY on official standard ICs
@@ -72,6 +74,7 @@ interface ComponentCardProps {
   readonly isFavorited?: boolean;
   readonly onToggleFavorite?: () => void;
   readonly onDragStart?: (id: string) => void;
+  readonly testStatus?: ComponentTestStatus;
 }
 
 export const ComponentCard: React.FC<ComponentCardProps> = ({
@@ -80,7 +83,8 @@ export const ComponentCard: React.FC<ComponentCardProps> = ({
   onSelect,
   isFavorited = false,
   onToggleFavorite,
-  onDragStart
+  onDragStart,
+  testStatus,
 }) => {
   const IconComponent = (Icons as any)[definition.icon] || Icons.Cpu;
 
@@ -165,6 +169,22 @@ export const ComponentCard: React.FC<ComponentCardProps> = ({
           }
         >
           {cardBadge.label}
+        </span>
+      )}
+
+      {testStatus && (
+        <span
+          data-testid={`lab-status-${definition.id}`}
+          className={`absolute top-1.5 right-1.5 z-10 rounded border px-1 py-[1px] font-mono text-[7.5px] font-bold leading-none pointer-events-none ${
+            testStatus === 'PASS'
+              ? 'border-emerald-500/40 bg-emerald-950/90 text-emerald-300'
+              : testStatus === 'FAIL'
+                ? 'border-rose-500/40 bg-rose-950/90 text-rose-300'
+                : 'border-amber-500/40 bg-amber-950/90 text-amber-300'
+          }`}
+          title={`Latest Run All result: ${testStatus}`}
+        >
+          {testStatus}
         </span>
       )}
 

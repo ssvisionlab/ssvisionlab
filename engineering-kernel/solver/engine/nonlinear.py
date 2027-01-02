@@ -26,7 +26,8 @@ def solve_mna(components, freq_hz=0.0, initial_states=None, context=None):
         if model is not None:
             modeled.append((component, model))
     if not modeled:
-        return _solve_linear_mna(components, freq_hz)
+        precision = 12 if any(str(component.get("id", "")).startswith("__RW_") for component in components) else 6
+        return _solve_linear_mna(components, freq_hz, precision=precision)
     context = context or StepContext(
         mode="ac" if freq_hz > 0.0 else "dc",
         freq_hz=float(freq_hz),
@@ -65,7 +66,8 @@ def solve_mna(components, freq_hz=0.0, initial_states=None, context=None):
                 linear_components.append(component)
 
         linear_freq_hz = freq_hz if context.mode == "ac" else 0.0
-        result = _solve_linear_mna(linear_components, freq_hz=linear_freq_hz)
+        precision = 12 if any(str(component.get("id", "")).startswith("__RW_") for component in linear_components) else 6
+        result = _solve_linear_mna(linear_components, freq_hz=linear_freq_hz, precision=precision)
         if not result.get("valid"):
             return result
         node_voltages = result.get("nodeVoltages", {})

@@ -18,6 +18,8 @@ export interface CroSettings {
   voltsPerDiv: number;
   timePerDivMs: number;
   triggerLevelV: number;
+  averageCount: 1 | 4 | 16;
+  probeAttenuation: Record<'CH1' | 'CH2', '1x' | '10x'>;
 }
 
 export const DEFAULT_SIGGEN_SETTINGS: SignalGenSettings = {
@@ -33,6 +35,8 @@ export const DEFAULT_CRO_SETTINGS: CroSettings = {
   voltsPerDiv: 2,
   timePerDivMs: 0.5,
   triggerLevelV: 0,
+  averageCount: 1,
+  probeAttenuation: { CH1: '10x', CH2: '10x' },
 };
 
 export const BENCH_INSTRUMENT_META: ReadonlyArray<{

@@ -28,6 +28,7 @@ import { computeSchematicAutoLayout } from './schematicLayout';
 import { QuickSpecModal } from './QuickSpecModal';
 import { ProjectSerializer, type SerializedComponentData, type SerializedWireData } from './ProjectSerializer';
 import { PackageAsIcModal } from '../../ui/dialogs/PackageAsIcModal';
+import { RealWorldPhysicsPopover } from '../../ui/components/RealWorldPhysicsPopover';
 import { CustomIcXRayModal, type XRayStackFrame } from '../../ui/dialogs/CustomIcXRayModal';
 import { InternalStructureModal } from '../../ui/dialogs/InternalStructureModal';
 import {
@@ -37,8 +38,10 @@ import {
   tryCaptureDmmWireClick,
 } from './LabOverlayLayer';
 import {
+  assignCroProbeNode,
   getLabInstrumentsState,
   refreshLabSimulationLocal,
+  runLabSimulationRequest,
   updateDmmState,
   useLabInstruments,
 } from '../../ui/panels/labInstrumentsStore';
@@ -1653,6 +1656,13 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           onUpdate();
           return;
         }
+        if (assignCroProbeNode(`${resolvedCompId}.${resolvedPinName}`, workspace)) {
+          e.stopPropagation();
+          e.preventDefault();
+          void runLabSimulationRequest(workspace);
+          onUpdate();
+          return;
+        }
       }
 
       // Allow dragging empty canvas to pan while keeping probe pick armed
@@ -3016,8 +3026,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               )}
             </div>
 
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+            <RealWorldPhysicsPopover />
             <div
-              className="flex items-center gap-0.5 rounded-full bg-[#0b1220] border border-[#1f2d47] p-0.5 text-[10.5px] font-medium text-slate-300 shrink-0 ml-auto"
+              className="flex items-center gap-0.5 rounded-full bg-[#0b1220] border border-[#1f2d47] p-0.5 text-[10.5px] font-medium text-slate-300"
               role="group"
               aria-label="Canvas View Mode"
               data-testid="view-mode-toggle"
@@ -3050,6 +3062,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
               >
                 Physical
               </button>
+            </div>
             </div>
           </div>
         );
@@ -3954,6 +3967,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   isVertical && isSource ? 'left' : centerX <= avgX ? 'left' : 'right';
                 const placement = getSmartLabelPlacement(isVertical ? 90 : 0, isGround, verticalSide);
                 const labelVerticalOffset = defLower === 'digital_clock' && !isVertical ? 18 : 0;
+                const referenceVerticalOffset = defLower === 'digital_clock' && !isVertical ? 0 : labelVerticalOffset;
                 const rawHighlightedForLabel: string[] = Array.isArray((workspace as any).highlightedComponentIds)
                   ? (workspace as any).highlightedComponentIds
                   : [];
@@ -3973,7 +3987,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     {isGround ? (
                       <text
                         x={centerX + placement.designator.x}
-                        y={centerY + placement.designator.y + labelVerticalOffset}
+                        y={centerY + placement.designator.y + referenceVerticalOffset}
                         textAnchor={placement.designator.textAnchor}
                         fontSize={SCHEMATIC_THEME.labels.designatorFontSizePx}
                         fontWeight={SCHEMATIC_THEME.labels.designatorFontWeight}
@@ -4339,6 +4353,12 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     onClick={(e) => {
                       if (tryCaptureDmmProbeClick(workspace, comp.id, pin.name)) {
                         e.stopPropagation();
+                        onUpdate();
+                        return;
+                      }
+                      if (assignCroProbeNode(`${comp.id}.${pin.name}`, workspace)) {
+                        e.stopPropagation();
+                        void runLabSimulationRequest(workspace);
                         onUpdate();
                       }
                     }}

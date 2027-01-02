@@ -56,10 +56,14 @@ export interface LabTestBenchSettings {
   fault: LabFault;
   mode: 'dmm' | 'psu';
   dmmMode: 'vdc' | 'a' | 'ohm' | 'diode' | 'continuity';
+  currentRange?: 'mA' | '10A';
   redPin: string;
   blackPin: string;
+  dmmConnected?: boolean;
   supplyVoltage: number;
   seriesResistance: number;
+  psuCurrentLimitA?: number;
+  psuCurrentLimited?: boolean;
   digitalInputs?: Record<string, 0 | 1>;
   timebase?: {
     durationSec: number;
@@ -79,6 +83,8 @@ export interface LabTestBenchSettings {
   sigPin?: string;
   ch1Pin?: string;
   ch2Pin?: string;
+  probeAttenuation?: Partial<Record<'CH1' | 'CH2', '1x' | '10x'>>;
+  probeVoltsPerDiv?: Partial<Record<'CH1' | 'CH2', number>>;
   logicPins?: Array<{ channel: number; pin: string }>;
 }
 
@@ -127,16 +133,24 @@ function catalogIdentity(value: string): string {
 }
 
 export function filterDuplicateCustomLabDuts(customDuts: LabDut[], standardDuts: LabDut[]): LabDut[] {
-  const standardIds = standardDuts.map((dut) => catalogIdentity(dut.id)).filter(Boolean);
-  const standardNames = standardDuts.map((dut) => catalogIdentity(dut.displayName)).filter(Boolean);
+  const standardIdentities = standardDuts.flatMap((dut) => [
+    dut.id,
+    dut.displayName,
+    String(dut.physical?.partNumber || ''),
+    String(dut.defaultParams.icPartNumber || ''),
+  ]).map(catalogIdentity).filter(Boolean);
   return customDuts.filter((dut) => {
-    const id = catalogIdentity(dut.id);
-    const name = catalogIdentity(dut.displayName);
-    return !standardIds.some((standardId) =>
-      id === standardId || (standardId.length >= 5 && (id.startsWith(standardId) || id.endsWith(standardId)))
-    ) && !standardNames.some((standardName) =>
-      name === standardName || (standardName.length >= 8 && (name.startsWith(standardName) || name.endsWith(standardName)))
-    );
+    const identities = [
+      dut.id,
+      dut.displayName,
+      String(dut.physical?.partNumber || ''),
+      String(dut.defaultParams.icPartNumber || ''),
+    ].map(catalogIdentity).filter(Boolean);
+    return !identities.some((identity) => standardIdentities.some((standardIdentity) =>
+      identity === standardIdentity ||
+      (standardIdentity.length >= 5 && (identity.startsWith(standardIdentity) || identity.endsWith(standardIdentity))) ||
+      (identity.length >= 8 && (standardIdentity.startsWith(identity) || standardIdentity.endsWith(identity)))
+    ));
   });
 }
 
@@ -217,6 +231,50 @@ export function canTraceLabDut(dut: LabDut): boolean {
     && ['Wires', 'Passives', 'Semiconductors'].includes(getLabDutGroup(dut));
 }
 
+function buildKnownPackageLogicRequest(
+  dut: LabDut,
+  digitalInputs: Record<string, 0 | 1>,
+): ReturnType<typeof buildLabDigitalSolveRequest> | null {
+  const identity = `${dut.id} ${dut.displayName} ${dut.physical?.partNumber || ''} ${dut.defaultParams.icPartNumber || ''}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  const gateType = [
+    [/(?:sn)?74(?:hc|hct|ls)?08|(?:sn)?7408/, 'AND'],
+    [/(?:sn)?74(?:hc|hct|ls)?11|(?:sn)?7411|cd4073/, 'AND'],
+    [/(?:sn)?74(?:hc|hct|ls)?21|(?:sn)?7421|cd4082/, 'AND'],
+    [/(?:sn)?74(?:hc|hct|ls)?00|(?:sn)?7400/, 'NAND'],
+    [/(?:sn)?74(?:hc|hct|ls)?32|(?:sn)?7432/, 'OR'],
+    [/(?:sn)?74(?:hc|hct|ls)?86|(?:sn)?7486/, 'XOR'],
+    [/(?:sn)?74(?:hc|hct|ls)?02|(?:sn)?7402/, 'NOR'],
+    [/(?:sn)?74(?:hc|hct|ls)?04|(?:sn)?7404/, 'NOT'],
+  ].find(([pattern]) => (pattern as RegExp).test(identity))?.[1] as string | undefined;
+  if (!gateType) return null;
+
+  const inputPorts = dut.ports.filter((port) => /^(in|input)/i.test(port.direction || ''));
+  const outputPorts = dut.ports.filter((port) => /^(out|output|bidir)/i.test(port.direction || ''));
+  const gates = outputPorts.flatMap((output) => {
+    const match = /^(\d+)Y$/i.exec(output.name);
+    if (!match) return [];
+    const inputs = inputPorts
+      .filter((port) => new RegExp(`^${match[1]}[A-Z]$`, 'i').test(port.name))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (inputs.length === 0 || (gateType !== 'NOT' && inputs.length < 2)) return [];
+    return [{ id: output.name, type: gateType, in: inputs.map((port) => port.name) }];
+  });
+  if (gates.length === 0) return null;
+
+  return {
+    payload: {
+      analysis: 'logic',
+      gates,
+      inputs: Object.fromEntries(inputPorts.map((port) => [port.name, digitalInputs[port.name] || 0])),
+      truth_table: false,
+    },
+    outputNodes: Object.fromEntries(outputPorts.map((port) => [port.name, port.name])),
+    inputNodes: Object.fromEntries(inputPorts.map((port) => [port.name, port.name])),
+  };
+}
+
 function buildPinNetFinder(components: any[], wires: any[]) {
   const parent = new Map<string, string>();
   const keyOf = (compId: string, pin: string) => `${compId}_${pin.trim().toUpperCase()}`;
@@ -272,6 +330,10 @@ export function buildLabDigitalSolveRequest(
   const outputPorts = dut.ports.filter((port) => /^(out|output|bidir)/i.test(port.direction || ''));
   if (outputPorts.length === 0) {
     throw new Error(`${dut.displayName} does not expose any output pins for the logic test bench.`);
+  }
+  if (!dut.internal?.components?.length) {
+    const packageRequest = buildKnownPackageLogicRequest(dut, digitalInputs);
+    if (packageRequest) return packageRequest;
   }
   const internalComponents = dut.internal?.components as any[] | undefined;
   const internalWires = (dut.internal?.wires as any[] | undefined) || [];
@@ -458,6 +520,46 @@ export function buildLabDigitalSolveRequest(
   };
 }
 
+export function buildLabTruthTableVectors(
+  dut: LabDut,
+): Array<Record<string, 0 | 1>> {
+  const inputs = dut.ports.filter((port) => /^(in|input)/i.test(port.direction || ''));
+  if (inputs.length === 0) return [];
+  if (inputs.length <= 6) {
+    return Array.from({ length: 2 ** inputs.length }, (_, vector) =>
+      Object.fromEntries(
+        inputs.map((port, index) => [
+          port.name,
+          ((vector >> (inputs.length - index - 1)) & 1) as 0 | 1,
+        ]),
+      ),
+    );
+  }
+
+  const groupedInputs = new Map<string, LabDutPort[]>();
+  for (const port of inputs) {
+    const match = /^(\d+)[A-Z]$/i.exec(port.name);
+    if (!match) continue;
+    const group = groupedInputs.get(match[1]) || [];
+    group.push(port);
+    groupedInputs.set(match[1], group);
+  }
+  const gateInputs = [...groupedInputs.values()].filter((group) => group.length > 0);
+  if (gateInputs.length === 0) return [];
+
+  return gateInputs.flatMap((group) =>
+    Array.from({ length: 2 ** group.length }, (_, vector) => {
+      const states: Record<string, 0 | 1> = Object.fromEntries(
+        inputs.map((port) => [port.name, 0 as 0 | 1]),
+      );
+      group.forEach((port, index) => {
+        states[port.name] = ((vector >> (group.length - index - 1)) & 1) as 0 | 1;
+      });
+      return states;
+    }),
+  );
+}
+
 export function buildLabTestBenchRequest(
   dut: LabDut,
   settings: LabTestBenchSettings,
@@ -618,10 +720,17 @@ export function buildLabTestBenchRequest(
   } else if (needsBenchSupply) {
     const powerTarget = psuPosTarget || powerPin?.name || redPin;
     components.push(
-      makeComponent('PSU', 'dc_voltage', { voltage: settings.supplyVoltage }, [
-        { id: 'POS', name: 'POS' },
-        { id: 'NEG', name: 'NEG' },
-      ]),
+      makeComponent(
+        'PSU',
+        settings.psuCurrentLimited ? 'dc_current' : 'dc_voltage',
+        settings.psuCurrentLimited
+          ? { current: settings.psuCurrentLimitA || 0 }
+          : { voltage: settings.supplyVoltage },
+        [
+          { id: 'POS', name: 'POS' },
+          { id: 'NEG', name: 'NEG' },
+        ],
+      ),
     );
     if (settings.seriesResistance > 0) {
       components.push(
@@ -686,8 +795,30 @@ export function buildLabTestBenchRequest(
       );
 
   const croChannels: SimulateRequestPayload['probes']['croChannels'] = [];
-  if (ch1Node) croChannels.push({ channel: 'CH1', nodeKey: ch1Node });
-  if (ch2Node) croChannels.push({ channel: 'CH2', nodeKey: ch2Node });
+  if (ch1Node) {
+    croChannels.push({
+      channel: 'CH1',
+      nodeKey: ch1Node,
+      ...(settings.probeAttenuation?.CH1
+        ? { probeAttenuation: settings.probeAttenuation.CH1 }
+        : {}),
+      ...(settings.probeVoltsPerDiv?.CH1
+        ? { voltsPerDiv: settings.probeVoltsPerDiv.CH1 }
+        : {}),
+    });
+  }
+  if (ch2Node) {
+    croChannels.push({
+      channel: 'CH2',
+      nodeKey: ch2Node,
+      ...(settings.probeAttenuation?.CH2
+        ? { probeAttenuation: settings.probeAttenuation.CH2 }
+        : {}),
+      ...(settings.probeVoltsPerDiv?.CH2
+        ? { voltsPerDiv: settings.probeVoltsPerDiv.CH2 }
+        : {}),
+    });
+  }
 
   const logicChannels: SimulateRequestPayload['probes']['logicChannels'] = (settings.logicPins || [])
     .map(({ channel, pin }) => {
@@ -715,14 +846,65 @@ export function buildLabTestBenchRequest(
       logicChannels,
       dmm: {
         mode: settings.dmmMode,
-        redNode: `DUT.${redPin}`,
-        blackNode: `DUT.${blackPin}`,
-        wireId: settings.dmmMode === 'a' && settings.mode === 'psu' && !connectSigToDut
+        redNode: settings.dmmConnected === false ? undefined : `DUT.${redPin}`,
+        blackNode: settings.dmmConnected === false ? undefined : `DUT.${blackPin}`,
+        currentRange: settings.dmmConnected !== false && settings.dmmMode === 'a'
+          ? settings.currentRange || 'mA'
+          : undefined,
+        wireId: settings.dmmConnected !== false && settings.dmmMode === 'a' && settings.mode === 'psu' && !connectSigToDut
           ? settings.seriesResistance > 0 ? 'LAB_W_LIMIT_DUT' : 'LAB_W_PSU_DUT'
           : undefined,
       },
     },
   };
+}
+
+export function buildLabQuickTestRequest(
+  dut: LabDut,
+  properties: Record<string, unknown> = dut.defaultParams,
+  fault: LabFault = 'none',
+): SimulateRequestPayload {
+  if (isLabDigitalDut(dut)) {
+    throw new Error(`${dut.displayName} requires a logic test, not an analog quick test.`);
+  }
+  if (dut.ports.length < 2) {
+    throw new Error(`${dut.displayName} needs at least two pins for a quick test.`);
+  }
+
+  const group = getLabDutGroup(dut);
+  const identity = `${dut.id} ${dut.displayName}`.toLowerCase();
+  const isRegulator = /(?:lm)?(?:7805|317)\b/.test(identity);
+  const isTwoTerminal = dut.ports.length === 2;
+  if (group !== 'Sources' && !isRegulator && !isTwoTerminal) {
+    throw new Error(`${dut.displayName} has no safe default analog test fixture.`);
+  }
+
+  const groundPin = dut.ports.find((pin) => /^(gnd|vss|0v|ground|v-|adj_gnd|gnd\/adj)$/i.test(pin.name));
+  const positivePin = isRegulator
+    ? dut.ports.find((pin) => /^(in|vin|vcc|vdd|v\+|vs\+)$/i.test(pin.name))
+    : undefined;
+  if (isRegulator && (!positivePin || !groundPin)) {
+    throw new Error(`${dut.displayName} needs IN and GND pins for a safe regulator test.`);
+  }
+  const outputPin = isRegulator
+    ? dut.ports.find((pin) => /^out$/i.test(pin.name))
+    : dut.ports[0];
+  const returnPin = groundPin?.name || dut.ports.find((pin) => pin.name !== outputPin?.name)?.name;
+  if (!outputPin || !returnPin) {
+    throw new Error(`${dut.displayName} does not expose a measurable output/return pin pair.`);
+  }
+
+  const isCurrentMeasurement = /wire|led|diode|zener/i.test(identity);
+  return buildLabTestBenchRequest(dut, {
+    properties,
+    fault,
+    mode: 'psu',
+    dmmMode: isCurrentMeasurement ? 'a' : 'vdc',
+    redPin: outputPin.name,
+    blackPin: returnPin,
+    supplyVoltage: isRegulator ? 7 : 5,
+    seriesResistance: isTwoTerminal && group !== 'Sources' ? 100 : 0,
+  });
 }
 
 export function getLabFaultOptions(dut: LabDut): Array<{ value: LabFault; label: string }> {

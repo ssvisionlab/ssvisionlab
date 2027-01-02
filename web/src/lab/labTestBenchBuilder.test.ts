@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildLabDigitalSolveRequest,
+  buildLabQuickTestRequest,
+  buildLabTruthTableVectors,
   buildLabTestBenchRequest,
   canTraceLabDut,
   classifyIcTesterSlot,
@@ -26,6 +28,84 @@ const settings = {
 };
 
 describe('buildLabTestBenchRequest', () => {
+  it('builds a default analog quick-test fixture for a resistor', () => {
+    const resistor: LabDut = {
+      id: 'resistor',
+      displayName: 'Resistor',
+      category: 'passives',
+      ports: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+      defaultParams: { resistance: 1000 },
+    };
+
+    const request = buildLabQuickTestRequest(resistor);
+
+    assert.equal(request.probes.dmm.redNode, 'DUT.1');
+    assert.equal(request.probes.dmm.blackNode, 'DUT.2');
+    assert.equal(request.probes.dmm.mode, 'vdc');
+    assert.ok(request.components.some((component) => component.id === 'DUT'));
+  });
+
+  it('passes scope attenuation and vertical scale into the solver probe payload', () => {
+    const resistor: LabDut = {
+      id: 'resistor',
+      displayName: 'Resistor',
+      category: 'passives',
+      ports: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+      defaultParams: { resistance: 1000 },
+    };
+    const request = buildLabTestBenchRequest(resistor, {
+      ...settings,
+      ch1Pin: '1',
+      ch2Pin: '2',
+      probeAttenuation: { CH1: '1x', CH2: '10x' },
+      probeVoltsPerDiv: { CH1: 0.2, CH2: 2 },
+    });
+
+    assert.equal(request.probes.croChannels[0]?.probeAttenuation, '1x');
+    assert.equal(request.probes.croChannels[0]?.voltsPerDiv, 0.2);
+    assert.equal(request.probes.croChannels[1]?.voltsPerDiv, 2);
+  });
+
+  it('routes an enabled signal generator through a DUT to the OWON channel', () => {
+    const resistor: LabDut = {
+      id: 'resistor',
+      displayName: 'Resistor',
+      category: 'passives',
+      ports: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+      defaultParams: { resistance: 1000 },
+    };
+    const request = buildLabTestBenchRequest(resistor, {
+      ...settings,
+      mode: 'dmm',
+      signalGenerator: {
+        enabled: true,
+        waveform: 'sine',
+        frequencyHz: 1000,
+        amplitudeVpp: 5,
+        offsetV: 0,
+        dutyCyclePct: 50,
+      },
+      sigPin: '1',
+      ch1Pin: '1',
+    });
+
+    assert.ok(request.components.some((component) => component.id === 'SIGGEN'));
+    assert.ok(request.wires.some((wire) => wire.id === 'LAB_W_RSIG_DUT' && wire.toPin === '1'));
+    assert.equal(request.probes.croChannels[0]?.nodeKey, 'DUT.1');
+  });
+
+  it('rejects multi-pin analog DUTs without a safe default quick-test fixture', () => {
+    const transistor: LabDut = {
+      id: 'bjt_npn',
+      displayName: 'NPN Transistor',
+      category: 'semiconductor',
+      ports: [{ id: 'B', name: 'B' }, { id: 'C', name: 'C' }, { id: 'E', name: 'E' }],
+      defaultParams: {},
+    };
+
+    assert.throws(() => buildLabQuickTestRequest(transistor), /no safe default analog test fixture/);
+  });
+
   it('builds a logic-evaluator request for a single digital gate DUT', () => {
     const dut: LabDut = {
       id: 'and_gate',
@@ -43,6 +123,75 @@ describe('buildLabTestBenchRequest', () => {
     assert.deepEqual(result.payload.inputs, { A: 1, B: 1 });
     assert.equal(result.payload.gates?.[0].type, 'AND');
     assert.equal(result.outputNodes.Y, result.payload.gates?.[0].id);
+  });
+
+  it('sweeps each gate of a multi-gate package without enumerating every package input combination', () => {
+    const dut: LabDut = {
+      id: 'sn74hc08',
+      displayName: 'Quad AND',
+      category: 'logic IC',
+      ports: [
+        ...Array.from({ length: 4 }, (_, index) => [
+          { id: `${index + 1}A`, name: `${index + 1}A`, direction: 'input' },
+          { id: `${index + 1}B`, name: `${index + 1}B`, direction: 'input' },
+        ]).flat(),
+        ...Array.from({ length: 4 }, (_, index) => ({
+          id: `${index + 1}Y`,
+          name: `${index + 1}Y`,
+          direction: 'output',
+        })),
+      ],
+      defaultParams: {},
+    };
+    const vectors = buildLabTruthTableVectors(dut);
+
+    assert.equal(vectors.length, 16);
+    assert.deepEqual(vectors.slice(0, 4).map(({ '1A': a, '1B': b }) => [a, b]), [
+      [0, 0], [0, 1], [1, 0], [1, 1],
+    ]);
+    for (let activeGate = 1; activeGate <= 4; activeGate += 1) {
+      const gateVectors = vectors.slice((activeGate - 1) * 4, activeGate * 4);
+      assert.ok(gateVectors.every((vector) =>
+        Object.entries(vector).every(([pin, value]) =>
+          pin.startsWith(String(activeGate)) || value === 0,
+        ),
+      ));
+    }
+    assert.deepEqual(vectors[4], {
+      '1A': 0, '1B': 0, '2A': 0, '2B': 0,
+      '3A': 0, '3B': 0, '4A': 0, '4B': 0,
+    });
+    const solveRequest = buildLabDigitalSolveRequest(dut, { '1A': 1, '1B': 1 });
+    assert.equal(solveRequest.payload.gates?.length, 4);
+    assert.equal(solveRequest.payload.gates?.[0].type, 'AND');
+    assert.deepEqual(solveRequest.payload.inputs, {
+      '1A': 1, '1B': 1, '2A': 0, '2B': 0,
+      '3A': 0, '3B': 0, '4A': 0, '4B': 0,
+    });
+    assert.deepEqual(solveRequest.outputNodes, {
+      '1Y': '1Y', '2Y': '2Y', '3Y': '3Y', '4Y': '4Y',
+    });
+  });
+
+  it('omits DMM probes when the leads are detached and supports a current-limited PSU source', () => {
+    const resistor: LabDut = {
+      id: 'resistor',
+      displayName: 'Resistor',
+      category: 'passives',
+      ports: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+      defaultParams: { resistance: 1000 },
+    };
+    const request = buildLabTestBenchRequest(resistor, {
+      ...settings,
+      dmmConnected: false,
+      psuCurrentLimitA: 0.2,
+      psuCurrentLimited: true,
+    });
+
+    assert.equal(request.probes.dmm.redNode, undefined);
+    assert.equal(request.probes.dmm.blackNode, undefined);
+    assert.equal(request.components.find((component) => component.id === 'PSU')?.definitionId, 'dc_current');
+    assert.equal(request.components.find((component) => component.id === 'PSU')?.properties.current, 0.2);
   });
 
   it('builds a wire DUT fixture with ground and the existing simulator payload shape', () => {
@@ -162,6 +311,13 @@ describe('buildLabTestBenchRequest', () => {
     const custom: LabDut[] = [
       { ...standard[0], isCustom: true },
       { ...standard[0], id: 'custom-lm7805', displayName: 'LM7805 Regulator Custom Copy', isCustom: true },
+      {
+        ...standard[0],
+        id: 'custom-regulator',
+        displayName: 'Custom regulator copy',
+        defaultParams: { icPartNumber: 'LM7805' },
+        isCustom: true,
+      },
       { ...standard[0], id: 'my_adder', displayName: 'My Adder', isCustom: true },
     ];
 

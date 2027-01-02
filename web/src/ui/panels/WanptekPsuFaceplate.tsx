@@ -8,6 +8,8 @@ export interface WanptekPsuFaceplateProps {
   currentLimitA: number;
   onChangeCurrentLimitA: (a: number) => void;
   measuredCurrentA: number | null;
+  measuredVoltageV?: number | null;
+  protectionTripped?: boolean;
   outputEnabled: boolean;
   onToggleOutput: () => void;
   ocpEnabled: boolean;
@@ -50,7 +52,7 @@ function KnurledKnob({
         </button>
         <button
           type="button"
-          title={`${label}: ${valueText} (click +1, Shift-click coarse, scroll wheel to adjust)`}
+          title={`${label}: ${valueText} (click ${label === 'Voltage' ? '+0.1 V' : '+0.05 A'}, Shift-click ${label === 'Voltage' ? '+1.0 V' : '+0.5 A'}, scroll wheel to adjust)`}
           aria-label={`${label} knob`}
           onClick={(e) => onStep(e.altKey ? -1 : 1, e.shiftKey)}
           onDoubleClick={onReset}
@@ -172,6 +174,8 @@ export function WanptekPsuFaceplate({
   currentLimitA,
   onChangeCurrentLimitA,
   measuredCurrentA,
+  measuredVoltageV = null,
+  protectionTripped = false,
   outputEnabled,
   onToggleOutput,
   ocpEnabled,
@@ -190,7 +194,7 @@ export function WanptekPsuFaceplate({
     powerOn && outputEnabled && isWired && measuredCurrentA !== null
       ? Math.max(0, Math.abs(measuredCurrentA))
       : 0;
-  const ocpTripped = Boolean(
+  const ocpTripped = protectionTripped || Boolean(
     powerOn && outputEnabled && ocpEnabled && actualCurrentA > currentLimitA && currentLimitA > 0,
   );
   const isCcMode = Boolean(
@@ -202,10 +206,12 @@ export function WanptekPsuFaceplate({
       ? 0
       : outputEnabled
         ? isCcMode
-          ? Math.max(0, voltageSetV * (currentLimitA / Math.max(actualCurrentA, 0.001)))
+          ? Math.max(0, measuredVoltageV ?? voltageSetV)
           : voltageSetV
         : voltageSetV;
-  const displayedA = !powerOn ? 0 : ocpTripped ? 0 : outputEnabled ? Math.min(actualCurrentA, currentLimitA) : currentLimitA;
+  const displayedA = !powerOn || !outputEnabled || ocpTripped
+    ? 0
+    : Math.min(actualCurrentA, currentLimitA);
   const displayedW = !powerOn || !outputEnabled || ocpTripped ? 0 : displayedV * displayedA;
 
   const stepVoltage = (dir: 1 | -1, coarse?: boolean) => {
@@ -289,7 +295,7 @@ export function WanptekPsuFaceplate({
                 powerOn ? 'text-[#f8fafc] drop-shadow-[0_0_6px_rgba(255,255,255,0.4)]' : 'text-[#181c22]'
               }`}
             >
-              {displayedA.toFixed(2).padStart(5, '0')}
+              {displayedA.toFixed(3).padStart(6, '0')}
             </div>
             <span className={`text-[12px] font-mono font-black ${powerOn ? 'text-white' : 'text-[#181c22]'}`}>
               A
@@ -330,7 +336,13 @@ export function WanptekPsuFaceplate({
           </div>
 
           <div className="flex items-center justify-between text-[7px] font-mono text-slate-500 border-t border-white/5 pt-1">
-            <span>{outputEnabled && powerOn ? (isWired ? 'LOAD CONNECTED' : 'NO LOAD / OPEN') : 'STANDBY'}</span>
+            <span>
+              {ocpTripped
+                ? 'OCP TRIP'
+                : outputEnabled && powerOn
+                  ? isWired ? 'LOAD CONNECTED' : 'NO LOAD / OPEN'
+                  : 'STANDBY'}
+            </span>
             <span>{ocpEnabled ? 'OCP ON' : 'OCP OFF'}</span>
           </div>
         </div>

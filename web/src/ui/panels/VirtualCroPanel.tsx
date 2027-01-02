@@ -8,6 +8,7 @@ import {
 } from '../../core/api/simulateClient';
 import {
   clearDmmReading,
+  armCroProbe,
   runLabSimulationRequest,
   updateCroChannel,
   updateCroSettings,
@@ -85,6 +86,7 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
   return (
     <div ref={containerRef} className="flex-1 min-h-0 min-w-0 flex flex-col bg-[#080d18] p-1.5 overflow-auto">
       <OwonSmartDsCro
+        compact
         traces={traces}
         dtSec={dtSec}
         sampleCount={response?.sampleCount || traces[0]?.samples.length || 0}
@@ -98,26 +100,34 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
         onChangeTriggerLevelV={(v) => updateCroSettings({ triggerLevelV: v })}
         triggerEdge={lab.cro.triggerEdge}
         onChangeTriggerEdge={(edge) => updateCroSettings({ triggerEdge: edge })}
+        averageCount={lab.cro.averageCount}
+        onChangeAverageCount={(averageCount) => updateCroSettings({ averageCount })}
         runMode={lab.cro.runMode}
         onRun={() => {
           updateCroSettings({ runMode: 'run', singleArmed: false });
-          void runLabSimulationRequest(workspace);
+          void runLabSimulationRequest(workspace, undefined, { averageCount: lab.cro.averageCount });
         }}
         onSingle={() => {
           updateCroSettings({ runMode: 'single', singleArmed: true });
-          void runLabSimulationRequest(workspace);
+          void runLabSimulationRequest(workspace, undefined, { averageCount: lab.cro.averageCount });
         }}
         onStop={() => {
           updateCroSettings({ runMode: 'stop', singleArmed: false });
           clearDmmReading();
         }}
-        onForceTrigger={() => void runLabSimulationRequest(workspace)}
+        onForceTrigger={() =>
+          void runLabSimulationRequest(workspace, undefined, { averageCount: lab.cro.averageCount })
+        }
         xyMode={lab.cro.xyMode}
         onToggleXyMode={() => updateCroSettings({ xyMode: !lab.cro.xyMode })}
         sourceTag={sourceTag}
         isBusy={lab.isSimulating}
         ch1Label={traces.find((t) => t.channel === 'CH1')?.label}
         ch2Label={traces.find((t) => t.channel === 'CH2')?.label}
+        activePickBnc={lab.croPickTarget}
+        onClickBnc={(channel) => {
+          if (channel === 'CH1' || channel === 'CH2') armCroProbe(channel, workspace);
+        }}
         className="flex-1 min-h-0"
       />
     </div>

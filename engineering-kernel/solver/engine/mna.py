@@ -4,7 +4,7 @@ import numpy as np
 
 from common import GMIN_SHUNT, HAS_SCIPY_SPARSE, _sp, _spla, deduplicate_comp_ids, fmt_si
 
-def _solve_linear_mna(components, freq_hz=0.0):
+def _solve_linear_mna(components, freq_hz=0.0, precision=6):
     def norm(n):
         s = str(n).strip()
         return "0" if s.upper() in ("0", "GND", "GROUND") else s
@@ -197,14 +197,14 @@ def _solve_linear_mna(components, freq_hz=0.0):
 
     def fmt(vc):
         if not is_ac:
-            return round(float(vc.real), 6)
-        return {"mag": round(abs(vc), 6), "deg": round(math.degrees(cmath.phase(vc)), 3)}
+            return round(float(vc.real), precision)
+        return {"mag": round(abs(vc), precision), "deg": round(math.degrees(cmath.phase(vc)), 3)}
 
     def fmt_str(vc, unit=""):
         if not is_ac:
-            val_r = round(float(vc.real), 6)
+            val_r = round(float(vc.real), precision)
             return f"{val_r:g} {unit}".strip()
-        mag = round(abs(vc), 6)
+        mag = round(abs(vc), precision)
         deg = round(math.degrees(cmath.phase(vc)), 2)
         return f"{mag:g} ∠ {deg:g}° {unit}".strip()
 
@@ -236,7 +236,7 @@ def _solve_linear_mna(components, freq_hz=0.0):
             "v_drop": fmt(vd),
             "current_n1_to_n2": fmt(ib),
             "i": fmt(ib),
-            "power_w": round(float(pr), 6),
+            "power_w": round(float(pr), precision),
         }
 
     for block in coupled_blocks:
@@ -256,7 +256,7 @@ def _solve_linear_mna(components, freq_hz=0.0):
                 "v_drop": fmt(voltage),
                 "current_n1_to_n2": fmt(current),
                 "i": fmt(current),
-                "power_w": round(float(power), 6),
+                "power_w": round(float(power), precision),
             }
 
     node_voltages_out = {"0": 0.0 if not is_ac else {"mag": 0.0, "deg": 0.0}}

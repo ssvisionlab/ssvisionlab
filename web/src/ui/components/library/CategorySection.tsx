@@ -2,7 +2,7 @@ import React from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { ComponentCategory } from '../../../electronics/component/ComponentCategory';
 import { ComponentDefinition } from '../../../electronics/component/ComponentDefinition';
-import { ComponentCard } from './ComponentCard';
+import { ComponentCard, type ComponentTestStatus } from './ComponentCard';
 
 interface CategorySectionProps {
   readonly category: ComponentCategory;
@@ -13,6 +13,7 @@ interface CategorySectionProps {
   readonly onSelectComponent: (id: string | null) => void;
   readonly favorites?: string[];
   readonly onToggleFavorite?: (id: string) => void;
+  readonly statusById?: Readonly<Record<string, ComponentTestStatus>>;
 }
 
 export const CategorySection: React.FC<CategorySectionProps> = ({
@@ -23,7 +24,8 @@ export const CategorySection: React.FC<CategorySectionProps> = ({
   currentTool,
   onSelectComponent,
   favorites = [],
-  onToggleFavorite
+  onToggleFavorite,
+  statusById,
 }) => {
   if (components.length === 0) return null;
 
@@ -50,6 +52,7 @@ export const CategorySection: React.FC<CategorySectionProps> = ({
               onSelect={() => onSelectComponent(currentTool === comp.id ? null : comp.id)}
               isFavorited={favorites.includes(comp.id)}
               onToggleFavorite={onToggleFavorite ? () => onToggleFavorite(comp.id) : undefined}
+              testStatus={statusById?.[comp.id]}
             />
           ))}
         </div>

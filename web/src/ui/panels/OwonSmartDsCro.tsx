@@ -55,6 +55,7 @@ export interface OwonChannelConfig {
   voltsPerDiv: number;
   coupling: CroCoupling;
   offsetDiv: number;
+  probeAttenuation?: '1x' | '10x';
 }
 
 export interface OwonSmartDsCroProps {
@@ -71,6 +72,8 @@ export interface OwonSmartDsCroProps {
   onChangeTriggerLevelV: (v: number) => void;
   triggerEdge: TriggerEdge;
   onChangeTriggerEdge: (edge: TriggerEdge) => void;
+  averageCount?: 1 | 4 | 16;
+  onChangeAverageCount?: (count: 1 | 4 | 16) => void;
   runMode: CroRunMode;
   onRun: () => void;
   onSingle: () => void;
@@ -267,6 +270,8 @@ export function OwonSmartDsCro({
   onChangeTriggerLevelV,
   triggerEdge,
   onChangeTriggerEdge,
+  averageCount = 1,
+  onChangeAverageCount,
   runMode,
   onRun,
   onSingle,
@@ -738,7 +743,7 @@ export function OwonSmartDsCro({
           { label: 'Display', value: channels.CH1.enabled ? 'ON' : 'OFF', active: channels.CH1.enabled, onClick: () => onChangeChannel('CH1', { enabled: !channels.CH1.enabled }) },
           { label: 'Couple', value: channels.CH1.coupling, onClick: () => onChangeChannel('CH1', { coupling: channels.CH1.coupling === 'DC' ? 'AC' : channels.CH1.coupling === 'AC' ? 'GND' : 'DC' }) },
           { label: 'Scale', value: formatVoltsDivShort(channels.CH1.voltsPerDiv), onClick: () => onChangeChannel('CH1', { voltsPerDiv: nextStep(OWON_VOLTS_DIV_STEPS, channels.CH1.voltsPerDiv, 1) }) },
-          { label: 'Pos 0', value: `${channels.CH1.offsetDiv.toFixed(1)}d`, onClick: () => onChangeChannel('CH1', { offsetDiv: 0 }) },
+        { label: 'Probe', value: channels.CH1.probeAttenuation || '10x', onClick: () => onChangeChannel('CH1', { probeAttenuation: channels.CH1.probeAttenuation === '1x' ? '10x' : '1x' }) },
           { label: 'Close', value: 'Exit', onClick: () => setActiveMenu('none') },
         ]
       : activeMenu === 'ch2'
@@ -746,7 +751,7 @@ export function OwonSmartDsCro({
             { label: 'Display', value: channels.CH2.enabled ? 'ON' : 'OFF', active: channels.CH2.enabled, onClick: () => onChangeChannel('CH2', { enabled: !channels.CH2.enabled }) },
             { label: 'Couple', value: channels.CH2.coupling, onClick: () => onChangeChannel('CH2', { coupling: channels.CH2.coupling === 'DC' ? 'AC' : channels.CH2.coupling === 'AC' ? 'GND' : 'DC' }) },
             { label: 'Scale', value: formatVoltsDivShort(channels.CH2.voltsPerDiv), onClick: () => onChangeChannel('CH2', { voltsPerDiv: nextStep(OWON_VOLTS_DIV_STEPS, channels.CH2.voltsPerDiv, 1) }) },
-            { label: 'Pos 0', value: `${channels.CH2.offsetDiv.toFixed(1)}d`, onClick: () => onChangeChannel('CH2', { offsetDiv: 0 }) },
+            { label: 'Probe', value: channels.CH2.probeAttenuation || '10x', onClick: () => onChangeChannel('CH2', { probeAttenuation: channels.CH2.probeAttenuation === '1x' ? '10x' : '1x' }) },
             { label: 'Close', value: 'Exit', onClick: () => setActiveMenu('none') },
           ]
         : activeMenu === 'cursor'
@@ -768,6 +773,12 @@ export function OwonSmartDsCro({
             : activeMenu === 'horiz'
               ? [
                   { label: 'Format', value: xyMode ? 'X-Y' : 'Y-T', active: xyMode, onClick: onToggleXyMode },
+                  {
+                    label: 'Average',
+                    value: averageCount === 1 ? 'OFF' : `${averageCount}x`,
+                    active: averageCount > 1,
+                    onClick: () => onChangeAverageCount?.(averageCount === 1 ? 4 : averageCount === 4 ? 16 : 1),
+                  },
                   { label: 'Zoom−', value: 'Slower', onClick: () => onChangeTimePerDivSec(nextStep(OWON_TIME_DIV_STEPS.map((o) => o.value), timePerDivSec, 1)) },
                   { label: 'Zoom+', value: 'Faster', onClick: () => onChangeTimePerDivSec(nextStep(OWON_TIME_DIV_STEPS.map((o) => o.value), timePerDivSec, -1)) },
                   { label: 'Center', value: '0.0 div', onClick: () => setHorizOffsetDiv(0) },
@@ -814,15 +825,15 @@ export function OwonSmartDsCro({
     >
       {/* Main Molded Chassis (Light silver-grey with OWON blue outer bezel trim) */}
       <div
-        className={`flex-1 min-h-0 rounded-[14px] border-[3px] border-[#1c84d6] p-2 sm:p-2.5 flex gap-2 shadow-[0_10px_28px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.95)] overflow-hidden ${
-          compact ? 'min-h-[248px]' : 'min-h-[280px]'
+        className={`flex-1 min-h-0 rounded-[14px] border-[3px] border-[#1c84d6] p-2 sm:p-2.5 flex flex-col xl:flex-row gap-2 shadow-[0_10px_28px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.95)] overflow-hidden ${
+          compact ? 'min-h-[280px]' : 'min-h-[300px]'
         }`}
         style={{
           background: 'linear-gradient(180deg, #f3f6fa 0%, #e4eaf2 60%, #d4dde8 100%)',
         }}
       >
         {/* LEFT SECTION (~64%): Always-Visible LCD Screen + F1–F5 + H1–H5 + owon SmartDS badge */}
-        <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+        <div className="flex-1 min-w-0 min-h-[220px] flex flex-col gap-1.5">
           {/* Screen + F1–F5 Side Row */}
           <div className="flex-1 min-h-0 flex gap-1.5">
             {/* Recessed Dark LCD Frame */}
@@ -955,6 +966,11 @@ export function OwonSmartDsCro({
                     <span>
                       F:{primaryMetrics.freqHz !== null ? formatEngineeringValue(primaryMetrics.freqHz, 'Hz') : 'DC'}
                     </span>
+                    {primaryMetrics.freqHz !== null && primaryMetrics.freqHz > 0 && (
+                      <span className="text-yellow-300">
+                        Δt:{formatEngineeringValue(1 / primaryMetrics.freqHz, 's')}
+                      </span>
+                    )}
                     <span className="text-yellow-300">
                       Vpp:{formatEngineeringValue(primaryMetrics.vpp, 'V')}
                     </span>
@@ -1029,7 +1045,7 @@ export function OwonSmartDsCro({
         </div>
 
         {/* RIGHT SECTION (~34%): OWON Blue Control Panel + Knobs + Metal BNC Jacks */}
-        <div className="w-[244px] sm:w-[274px] shrink-0 flex flex-col justify-between gap-1.5 min-h-0 overflow-hidden">
+        <div className="w-full xl:w-[244px] 2xl:w-[274px] shrink-0 flex flex-col justify-between gap-1.5 min-h-[252px] overflow-visible pb-2">
           {/* Top Utility Grid + Multipurpose Knob + Run/Stop & Single */}
           <div className="flex items-start justify-between gap-1.5 px-1">
             <div className="flex flex-col items-center gap-1 pt-0.5">

@@ -16,7 +16,7 @@ import type {
   SimulateResponsePayload,
   TriggerEdge,
 } from '../core/api/simulateClient';
-import { isDigitalOrMcuDut, type LabDut, type LabFault } from './labTestBenchBuilder';
+import { canTraceLabDut, isDigitalOrMcuDut, type LabDut, type LabFault } from './labTestBenchBuilder';
 import {
   solveLabWaveformsLocally,
   type CroSettings,
@@ -117,10 +117,10 @@ export function LabBottomDock(props: LabBottomDockProps) {
   const [croTriggerEdge, setCroTriggerEdge] = useState<TriggerEdge>('rising');
   const [croXyMode, setCroXyMode] = useState(false);
   const [croChannels, setCroChannels] = useState<Record<CroChannelId, OwonChannelConfig>>({
-    CH1: { enabled: true, voltsPerDiv: props.cro.voltsPerDiv || 2, coupling: 'DC', offsetDiv: 0 },
-    CH2: { enabled: true, voltsPerDiv: props.cro.voltsPerDiv || 2, coupling: 'DC', offsetDiv: 0 },
-    CH3: { enabled: false, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0 },
-    CH4: { enabled: false, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0 },
+    CH1: { enabled: true, voltsPerDiv: props.cro.voltsPerDiv || 2, coupling: 'DC', offsetDiv: 0, probeAttenuation: props.cro.probeAttenuation.CH1 },
+    CH2: { enabled: true, voltsPerDiv: props.cro.voltsPerDiv || 2, coupling: 'DC', offsetDiv: 0, probeAttenuation: props.cro.probeAttenuation.CH2 },
+    CH3: { enabled: false, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0, probeAttenuation: '10x' },
+    CH4: { enabled: false, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0, probeAttenuation: '10x' },
   });
 
   // Track center dock width so Side-by-Side only enables at >= 1050px
@@ -157,7 +157,9 @@ export function LabBottomDock(props: LabBottomDockProps) {
     }
     if (dockMode === 'logic') {
       setActiveTab('logic');
-    } else if (dockMode === 'scope' || dockMode === 'iv') {
+    } else if (dockMode === 'iv') {
+      setActiveTab('iv');
+    } else if (dockMode === 'scope') {
       setActiveTab((cur) => (cur === 'scope' || cur === 'siggen' ? cur : 'scope'));
     }
   }, [dockMode, props.dut.id, showLogicAnalyzer]);
@@ -354,6 +356,7 @@ export function LabBottomDock(props: LabBottomDockProps) {
     { id: 'scope', label: 'OWON Oscilloscope' },
     { id: 'siggen', label: 'Signal Generator' },
     ...(showLogicAnalyzer ? [{ id: 'logic' as const, label: 'Logic Analyzer' }] : []),
+    ...(canTraceLabDut(props.dut) ? [{ id: 'iv' as const, label: 'I-V Trace' }] : []),
   ];
 
   const renderScope = (compact = false) => (
@@ -376,7 +379,18 @@ export function LabBottomDock(props: LabBottomDockProps) {
           if (ch === 'CH1' && patch.voltsPerDiv !== undefined) {
             props.onChangeCro({ ...props.cro, voltsPerDiv: patch.voltsPerDiv });
           }
+          if ((ch === 'CH1' || ch === 'CH2') && patch.probeAttenuation) {
+            props.onChangeCro({
+              ...props.cro,
+              probeAttenuation: {
+                ...props.cro.probeAttenuation,
+                [ch]: patch.probeAttenuation,
+              },
+            });
+          }
         }}
+        averageCount={props.cro.averageCount}
+        onChangeAverageCount={(averageCount) => props.onChangeCro({ ...props.cro, averageCount })}
         triggerSource={croTriggerSource}
         onChangeTriggerSource={setCroTriggerSource}
         triggerLevelV={props.cro.triggerLevelV}
@@ -424,6 +438,65 @@ export function LabBottomDock(props: LabBottomDockProps) {
       />
     </div>
   );
+
+  const renderIvTrace = () => {
+    const maxV = Math.max(1, ...props.curve.map((point) => point.volts));
+    const maxA = Math.max(1e-6, ...props.curve.map((point) => Math.abs(point.amps)));
+    const points = props.curve
+      .map((point) => {
+        const x = 20 + (point.volts / maxV) * 560;
+        const y = 170 - (Math.abs(point.amps) / maxA) * 145;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+    return (
+      <div className="h-full min-h-[220px] min-w-0 flex flex-col gap-2 rounded-md border border-[#1d2942] bg-[#090e18] p-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-200">DUT I-V Characteristic</div>
+            <div className="text-[9px] font-mono text-slate-500">
+              {props.curve.length ? `${props.curve.length} measured points · voltage vs current` : 'Run a 13-point supply sweep'}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={props.busy}
+            onClick={props.onRunCurveTrace}
+            className="h-7 shrink-0 rounded border border-cyan-500/40 bg-cyan-950/40 px-2.5 text-[9px] font-mono font-bold text-cyan-200 hover:bg-cyan-900/50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {props.busy ? 'Solving…' : 'Trace I-V (13 points)'}
+          </button>
+        </div>
+        {props.curve.length > 1 ? (
+          <svg
+            viewBox="0 0 600 190"
+            role="img"
+            aria-label="Measured current-voltage curve"
+            className="min-h-0 flex-1 w-full rounded border border-slate-800 bg-[#060a11]"
+          >
+            <line x1="20" y1="170" x2="580" y2="170" stroke="#64748b" strokeWidth="1" />
+            <line x1="20" y1="15" x2="20" y2="170" stroke="#64748b" strokeWidth="1" />
+            <polyline points={points} fill="none" stroke="#38bdf8" strokeWidth="2.5" />
+            {props.curve.map((point, index) => (
+              <circle
+                key={`${point.volts}-${index}`}
+                cx={(20 + (point.volts / maxV) * 560).toFixed(1)}
+                cy={(170 - (Math.abs(point.amps) / maxA) * 145).toFixed(1)}
+                r="3"
+                fill="#fbbf24"
+              />
+            ))}
+            <text x="570" y="185" textAnchor="end" fill="#94a3b8" fontSize="10">V</text>
+            <text x="8" y="18" fill="#94a3b8" fontSize="10">A</text>
+          </svg>
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-[10px] font-mono text-slate-500">
+            No sweep data yet.
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const renderLogic = () => (
     <div className="h-full min-h-0 flex flex-col gap-1.5 overflow-hidden">
@@ -475,7 +548,7 @@ export function LabBottomDock(props: LabBottomDockProps) {
           <div className="flex-1 min-h-0 overflow-y-auto rounded-[6px] border border-[#223044] bg-[#0b1019] p-2 custom-scrollbar">
             {props.truthTable.length === 0 ? (
               <p className="m-0 py-4 text-center text-[10.5px] font-mono text-slate-500">
-                Open <strong>IC Checker</strong> and click <strong>Auto Truth Table</strong> to sweep all input vectors.
+                Open <strong>IC Checker</strong> and press <strong>Enter</strong> to test the IC and capture truth-table vectors.
               </p>
             ) : (
               <table className="w-full border-collapse text-left font-mono text-[10.5px]">
@@ -653,6 +726,8 @@ export function LabBottomDock(props: LabBottomDockProps) {
             </div>
           ) : activeTab === 'siggen' ? (
             renderSigGen(false)
+          ) : activeTab === 'iv' && canTraceLabDut(props.dut) ? (
+            renderIvTrace()
           ) : activeTab === 'logic' && showLogicAnalyzer ? (
             renderLogic()
           ) : (

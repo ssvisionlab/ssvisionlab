@@ -5,7 +5,12 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { apiClient } from '../core/api/ApiClient';
-import { fetchSimulate, type DmmMode, type SimulateResponsePayload } from '../core/api/simulateClient';
+import {
+  averageSimulateResponses,
+  fetchSimulate,
+  type DmmMode,
+  type SimulateResponsePayload,
+} from '../core/api/simulateClient';
 import type { SolveCircuitResponse } from '../core/kernel/EngineeringAPI';
 import {
   buildDynamicSchematic,
@@ -17,11 +22,16 @@ import type { ComponentDefinition } from '../electronics/component/ComponentDefi
 import { fetchCustomIcInternals } from '../electronics/customIc/customIcService';
 import { CategorySection } from '../ui/components/library/CategorySection';
 import { OFFICIAL_CATALOG_AUTHOR_ID } from '../ui/components/library/ComponentCard';
+import { RealWorldPhysicsPopover } from '../ui/components/RealWorldPhysicsPopover';
+import { useRealWorldPhysicsSettings } from '../core/api/realWorldPhysicsSettings';
 import { SearchBox } from '../ui/components/library/SearchBox';
 import { buildLabWireAppearanceSvg, getLabVisualFamily, resolveLabLedState } from './labDutVisualModel';
 import {
   buildLabDigitalSolveRequest,
+  buildLabQuickTestRequest,
+  buildLabTruthTableVectors,
   buildLabTestBenchRequest,
+  canTraceLabDut,
   classifyIcTesterSlot,
   getLabDutGroup,
   getLabFaultOptions,
@@ -29,6 +39,7 @@ import {
   waitForLabRequest,
   type LabDut,
   type LabFault,
+  type LabTestBenchSettings,
 } from './labTestBenchBuilder';
 import {
   LAB_DUT_GROUPS,
@@ -212,6 +223,30 @@ function getDmmCurrentMa(response: SimulateResponsePayload): number | null {
   return null;
 }
 
+function getPsuCurrentA(response: SimulateResponsePayload): number | null {
+  const currentA =
+    response.wireTelemetry.LAB_W_PSU_DUT?.currentA ??
+    response.wireTelemetry.LAB_W_PSU_LIMIT?.currentA;
+  return typeof currentA === 'number' && Number.isFinite(currentA) ? Math.abs(currentA) : null;
+}
+
+function getPsuVoltageV(
+  response: SimulateResponsePayload,
+  posPin?: string,
+  negPin?: string,
+): number | null {
+  const posV =
+    response.nodeTelemetry['PSU.POS']?.voltageV ??
+    (posPin ? response.nodeTelemetry[`DUT.${posPin}`]?.voltageV : undefined);
+  const negV =
+    response.nodeTelemetry['PSU.NEG']?.voltageV ??
+    (negPin ? response.nodeTelemetry[`DUT.${negPin}`]?.voltageV : undefined);
+  return typeof posV === 'number' && Number.isFinite(posV) &&
+    typeof negV === 'number' && Number.isFinite(negV)
+    ? posV - negV
+    : null;
+}
+
 function createLinkedAbortController(parentSignal: AbortSignal, timeoutMs: number, timeoutReason: string) {
   const controller = new AbortController();
   const onParentAbort = () => controller.abort(parentSignal.reason || 'Test run cancelled.');
@@ -229,6 +264,7 @@ function createLinkedAbortController(parentSignal: AbortSignal, timeoutMs: numbe
 }
 
 export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
+  const physicsSettings = useRealWorldPhysicsSettings();
   // Catalog state
   const [duts, setDuts] = useState<LabDut[]>([WIRE_DUT]);
   const [selectedId, setSelectedId] = useState('wire');
@@ -249,6 +285,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
   const [psuVoltageV, setPsuVoltageV] = useState(5);
   const [psuCurrentLimitA, setPsuCurrentLimitA] = useState(1);
   const [psuOcpEnabled, setPsuOcpEnabled] = useState(true);
+  const [psuProtectionTripped, setPsuProtectionTripped] = useState(false);
   const [psuOutputEnabled, setPsuOutputEnabled] = useState(false);
   const [psuPosPin, setPsuPosPin] = useState('');
   const [psuNegPin, setPsuNegPin] = useState('');
@@ -270,7 +307,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
   const [probeCompEnabled, setProbeCompEnabled] = useState(false);
 
   // Resizable bottom dock & right-rail tester tab (Multimeter | PSU | IC Checker)
-  const [dockHeightPx, setDockHeightPx] = useState(292);
+  const [dockHeightPx, setDockHeightPx] = useState(340);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [rightTab, setRightTab] = useState<RightTesterTab>('dmm');
   const centerAreaRef = useRef<HTMLDivElement | null>(null);
@@ -282,6 +319,8 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
   const [status, setStatus] = useState('');
   const [result, setResult] = useState<SimulateResponsePayload | null>(null);
   const [branchCurrentMa, setBranchCurrentMa] = useState<number | null>(null);
+  const [psuMeasuredCurrentA, setPsuMeasuredCurrentA] = useState<number | null>(null);
+  const [psuMeasuredVoltageV, setPsuMeasuredVoltageV] = useState<number | null>(null);
   const [curve, setCurve] = useState<Array<{ volts: number; amps: number }>>([]);
   const [truthTable, setTruthTable] = useState<LabTruthTableRow[]>([]);
   const [digitalInputs, setDigitalInputs] = useState<Record<string, 0 | 1>>({});
@@ -289,11 +328,14 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
   const [timingHistory, setTimingHistory] = useState<Array<Record<string, 0 | 1>>>([]);
   const [testVectors, setTestVectors] = useState<LabTestVector[]>([]);
   const [suiteStamp, setSuiteStamp] = useState<'PASS' | 'FAIL' | null>(null);
-  const [batchResults] = useState<Record<string, LabBatchStatus>>({});
+  const [batchResults, setBatchResults] = useState<Record<string, LabBatchStatus>>({});
+  const [batchProgress, setBatchProgress] = useState<{ completed: number; total: number } | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
   const activeRunRef = useRef<AbortController | null>(null);
   const activeRunTimeoutRef = useRef<number | null>(null);
+  const captureSeedCounterRef = useRef(0);
+  const customDutInternalsRef = useRef(new Map<string, LabDut['internal']>());
   const autoSolveTimerRef = useRef<number | null>(null);
 
   const selectedDut = useMemo(
@@ -432,6 +474,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     setPsuNegPin('');
     setPsuGndPin('');
     setPsuOutputEnabled(false);
+    setPsuProtectionTripped(false);
     setSigPin('');
     setCh1Pin('');
     setCh2Pin('');
@@ -442,6 +485,8 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     setRightTab(classifyIcTesterSlot(selectedDut) === 'supported' ? 'ic_tester' : 'dmm');
     setResult(null);
     setBranchCurrentMa(null);
+    setPsuMeasuredCurrentA(null);
+    setPsuMeasuredVoltageV(null);
     setCurve([]);
     setTruthTable([]);
     setTimingHistory([]);
@@ -463,13 +508,13 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     ]);
   }, [selectedDut, cancelActiveRun]);
 
-  const startRun = () => {
+  const startRun = (timeoutMs = 90000) => {
     cancelActiveRun();
     const controller = new AbortController();
     activeRunRef.current = controller;
     activeRunTimeoutRef.current = window.setTimeout(
-      () => controller.abort('Lab sweep timed out after 90 seconds.'),
-      90000,
+      () => controller.abort(`Lab test timed out after ${Math.round(timeoutMs / 1000)} seconds.`),
+      timeoutMs,
     );
     setBusy(true);
     return controller;
@@ -487,10 +532,12 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
 
   const ensureDutInternals = async (dut: LabDut): Promise<LabDut> => {
     if (!dut.isCustom || dut.internal?.components?.length) return dut;
+    const cachedInternal = customDutInternalsRef.current.get(dut.id);
+    if (cachedInternal) return { ...dut, internal: cachedInternal };
     const full = await fetchCustomIcInternals(dut.id);
     const mapped = mapCustomIcToLabDut(full);
-    setDuts((previous) => previous.map((item) => (item.id === mapped.id ? mapped : item)));
-    return mapped;
+    customDutInternalsRef.current.set(dut.id, mapped.internal);
+    return { ...dut, internal: mapped.internal };
   };
 
   const applyLocalPreview = useCallback(() => {
@@ -499,6 +546,8 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     if (!hasDmmPair && !hasPsuPair) {
       setResult(null);
       setBranchCurrentMa(null);
+      setPsuMeasuredCurrentA(null);
+      setPsuMeasuredVoltageV(null);
       return null;
     }
     const preview = buildLocalPreviewResponse(selectedDut, {
@@ -512,9 +561,23 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       seriesResistance: 0,
       outputEnabled: hasPsuPair,
     });
-    setResult(preview);
+    const visiblePreview = hasDmmPair
+      ? preview
+      : {
+          ...preview,
+          dmm: {
+            ...preview.dmm,
+            value: null,
+            display: '---',
+            redNodeLabel: 'Unassigned',
+            blackNodeLabel: 'Unassigned',
+          },
+        };
+    setResult(visiblePreview);
     setBranchCurrentMa(resolveLabLedState(preview, fault).currentMa);
-    return preview;
+    setPsuMeasuredCurrentA(hasPsuPair ? getPsuCurrentA(visiblePreview) : null);
+    setPsuMeasuredVoltageV(hasPsuPair ? getPsuVoltageV(visiblePreview, psuPosPin, psuNegPin) : null);
+    return visiblePreview;
   }, [
     selectedDut,
     properties,
@@ -533,6 +596,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     controller: AbortController,
     request: ReturnType<typeof buildLabTestBenchRequest>,
     timeoutMs = 10000,
+    seed?: number,
   ) => {
     const linked = createLinkedAbortController(
       controller.signal,
@@ -541,7 +605,12 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     );
     try {
       const response = await waitForLabRequest(
-        fetchSimulate({}, request, linked.controller.signal),
+        fetchSimulate(
+          {},
+          request,
+          linked.controller.signal,
+          Number.isInteger(seed) ? { seed } : undefined,
+        ),
         linked.controller.signal,
       );
       if (controller.signal.aborted) {
@@ -593,13 +662,18 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     }
   };
 
-  const runSingle = useCallback(async (fromAutoSolve = false) => {
+  const runSingle = useCallback(async (fromAutoSolve = false, requestedAverageCount: 1 | 4 | 16 = 1) => {
     if (fromAutoSolve && (autoSolvePaused || rateLimited)) {
       applyLocalPreview();
       return;
     }
 
-    const controller = startRun();
+    const shouldAverage =
+      physicsSettings.includeRealWorld &&
+      physicsSettings.config.enable_noise &&
+      requestedAverageCount > 1;
+    const captureCount = shouldAverage ? requestedAverageCount : 1;
+    const controller = startRun(Math.max(90000, captureCount * 11000));
     try {
       const activeDut = await ensureDutInternals(selectedDut);
       if (activeRunRef.current !== controller) return;
@@ -618,6 +692,8 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
         if (!hasSigConnection && !probeCompEnabled) {
           setResult(null);
           setBranchCurrentMa(null);
+          setPsuMeasuredCurrentA(null);
+          setPsuMeasuredVoltageV(null);
         }
         const inputMap = Object.fromEntries(
           inputPins.map((pin) => [pin.name, (digitalInputs[pin.name] ? 1 : 0) as 0 | 1]),
@@ -632,6 +708,8 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       if (!hasDmmPair && !hasPsuPair && !hasSigConnection && !probeCompEnabled) {
         setResult(null);
         setBranchCurrentMa(null);
+        setPsuMeasuredCurrentA(null);
+        setPsuMeasuredVoltageV(null);
         setStatus('Connect test leads or BNC patch cables to begin measuring.');
         return;
       }
@@ -643,16 +721,18 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       const isSigDrivingDut = Boolean(
         hasSigConnection && sigPin && sigPin !== 'SIGGEN.OUT' && activeDut.ports.some((p) => p.name === sigPin),
       );
-      const request = buildLabTestBenchRequest(activeDut, {
+      const benchSettings: LabTestBenchSettings = {
         properties,
         fault,
         mode: effectiveBenchMode,
         dmmMode: effectiveDmmMode,
+        dmmConnected: hasDmmPair,
         redPin: redPin || psuPosPin || activeDut.ports[0]?.name || '',
         blackPin: blackPin || psuNegPin || activeDut.ports[1]?.name || activeDut.ports[0]?.name || '',
         psuPosPin,
         psuNegPin,
         supplyVoltage: psuOutputEnabled ? psuVoltageV : 0,
+        psuCurrentLimitA,
         seriesResistance: isSigDrivingDut ? 50 : 0,
         digitalInputs,
         timebase: { durationSec: scopeDurationSec, sampleCount: 280 },
@@ -670,21 +750,67 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
         sigPin,
         ch1Pin,
         ch2Pin,
+        probeAttenuation: cro.probeAttenuation,
+        probeVoltsPerDiv: { CH1: cro.voltsPerDiv, CH2: cro.voltsPerDiv },
+        currentRange: 'mA',
         logicPins: logicPinsPayload,
-      });
-      const next = await runSimulation(controller, request);
+      };
+      const request = buildLabTestBenchRequest(activeDut, benchSettings);
+      const captures: SimulateResponsePayload[] = [];
+      captureSeedCounterRef.current += 1;
+      const seedBase = physicsSettings.config.seed ??
+        Date.now() + captureSeedCounterRef.current * 10000;
+      for (let index = 0; index < captureCount; index += 1) {
+        if (controller.signal.aborted) break;
+        captures.push(await runSimulation(
+          controller,
+          request,
+          10000,
+          shouldAverage ? seedBase + index : undefined,
+        ));
+      }
+      if (activeRunRef.current !== controller || captures.length === 0) return;
+      let next = captures.length > 1 ? averageSimulateResponses(captures) : captures[0];
       if (activeRunRef.current !== controller) return;
 
+      let protectionTrip = false;
+      const initialPsuCurrentA = hasPsuPair ? getPsuCurrentA(next) : null;
+      if (
+        hasPsuPair &&
+        initialPsuCurrentA !== null &&
+        psuCurrentLimitA > 0 &&
+        initialPsuCurrentA > psuCurrentLimitA
+      ) {
+        if (psuOcpEnabled) {
+          protectionTrip = true;
+          setPsuProtectionTripped(true);
+          setPsuOutputEnabled(false);
+        } else {
+          const limitedRequest = buildLabTestBenchRequest(activeDut, {
+            ...benchSettings,
+            psuCurrentLimited: true,
+          });
+          next = await runSimulation(controller, limitedRequest, 10000);
+          if (activeRunRef.current !== controller) return;
+        }
+      }
+
       setResult(next);
+      setPsuMeasuredCurrentA(protectionTrip ? 0 : hasPsuPair ? getPsuCurrentA(next) : null);
+      setPsuMeasuredVoltageV(
+        protectionTrip ? 0 : hasPsuPair ? getPsuVoltageV(next, psuPosPin, psuNegPin) : null,
+      );
       const immediateCurrentMa =
         effectiveDmmMode === 'a'
           ? getDmmCurrentMa(next) ?? resolveLabLedState(next, fault).currentMa
           : resolveLabLedState(next, fault).currentMa;
       setBranchCurrentMa(immediateCurrentMa);
       setStatus(
-        next.source === 'backend'
-          ? 'Solved by the shared Engineering Kernel.'
-          : 'Backend unavailable — showing local analytical preview.',
+        protectionTrip
+          ? `WANPTEK OCP tripped at ${initialPsuCurrentA?.toFixed(3)} A. Cycle PSU Output to reset.`
+          : next.source === 'backend'
+            ? 'Solved by the shared Engineering Kernel.'
+            : 'Backend unavailable — showing local analytical preview.',
       );
 
       if (next.source === 'backend' && rateLimited) {
@@ -717,9 +843,14 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     psuNegPin,
     psuOutputEnabled,
     psuVoltageV,
+    psuCurrentLimitA,
+    psuOcpEnabled,
     digitalInputs,
     sigGen,
     cro.timePerDivMs,
+    cro.probeAttenuation,
+    cro.voltsPerDiv,
+    cro.averageCount,
     probeCompEnabled,
     ch1Pin,
     ch2Pin,
@@ -729,6 +860,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     outputPins,
     autoSolvePaused,
     rateLimited,
+    physicsSettings,
     applyLocalPreview,
   ]);
 
@@ -760,9 +892,14 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     psuNegPin,
     psuOutputEnabled,
     psuVoltageV,
+    psuCurrentLimitA,
+    psuOcpEnabled,
     digitalInputs,
     sigGen,
     cro.timePerDivMs,
+    cro.probeAttenuation,
+    cro.voltsPerDiv,
+    cro.averageCount,
     probeCompEnabled,
     ch1Pin,
     ch2Pin,
@@ -782,44 +919,37 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       setStatus('Rate-limited (429) — showing local preview I-V curve.');
       return;
     }
-    const controller = startRun();
+    const controller = startRun(120000);
     const voltages: number[] = [];
     for (let voltage = 0; voltage <= 24; voltage += 2) voltages.push(voltage);
     setStatus(`Tracing I-V: 0/${voltages.length} points…`);
     setCurve([]);
     try {
       const points: Array<{ volts: number; amps: number }> = [];
-      const batchSize = 4;
-      for (let i = 0; i < voltages.length; i += batchSize) {
+      for (let i = 0; i < voltages.length; i += 1) {
         if (controller.signal.aborted) break;
-        const slice = voltages.slice(i, i + batchSize);
-        const batchResults = await Promise.all(
-          slice.map(async (voltage) => {
-            const response = await runSimulation(
-              controller,
-              buildLabTestBenchRequest(selectedDut, {
-                properties,
-                fault,
-                mode: 'psu',
-                dmmMode: 'a',
-                redPin,
-                blackPin,
-                supplyVoltage: voltage,
-                seriesResistance: TESTER_SERIES_RESISTANCE_OHM,
-              }),
-              8000,
-            );
-            if (response.source !== 'backend') {
-              throw new Error('HTTP 429 or backend unavailable during I-V sweep.');
-            }
-            const rawMa = getDmmCurrentMa(response) ?? resolveLabLedState(response, fault).currentMa;
-            const amps = rawMa !== null ? rawMa / 1000 : Math.abs(response.dmm.value || 0);
-            return { volts: voltage, amps };
+        const voltage = voltages[i];
+        const response = await runSimulation(
+          controller,
+          buildLabTestBenchRequest(selectedDut, {
+            properties,
+            fault,
+            mode: 'psu',
+            dmmMode: 'a',
+            redPin: selectedDut.ports[0].name,
+            blackPin: selectedDut.ports[1].name,
+            supplyVoltage: voltage,
+            seriesResistance: TESTER_SERIES_RESISTANCE_OHM,
           }),
+          8000,
         );
+        if (response.source !== 'backend') {
+          throw new Error('HTTP 429 or backend unavailable during I-V sweep.');
+        }
+        const rawMa = getDmmCurrentMa(response) ?? resolveLabLedState(response, fault).currentMa;
+        const amps = rawMa !== null ? rawMa / 1000 : Math.abs(response.dmm.value || 0);
         if (activeRunRef.current !== controller) return;
-        points.push(...batchResults);
-        points.sort((a, b) => a.volts - b.volts);
+        points.push({ volts: voltage, amps });
         setCurve([...points]);
         setStatus(`Tracing I-V: ${points.length}/${voltages.length} points…`);
       }
@@ -841,69 +971,66 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
   };
 
   const runTruthTable = async () => {
-    if (!digitalDut || inputPins.length > 6 || inputPins.length === 0 || outputPins.length === 0) return;
+    const vectors = buildLabTruthTableVectors(selectedDut);
+    if (!digitalDut || vectors.length === 0 || inputPins.length === 0 || outputPins.length === 0) {
+      setStatus('This IC does not expose a supported truth-table input grouping.');
+      return;
+    }
     const controller = startRun();
     setTruthTable([]);
-    setStatus(`Solving truth table (${2 ** inputPins.length} vectors)…`);
+    setStatus(`Solving truth table (${vectors.length} vectors)…`);
     try {
       const activeDut = await ensureDutInternals(selectedDut);
       if (activeRunRef.current !== controller) return;
-      const baseStates = Object.fromEntries(inputPins.map((pin) => [pin.name, 0 as 0 | 1]));
+      const baseStates = vectors[0];
       const baseRequest = buildLabDigitalSolveRequest(activeDut, baseStates);
-      const linked = createLinkedAbortController(controller.signal, 12000, 'Truth table timed out.');
       let rows: LabTruthTableRow[] | null = null;
-      try {
-        const response = await waitForLabRequest(
-          apiClient.post<SolveCircuitResponse>(
-            '/api/solve-circuit',
-            { ...baseRequest.payload, truth_table: true },
-            undefined,
-            { silent: true, signal: linked.controller.signal },
-          ),
-          linked.controller.signal,
-        );
-        if (response.valid && Array.isArray(response.truth_table) && response.truth_table.length > 0) {
-          rows = response.truth_table.map((entry) => {
-            const inputMap = Object.fromEntries(
-              inputPins.map((pin) => {
-                const key = baseRequest.inputNodes[pin.name] || pin.name;
-                const val = entry.inputs?.[key] ?? entry.inputs?.[pin.name] ?? 0;
-                return [pin.name, (val ? 1 : 0) as 0 | 1];
-              }),
-            );
-            const outputMap = Object.fromEntries(
-              Object.entries(baseRequest.outputNodes).map(([pin, node]) => {
-                const rawVal = entry.outputs?.[node];
-                const val = fault === 'stuck_high' ? 1 : fault === 'stuck_low' ? 0 : rawVal ? 1 : 0;
-                return [pin, val as 0 | 1];
-              }),
-            );
-            return {
-              inputs: inputPins.map((pin) => `${pin.name}=${inputMap[pin.name]}`).join(' '),
-              outputs: Object.entries(outputMap).map(([pin, value]) => `${pin}=${value}`).join(' '),
-              inputMap,
-              outputMap,
-            };
-          });
+      if (inputPins.length <= 6) {
+        const linked = createLinkedAbortController(controller.signal, 12000, 'Truth table timed out.');
+        try {
+          const response = await waitForLabRequest(
+            apiClient.post<SolveCircuitResponse>(
+              '/api/solve-circuit',
+              { ...baseRequest.payload, truth_table: true },
+              undefined,
+              { silent: true, signal: linked.controller.signal },
+            ),
+            linked.controller.signal,
+          );
+          if (response.valid && Array.isArray(response.truth_table) && response.truth_table.length > 0) {
+            rows = response.truth_table.map((entry) => {
+              const inputMap = Object.fromEntries(
+                inputPins.map((pin) => {
+                  const key = baseRequest.inputNodes[pin.name] || pin.name;
+                  const val = entry.inputs?.[key] ?? entry.inputs?.[pin.name] ?? 0;
+                  return [pin.name, (val ? 1 : 0) as 0 | 1];
+                }),
+              );
+              const outputMap = Object.fromEntries(
+                Object.entries(baseRequest.outputNodes).map(([pin, node]) => {
+                  const rawVal = entry.outputs?.[node];
+                  const val = fault === 'stuck_high' ? 1 : fault === 'stuck_low' ? 0 : rawVal ? 1 : 0;
+                  return [pin, val as 0 | 1];
+                }),
+              );
+              return {
+                inputs: inputPins.map((pin) => `${pin.name}=${inputMap[pin.name]}`).join(' '),
+                outputs: Object.entries(outputMap).map(([pin, value]) => `${pin}=${value}`).join(' '),
+                inputMap,
+                outputMap,
+              };
+            });
+          }
+        } catch (err) {
+          if (isRateLimitError(err)) {
+            setRateLimited(true);
+            setAutoSolvePaused(true);
+          }
+        } finally {
+          linked.cleanup();
         }
-      } catch (err) {
-        if (isRateLimitError(err)) {
-          setRateLimited(true);
-          setAutoSolvePaused(true);
-        }
-      } finally {
-        linked.cleanup();
       }
       if (!rows && !controller.signal.aborted) {
-        const total = 2 ** inputPins.length;
-        const vectors: Array<Record<string, 0 | 1>> = [];
-        for (let v = 0; v < total; v += 1) {
-          vectors.push(
-            Object.fromEntries(
-              inputPins.map((pin, idx) => [pin.name, ((v >> (inputPins.length - idx - 1)) & 1) as 0 | 1]),
-            ),
-          );
-        }
         rows = [];
         for (let i = 0; i < vectors.length; i += 4) {
           if (controller.signal.aborted) break;
@@ -926,6 +1053,8 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       }
       if (activeRunRef.current !== controller || !rows) return;
       setTruthTable(rows);
+      setTimingHistory(rows.map((row) => ({ ...row.inputMap, ...row.outputMap })).slice(-32));
+      setLatestOutputs(rows.at(-1)?.outputMap || {});
       setSuiteStamp('PASS');
       setStatus(`${rows.length} truth-table vectors verified.`);
     } catch (error) {
@@ -962,6 +1091,99 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       if (activeRunRef.current === controller) {
         setSuiteStamp('FAIL');
         setStatus(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      finishRun(controller);
+    }
+  };
+
+  const runQuickTest = async (dut = selectedDut) => {
+    const controller = startRun();
+    try {
+      const activeDut = await ensureDutInternals(dut);
+      if (activeRunRef.current !== controller) return;
+      if (isLabDigitalDut(activeDut)) {
+        const initialInputs = Object.fromEntries(
+          activeDut.ports
+            .filter((pin) => /^(in|input)/i.test(pin.direction || ''))
+            .map((pin) => [pin.name, 0 as 0 | 1]),
+        );
+        const outputs = await runDigitalSolve(controller, initialInputs, activeDut);
+        if (activeRunRef.current !== controller) return;
+        setLatestOutputs(outputs);
+        setStatus('Quick test passed through the shared logic evaluator.');
+        return;
+      }
+
+      const request = buildLabQuickTestRequest(activeDut, properties, fault);
+      const next = await runSimulation(controller, request);
+      if (activeRunRef.current !== controller) return;
+      setResult(next);
+      const measuredCurrentMa =
+        getDmmCurrentMa(next) ?? resolveLabLedState(next, fault).currentMa;
+      setBranchCurrentMa(measuredCurrentMa);
+      setStatus(
+        next.source === 'backend'
+          ? `Quick test solved by the Engineering Kernel: ${next.dmm.display}.`
+          : `Backend unavailable — quick-test preview: ${next.dmm.display}.`,
+      );
+    } catch (error) {
+      if (activeRunRef.current === controller) {
+        setStatus(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      finishRun(controller);
+    }
+  };
+
+  const runAllDuts = async () => {
+    if (duts.length === 0) return;
+    const controller = startRun(600000);
+    setBatchResults({});
+    setBatchProgress({ completed: 0, total: duts.length });
+    setStatus(`Running sequential regression tests for ${duts.length} DUTs…`);
+    let completed = 0;
+    const outcomes: Record<string, LabBatchStatus> = {};
+    try {
+      for (const dut of duts) {
+        if (controller.signal.aborted || activeRunRef.current !== controller) break;
+        let outcome: LabBatchStatus = 'PASS';
+        try {
+          const activeDut = await ensureDutInternals(dut);
+          if (isLabDigitalDut(activeDut)) {
+            const inputs = Object.fromEntries(
+              activeDut.ports
+                .filter((pin) => /^(in|input)/i.test(pin.direction || ''))
+                .map((pin) => [pin.name, 0 as 0 | 1]),
+            );
+            await runDigitalSolve(controller, inputs, activeDut);
+          } else {
+            const request = buildLabQuickTestRequest(activeDut);
+            const response = await runSimulation(controller, request, 6000);
+            if (response.source !== 'backend') outcome = 'WARN';
+            else if (response.diagnostics.some((item) => item.severity === 'error')) outcome = 'FAIL';
+            else if (response.diagnostics.length > 0) outcome = 'WARN';
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          outcome = /no safe default analog test fixture|does not expose a measurable/i.test(message)
+            ? 'WARN'
+            : 'FAIL';
+        }
+        if (activeRunRef.current !== controller) break;
+        outcomes[dut.id] = outcome;
+        setBatchResults((previous) => ({ ...previous, [dut.id]: outcome }));
+        completed += 1;
+        setBatchProgress({ completed, total: duts.length });
+      }
+      if (activeRunRef.current === controller) {
+        const counts = Object.values(outcomes).reduce(
+          (summary, status) => ({ ...summary, [status]: summary[status] + 1 }),
+          { PASS: 0, WARN: 0, FAIL: 0 } as Record<LabBatchStatus, number>,
+        );
+        setStatus(
+          `Batch run complete: ${counts.PASS} PASS, ${counts.WARN} WARN, ${counts.FAIL} FAIL.`,
+        );
       }
     } finally {
       finishRun(controller);
@@ -1026,11 +1248,11 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     const startY = e.clientY;
     const startH = dockHeightPx;
     const areaH = centerAreaRef.current?.getBoundingClientRect().height ?? 720;
-    const maxH = Math.max(220, areaH - 276); // Guarantee >=260px for ESD Bench + divider
+    const maxH = Math.max(320, areaH - 276); // Keep the OWON BNC row inside the dock.
     const onMove = (moveEvent: PointerEvent) => {
       const delta = startY - moveEvent.clientY;
       setDockCollapsed(false);
-      setDockHeightPx(Math.round(Math.max(180, Math.min(maxH, startH + delta))));
+      setDockHeightPx(Math.round(Math.max(320, Math.min(maxH, startH + delta))));
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
@@ -1060,9 +1282,70 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
   const selectedPartBadge = formatPartNumberBadge(selectedDut);
   const selectedGroup = getLabDutGroup(selectedDut);
   const selectedBatchStatus = batchResults[selectedDut.id];
+  const labActualValues =
+    result?.actualValues?.DUT ||
+    result?.actualValues?.[selectedDut.id] ||
+    result?.actualValues?.[selectedDut.displayName];
+  const labTemperature =
+    result?.noiseMetrics?.thermalTempC?.DUT ??
+    result?.noiseMetrics?.thermalTempC?.[selectedDut.id];
+  const batchCounts = Object.values(batchResults).reduce(
+    (summary, value) => ({ ...summary, [value]: summary[value] + 1 }),
+    { PASS: 0, WARN: 0, FAIL: 0 } as Record<LabBatchStatus, number>,
+  );
 
   return (
     <div className="h-[calc(100vh-52px)] max-h-[calc(100vh-52px)] min-h-0 flex flex-col overflow-hidden overflow-x-auto bg-[#060a12] text-slate-200 font-sans">
+      <div className="shrink-0 min-h-9 flex items-center justify-between gap-2 border-b border-[#182235] bg-[#080c17] px-2">
+        <div className="min-w-0 flex items-center gap-2 text-[10px] font-mono">
+          <span className="font-bold text-slate-200">Component Test Bench</span>
+          <span className="text-slate-500">
+            {batchProgress
+              ? `${batchProgress.completed}/${batchProgress.total} tested`
+              : `${duts.length} DUTs`}
+          </span>
+          {Object.keys(batchResults).length > 0 && (
+            <span className="hidden sm:inline-flex items-center gap-1.5">
+              <span className="text-emerald-300">{batchCounts.PASS} PASS</span>
+              <span className="text-amber-300">{batchCounts.WARN} WARN</span>
+              <span className="text-rose-300">{batchCounts.FAIL} FAIL</span>
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <RealWorldPhysicsPopover />
+          <button
+            type="button"
+            data-testid="lab-run-quick-test"
+            disabled={busy}
+            onClick={() => void runQuickTest()}
+            className="h-6 rounded border border-emerald-500/40 bg-emerald-950/35 px-2 text-[9px] font-mono font-bold text-emerald-200 hover:bg-emerald-900/50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Run Test
+          </button>
+          <button
+            type="button"
+            data-testid="lab-run-all"
+            disabled={!busy && (catalogStatus === 'loading' || duts.length === 0)}
+            onClick={() => busy ? cancelActiveRun() : void runAllDuts()}
+            className="h-6 rounded border border-cyan-500/40 bg-cyan-950/35 px-2 text-[9px] font-mono font-bold text-cyan-200 hover:bg-cyan-900/50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {busy ? 'Cancel Run' : 'Run All'}
+          </button>
+          <button
+            type="button"
+            data-testid="lab-trace-iv"
+            disabled={busy || !canTraceLabDut(selectedDut)}
+            onClick={() => {
+              setDockCollapsed(false);
+              void runCurveTrace();
+            }}
+            className="h-6 rounded border border-sky-500/40 bg-sky-950/35 px-2 text-[9px] font-mono font-bold text-sky-200 hover:bg-sky-900/50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Trace I-V
+          </button>
+        </div>
+      </div>
       {/* Direct 3-Column Minimal Workbench: Components & Properties | ESD Bench + Horizontal Instruments | Multimeter & IC Checker */}
       <div className="flex-1 min-h-0 min-w-[820px] md:min-w-0 overflow-hidden grid grid-cols-[224px_minmax(0,1fr)_272px] lg:grid-cols-[252px_minmax(0,1fr)_292px] xl:grid-cols-[260px_minmax(0,1fr)_300px]">
         {/* LEFT SIDEBAR: Exact Workspace Template (Components | Properties Tabs) */}
@@ -1149,6 +1432,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
                       onToggle={() => toggleGroup(group)}
                       currentTool={selectedId}
                       onSelectComponent={handleSelectDut}
+                      statusById={batchResults}
                     />
                   );
                 })}
@@ -1200,6 +1484,47 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
                   )}
                 </div>
               </section>
+
+              {physicsSettings.includeRealWorld && (labActualValues || Number.isFinite(Number(labTemperature))) && (
+                <section
+                  data-testid="lab-real-world-readout"
+                  className="rounded-lg border border-amber-500/30 bg-amber-950/15 p-3 space-y-1.5"
+                >
+                  <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-amber-200">
+                    Real-World Readout
+                  </div>
+                  {Number.isFinite(Number(labTemperature)) && (
+                    <div className="text-[10px] font-mono text-amber-100">
+                      Temp: {Number(labTemperature).toFixed(1)} °C
+                    </div>
+                  )}
+                  {labActualValues && Object.entries(labActualValues).map(([key, actual]) => {
+                    if (
+                      key === 'tolerance' ||
+                      key === 'thermalDrift' ||
+                      (key === 'actual' && typeof labActualValues.nominal === 'number') ||
+                      (key === 'nominal' && typeof labActualValues.actual === 'number')
+                    ) return null;
+                    if (typeof actual !== 'number' || !Number.isFinite(actual)) return null;
+                    const nominal = properties[key] ?? selectedDut.defaultParams[key];
+                    return (
+                      <div key={key} className="text-[10px] font-mono text-slate-300">
+                        {key}: {actual.toPrecision(5)}
+                        {typeof nominal === 'number' ? ` (nominal ${nominal.toPrecision(5)})` : ''}
+                      </div>
+                    );
+                  })}
+                  {typeof labActualValues?.actual === 'number' &&
+                    typeof labActualValues?.nominal === 'number' && (
+                      <div className="text-[10px] font-mono text-slate-300">
+                        Value: {labActualValues.actual.toPrecision(5)}
+                        {' (nominal '}
+                        {labActualValues.nominal.toPrecision(5)}
+                        {')'}
+                      </div>
+                    )}
+                </section>
+              )}
 
               {/* Fault Injector Card */}
               <section className="rounded-lg border border-[#1e293b] bg-[#0b0f19]/60 p-3 space-y-2">
@@ -1521,8 +1846,8 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
                 onChangeCro={setCro}
                 probeCompEnabled={probeCompEnabled}
                 onToggleProbeComp={() => setProbeCompEnabled((v) => !v)}
-                onRunCro={() => void runSingle(false)}
-                onForceTriggerCro={() => void runSingle(false)}
+                onRunCro={() => void runSingle(false, cro.averageCount)}
+                onForceTriggerCro={() => void runSingle(false, cro.averageCount)}
                 onClickCroBnc={(ch) => {
                   unlockAudio();
                   if (ch === 'CH1') {
@@ -1640,12 +1965,13 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
                 onChangeVoltageSetV={setPsuVoltageV}
                 currentLimitA={psuCurrentLimitA}
                 onChangeCurrentLimitA={setPsuCurrentLimitA}
-                measuredCurrentA={
-                  isPsuWiredAndOn && branchCurrentMa !== null ? Math.abs(branchCurrentMa) / 1000 : 0
-                }
+                measuredCurrentA={psuMeasuredCurrentA}
+                measuredVoltageV={psuMeasuredVoltageV}
+                protectionTripped={psuProtectionTripped}
                 outputEnabled={psuOutputEnabled}
                 onToggleOutput={() => {
                   unlockAudio();
+                  setPsuProtectionTripped(false);
                   setPsuOutputEnabled((v) => !v);
                 }}
                 ocpEnabled={psuOcpEnabled}
@@ -1681,7 +2007,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
                 onToggleDigitalInput={toggleDigitalInput}
                 onRunTruthTable={() => void runTruthTable()}
                 onRunTestSuite={() => void runTestSuite()}
-                onRunSingle={() => void runSingle(false)}
+                onRunSingle={() => void runQuickTest()}
               />
             ) : (
               <BenchMultimeterFaceplate

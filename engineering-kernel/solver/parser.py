@@ -339,6 +339,7 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
                 "n1": "0" if p1 in gnd_pins else p1,
                 "n2": f"__DMM_SENSE_NODE__" if is_ammeter_wire else ("0" if p2 in gnd_pins else p2),
                 "value": r_wire,
+                "material": str(w.get("material", "copper")),
             })
             if is_ammeter_wire:
                 ammeter_source = {
@@ -432,6 +433,7 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
                 "n1": get_net(c["id"], resolve_pin_name(c, ("1", "A", "IN"), "1")),
                 "n2": get_net(c["id"], resolve_pin_name(c, ("2", "B", "OUT"), "2")),
                 "value": resistance,
+                "properties": props,
             })
         elif did in ("resistor", "resistor_analog"):
             resistance = max(1e-3, parse_eng(props.get("resistance"), 1000.0))
@@ -464,8 +466,14 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
                     mid = f"{c['id']}_ESR_MID"
                     mna_comps.append({"id": f"{cid}_ESR", "type": "R", "n1": n1, "n2": mid, "value": esr})
                     mna_comps.append({"id": cid, "type": "C", "n1": mid, "n2": n2, "value": cap})
+                    if fault != "leaky":
+                        leakage = max(1e6, parse_eng(props.get("leakageResistance"), 10e6))
+                        mna_comps.append({"id": f"{cid}_LEAKAGE", "type": "R", "n1": mid, "n2": n2, "value": leakage})
                 else:
                     mna_comps.append({"id": cid, "type": "C", "n1": n1, "n2": n2, "value": cap})
+                    if include_real_world and fault != "leaky":
+                        leakage = max(1e6, parse_eng(props.get("leakageResistance"), 10e6))
+                        mna_comps.append({"id": f"{cid}_LEAKAGE", "type": "R", "n1": n1, "n2": n2, "value": leakage})
         elif did in ("inductor", "inductor_analog"):
             ind = max(1e-12, parse_eng(props.get("inductance"), 1e-3))
             dcr = max(0.05, parse_eng(props.get("dcResistance"), 0.5)) if include_real_world else 0.0
@@ -478,6 +486,9 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
                     mid = f"{c['id']}_DCR_MID"
                     mna_comps.append({"id": f"{cid}_DCR", "type": "R", "n1": n1, "n2": mid, "value": dcr})
                     mna_comps.append({"id": cid, "type": "L", "n1": mid, "n2": n2, "value": ind})
+                    parasitic_cap = max(0.0, parse_eng(props.get("parasiticCapacitance"), 10e-12))
+                    if parasitic_cap > 0:
+                        mna_comps.append({"id": f"{cid}_CPAR", "type": "C", "n1": n1, "n2": n2, "value": parasitic_cap})
                 else:
                     mna_comps.append({"id": cid, "type": "L", "n1": n1, "n2": n2, "value": ind})
         elif did in ("battery", "dc_voltage", "voltage_ref_analog", "power_source"):
@@ -489,7 +500,14 @@ def parse_project_json(project_json, include_real_world=False, node_aliases=None
             p_neg = get_net(c["id"], p_neg_name)
             if include_real_world and r_int > 0:
                 mid = f"{c['id']}_RINT_MID"
-                mna_comps.append({"id": cid, "type": "V", "n1": mid, "n2": p_neg, "value": v})
+                mna_comps.append({
+                    "id": cid,
+                    "type": "V",
+                    "n1": mid,
+                    "n2": p_neg,
+                    "value": v,
+                    "real_world_ripple": True,
+                })
                 mna_comps.append({"id": f"{cid}_RINT", "type": "R", "n1": p_pos, "n2": mid, "value": r_int})
             else:
                 mna_comps.append({"id": cid, "type": "V", "n1": p_pos, "n2": p_neg, "value": v})
@@ -861,35 +879,76 @@ def parse_canonical_netlist(netlist, include_real_world=False):
         phase_deg = float(c.get("phase_deg", 0.0))
 
         if ctype == "R":
-            mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": max(1e-3, val)})
+            mna_comps.append({
+                "id": cid, "type": "R", "n1": n1, "n2": n2,
+                "value": max(1e-3, val), "properties": _props(c),
+            })
         elif ctype == "C":
             cap = max(1e-15, val)
-            esr = max(0.0, float(rw.get("esr", 0.0))) if include_real_world else 0.0
+            esr = max(0.0, float(rw.get("esr", 0.2))) if include_real_world else 0.0
+            leak = max(0.0, float(rw.get("leakage_resistance", 10e6))) if include_real_world else 0.0
+            c1, c2 = n1, n2
             if include_real_world and esr > 0:
                 mid = f"{raw_id}_ESR_MID"
                 mna_comps.append({"id": f"{cid}_ESR", "type": "R", "n1": n1, "n2": mid, "value": esr})
-                mna_comps.append({"id": cid, "type": "C", "n1": mid, "n2": n2, "value": cap})
-            else:
-                mna_comps.append({"id": cid, "type": "C", "n1": n1, "n2": n2, "value": cap})
+                c1 = mid
+            mna_comps.append({"id": cid, "type": "C", "n1": c1, "n2": c2, "value": cap})
+            if include_real_world and leak > 0:
+                mna_comps.append({"id": f"{cid}_LEAKAGE", "type": "R", "n1": c1, "n2": c2, "value": max(1e6, leak)})
         elif ctype == "L":
             ind = max(1e-12, val)
             dcr = max(0.0, float(rw.get("dcr", 0.0))) if include_real_world else 0.0
+            cpar = max(0.0, float(rw.get("parasitic_capacitance", 10e-12))) if include_real_world else 0.0
             if include_real_world and dcr > 0:
                 mid = f"{raw_id}_DCR_MID"
                 mna_comps.append({"id": f"{cid}_DCR", "type": "R", "n1": n1, "n2": mid, "value": dcr})
                 mna_comps.append({"id": cid, "type": "L", "n1": mid, "n2": n2, "value": ind})
             else:
                 mna_comps.append({"id": cid, "type": "L", "n1": n1, "n2": n2, "value": ind})
+            if include_real_world and cpar > 0:
+                mna_comps.append({"id": f"{cid}_CPAR", "type": "C", "n1": n1, "n2": n2, "value": cpar})
         elif ctype == "V":
             r_int = max(0.0, float(rw.get("r_int", 0.0))) if include_real_world else 0.0
             if include_real_world and r_int > 0:
                 mid = f"{raw_id}_RINT_MID"
-                mna_comps.append({"id": cid, "type": "V", "n1": mid, "n2": n2, "value": val, "phase_deg": phase_deg})
+                mna_comps.append({
+                    "id": cid,
+                    "type": "V",
+                    "n1": mid,
+                    "n2": n2,
+                    "value": val,
+                    "phase_deg": phase_deg,
+                    "real_world_ripple": True,
+                })
                 mna_comps.append({"id": f"{cid}_RINT", "type": "R", "n1": n1, "n2": mid, "value": r_int})
             else:
-                mna_comps.append({"id": cid, "type": "V", "n1": n1, "n2": n2, "value": val, "phase_deg": phase_deg})
+                mna_comps.append({
+                    "id": cid,
+                    "type": "V",
+                    "n1": n1,
+                    "n2": n2,
+                    "value": val,
+                    "phase_deg": phase_deg,
+                    **({"real_world_ripple": True} if include_real_world else {}),
+                })
         elif ctype == "I":
             mna_comps.append({"id": cid, "type": "I", "n1": n1, "n2": n2, "value": val, "phase_deg": phase_deg})
+        elif ctype in {
+            "FUNCTION_GENERATOR", "DIGITAL_CLOCK", "LOGIC_TOGGLE",
+            "DIODE_MODEL", "LED_MODEL", "ZENER_MODEL",
+            "BJT_NPN_MODEL", "BJT_PNP_MODEL", "MOSFET_N_MODEL", "MOSFET_P_MODEL",
+            "OPAMP_MODEL", "COMPARATOR_MODEL", "LOGIC_GATE_MODEL", "RELAY_MODEL",
+            "D_FLIPFLOP_MODEL", "NE555_MODEL", "LM7805_MODEL", "LM317_MODEL",
+            "TRANSFORMER_MODEL",
+        }:
+            mna_comps.append({
+                **c,
+                "id": cid,
+                "type": ctype.lower(),
+                "n1": n1,
+                "n2": n2,
+                "value": val,
+            })
         else:
             warnings.append(f"Skipped unsupported canonical element '{ctype}' ({cid}).")
 
@@ -905,6 +964,7 @@ def parse_canonical_netlist(netlist, include_real_world=False):
                     "n1": n1,
                     "n2": n2,
                     "value": max(0.005, r_wire),
+                    "material": str(w.get("material", "copper")),
                 })
 
     return mna_comps, warnings
@@ -954,7 +1014,12 @@ def expand_primitives(components, blown_fuses=None):
             if fault == "drifted":
                 r *= 1.25
             r = fault_resistance(fault, r)
-            mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": r})
+            mna_comps.append({
+                "id": cid, "type": "R", "n1": n1, "n2": n2, "value": r,
+                "properties": _props(c), "material": c.get("material"),
+                "tolerancePct": c.get("tolerancePct", c.get("tolerancePercent")),
+                "tempco_ppm": c.get("tempco_ppm"),
+            })
             power_ratings[cid] = p_rating
         elif raw_type == "potentiometer":
             total_r = max(1.0, _float_val(c, "resistance", "value", default=10000.0))
@@ -981,6 +1046,9 @@ def expand_primitives(components, blown_fuses=None):
                     ])
                 else:
                     mna_comps.append({"id": cid, "type": "C", "n1": n1, "n2": n2, "value": cap})
+                    if fault != "leaky":
+                        leak_r = max(1e6, _float_val(c, "leakageResistance", default=100e6))
+                        mna_comps.append({"id": f"{cid}__LEAKAGE", "type": "R", "n1": n1, "n2": n2, "value": leak_r})
         elif raw_type in ("l", "inductor"):
             ind = max(1e-12, val if val > 0 else 1e-3)
             fault = _fault(c)
@@ -989,6 +1057,9 @@ def expand_primitives(components, blown_fuses=None):
             else:
                 ind *= 1.25 if fault == "drifted" else 1.0
                 mna_comps.append({"id": cid, "type": "L", "n1": n1, "n2": n2, "value": ind})
+                cpar = max(0.0, _float_val(c, "parasiticCapacitance", "parallelCapacitance", default=0.0))
+                if cpar > 0:
+                    mna_comps.append({"id": f"{cid}__CPAR", "type": "C", "n1": n1, "n2": n2, "value": cpar})
         elif raw_type == "transformer_model":
             mna_comps.append(dict(c))
         elif raw_type in ("transformer", "transformer_2winding"):
@@ -1020,7 +1091,14 @@ def expand_primitives(components, blown_fuses=None):
             mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": r_fuse})
         elif raw_type in ("switch", "switch_spst", "spst_switch", "push_button"):
             closed = _bool_val(c, "closed", "state", default=False)
-            mna_comps.append({"id": cid, "type": "R", "n1": n1, "n2": n2, "value": 0.01 if closed else 1e12})
+            mna_comps.append({
+                "id": cid, "type": "R", "n1": n1, "n2": n2,
+                "value": 0.01 if closed else 1e12,
+                "real_world_switch": True,
+                "switch_closed": closed,
+                "switch_bounce_duration_s": _float_val(c, "bounceDurationSec", "bounce_duration_s", default=0.005),
+                "properties": _props(c),
+            })
         elif raw_type == "spdt_switch":
             props = c.get("properties") if isinstance(c.get("properties"), dict) else {}
             com = _norm_node(c.get("com", n1))
@@ -1171,7 +1249,15 @@ def expand_primitives(components, blown_fuses=None):
             mna_comps.append({"id": cid, "type": "V", "n1": n1, "n2": n2, "value": v0})
         elif raw_type in ("v", "dc_voltage", "ac_voltage", "battery"):
             v = _float_val(c, "voltage", "value", "amplitude", default=5.0)
-            mna_comps.append({"id": cid, "type": "V", "n1": n1, "n2": n2, "value": v, "phase_deg": _float_val(c, "phase_deg", "phaseDeg", default=0.0)})
+            mna_comps.append({
+                "id": cid,
+                "type": "V",
+                "n1": n1,
+                "n2": n2,
+                "value": v,
+                "phase_deg": _float_val(c, "phase_deg", "phaseDeg", default=0.0),
+                **({"real_world_ripple": True} if c.get("real_world_ripple") else {}),
+            })
         elif raw_type in ("i", "dc_current", "ac_current"):
             cur = _float_val(c, "current", "value", "amplitude", default=0.01)
             mna_comps.append({"id": cid, "type": "I", "n1": n1, "n2": n2, "value": cur, "phase_deg": _float_val(c, "phase_deg", "phaseDeg", default=0.0)})

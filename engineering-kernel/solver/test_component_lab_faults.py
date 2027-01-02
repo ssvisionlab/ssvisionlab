@@ -65,6 +65,11 @@ class ComponentLabFaultTests(unittest.TestCase):
                     ],
                 },
                 "include_real_world": True,
+                "real_world_config": {
+                    "enable_tolerance": False,
+                    "enable_thermal_drift": False,
+                    "enable_noise": False,
+                },
                 "project": project,
                 "dmm": {
                     "mode": mode,

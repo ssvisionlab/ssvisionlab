@@ -32,8 +32,9 @@ class OpAmpDevice:
             )
             return source_with_output_resistance(cid, output, target, 0.05)
         rout = max(0.01, prop_float(component, ("outputResistance", "output_resistance", "rout"), 50.0))
-        if kind == "opamp_model" and state == "linear":
-            return [
+        is_linear = state == "linear" or (isinstance(state, dict) and state.get("mode") == "linear")
+        if kind == "opamp_model" and is_linear:
+            equivalents = [
                 {
                     "id": f"{cid}__GAIN",
                     "type": "E",
@@ -42,10 +43,20 @@ class OpAmpDevice:
                     "nc1": node(component, "in_pos"),
                     "nc2": node(component, "in_neg"),
                     "gain": max(1.0, prop_float(component, ("gain", "openLoopGain"), 100000.0)),
+                    "offset": prop_float(component, ("inputOffsetVoltage", "input_offset_voltage"), 0.0),
                     "value": 0.0,
                 },
                 {"id": f"{cid}__ROUT", "type": "R", "n1": f"{cid}__DRV", "n2": output, "value": rout},
             ]
+            if props.get("_realWorldEnabled"):
+                equivalents.append({
+                    "id": f"{cid}__RIN",
+                    "type": "R",
+                    "n1": node(component, "in_pos"),
+                    "n2": node(component, "in_neg"),
+                    "value": max(1.0, prop_float(component, ("inputResistance", "input_resistance"), 2e6)),
+                })
+            return equivalents
         target = float(state["output"]) if isinstance(state, dict) else float(state)
         if kind == "comparator_model" and props.get("openCollector"):
             if target > 0.0:
@@ -77,11 +88,32 @@ class OpAmpDevice:
             else:
                 rail_high = value(("v_max", "vMax", "vRail"), 15.0)
                 rail_low = value(("v_min", "vMin"), -rail_high)
-            target = max(1.0, value(("gain", "openLoopGain"), 100000.0)) * (pos - neg)
+            offset = value(("inputOffsetVoltage", "input_offset_voltage"), 0.0) if props.get("_realWorldEnabled") else 0.0
+            target = max(1.0, value(("gain", "openLoopGain"), 100000.0)) * (pos - neg + offset)
             if target >= rail_high:
-                return {"output": rail_high, "mode": "high"}
-            if target <= rail_low:
-                return {"output": rail_low, "mode": "low"}
+                target, mode = rail_high, "high"
+            elif target <= rail_low:
+                target, mode = rail_low, "low"
+            else:
+                mode = "linear"
+            if props.get("_realWorldEnabled") and ctx.mode == "transient" and ctx.dt > 0:
+                slew_rate = value(("slewRateVPerSec", "slew_rate_v_per_sec"), 0.5e6)
+                if "slewRateVPerUs" in props:
+                    slew_rate = value(("slewRateVPerUs",), 0.5) * 1e6
+                if slew_rate > 0:
+                    previous = (
+                        float(committed_state.get("output", 0.0))
+                        if isinstance(committed_state, dict)
+                        else 0.0
+                    )
+                    limit = slew_rate * ctx.dt
+                    slewed = max(previous - limit, min(previous + limit, target))
+                    if abs(slewed - target) > 1e-12:
+                        return {"output": slewed, "mode": "slewing"}
+            if mode == "high":
+                return {"output": target, "mode": "high"}
+            if mode == "low":
+                return {"output": target, "mode": "low"}
             return "linear"
 
         supply_pos = component.get("vcc_node")
@@ -100,3 +132,13 @@ class OpAmpDevice:
         high = _node_voltage(node_voltages, supply_pos) if supply_pos else value(("v_high", "vHigh", "v_max"), 5.0)
         low = value(("v_low", "vLow", "v_min"), 0.0)
         return {"output": high if is_high else low, "mode": "high" if is_high else "low"}
+
+    @staticmethod
+    def commit_step(component, iter_state, committed_state, node_voltages, branches, ctx):
+        if str(component.get("type", "")).lower() != "opamp_model":
+            return iter_state
+        mode = iter_state.get("mode", "linear") if isinstance(iter_state, dict) else str(iter_state)
+        return {
+            "mode": mode,
+            "output": _node_voltage(node_voltages, node(component, "out")),
+        }

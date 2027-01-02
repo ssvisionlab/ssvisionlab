@@ -8,10 +8,12 @@ import {
   type TriggerEdge,
   CRO_PRETRIGGER_FRACTION,
   CRO_VISIBLE_DIVISIONS,
+  averageSimulateResponses,
   buildLocalSimulationSnapshot,
   fetchSimulate,
   serializeCircuitForSimulate,
 } from '../../core/api/simulateClient';
+import { getRealWorldPhysicsSettings } from '../../core/api/realWorldPhysicsSettings';
 
 export type LabDockTab = 'derivation' | 'cro' | 'logic' | 'diagnostics';
 
@@ -20,6 +22,7 @@ export interface CroChannelState {
   voltsPerDiv: number;
   coupling: CroCoupling;
   offsetDiv: number;
+  probeAttenuation: '1x' | '10x';
 }
 
 export interface LabInstrumentsState {
@@ -29,6 +32,8 @@ export interface LabInstrumentsState {
   cro: {
     timePerDivSec: number;
     channels: Record<CroChannelId, CroChannelState>;
+    nodeAssignments: Partial<Record<'CH1' | 'CH2', string>>;
+    averageCount: 1 | 4 | 16;
     triggerSource: CroChannelId;
     triggerLevelV: number;
     triggerEdge: TriggerEdge;
@@ -50,6 +55,7 @@ export interface LabInstrumentsState {
     position: { x: number; y: number };
   };
   probeMode: boolean;
+  croPickTarget: 'CH1' | 'CH2' | null;
   lastResponse: SimulateResponsePayload | null;
   responseWorkspace: any | null;
   dmmReadingStale: boolean;
@@ -64,11 +70,13 @@ const DEFAULT_STATE: LabInstrumentsState = {
   cro: {
     timePerDivSec: 0.0005, // 500 us/div (10 divs = 5 ms window)
     channels: {
-      CH1: { enabled: true, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0 },
-      CH2: { enabled: true, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0 },
-      CH3: { enabled: true, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0 },
-      CH4: { enabled: true, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0 },
+      CH1: { enabled: true, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0, probeAttenuation: '10x' },
+      CH2: { enabled: true, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0, probeAttenuation: '10x' },
+      CH3: { enabled: true, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0, probeAttenuation: '10x' },
+      CH4: { enabled: true, voltsPerDiv: 2, coupling: 'DC', offsetDiv: 0, probeAttenuation: '10x' },
     },
+    nodeAssignments: {},
+    averageCount: 1,
     triggerSource: 'CH1',
     triggerLevelV: 0,
     triggerEdge: 'rising',
@@ -90,6 +98,7 @@ const DEFAULT_STATE: LabInstrumentsState = {
     position: { x: -1, y: -1 },
   },
   probeMode: false,
+  croPickTarget: null,
   lastResponse: null,
   responseWorkspace: null,
   dmmReadingStale: false,
@@ -138,6 +147,7 @@ export function resetLabSimulation(workspace?: any): void {
     isSimulating: false,
     simTick: state.simTick + 1,
     probeMode: false,
+    croPickTarget: null,
     dmm: {
       ...state.dmm,
       redNode: null,
@@ -234,13 +244,48 @@ export function updateDmmState(patch: Partial<LabInstrumentsState['dmm']>): void
 }
 
 export function setProbeMode(active: boolean, workspace?: any): void {
-  state = { ...state, probeMode: active };
+  state = {
+    ...state,
+    probeMode: active,
+    croPickTarget: active ? state.croPickTarget || 'CH1' : null,
+  };
   if (workspace) {
     (workspace as any).probeMode = active;
     workspace.emit?.('probeModeChange' as any, { active });
     workspace.updateRender?.();
   }
   emit();
+}
+
+export function armCroProbe(channel: 'CH1' | 'CH2', workspace?: any): void {
+  state = { ...state, probeMode: true, croPickTarget: channel };
+  if (workspace) {
+    workspace.probeMode = true;
+    workspace.emit?.('probeModeChange' as any, { active: true });
+    workspace.updateRender?.();
+  }
+  emit();
+}
+
+export function assignCroProbeNode(nodeKey: string, workspace?: any): boolean {
+  const channel = state.croPickTarget;
+  if (!channel) return false;
+  state = {
+    ...state,
+    probeMode: false,
+    croPickTarget: null,
+    cro: {
+      ...state.cro,
+      nodeAssignments: { ...state.cro.nodeAssignments, [channel]: nodeKey },
+    },
+  };
+  if (workspace) {
+    workspace.probeMode = false;
+    workspace.emit?.('probeModeChange' as any, { active: false });
+    workspace.updateRender?.();
+  }
+  emit();
+  return true;
 }
 
 export function assignDmmProbeNode(nodeKey: string): void {
@@ -309,6 +354,23 @@ export function refreshLabSimulationLocal(workspace: any): SimulateResponsePaylo
     redNode: state.dmm.redNode,
     blackNode: state.dmm.blackNode,
     wireId: state.dmm.currentWireId,
+    croChannels: Object.entries(state.cro.nodeAssignments)
+      .filter((entry): entry is ['CH1' | 'CH2', string] => Boolean(entry[1]))
+      .map(([channel, nodeKey]) => ({
+        channel,
+        nodeKey,
+        probeAttenuation: state.cro.channels[channel].probeAttenuation,
+        voltsPerDiv: state.cro.channels[channel].voltsPerDiv,
+      })),
+      croProbeAttenuation: {
+        CH1: state.cro.channels.CH1.probeAttenuation,
+        CH2: state.cro.channels.CH2.probeAttenuation,
+      },
+      croProbeVoltsPerDiv: {
+        CH1: state.cro.channels.CH1.voltsPerDiv,
+        CH2: state.cro.channels.CH2.voltsPerDiv,
+      },
+    currentRange: state.dmm.dialPosition.includes('10') ? '10A' : 'mA',
   });
   const local = buildLocalSimulationSnapshot(workspace, payload);
   state = {
@@ -327,7 +389,8 @@ export function refreshLabSimulationLocal(workspace: any): SimulateResponsePaylo
 
 export async function runLabSimulationRequest(
   workspace: any,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: { averageCount?: 1 | 4 | 16 } = {},
 ): Promise<SimulateResponsePayload> {
   const requestId = ++simulationRequestId;
   const durationSec = Math.max(
@@ -341,6 +404,23 @@ export async function runLabSimulationRequest(
     redNode: state.dmm.redNode,
     blackNode: state.dmm.blackNode,
     wireId: state.dmm.currentWireId,
+    croChannels: Object.entries(state.cro.nodeAssignments)
+      .filter((entry): entry is ['CH1' | 'CH2', string] => Boolean(entry[1]))
+      .map(([channel, nodeKey]) => ({
+        channel,
+        nodeKey,
+        probeAttenuation: state.cro.channels[channel].probeAttenuation,
+        voltsPerDiv: state.cro.channels[channel].voltsPerDiv,
+      })),
+      croProbeAttenuation: {
+        CH1: state.cro.channels.CH1.probeAttenuation,
+        CH2: state.cro.channels.CH2.probeAttenuation,
+      },
+      croProbeVoltsPerDiv: {
+        CH1: state.cro.channels.CH1.voltsPerDiv,
+        CH2: state.cro.channels.CH2.voltsPerDiv,
+      },
+    currentRange: state.dmm.dialPosition.includes('10') ? '10A' : 'mA',
   });
   state = {
     ...state,
@@ -352,7 +432,25 @@ export async function runLabSimulationRequest(
   emit();
 
   try {
-    const res = await fetchSimulate(workspace, payload, signal);
+    const physicsSettings = getRealWorldPhysicsSettings();
+    const requestedAverageCount = options.averageCount ?? 1;
+    const averageCount = physicsSettings.includeRealWorld && physicsSettings.config.enable_noise
+      ? requestedAverageCount
+      : 1;
+    const captures: SimulateResponsePayload[] = [];
+    const seedBase = physicsSettings.config.seed ?? Date.now() + requestId * 31;
+    for (let index = 0; index < averageCount; index += 1) {
+      if (signal?.aborted) break;
+      captures.push(await fetchSimulate(
+        workspace,
+        payload,
+        signal,
+        averageCount > 1 ? { seed: seedBase + index } : undefined,
+      ));
+    }
+    const res = averageCount > 1 && captures.length > 0
+      ? averageSimulateResponses(captures)
+      : captures[0] || buildLocalSimulationSnapshot(workspace, payload);
     if (requestId !== simulationRequestId) return res;
     if (workspace && (res.componentMetrics || res.internalComponentMetrics)) {
       const prev = workspace.simulationSummary || {};
@@ -370,6 +468,10 @@ export async function runLabSimulationRequest(
               },
             }
           : {}),
+        ...(res.actualValues
+          ? { actualValues: { ...prev.actualValues, ...res.actualValues } }
+          : {}),
+        ...(res.noiseMetrics ? { noiseMetrics: res.noiseMetrics } : {}),
       };
     }
     state = {

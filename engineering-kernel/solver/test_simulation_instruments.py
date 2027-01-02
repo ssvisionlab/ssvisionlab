@@ -314,6 +314,11 @@ class SimulationInstrumentTests(unittest.TestCase):
         payload = {
             "analysis": {"mode": "transient", "durationSec": 0.001, "sampleCount": 8, "probes": []},
             "include_real_world": True,
+            "real_world_config": {
+                "enable_tolerance": False,
+                "enable_thermal_drift": False,
+                "enable_noise": False,
+            },
             "project": {
                 "components": [
                     {
@@ -344,6 +349,9 @@ class SimulationInstrumentTests(unittest.TestCase):
         self.assertTrue(response["valid"])
         self.assertAlmostEqual(response["dmmResult"]["value"], 10 / 1000.2, delta=2e-4)
         self.assertEqual(response["dmmResult"]["unit"], "A")
+        payload["dmm"]["current_range"] = "10A"
+        ten_amp_response = run_solver(payload)
+        self.assertGreater(ten_amp_response["dmmResult"]["value"], response["dmmResult"]["value"])
 
     def test_dmm_ac_current_mode_reports_rms_current_through_selected_wire(self):
         response = run_solver({

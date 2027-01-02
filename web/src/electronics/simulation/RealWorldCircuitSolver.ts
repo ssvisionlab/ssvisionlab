@@ -624,7 +624,7 @@ export function solveRealWorldCircuit(
           const geq = 1 / (esr + dt / capF);
           const ieq = geq * vPrev;
           matrix.stampConductance(pins.p1.nodeIdx, pins.p2.nodeIdx, geq);
-          matrix.stampCurrentSource(pins.p1.nodeIdx, pins.p2.nodeIdx, ieq);
+          matrix.stampCurrentSource(pins.p2.nodeIdx, pins.p1.nodeIdx, ieq);
         }
         continue;
       }

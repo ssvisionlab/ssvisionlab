@@ -46,6 +46,7 @@ import {
   isSwitchDefinitionId,
 } from '../../electronics/electrical/realWorldSpecs';
 import { parseResistanceOhms, resolveIcPartSpec } from '../../electronics/electrical/realWorldModel';
+import { useRealWorldPhysicsSettings } from '../../core/api/realWorldPhysicsSettings';
 import {
   DeleteWireCommand,
   PlaceComponentCommand,
@@ -131,6 +132,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   hideDelete = false,
   readOnlySim = false,
 }) => {
+  const realWorldSettings = useRealWorldPhysicsSettings();
   const selectedComponents = workspace.selection.selectedComponents;
   const [newParamKey, setNewParamKey] = useState('');
   const [newParamVal, setNewParamVal] = useState('');
@@ -1327,11 +1329,21 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         <div className="flex-1 overflow-y-auto p-3.5 space-y-4 scrollbar-thin scrollbar-thumb-slate-800">
           {/* Live Telemetry & Fault Repair Banner */}
           {(() => {
-            const sim = activeComp.properties?._sim || (workspace as any).simulationSummary?.componentMetrics?.[activeComp.id];
+            const simulationSummary = (workspace as any).simulationSummary;
+            const sim = activeComp.properties?._sim || simulationSummary?.componentMetrics?.[activeComp.id];
+            const actualValues =
+              simulationSummary?.actualValues?.[activeComp.id] ||
+              simulationSummary?.actualValues?.[activeComp.name];
+            const thermalTempC =
+              simulationSummary?.noiseMetrics?.thermalTempC?.[activeComp.id] ??
+              simulationSummary?.noiseMetrics?.thermalTempC?.[activeComp.name];
+            const hasRealWorldTelemetry =
+              realWorldSettings.includeRealWorld &&
+              (actualValues || Number.isFinite(Number(thermalTempC)));
             const isBroken = !!activeComp.properties?.broken || !!activeComp.properties?.blown;
             const faultCode = activeComp.properties?.faultCode || sim?.faultCode;
             const faultMsg = activeComp.properties?.faultMessage || sim?.faultMessage;
-            if (!sim && !isBroken && !faultCode) return null;
+            if (!sim && !isBroken && !faultCode && !hasRealWorldTelemetry) return null;
             return (
               <div
                 className={`rounded-lg border p-2.5 space-y-1.5 ${
@@ -1366,6 +1378,37 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                     <span className="text-slate-400">V: <span className="text-slate-100">{sim.voltageAcrossV.toFixed(2)}</span></span>
                     <span className="text-slate-400">I: <span className="text-slate-100">{formatCurrent(sim.currentMa / 1000)}</span></span>
                     <span className="text-slate-400">P: <span className="text-slate-100">{sim.powerMw.toFixed(0)}mW</span></span>
+                  </div>
+                )}
+                {hasRealWorldTelemetry && (
+                  <div className="space-y-1 border-t border-white/10 pt-1.5 text-[9px] font-mono">
+                    {Number.isFinite(Number(thermalTempC)) && (
+                      <div className="text-amber-200">
+                        Temp: {Number(thermalTempC).toFixed(1)} °C
+                      </div>
+                    )}
+                    {actualValues && Object.entries(actualValues).map(([key, value]) => {
+                      if (
+                        key === 'tolerance' ||
+                        key === 'thermalDrift' ||
+                        (key === 'actual' && typeof actualValues.nominal === 'number') ||
+                        (key === 'nominal' && typeof actualValues.actual === 'number')
+                      ) return null;
+                      if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+                      const nominal = activeComp.properties?.[key];
+                      return (
+                        <div key={key} className="text-slate-300">
+                          {key}: {value.toPrecision(5)}
+                          {typeof nominal === 'number' ? ` (nominal ${nominal.toPrecision(5)})` : ''}
+                        </div>
+                      );
+                    })}
+                    {typeof actualValues?.actual === 'number' &&
+                      typeof actualValues?.nominal === 'number' && (
+                        <div className="text-slate-300">
+                          Value: {actualValues.actual.toPrecision(5)} (nominal {actualValues.nominal.toPrecision(5)})
+                        </div>
+                      )}
                   </div>
                 )}
                 {faultMsg && <div className="text-[10px] leading-snug font-sans opacity-90">{faultMsg}</div>}

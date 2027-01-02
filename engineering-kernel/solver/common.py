@@ -187,3 +187,11 @@ def eval_waveform(spec, t):
     else:
         value = amplitude * math.sin(2.0 * math.pi * cycle)
     return offset + value
+
+
+def __getattr__(name):
+    if name == "RealWorldConfig":
+        from real_world import RealWorldConfig
+
+        return RealWorldConfig
+    raise AttributeError(name)

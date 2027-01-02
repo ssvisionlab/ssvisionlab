@@ -146,6 +146,7 @@ export interface SolveCircuitPayload {
   freq_hz?: number;
   port?: [string, string];
   include_real_world?: boolean;
+  real_world_config?: Record<string, unknown>;
   gates?: LogicGateInput[];
   inputs?: Record<string, number>;
   truth_table?: boolean;

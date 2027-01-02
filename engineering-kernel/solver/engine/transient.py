@@ -3,8 +3,14 @@ import math
 from common import _norm_node, eval_waveform
 from devices.base import StepContext, terminal_nodes
 from engine.nonlinear import commit_device_states, solve_mna
+from real_world import (
+    apply_switch_bounce,
+    apply_temperature_to_resistors,
+    build_transient_noise_sources,
+    update_thermal_temperatures,
+)
 
-def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, probes):
+def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, probes, real_world_config=None):
     """Backward-Euler transient solver returning CRO / Logic Analyzer waveforms & metrics."""
     n_samples = max(2, min(2000, int(sample_count or 200)))
     if not duration_sec or duration_sec <= 0.0:
@@ -20,6 +26,13 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
     failed_steps = []
     max_kcl_residual_a = 0.0
     branch_currents = {}
+    temperatures = {
+        str(component.get("id", "")): real_world_config.ambient_temp_c
+        for component in mna_comps
+        if str(component.get("type", "")).upper() == "R" and real_world_config
+    }
+    noise_rngs = {}
+    previous_branches = {}
 
     if not probes:
         # Auto-probe all non-ground nodes from components
@@ -32,6 +45,7 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
 
     ch_data = {p["id"]: {"voltages": [], "currents": [], "logicStates": []} for p in probes}
     has_branch_probe = {p["id"]: bool(p.get("branchId")) for p in probes}
+    precision = 12 if real_world_config and real_world_config.include_real_world and real_world_config.enable_noise else 6
 
     for step_index, t in enumerate(times):
         step_comps = []
@@ -40,6 +54,16 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
             ctype = c["type"].upper()
             if cid in waveform_sources:
                 step_comps.append({**c, "type": "V", "value": eval_waveform(waveform_sources[cid], t)})
+            elif (
+                c.get("real_world_ripple")
+                and real_world_config
+                and real_world_config.include_real_world
+                and real_world_config.enable_noise
+            ):
+                ripple = 0.001 * math.sin(
+                    2.0 * math.pi * 2.0 * real_world_config.mains_freq_hz * t
+                )
+                step_comps.append({**c, "value": float(c.get("value", 0.0)) + ripple})
             elif ctype == "C":
                 cap = float(c["value"])
                 g = cap / max(1e-12, dt)
@@ -55,6 +79,20 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
                 step_comps.append({"id": f"{cid}_Ieq", "type": "I", "n1": c["n1"], "n2": c["n2"], "value": i_old})
             else:
                 step_comps.append(c)
+
+        step_comps = apply_switch_bounce(step_comps, t, real_world_config)
+        step_comps = apply_temperature_to_resistors(step_comps, temperatures, real_world_config)
+        noise_components = apply_temperature_to_resistors(mna_comps, temperatures, real_world_config)
+        step_comps.extend(build_transient_noise_sources(
+            noise_components,
+            real_world_config,
+            t,
+            dt,
+            temperatures,
+            noise_rngs,
+            previous_branches,
+            probes,
+        ))
 
         context = StepContext(mode="transient", t=t, dt=dt, freq_hz=0.0)
         res = solve_mna(
@@ -79,6 +117,14 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
                 context,
             )
             last_valid_node_voltages = nv
+            previous_branches = br
+            update_thermal_temperatures(
+                mna_comps,
+                br,
+                temperatures,
+                dt,
+                real_world_config,
+            )
         else:
             failed_steps.append({
                 "index": step_index,
@@ -109,7 +155,7 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
             pid = p["id"]
             node_id = _norm_node(p.get("nodeId", "0")) if p.get("nodeId") else "0"
             v = float(nv.get(node_id, 0.0))
-            ch_data[pid]["voltages"].append(round(v, 6))
+            ch_data[pid]["voltages"].append(round(v, precision))
             if v >= 2.0:
                 ch_data[pid]["logicStates"].append("1")
             elif v <= 0.8:
@@ -119,7 +165,7 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
             if has_branch_probe[pid]:
                 bid = p["branchId"]
                 cur = float(br.get(bid, {}).get("i", 0.0))
-                ch_data[pid]["currents"].append(round(cur, 6))
+                ch_data[pid]["currents"].append(round(cur, precision))
 
     channels_out = {}
     for p in probes:
@@ -170,4 +216,5 @@ def solve_transient(mna_comps, waveform_sources, duration_sec, sample_count, pro
         "failedSteps": failed_steps,
         "warnings": warnings,
         "kcl_max_residual_a": max_kcl_residual_a,
+        "thermalTemperatures": temperatures,
     }

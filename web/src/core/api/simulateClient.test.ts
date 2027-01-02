@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyChannelCoupling,
+  averageSimulateResponses,
   buildBackendSimulationRequest,
   classifyDiagnosticSeverity,
   computeWaveformMetrics,
@@ -16,6 +17,7 @@ import {
 } from './simulateClient';
 import { buildLabPrimitiveDefinitions } from '../../electronics/primitives/labPrimitives';
 import { resolvePaletteSectionId } from '../../ui/components/library/useComponentLibrary';
+import { DEFAULT_REAL_WORLD_CONFIG } from './realWorldPhysicsSettings';
 
 test('synthesizes sine, square, triangle, sawtooth, and pulse accurately', () => {
   const sineCfg = normalizeFunctionGeneratorConfig({
@@ -135,7 +137,12 @@ test('adapts instrument payloads to the backend transient solver contract', () =
     ],
     timebase: { durationSec: 0.005, sampleCount: 240 },
     probes: {
-      croChannels: [{ channel: 'CH1' as const, nodeKey: 'fg.OUT' }],
+      croChannels: [{
+        channel: 'CH1' as const,
+        nodeKey: 'fg.OUT',
+        probeAttenuation: '10x' as const,
+        voltsPerDiv: 0.2,
+      }],
       logicChannels: [{ id: 'logic1', label: 'D0', nodeKey: 'r1.1' }],
       dmm: { mode: 'vac' as const, redNode: 'r1.1', blackNode: 'fg.GND' },
     },
@@ -145,6 +152,10 @@ test('adapts instrument payloads to the backend transient solver contract', () =
   assert.equal(request.analysis.mode, 'transient');
   assert.equal(request.analysis.probes[0].id, 'cro_CH1');
   assert.equal(request.analysis.probes[0].nodeId, 'fg.OUT');
+  assert.equal(request.analysis.probes[0].probe_attenuation, '10x');
+  assert.equal(request.analysis.probes[0].volts_per_div, 0.2);
+  assert.equal(request.include_real_world, false);
+  assert.equal(request.real_world_config, undefined);
   assert.equal(request.project.components[0].properties.freq_hz, 1000);
   assert.equal(request.project.components[0].properties.amplitude, 5);
   assert.equal(request.project.components[1].properties.freq_hz, 60);
@@ -156,7 +167,7 @@ test('adapts instrument payloads to the backend transient solver contract', () =
     ...payload,
     probes: {
       ...payload.probes,
-      dmm: { mode: 'a', wireId: 'w1' },
+      dmm: { mode: 'a', wireId: 'w1', currentRange: '10A' },
     },
   });
 
@@ -200,6 +211,12 @@ test('adapts instrument payloads to the backend transient solver contract', () =
       nodeAliases: { 'fg.OUT': 'X1.OUT' },
       nodeVoltages: { 'X1.OUT': 0 },
       branches: { X1: { i: 0 } },
+      actualValues: { r1: { nominal: 1000, actual: 1020 } },
+      noiseMetrics: {
+        rmsNoiseV: { cro_CH1: 0.001 },
+        snrDb: { cro_CH1: 60 },
+        thermalTempC: { r1: 42 },
+      },
       transient: {
         channels: { cro_CH1: { voltages: [0, 1, 2, 1] } },
         branchCurrents: { X1: [0, 0.01, 0.02, 0.01] },
@@ -208,9 +225,145 @@ test('adapts instrument payloads to the backend transient solver contract', () =
 
     assert.equal(response.nodeTelemetry['fg.OUT'].voltageV, 2);
     assert.equal(response.nodeTelemetry['fg.OUT'].currentA, 0.02);
+    assert.equal(response.actualValues?.r1.actual, 1020);
+    assert.equal(response.noiseMetrics?.thermalTempC?.r1, 42);
+  });
+
+  test('ignores backend DMM values when both probe leads are detached', () => {
+    const payload: SimulateRequestPayload = {
+      components: [],
+      wires: [],
+      timebase: { durationSec: 0.01, sampleCount: 101 },
+      probes: {
+        croChannels: [],
+        logicChannels: [],
+        dmm: { mode: 'vdc' },
+      },
+    };
+    const fallback: SimulateResponsePayload = {
+      source: 'local_preview',
+      durationSec: 0.01,
+      sampleCount: 101,
+      dtSec: 0.0001,
+      croTraces: [],
+      logicTracks: [],
+      dmm: {
+        mode: 'vdc',
+        value: null,
+        unit: 'V',
+        display: '--- V',
+        continuityBeep: false,
+        redNodeLabel: 'Unassigned',
+        blackNodeLabel: 'Unassigned',
+      },
+      nodeTelemetry: {},
+      wireTelemetry: {},
+      diagnostics: [],
+      timestampMs: 0,
+    };
+
+    const response = normalizeBackendResponse({
+      valid: true,
+      dmm: { value: 5, unit: 'V', display: '5.00 V' },
+    }, payload, fallback);
+
+    assert.equal(response.dmm.value, null);
+    assert.equal(response.dmm.display, '--- V');
+    assert.equal(response.dmm.redNodeLabel, 'Unassigned');
+  });
+
+  test('exposes PSU source-wire current through wire telemetry', () => {
+    const payload: SimulateRequestPayload = {
+      components: [],
+      wires: [{
+        id: 'LAB_W_PSU_DUT',
+        from: 'PSU',
+        fromPin: 'POS',
+        to: 'DUT',
+        toPin: '1',
+      }],
+      timebase: { durationSec: 0.01, sampleCount: 101 },
+      probes: {
+        croChannels: [],
+        logicChannels: [],
+        dmm: { mode: 'vdc' },
+      },
+    };
+    const fallback: SimulateResponsePayload = {
+      source: 'local_preview',
+      durationSec: 0.01,
+      sampleCount: 101,
+      dtSec: 0.0001,
+      croTraces: [],
+      logicTracks: [],
+      dmm: {
+        mode: 'vdc',
+        value: null,
+        unit: 'V',
+        display: '--- V',
+        continuityBeep: false,
+        redNodeLabel: 'Unassigned',
+        blackNodeLabel: 'Unassigned',
+      },
+      nodeTelemetry: {},
+      wireTelemetry: {},
+      diagnostics: [],
+      timestampMs: 0,
+    };
+
+    const response = normalizeBackendResponse({
+      valid: true,
+      nodeAliases: { 'PSU.POS': 'X1.POS', 'DUT.1': 'X2.1' },
+      nodeVoltages: { 'X1.POS': 5, 'X2.1': 5 },
+      branches: { W_LAB_W_PSU_DUT: { i: 0.005 } },
+    }, payload, fallback);
+
+    assert.equal(response.wireTelemetry.LAB_W_PSU_DUT.currentA, 0.005);
   });
   assert.equal(ammeterRequest.dmm?.mode, 'i_dc');
   assert.equal(ammeterRequest.dmm?.wireId, 'w1');
+  assert.equal(ammeterRequest.dmm?.current_range, '10A');
+
+  const realWorldRequest = buildBackendSimulationRequest(payload, {
+    includeRealWorld: true,
+    config: { ...DEFAULT_REAL_WORLD_CONFIG, enable_noise: false, seed: 47 },
+  });
+  assert.equal(realWorldRequest.include_real_world, true);
+  assert.equal(realWorldRequest.real_world_config?.enable_noise, false);
+  assert.equal(realWorldRequest.real_world_config?.seed, 47);
+});
+
+test('scope averaging reduces independent capture noise while preserving the mean trace', () => {
+  const base: SimulateResponsePayload = {
+    source: 'backend',
+    durationSec: 0.001,
+    sampleCount: 2,
+    dtSec: 0.001,
+    croTraces: [{ channel: 'CH1', label: 'CH1', color: '#fff', nodeId: 'OUT', samples: [0, 0] }],
+    logicTracks: [],
+    dmm: {
+      mode: 'vdc',
+      value: 1,
+      unit: 'V',
+      display: '1.000 V',
+      continuityBeep: false,
+      redNodeLabel: 'OUT',
+      blackNodeLabel: 'GND',
+    },
+    nodeTelemetry: {},
+    wireTelemetry: {},
+    noiseMetrics: { rmsNoiseV: { CH1: 2 }, snrDb: { CH1: 0 }, thermalTempC: {} },
+    diagnostics: [],
+    timestampMs: 0,
+  };
+  const averaged = averageSimulateResponses([
+    { ...base, croTraces: [{ ...base.croTraces[0], samples: [0, 4] }] },
+    { ...base, croTraces: [{ ...base.croTraces[0], samples: [2, 0] }] },
+  ]);
+
+  assert.deepEqual(averaged.croTraces[0].samples, [1, 2]);
+  assert.ok(Math.abs((averaged.noiseMetrics?.rmsNoiseV?.CH1 || 0) - Math.SQRT2) < 1e-12);
+  assert.ok(Math.abs((averaged.noiseMetrics?.snrDb?.CH1 || 0) - 10 * Math.log10(2)) < 1e-12);
 });
 
 test('serializes pinned custom ICs as their connected internal components', () => {
@@ -300,4 +453,29 @@ test('registers required lab primitives without hardcoding catalog ICs', () => {
   assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'logic_toggle')!), 'inputs_outputs');
   assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'cro_probe')!), 'instruments');
   assert.equal(resolvePaletteSectionId(defs.find((d) => d.id === 'capacitor_electrolytic')!), 'passives');
+});
+
+test('explicit CRO channel assignments override the wired channel probe', () => {
+  const payload = serializeCircuitForSimulate(
+    {
+      componentManager: {
+        getAllComponents: () => [
+          { id: 'cro1', definitionId: 'cro_probe', properties: { channel: 'CH1' }, pins: [{ id: 'IN', name: 'IN' }] },
+          { id: 'u1', definitionId: 'function_generator', properties: {}, pins: [{ id: 'POS', name: 'POS' }] },
+        ],
+      },
+      wireManager: {
+        getWires: () => [
+          { id: 'w1', from: 'u1', fromPin: 'POS', to: 'cro1', toPin: 'IN' },
+        ],
+      },
+    },
+    {
+      durationSec: 0.01,
+      dmmMode: 'vdc',
+      croChannels: [{ channel: 'CH1', nodeKey: 'u1.NEG' }],
+    },
+  );
+
+  assert.deepEqual(payload.probes.croChannels, [{ channel: 'CH1', nodeKey: 'u1.NEG' }]);
 });

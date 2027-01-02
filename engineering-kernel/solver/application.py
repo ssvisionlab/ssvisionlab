@@ -2,9 +2,22 @@ import cmath
 import json
 import math
 import sys
+from dataclasses import replace
 
-from common import fmt_si
+from common import _norm_node, fmt_si
 from engine.instruments import compute_diagnostics, compute_dmm
+from real_world import (
+    RealWorldConfig,
+    add_measurement_noise,
+    add_dmm_adc_flicker,
+    apply_component_tolerances,
+    apply_scope_adc,
+    component_tempco_ppm,
+    estimate_thermal_temperatures,
+    scope_input_resistance,
+    scope_input_capacitance,
+    thermal_diagnostics,
+)
 from engine.nonlinear import solve_mna
 from engine.transient import solve_transient
 from parser import (
@@ -565,11 +578,133 @@ def main():
         }
         out["diagnostics"] = compute_diagnostics(ideal_c, ideal_res)
     else:
-        raw_comps, warns, f_err = build_comps(include_real_world=bool(payload.get("include_real_world", False)))
+        real_world_config = RealWorldConfig.from_payload(payload)
+        raw_comps, warns, f_err = build_comps(include_real_world=real_world_config.include_real_world)
         if f_err:
             print(json.dumps({"valid": False, "error": f_err, "freq_hz": float(freq_hz) if freq_hz > 0.0 else 0.0, "diagnostics": []}))
             return
         mna_comps, wf_sources, fuse_ratings, power_ratings, diode_specs = expand_primitives(raw_comps)
+        original_components = (
+            project.get("components", [])
+            if isinstance(project, dict) and project.get("components")
+            else (netlist.get("components", []) if isinstance(netlist, dict) else raw_comps)
+        )
+        raw_components_by_solver_id = {}
+        raw_components_by_public_id = {}
+        for component in original_components:
+            component_id = str(component.get("id", ""))
+            solver_id = str(component.get("name") or component_id)
+            if solver_id:
+                raw_components_by_solver_id[solver_id] = component
+            if component_id:
+                raw_components_by_public_id[solver_id] = component_id
+
+        def apply_real_world_models(components):
+            if not real_world_config.include_real_world:
+                return components, {}
+            components = [dict(component) for component in components]
+            for component in components:
+                source = raw_components_by_solver_id.get(str(component.get("id", "")))
+                if not isinstance(source, dict):
+                    continue
+                props = source.get("properties") if isinstance(source.get("properties"), dict) else {}
+                if props:
+                    component["properties"] = {**component.get("properties", {}), **props}
+                for key in (
+                    "tolerance", "tolerancePct", "tolerancePercent", "tempco_ppm", "material",
+                    "thermalResistanceCPerW", "thermalTimeConstantS",
+                ):
+                    if key in source:
+                        component[key] = source[key]
+                    elif key in props:
+                        component[key] = props[key]
+                if str(component.get("type", "")).upper() == "OPAMP_MODEL":
+                    opamp_props = dict(component.get("properties") or {})
+                    opamp_model = " ".join(
+                        str(value).lower()
+                        for value in (
+                            source.get("type"),
+                            source.get("definitionId"),
+                            source.get("icId"),
+                            source.get("refSlug"),
+                            props.get("model"),
+                            props.get("partNumber"),
+                        )
+                        if value is not None
+                    )
+                    opamp_props["_realWorldEnabled"] = True
+                    opamp_props.setdefault("inputResistance", 2e6)
+                    opamp_props.setdefault("inputOffsetVoltage", 0.002)
+                    opamp_props.setdefault(
+                        "slewRateVPerSec",
+                        13e6 if "tl072" in opamp_model else 0.5e6,
+                    )
+                    component["properties"] = opamp_props
+            if real_world_config.enable_instrument_loading and dmm_cfg is not None and str(dmm_cfg.get("mode", "")).lower() in ("i_dc", "i_ac"):
+                sense = next((component for component in components if component.get("id") == "__DMM_SERIES_SENSE__"), None)
+                if sense is not None:
+                    selected_range = str(
+                        dmm_cfg.get(
+                            "current_range",
+                            dmm_cfg.get("range", dmm_cfg.get("currentRange", dmm_cfg.get("rangeId", "mA"))),
+                        )
+                    ).strip().lower()
+                    burden = (
+                        real_world_config.dmm_ammeter_10a_burden_ohm
+                        if selected_range in ("10a", "10 a", "10a_dc", "10a_ac")
+                        else real_world_config.meter_burden_resistance_ohm
+                    )
+                    sense_mid = "__DMM_BURDEN_NODE__"
+                    if burden > 0:
+                        components.append({
+                            "id": "__DMM_BURDEN__",
+                            "type": "R",
+                            "n1": sense.get("n1", "0"),
+                            "n2": sense_mid,
+                            "value": burden,
+                        })
+                        sense["n1"] = sense_mid
+            components, values = apply_component_tolerances(components, real_world_config)
+            if real_world_config.enable_instrument_loading and dmm_cfg is not None and str(dmm_cfg.get("mode", "")).lower() in ("v_dc", "v_ac"):
+                pos_node = node_aliases.get(str(dmm_cfg.get("posNodeId", "")), dmm_cfg.get("posNodeId", "0"))
+                neg_node = node_aliases.get(str(dmm_cfg.get("negNodeId", "")), dmm_cfg.get("negNodeId", "0"))
+                if pos_node != neg_node:
+                    components.append({
+                        "id": "__DMM_INPUT_RESISTANCE__",
+                        "type": "R",
+                        "n1": _norm_node(pos_node),
+                        "n2": _norm_node(neg_node),
+                        "value": real_world_config.meter_input_resistance_ohm,
+                    })
+            if real_world_config.enable_instrument_loading:
+                for index, probe in enumerate(probes):
+                    if not isinstance(probe, dict):
+                        continue
+                    probe_node = str(probe.get("nodeId", ""))
+                    resolved_node = node_aliases.get(probe_node, probe_node)
+                    if _norm_node(resolved_node) == "0":
+                        continue
+                    components.append({
+                        "id": f"__SCOPE_LOAD_{index}__",
+                        "type": "R",
+                        "n1": _norm_node(resolved_node),
+                        "n2": "0",
+                        "value": scope_input_resistance(probe, real_world_config),
+                    })
+                    components.append({
+                        "id": f"__SCOPE_CAP_{index}__",
+                        "type": "C",
+                        "n1": _norm_node(resolved_node),
+                        "n2": "0",
+                        "value": scope_input_capacitance(probe),
+                    })
+            values = {
+                raw_components_by_public_id.get(component_id, component_id): value
+                for component_id, value in values.items()
+            }
+            return components, values
+
+        mna_comps, actual_values = apply_real_world_models(mna_comps)
         solve_freq = freq_hz if analysis in ("ac", "mna", "thevenin", "superposition") else 0.0
         solver_comps = apply_ac_function_generator_sources(mna_comps, wf_sources, solve_freq, warns)
         if analysis == "thevenin":
@@ -591,6 +726,7 @@ def main():
                             blown.add(fid)
                 if blown:
                     mna_comps, wf_sources, fuse_ratings, power_ratings, diode_specs = expand_primitives(raw_comps, blown_fuses=blown)
+                    mna_comps, _ = apply_real_world_models(mna_comps)
                     solver_comps = apply_ac_function_generator_sources(mna_comps, wf_sources, solve_freq, warns)
                     out = solve_mna(solver_comps, solve_freq)
                     out["blownFuses"] = sorted(blown)
@@ -623,11 +759,79 @@ def main():
                     dmm_cfg[key] = node_aliases.get(probe_node, dmm_cfg.get(key, "0"))
             dur = float(analysis_cfg.get("durationSec") or 0.0)
             sc = int(analysis_cfg.get("sampleCount") or 200)
-            out["transient"] = solve_transient(mna_comps, wf_sources, dur, sc, probes)
+            transient_config = real_world_config if real_world_config.include_real_world else None
+            out["transient"] = solve_transient(mna_comps, wf_sources, dur, sc, probes, transient_config)
+            baseline_transient = out["transient"]
+            if real_world_config.include_real_world and real_world_config.enable_noise:
+                baseline_config = replace(real_world_config, enable_noise=False)
+                baseline_transient = solve_transient(
+                    mna_comps,
+                    wf_sources,
+                    dur,
+                    sc,
+                    [dict(probe) for probe in probes],
+                    baseline_config,
+                )
             warns.extend(out["transient"].get("warnings", []))
+        if real_world_config.include_real_world:
+            out["actualValues"] = actual_values
+            add_measurement_noise(
+                out,
+                baseline_transient if want_transient else None,
+                real_world_config,
+                actual_values,
+            )
+            if want_transient:
+                apply_scope_adc(out.get("transient"), probes, real_world_config)
+            final_temps = (out.get("transient") or {}).get("thermalTemperatures", {})
+            if not final_temps and out.get("valid"):
+                final_temps = estimate_thermal_temperatures(
+                    mna_comps,
+                    out.get("branches", {}),
+                    real_world_config,
+                )
+            public_thermal_temps = {
+                raw_components_by_public_id.get(component_id, component_id): round(float(temp), 3)
+                for component_id, temp in final_temps.items()
+            }
+            for component in mna_comps:
+                component_id = str(component.get("id", ""))
+                public_id = raw_components_by_public_id.get(component_id, component_id)
+                if component.get("type") != "R" or public_id not in actual_values:
+                    continue
+                temp = final_temps.get(component_id, real_world_config.ambient_temp_c)
+                delta = float(temp) - real_world_config.ambient_temp_c
+                actual_values[public_id]["thermalTempC"] = round(float(temp), 3)
+                actual_values[public_id]["actual"] *= 1.0 + component_tempco_ppm(component) * 1e-6 * delta
+            if public_thermal_temps:
+                out["noiseMetrics"]["thermalTempC"] = public_thermal_temps
+            out["actualValues"] = actual_values
         if dmm_cfg is not None:
             out["dmmResult"] = compute_dmm(mna_comps, out, dmm_cfg, diode_specs, freq_hz=solve_freq, transient=out.get("transient"))
+            if real_world_config.include_real_world:
+                add_dmm_adc_flicker(
+                    out["dmmResult"],
+                    real_world_config,
+                    dmm_cfg.get("mode", "v_dc"),
+                    dmm_cfg.get(
+                        "current_range",
+                        dmm_cfg.get("range", dmm_cfg.get("currentRange", dmm_cfg.get("rangeId", "mA"))),
+                    ),
+                )
         out["diagnostics"] = compute_diagnostics(mna_comps, out, fuse_ratings=fuse_ratings, power_ratings=power_ratings, diode_specs=diode_specs, raw_comps=raw_comps)
+        if real_world_config.include_real_world:
+            thermal_temps = (out.get("transient") or {}).get("thermalTemperatures", {})
+            if not thermal_temps and out.get("valid"):
+                thermal_temps = estimate_thermal_temperatures(
+                    mna_comps,
+                    out.get("branches", {}),
+                    real_world_config,
+                )
+            thermal_diags = thermal_diagnostics(thermal_temps)
+            for item in thermal_diags:
+                component_id = item.get("componentId")
+                item["componentId"] = raw_components_by_public_id.get(component_id, component_id)
+            out["diagnostics"].extend(thermal_diags)
         out["warnings"] = warns
         out["nodeAliases"] = node_aliases
 

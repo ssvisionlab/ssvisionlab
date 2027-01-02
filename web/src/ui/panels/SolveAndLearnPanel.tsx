@@ -27,6 +27,10 @@ import {
   SolveValue,
 } from '../../core/kernel/EngineeringAPI';
 import { getUserApiKey } from '../../storage/deviceSync';
+import {
+  updateRealWorldPhysicsSettings,
+  useRealWorldPhysicsSettings,
+} from '../../core/api/realWorldPhysicsSettings';
 
 interface SolveAndLearnPanelProps {
   readonly workspace?: any;
@@ -254,7 +258,8 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
   const [freqHz, setFreqHz] = useState<string>('0');
   const [portA, setPortA] = useState<string>('');
   const [portB, setPortB] = useState<string>('0');
-  const [includeRealWorld, setIncludeRealWorld] = useState<boolean>(false);
+  const physicsSettings = useRealWorldPhysicsSettings();
+  const includeRealWorld = physicsSettings.includeRealWorld;
   const [gatesJson, setGatesJson] = useState<string>(DEFAULT_GATES_JSON);
   const [inputsJson, setInputsJson] = useState<string>(DEFAULT_INPUTS_JSON);
   const [loading, setLoading] = useState<boolean>(false);
@@ -346,6 +351,7 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
           freq_hz: parsedFreq,
           port: [portA.trim() || defaultPortA, portB.trim() || '0'],
           include_real_world: includeRealWorld,
+          real_world_config: includeRealWorld ? { ...physicsSettings.config } : undefined,
         });
         setResult(res);
 
@@ -567,7 +573,9 @@ export const SolveAndLearnPanel: React.FC<SolveAndLearnPanelProps> = ({ workspac
                   <span>Circuit model</span>
                   <select
                     value={includeRealWorld ? 'real' : 'ideal'}
-                    onChange={(event) => setIncludeRealWorld(event.target.value === 'real')}
+                    onChange={(event) =>
+                      updateRealWorldPhysicsSettings({ includeRealWorld: event.target.value === 'real' })
+                    }
                     className="h-8 w-full rounded border border-[#26344d] bg-[#0f1319] px-2 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-500/60"
                   >
                     <option value="ideal">Ideal textbook</option>

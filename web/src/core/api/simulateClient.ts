@@ -5,6 +5,11 @@ import { solveRealWorldCircuit } from '../../electronics/simulation/RealWorldCir
 import { isCustomIcComponent } from '../../electronics/customIc/customIcSchema';
 import { flattenSubcircuits } from '../../electronics/customIc/subcircuitFlattener';
 import { buildComponentLabelMap } from '../../editor/workspace/schematicAnnotations';
+import {
+  getRealWorldPhysicsSettings,
+  type RealWorldConfig,
+  type RealWorldPhysicsSettings,
+} from './realWorldPhysicsSettings';
 import { normalizeDutyCyclePercent } from '../../electronics/electrical/realWorldSpecs';
 
 export type WaveformType = 'sine' | 'square' | 'triangle' | 'sawtooth' | 'pulse';
@@ -112,9 +117,20 @@ export interface SimulateRequestPayload {
     sampleCount: number;
   };
   probes: {
-    croChannels: Array<{ channel: CroChannelId; nodeKey: string }>;
+    croChannels: Array<{
+      channel: CroChannelId;
+      nodeKey: string;
+      probeAttenuation?: '1x' | '10x';
+      voltsPerDiv?: number;
+    }>;
     logicChannels: Array<{ id: string; label: string; nodeKey: string }>;
-    dmm: { mode: DmmMode; redNode?: string | null; blackNode?: string | null; wireId?: string | null };
+    dmm: {
+      mode: DmmMode;
+      redNode?: string | null;
+      blackNode?: string | null;
+      wireId?: string | null;
+      currentRange?: 'mA' | '10A';
+    };
   };
 }
 
@@ -130,6 +146,12 @@ export interface SimulateResponsePayload {
   wireTelemetry: Record<string, NodeProbeTelemetry>;
   componentMetrics?: Record<string, any>;
   internalComponentMetrics?: Record<string, any>;
+  actualValues?: Record<string, Record<string, number>>;
+  noiseMetrics?: {
+    rmsNoiseV?: Record<string, number>;
+    snrDb?: Record<string, number>;
+    thermalTempC?: Record<string, number>;
+  };
   diagnostics: SimulationDiagnostic[];
   timestampMs: number;
 }
@@ -139,9 +161,15 @@ export interface SolverSimulationRequest {
     mode: 'transient';
     durationSec: number;
     sampleCount: number;
-    probes: Array<{ id: string; nodeId: string }>;
+    probes: Array<{
+      id: string;
+      nodeId: string;
+      probe_attenuation?: '1x' | '10x';
+      volts_per_div?: number;
+    }>;
   };
-  include_real_world: true;
+  include_real_world: boolean;
+  real_world_config?: RealWorldConfig;
   project: {
     components: SimulateRequestPayload['components'];
     wires: SimulateRequestPayload['wires'];
@@ -151,6 +179,7 @@ export interface SolverSimulationRequest {
     posNodeId?: string | null;
     negNodeId?: string | null;
     wireId?: string | null;
+    current_range?: 'mA' | '10A';
   };
 }
 
@@ -431,6 +460,59 @@ export function formatDmmDisplay(mode: DmmMode, rawValue: number | null): { valu
   }
 }
 
+export function averageSimulateResponses(captures: SimulateResponsePayload[]): SimulateResponsePayload {
+  if (captures.length === 0) {
+    throw new Error('Cannot average an empty set of simulation captures.');
+  }
+  const first = captures[0];
+  const count = captures.length;
+  const croTraces = first.croTraces.map((trace) => {
+    const sameChannel = captures
+      .map((capture) => capture.croTraces.find((candidate) => candidate.channel === trace.channel))
+      .filter((candidate): candidate is CroChannelTrace => Boolean(candidate));
+    return {
+      ...trace,
+      samples: trace.samples.map((_, sampleIndex) => {
+        const values = sameChannel
+          .map((candidate) => candidate.samples[sampleIndex])
+          .filter((value) => Number.isFinite(value));
+        return values.length
+          ? values.reduce((sum, value) => sum + value, 0) / values.length
+          : 0;
+      }),
+    };
+  });
+  const dmmValues = captures
+    .map((capture) => capture.dmm.value)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  const dmmValue = dmmValues.length
+    ? dmmValues.reduce((sum, value) => sum + value, 0) / dmmValues.length
+    : first.dmm.value;
+  const noiseMetrics = first.noiseMetrics
+    ? {
+        ...first.noiseMetrics,
+        rmsNoiseV: first.noiseMetrics.rmsNoiseV
+          ? Object.fromEntries(Object.entries(first.noiseMetrics.rmsNoiseV).map(([key, value]) => [
+              key,
+              value / Math.sqrt(count),
+            ]))
+          : undefined,
+        snrDb: first.noiseMetrics.snrDb
+          ? Object.fromEntries(Object.entries(first.noiseMetrics.snrDb).map(([key, value]) => [
+              key,
+              value + 10 * Math.log10(count),
+            ]))
+          : undefined,
+      }
+    : undefined;
+  return {
+    ...first,
+    croTraces,
+    dmm: { ...first.dmm, ...formatDmmDisplay(first.dmm.mode, dmmValue) },
+    noiseMetrics,
+  };
+}
+
 export function serializeCircuitForSimulate(
   workspace: any,
   options: {
@@ -440,6 +522,15 @@ export function serializeCircuitForSimulate(
     redNode?: string | null;
     blackNode?: string | null;
     wireId?: string | null;
+    croChannels?: Array<{
+      channel: CroChannelId;
+      nodeKey: string;
+      probeAttenuation?: '1x' | '10x';
+      voltsPerDiv?: number;
+    }>;
+    croProbeAttenuation?: Partial<Record<'CH1' | 'CH2', '1x' | '10x'>>;
+    croProbeVoltsPerDiv?: Partial<Record<'CH1' | 'CH2', number>>;
+    currentRange?: 'mA' | '10A';
   }
 ): SimulateRequestPayload {
   const comps: any[] = workspace?.componentManager?.getAllComponents?.() || [];
@@ -455,7 +546,12 @@ export function serializeCircuitForSimulate(
     }
   }
 
-  const croChannels: Array<{ channel: CroChannelId; nodeKey: string }> = [];
+  const croChannels: Array<{
+    channel: CroChannelId;
+    nodeKey: string;
+    probeAttenuation?: '1x' | '10x';
+    voltsPerDiv?: number;
+  }> = [];
   const logicChannels: Array<{ id: string; label: string; nodeKey: string }> = [];
 
   for (const c of simulationComps) {
@@ -481,6 +577,22 @@ export function serializeCircuitForSimulate(
           : `${w.from}.${w.fromPin}`
         : `${c.id}.IN`;
       logicChannels.push({ id: c.id, label: chLabel, nodeKey });
+    }
+  }
+
+  for (const probe of options.croChannels || []) {
+    const existingIndex = croChannels.findIndex((item) => item.channel === probe.channel);
+    if (existingIndex >= 0) croChannels[existingIndex] = probe;
+    else croChannels.push(probe);
+  }
+  for (const [channel, attenuation] of Object.entries(options.croProbeAttenuation || {})) {
+    const probe = croChannels.find((item) => item.channel === channel);
+    if (probe && attenuation) probe.probeAttenuation = attenuation;
+  }
+  for (const [channel, voltsPerDiv] of Object.entries(options.croProbeVoltsPerDiv || {})) {
+    const probe = croChannels.find((item) => item.channel === channel);
+    if (probe && Number.isFinite(voltsPerDiv) && voltsPerDiv > 0) {
+      probe.voltsPerDiv = voltsPerDiv;
     }
   }
 
@@ -1028,7 +1140,10 @@ export function normalizeBackendResponse(
         };
       })
     : fallback.diagnostics;
-  const dmmRawCheck = raw.dmm || raw.dmmResult;
+  const hasDmmProbe = Boolean(
+    payload.probes.dmm.redNode || payload.probes.dmm.blackNode || payload.probes.dmm.wireId,
+  );
+  const dmmRawCheck = hasDmmProbe ? raw.dmm || raw.dmmResult : null;
   const hasSolvedDmmReading = dmmRawCheck && dmmRawCheck.value !== null && Number.isFinite(Number(dmmRawCheck.value));
   if (Array.isArray(raw.warnings)) {
     raw.warnings.forEach((warning: unknown, idx: number) => {
@@ -1047,11 +1162,8 @@ export function normalizeBackendResponse(
     });
   }
 
-  const dmmRaw = raw.dmm || raw.dmmResult;
-  if (
-    (payload.probes.dmm.redNode || payload.probes.dmm.blackNode || payload.probes.dmm.wireId) &&
-    !dmmRaw
-  ) {
+  const dmmRaw = hasDmmProbe ? raw.dmm || raw.dmmResult : null;
+  if (hasDmmProbe && !dmmRaw) {
     return withSolverError('Backend response did not include the requested multimeter measurement.');
   }
   const dmm: DmmReadout = dmmRaw
@@ -1145,12 +1257,26 @@ export function normalizeBackendResponse(
     wireTelemetry: Object.keys(wireTelemetry).length > 0 ? wireTelemetry : fallback.wireTelemetry,
     componentMetrics: raw.componentMetrics && typeof raw.componentMetrics === 'object' ? raw.componentMetrics : undefined,
     internalComponentMetrics: raw.internalComponentMetrics && typeof raw.internalComponentMetrics === 'object' ? raw.internalComponentMetrics : undefined,
+    actualValues: raw.actualValues && typeof raw.actualValues === 'object'
+      ? raw.actualValues
+      : raw.actual_values && typeof raw.actual_values === 'object'
+        ? raw.actual_values
+        : undefined,
+    noiseMetrics: raw.noiseMetrics && typeof raw.noiseMetrics === 'object'
+      ? raw.noiseMetrics
+      : raw.noise_metrics && typeof raw.noise_metrics === 'object'
+        ? raw.noise_metrics
+        : undefined,
     diagnostics,
     timestampMs: Date.now(),
   };
 }
 
-export function buildBackendSimulationRequest(payload: SimulateRequestPayload): SolverSimulationRequest {
+export function buildBackendSimulationRequest(
+  payload: SimulateRequestPayload,
+  physicsSettings: RealWorldPhysicsSettings = getRealWorldPhysicsSettings(),
+  seedOverride?: number,
+): SolverSimulationRequest {
   const solverComponents = payload.components.map((component) => {
     const properties = { ...component.properties };
     const definitionId = component.definitionId.toLowerCase();
@@ -1195,6 +1321,8 @@ export function buildBackendSimulationRequest(payload: SimulateRequestPayload): 
     ...payload.probes.croChannels.map((probe) => ({
       id: `cro_${probe.channel}`,
       nodeId: probe.nodeKey,
+      ...(probe.probeAttenuation ? { probe_attenuation: probe.probeAttenuation } : {}),
+      ...(probe.voltsPerDiv ? { volts_per_div: probe.voltsPerDiv } : {}),
     })),
     ...payload.probes.logicChannels.map((probe) => ({
       id: probe.id,
@@ -1212,6 +1340,11 @@ export function buildBackendSimulationRequest(payload: SimulateRequestPayload): 
   const dmmNodesSelected = Boolean(payload.probes.dmm.redNode && payload.probes.dmm.blackNode);
   const currentWireSelected = payload.probes.dmm.mode === 'a';
 
+  const includeRealWorld = physicsSettings.includeRealWorld;
+  const config = {
+    ...physicsSettings.config,
+    ...(Number.isInteger(seedOverride) ? { seed: seedOverride } : {}),
+  };
   return {
     analysis: {
       mode: 'transient',
@@ -1219,7 +1352,8 @@ export function buildBackendSimulationRequest(payload: SimulateRequestPayload): 
       sampleCount: payload.timebase.sampleCount,
       probes,
     },
-    include_real_world: true,
+    include_real_world: includeRealWorld,
+    ...(includeRealWorld ? { real_world_config: config } : {}),
     project: {
       components: solverComponents,
       wires: payload.wires,
@@ -1230,6 +1364,7 @@ export function buildBackendSimulationRequest(payload: SimulateRequestPayload): 
           posNodeId: payload.probes.dmm.redNode || undefined,
           negNodeId: payload.probes.dmm.blackNode || undefined,
           wireId: payload.probes.dmm.wireId || undefined,
+          current_range: payload.probes.dmm.currentRange,
         }
       : undefined,
   };
@@ -1243,7 +1378,8 @@ export function buildBackendSimulationRequest(payload: SimulateRequestPayload): 
 export async function fetchSimulate(
   workspace: any,
   payload: SimulateRequestPayload,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { seed?: number },
 ): Promise<SimulateResponsePayload> {
   const fallback = buildLocalSimulationSnapshot(workspace, payload);
   try {
@@ -1260,7 +1396,7 @@ export async function fetchSimulate(
     const resp = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(buildBackendSimulationRequest(payload)),
+      body: JSON.stringify(buildBackendSimulationRequest(payload, undefined, options?.seed)),
       signal,
     });
     if (!resp.ok) {
