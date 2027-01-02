@@ -34,10 +34,14 @@ Noise is repeatable for a fixed seed; omit `seed` to derive stable per-component
 
 ## Database Setup (Supabase PostgreSQL)
 
-1. Run **all three required SQL migrations in exact order** in your Supabase SQL Editor before starting the server with `APP_ENV=production`:
+1. Run the SQL migrations in exact order in your Supabase SQL Editor before starting the server with `APP_ENV=production`:
    1. [`migrations/001_ssvisionlab_core.sql`](./migrations/001_ssvisionlab_core.sql) — `custom_ics`, `custom_ic_versions`, `user_starred_ics`, `daily_ai_usage`
    2. [`migrations/002_component_definitions.sql`](./migrations/002_component_definitions.sql) — `component_definitions` (18 Level 0 primitives)
    3. [`migrations/003_projects_metadata.sql`](./migrations/003_projects_metadata.sql) — `projects_metadata` (durable project metadata & ownership)
+   4. [`migrations/004_ic_physical_metadata.sql`](./migrations/004_ic_physical_metadata.sql)
+   5. [`migrations/005_ic_constraints_and_slug.sql`](./migrations/005_ic_constraints_and_slug.sql)
+   6. [`migrations/006_primitives_full_metadata.sql`](./migrations/006_primitives_full_metadata.sql)
+   7. [`migrations/007_engineering_jobs.sql`](./migrations/007_engineering_jobs.sql) — durable asynchronous job status for API replicas
 2. Ensure `DATABASE_URL` and `IC_ENCRYPTION_KEY` are set in `.env` (or Render environment variables).
    - If your database password contains special characters like `@`, URL-encode them (e.g. `@` → `%40`).
    - In `APP_ENV=production`, startup fails fast if `DATABASE_URL` is missing, PostgreSQL is unreachable, or project metadata rehydration fails.
