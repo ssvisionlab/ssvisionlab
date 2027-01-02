@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildExplainSummary,
+  buildVisualStepCards,
   isSourceComponent,
   type LiveCircuitSnapshot,
 } from './circuitExplainEngine';
@@ -110,4 +111,27 @@ test('keeps DC power consistent with the displayed source voltage and current', 
   assert.equal(snapshot.totalCurrentMa, 0.3);
   assert.ok(Math.abs(snapshot.totalPowerMw - 2.7) < 1e-9);
   assert.match(buildExplainSummary(snapshot, 'student')[1].text, /9\.00V × 300 µA = 2\.7 mW/);
+});
+
+test('does not show zero-ohm Ohm’s law math for circuits without a resistive branch', () => {
+  const snapshot: LiveCircuitSnapshot = {
+    sourceVoltageV: 5,
+    totalCurrentMa: 0,
+    totalResistanceOhm: 0,
+    totalPowerMw: 0,
+    isAcPhasor: false,
+    loopState: 'open',
+    hasGround: true,
+    hasOpenWire: false,
+    hasHotPart: false,
+    sources: [],
+    resistors: [],
+    grounds: [],
+    loads: [],
+    allComponents: [],
+  };
+
+  assert.match(buildExplainSummary(snapshot, 'student')[0].text, /not applicable/);
+  assert.doesNotMatch(buildExplainSummary(snapshot, 'pro')[0].text, /0Ω/);
+  assert.doesNotMatch(buildVisualStepCards(snapshot, 'student')[2].headline, /÷ 0Ω/);
 });

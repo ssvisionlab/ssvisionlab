@@ -16,13 +16,13 @@ import {
   clearGoogleSessionState,
   isAnonymousTabActive,
   isCachedTokenValid,
-  isExplicitAnonymousSession,
   markAnonymousTabActive,
   markGoogleTabActive,
   markGoogleTabClosed,
   readDriveTokenFromStorage,
   saveDriveTokenToStorage,
   shouldFallbackToPkce,
+  shouldTreatAnonymousSessionAsExplicit,
   type CachedDriveToken,
 } from './tokenCache';
 export { shouldFallbackToPkce };
@@ -61,6 +61,7 @@ function buildGoogleProvider(options: SignInOptions = {}): GoogleAuthProvider {
 
 // Flag to avoid racing onAuthStateChanged during interactive sign-in popup.
 let isSigningIn = false;
+let isExplicitAnonymousSignInPending = false;
 // Short-lived cached OAuth access token (bound to uid + expiry, mirrored in storage).
 let cachedTokenEntry: CachedDriveToken | null = null;
 // Cached Firebase ID token for the active anonymous user so pagehide keepalive can delete the account.
@@ -302,7 +303,10 @@ export function initGoogleAuth(
         });
         return;
       }
-      const isExplicit = isExplicitAnonymousSession(user.uid);
+      const isExplicit = shouldTreatAnonymousSessionAsExplicit(
+        user.uid,
+        isExplicitAnonymousSignInPending
+      );
       void cacheAnonymousUserState(user, isExplicit);
       if (isExplicit && onAnonymous) {
         onAnonymous(mapFirebaseUser(user));
@@ -433,6 +437,7 @@ export async function signInWithGoogleDrive(
 
 export async function signInAnonymouslySession(): Promise<GoogleAuthUser> {
   try {
+    isExplicitAnonymousSignInPending = true;
     isSigningIn = true;
     await authPersistenceReady;
     activeGoogleUid = null;
@@ -450,6 +455,7 @@ export async function signInAnonymouslySession(): Promise<GoogleAuthUser> {
     throw new Error(formatGoogleAuthError(err));
   } finally {
     isSigningIn = false;
+    isExplicitAnonymousSignInPending = false;
   }
 }
 

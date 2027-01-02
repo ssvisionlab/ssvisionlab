@@ -185,6 +185,14 @@ export function isExplicitAnonymousSession(
   }
 }
 
+export function shouldTreatAnonymousSessionAsExplicit(
+  uid: string,
+  explicitSignInPending: boolean,
+  sessionStore: StorageLike | null = getSessionStorageSafe()
+): boolean {
+  return explicitSignInPending || isExplicitAnonymousSession(uid, sessionStore);
+}
+
 export function clearAnonymousTabMarkers(
   sessionStore: StorageLike | null = getSessionStorageSafe()
 ): void {

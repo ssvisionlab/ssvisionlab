@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   computeCircuitDesignSignature,
+  computeCircuitSimulationSignature,
   verifyCircuitDesign,
 } from '../../electronics/electrical/circuitVerification';
 import { parseElectricalValue } from '../../electronics/electrical/realWorldSpecs';
@@ -161,9 +162,12 @@ export const DerivationBottomPlayer: React.FC<{
   const safeIdx = Math.min(session.activeIndex, Math.max(0, scenes.length - 1));
   const activeScene = scenes[safeIdx];
   const hasDerivation = Boolean(session.isOpen && activeScene);
-  const simulationDiagnostics = lab.lastResponse?.diagnostics || [];
   const components = workspace?.componentManager?.getAllComponents?.() || [];
   const wires = workspace?.wireManager?.getWires?.() || [];
+  const designSignature = workspace ? computeCircuitSimulationSignature(components, wires) : '';
+  const currentResponse =
+    lab.responseDesignSignature === designSignature ? lab.lastResponse : null;
+  const simulationDiagnostics = currentResponse?.diagnostics || [];
   const componentLabels = useMemo(() => buildComponentLabelMap(components), [components]);
   const selectedIds = new Set<string>(workspace?.selection?.selectedComponentIds || []);
   const dcSources = components.filter((component: any) =>
@@ -183,8 +187,7 @@ export const DerivationBottomPlayer: React.FC<{
   const psuOcpEnabled = psuProperties.ocpEnabled !== false;
   const psuProtectionTripped = psuProperties.protectionTripped === true;
   const simulationMetrics = {
-    ...(lab.lastResponse?.componentMetrics || {}),
-    ...(workspace?.simulationSummary?.componentMetrics || {}),
+    ...(currentResponse?.componentMetrics || {}),
   };
   const psuMetrics = psuSource ? simulationMetrics[psuSource.id] : undefined;
   const psuMeasuredCurrentA =
@@ -253,7 +256,6 @@ export const DerivationBottomPlayer: React.FC<{
     currentLimitExceeded,
   ]);
 
-  const designSignature = workspace ? computeCircuitDesignSignature(components, wires) : '';
   const designDiagnostics = useMemo<SimulationDiagnostic[]>(
     () => workspace
       ? verifyCircuitDesign(components, wires).violations.map((violation) => ({
@@ -602,7 +604,7 @@ export const DerivationBottomPlayer: React.FC<{
                   <span>
                     Controls <strong className="text-slate-200">{componentLabels.get(sigGenSource.id)?.reference || sigGenSource.name || sigGenSource.id}</strong>
                   </span>
-                  <span>Use its OUT and COM pins on the canvas to connect the waveform.</span>
+                  <span>Use its POS and NEG pins on the canvas to connect the waveform.</span>
                 </div>
                 <div className="w-full max-w-[700px] min-h-[260px] aspect-[35/13] flex justify-center">
                   <SiglentSdg2042xGenerator

@@ -127,6 +127,9 @@ export const InteractiveCircuitLab: React.FC<InteractiveCircuitLabProps> = ({
 
   const summaryItems = buildExplainSummary(snapshot, explainLevel);
   const stepCards = buildVisualStepCards(snapshot, explainLevel);
+  const hasLedComponent = workspace.componentManager
+    .getAllComponents()
+    .some((component: any) => String(component.definitionId || '').toLowerCase().includes('led'));
 
   const handleSliderChange = (
     comp: any,
@@ -335,14 +338,16 @@ export const InteractiveCircuitLab: React.FC<InteractiveCircuitLabProps> = ({
 
           {/* "What If?" Challenge Bar */}
           <div className="flex flex-wrap gap-1.5 pt-0.5">
-            <button
-              type="button"
-              onClick={() => handleWhatIf('brighter')}
-              className="flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 text-[10.5px] font-semibold cursor-pointer"
-            >
-              <Sun className="w-3 h-3" />
-              Make it brighter
-            </button>
+            {hasLedComponent && (
+              <button
+                type="button"
+                onClick={() => handleWhatIf('brighter')}
+                className="flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 text-[10.5px] font-semibold cursor-pointer"
+              >
+                <Sun className="w-3 h-3" />
+                Make it brighter
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleWhatIf('open')}

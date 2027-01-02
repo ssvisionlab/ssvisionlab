@@ -1,10 +1,41 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeCircuitDesignSignature, verifyCircuitDesign } from './circuitVerification';
+import {
+  computeCircuitDesignSignature,
+  computeCircuitSimulationSignature,
+  verifyCircuitDesign,
+} from './circuitVerification';
 import { ERCEngine } from './ERCEngine';
 import { Net } from './Net';
 
 describe('circuitVerification', () => {
+  it('tracks simulation inputs without invalidating results for transient visual state', () => {
+    const component = {
+      id: 'FG1',
+      definitionId: 'function_generator',
+      transform: { position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 } },
+      properties: { frequency: 1, frequencyUnit: 'kHz', amplitudeVpp: 5, on: false, brightness: 0 },
+    };
+    const wires = [{ id: 'w1', from: 'FG1', fromPin: 'POS', to: 'R1', toPin: '1' }];
+    const baseline = computeCircuitSimulationSignature([component], wires);
+
+    const changedSource = {
+      ...component,
+      properties: { ...component.properties, frequency: 2 },
+    };
+    assert.notEqual(computeCircuitSimulationSignature([changedSource], wires), baseline);
+
+    const changedVisualState = {
+      ...component,
+      properties: { ...component.properties, on: true, brightness: 1 },
+    };
+    assert.equal(computeCircuitSimulationSignature([changedVisualState], wires), baseline);
+    assert.notEqual(
+      computeCircuitSimulationSignature([component], [{ ...wires[0], toPin: '2' }]),
+      baseline
+    );
+  });
+
   it('does not flag 555 trigger and threshold nets with an RC timing path as floating', () => {
     const timer = {
       id: 'U1',
@@ -209,6 +240,44 @@ describe('circuitVerification', () => {
         { id: 'w2', from: 'v2', fromPin: 'POS', to: 'g1', toPin: 'B' },
         { id: 'w3', from: 'v1', fromPin: 'NEG', to: 'gnd1', toPin: 'GND' },
         { id: 'w4', from: 'v2', fromPin: 'NEG', to: 'gnd1', toPin: 'GND' },
+      ]
+    );
+
+    assert.equal(result.violations.some((violation) => violation.ruleId === 'open_circuit_loop'), false);
+  });
+
+  it('does not treat an op-amp high-impedance input as an analog open-loop failure', () => {
+    const source = {
+      id: 'v1',
+      definitionId: 'dc_voltage',
+      pins: [
+        { id: 'POS', name: 'POS', electricalType: 'power' },
+        { id: 'NEG', name: 'NEG', electricalType: 'ground' },
+      ],
+      properties: { voltage: 5 },
+    };
+    const opAmp = {
+      id: 'u1',
+      definitionId: 'ic_lm358_opamp',
+      pins: [
+        { id: 'IN1+', name: 'IN1+', direction: 'in' },
+        { id: 'IN1-', name: 'IN1-', direction: 'in' },
+        { id: 'OUT1', name: 'OUT1', direction: 'out' },
+        { id: 'VCC', name: 'VCC' },
+        { id: 'GND', name: 'GND' },
+      ],
+    };
+    const ground = {
+      id: 'gnd1',
+      definitionId: 'ground',
+      pins: [{ id: 'GND', name: 'GND', electricalType: 'ground' }],
+    };
+    const result = verifyCircuitDesign(
+      [source, opAmp, ground],
+      [
+        { id: 'w1', from: 'v1', fromPin: 'POS', to: 'u1', toPin: 'IN1+' },
+        { id: 'w2', from: 'v1', fromPin: 'NEG', to: 'gnd1', toPin: 'GND' },
+        { id: 'w3', from: 'u1', fromPin: 'GND', to: 'gnd1', toPin: 'GND' },
       ]
     );
 

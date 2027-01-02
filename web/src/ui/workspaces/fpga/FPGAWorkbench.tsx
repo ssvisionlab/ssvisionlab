@@ -244,7 +244,7 @@ const FPGAWorkbenchShell: React.FC<FPGAWorkbenchShellProps> = ({
       : activeWorkspace;
 
   const family = getWorkspaceFamily(effectiveWorkspace);
-  const familyLabel = getWorkspaceFamilyLabel(family);
+  const familyLabel = getWorkspaceFamilyLabel(effectiveWorkspace);
   const isJobRunning = isAutoFlowRunning || activeJob.status === 'running';
   const effectiveUnsavedChanges =
     family === 'fpga' ? fpgaHasUnsavedChanges : hasExternalUnsavedChanges;

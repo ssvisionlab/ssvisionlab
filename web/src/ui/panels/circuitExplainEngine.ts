@@ -319,7 +319,7 @@ export function buildExplainSummary(
 ): ExplainSummaryItem[] {
   const vStr = formatVolts(snapshot.sourceVoltageV);
   const iStr = formatCurrent(snapshot.totalCurrentMa);
-  const rStr = snapshot.totalResistanceOhm > 0 ? formatOhms(snapshot.totalResistanceOhm) : '0Ω';
+  const rStr = snapshot.totalResistanceOhm > 0 ? formatOhms(snapshot.totalResistanceOhm) : 'N/A';
   const pStr =
     snapshot.totalPowerMw >= 1000
       ? `${(snapshot.totalPowerMw / 1000).toFixed(2)} W`
@@ -348,7 +348,7 @@ export function buildExplainSummary(
         label: 'Speed Bump (Resistance)',
         text: snapshot.resistors.length > 0
           ? `The narrow pipe squeezes water down to ${rStr}, slowing the flow safely.`
-          : 'No speed bump yet — water zooms super fast!',
+          : 'No resistor branch is available to estimate flow with Ohm’s law.',
         color: '#F59E0B',
       },
       {
@@ -367,9 +367,11 @@ export function buildExplainSummary(
       {
         emoji: '⚡',
         label: 'Ohm’s Law',
-        text: snapshot.isAcPhasor
-          ? `|I| = |V| / |Z|  →  ${vStr} ÷ ${rStr} = ${iStr} peak`
-          : `I = V / R  →  ${vStr} ÷ ${rStr} = ${iStr}`,
+        text: snapshot.totalResistanceOhm <= 0
+          ? 'I = V / R is not applicable because this circuit has no measured resistive load.'
+          : snapshot.isAcPhasor
+            ? `|I| = |V| / |Z|  →  ${vStr} ÷ ${rStr} = ${iStr} peak`
+            : `I = V / R  →  ${vStr} ÷ ${rStr} = ${iStr}`,
         color: '#38BDF8',
       },
       {
@@ -417,7 +419,7 @@ export function buildVisualStepCards(
   const srcRefs = snapshot.sources.map((s) => s.ref).join(', ') || 'Source';
   const resRefs = snapshot.resistors.map((r) => r.ref).join(' + ') || 'Loads';
   const vStr = formatVolts(snapshot.sourceVoltageV);
-  const rStr = snapshot.totalResistanceOhm > 0 ? formatOhms(snapshot.totalResistanceOhm) : '0Ω';
+  const rStr = snapshot.totalResistanceOhm > 0 ? formatOhms(snapshot.totalResistanceOhm) : 'N/A';
   const iStr = formatCurrent(snapshot.totalCurrentMa);
 
   // Normalize flow bar smoothly between 0 and 1 (logarithmic so 0.5mA and 200mA both feel lively)
@@ -454,13 +456,13 @@ export function buildVisualStepCards(
       stepNumber: 2,
       emoji: level === 'kids' ? '🪨' : '🧱',
       title: 'What slows it down?',
-      headline: `${resRefs} (${rStr})`,
+      headline: snapshot.resistors.length > 0 ? `${resRefs} (${rStr})` : 'No resistive branch to evaluate',
       detail:
         level === 'kids'
           ? 'Speed bumps squeeze the pipe so less water rushes through at once.'
           : level === 'student'
             ? 'Resistance limits current so parts do not overheat or burn out.'
-            : `Effective load impedance R_eq ≈ ${rStr}.`,
+            : `No resistor branch is available; equivalent resistance is ${rStr}.`,
       highlightIds: snapshot.resistors.map((r) => r.id),
     },
     {
@@ -468,7 +470,10 @@ export function buildVisualStepCards(
       stepNumber: 3,
       emoji: level === 'kids' ? '🌊' : '⚡',
       title: 'How fast does it flow?',
-      headline: `${vStr} ÷ ${rStr} = ${iStr}`,
+      headline:
+        snapshot.totalResistanceOhm > 0
+          ? `${vStr} ÷ ${rStr} = ${iStr}`
+          : `Solver current: ${iStr}`,
       detail:
         level === 'kids'
           ? snapshot.totalCurrentMa < 0.005
@@ -476,7 +481,9 @@ export function buildVisualStepCards(
             : 'Watch the glowing dots move faster when flow goes up!'
           : level === 'student'
             ? 'Current is directly proportional to V and inversely proportional to R.'
-            : `Branch loop current I = V / R_eq = ${iStr}.`,
+            : snapshot.totalResistanceOhm > 0
+              ? `Branch loop current I = V / R_eq = ${iStr}.`
+              : 'The active device and its load model determine current; no resistor value is available for an Ohm’s law calculation.',
       highlightIds: [...snapshot.sources, ...snapshot.resistors].map((c) => c.id),
       flowRatio,
     },

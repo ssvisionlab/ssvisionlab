@@ -17,6 +17,7 @@ import {
 import { useFPGAContext } from './FPGAWorkbenchContext';
 import {
   ProjectTemplateId,
+  canAccessLocalProjects,
   isConstraintFile,
   isHdlDesignFile,
 } from './workbenchHelpers';
@@ -73,10 +74,7 @@ export const ProjectsHubModal: React.FC = () => {
   const importInputRef = React.useRef<HTMLInputElement>(null);
 
   const isSignedIn = authStatus === 'signed_in';
-  const hasWorkspaceSession =
-    authStatus === 'signed_in' ||
-    authStatus === 'needs_reauth' ||
-    authStatus === 'anonymous';
+  const hasWorkspaceSession = canAccessLocalProjects(authStatus);
   const isWorkspaceRunActive =
     isAutoFlowRunning || activeJob.status === 'running';
 
@@ -193,17 +191,17 @@ export const ProjectsHubModal: React.FC = () => {
                 <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">
                   {isSignedIn
                     ? `Google Drive · ${DRIVE_ROOT_FOLDER_NAME}`
-                    : authStatus === 'anonymous'
-                      ? 'Local browser projects'
-                      : 'Sign in required'}
+                    : authStatus === 'signing_in'
+                      ? 'Connecting'
+                      : 'Local browser projects'}
                 </span>
               </div>
               <p className="text-[11.5px] text-slate-400 mt-0.5 truncate">
                 {isSignedIn
                   ? `Durable project.json manifests stored in your Drive (${authUser?.email || 'connected'}).`
-                  : authStatus === 'anonymous'
-                    ? 'Anonymous projects are stored only in this browser; Google Drive projects require Google sign-in.'
-                    : 'Sign in with Google or continue anonymously to create local projects.'}
+                  : authStatus === 'signing_in'
+                    ? 'Connecting your account; local projects remain available in this browser.'
+                    : 'Create projects locally in this browser. Google Drive sign-in is optional.'}
               </p>
             </div>
           </div>

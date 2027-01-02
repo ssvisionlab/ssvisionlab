@@ -177,6 +177,7 @@ test('session lifecycle markers distinguish explicit anonymous sessions and clos
     readDriveTokenFromStorage,
     readGoogleAutoLoginState,
     saveDriveTokenToStorage,
+    shouldTreatAnonymousSessionAsExplicit,
   } = await import('./tokenCache');
 
   const createStore = () => {
@@ -200,6 +201,8 @@ test('session lifecycle markers distinguish explicit anonymous sessions and clos
   markAnonymousTabActive('anon_bg', false, sessionStore);
   assert.equal(isAnonymousTabActive('anon_bg', sessionStore), true);
   assert.equal(isExplicitAnonymousSession('anon_bg', sessionStore), false);
+  assert.equal(shouldTreatAnonymousSessionAsExplicit('anon_bg', false, sessionStore), false);
+  assert.equal(shouldTreatAnonymousSessionAsExplicit('anon_pending', true, sessionStore), true);
 
   // Explicit anonymous session marks both active and explicit
   markAnonymousTabActive('anon_ui', true, sessionStore);

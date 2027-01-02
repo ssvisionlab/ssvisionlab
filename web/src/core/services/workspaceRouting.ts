@@ -50,6 +50,7 @@ export function getWorkspaceFamily(workspace: WorkspaceType): WorkspaceFamily {
 }
 
 export function getWorkspaceFamilyLabel(workspace: WorkspaceType | WorkspaceFamily): string {
+  if (workspace === 'logic_simulation') return 'Logic Simulator';
   const family: WorkspaceFamily =
     workspace === 'fpga' || workspace === 'circuit' || workspace === 'microcontroller'
       ? workspace

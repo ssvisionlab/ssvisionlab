@@ -30,7 +30,7 @@ describe('workspaceRouting', () => {
     assert.equal(getWorkspaceFamily('schematic'), 'circuit');
     assert.equal(getWorkspaceFamily('logic_simulation'), 'circuit');
     assert.equal(getWorkspaceFamilyLabel('schematic'), 'Circuit Simulation');
-    assert.equal(getWorkspaceFamilyLabel('logic_simulation'), 'Circuit Simulation');
+    assert.equal(getWorkspaceFamilyLabel('logic_simulation'), 'Logic Simulator');
   });
 
   it('routes MCU boards to microcontroller workspace', () => {

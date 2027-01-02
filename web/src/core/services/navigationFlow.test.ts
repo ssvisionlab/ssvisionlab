@@ -5,6 +5,7 @@ import {
   getLeavePromptCopy,
   getLeavePromptReason,
   getTargetDisplayLabel,
+  isProjectOverviewRoute,
   parseRouteFromPath,
   shouldPromptOnLeave,
 } from './navigationFlow';
@@ -35,6 +36,15 @@ describe('navigationFlow', () => {
     assert.deepEqual(parseRouteFromPath('/workspace'), { view: 'entry' });
     assert.deepEqual(parseRouteFromPath('/nonexistent/deep/path'), { view: 'entry' });
     assert.deepEqual(parseRouteFromPath('/workspace/bad path!'), { view: 'entry' });
+  });
+
+  it('dispatches Academy course-track links to their public project overview', () => {
+    for (const projectId of ['blinky_uno', 'gate_basys3', 'blinky_f103']) {
+      const route = parseRouteFromPath(`/project/${projectId}`);
+      assert.equal(isProjectOverviewRoute(route), true);
+    }
+
+    assert.equal(isProjectOverviewRoute({ view: 'entry' }), false);
   });
 
   it('round-trips built routes through parseRouteFromPath cleanly', () => {

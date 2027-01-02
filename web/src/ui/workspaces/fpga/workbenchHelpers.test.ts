@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canAccessLocalProjects,
   computeDashboardMetrics,
   deriveFlowSteps,
   duplicateProjectRecord,
@@ -14,6 +15,15 @@ import {
   upsertProjectRecord,
   validateAndParseProjectBundle,
 } from './workbenchHelpers';
+
+describe('workbenchHelpers local project access', () => {
+  it('allows local project work in guest mode without interrupting sign-in', () => {
+    assert.equal(canAccessLocalProjects('guest'), true);
+    assert.equal(canAccessLocalProjects('anonymous'), true);
+    assert.equal(canAccessLocalProjects('needs_reauth'), true);
+    assert.equal(canAccessLocalProjects('signing_in'), false);
+  });
+});
 
 describe('workbenchHelpers metrics & frequency', () => {
   it('computes 1 design module and 1 XDC constraint file for the default Basys 3 project', () => {

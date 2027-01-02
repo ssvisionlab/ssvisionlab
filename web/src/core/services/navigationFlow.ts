@@ -6,6 +6,10 @@ export interface AppRouteState {
   guideId?: string | null;
 }
 
+export function isProjectOverviewRoute(route: AppRouteState): boolean {
+  return route.view === 'project_overview';
+}
+
 export interface LeaveGuardInput {
   inWorkspace: boolean;
   hasUnsavedChanges: boolean;

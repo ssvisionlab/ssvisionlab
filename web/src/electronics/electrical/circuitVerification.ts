@@ -90,6 +90,36 @@ export function computeCircuitDesignSignature(components: readonly any[], wires:
   return `${compSig}||${wireSig}`;
 }
 
+export function computeCircuitSimulationSignature(components: readonly any[], wires: readonly any[]): string {
+  const transientProperties = new Set([
+    'on',
+    'brightness',
+    'broken',
+    'blown',
+    'overheated',
+    'shortCircuit',
+    'spark',
+    'faultCode',
+    'faultMessage',
+    '_sim',
+  ]);
+  const simulationInputs = components
+    .map((component) => {
+      const properties = Object.fromEntries(
+        Object.entries(component.properties || {})
+          .filter(([key]) => !transientProperties.has(key))
+          .sort(([left], [right]) => left.localeCompare(right))
+      );
+      return [component.id, properties];
+    })
+    .sort(([left], [right]) => String(left).localeCompare(String(right)));
+
+  return JSON.stringify({
+    design: computeCircuitDesignSignature(components, wires),
+    simulationInputs,
+  });
+}
+
 function getCompPinsConnectedSet(wires: readonly any[]): Map<string, Set<string>> {
   const map = new Map<string, Set<string>>();
   for (const w of wires) {
@@ -172,6 +202,33 @@ function sourceDrivesLogicInput(source: any, components: readonly any[], nets: r
       const isInput =
         ['input', 'clock', 'reset'].includes(pinType) ||
         (!['Y', 'OUT', 'OUTPUT', 'Q'].includes(pinName) && pin.direction !== 'out');
+      return isInput && netByPin.get(`${target.id}_${pinName}`) === sourceNet;
+    });
+  });
+}
+
+function sourceDrivesOpAmpInput(source: any, components: readonly any[], nets: readonly any[]): boolean {
+  const positivePins = new Set(['POS', 'POSITIVE', '+', 'V+', '1', 'OUT']);
+  const netByPin = new Map<string, string>();
+  for (const net of nets) {
+    for (const pin of net.pins || []) {
+      netByPin.set(`${pin.componentId}_${String(pin.pinName || '').toUpperCase()}`, net.id);
+    }
+  }
+
+  const sourcePin = (source.pins || []).find((pin: any) =>
+    positivePins.has(String(pin.name || pin.id || '').toUpperCase())
+  );
+  if (!sourcePin) return false;
+  const sourceNet = netByPin.get(`${source.id}_${String(sourcePin.name || sourcePin.id).toUpperCase()}`);
+  if (!sourceNet) return false;
+
+  return components.some((target) => {
+    if (getRealWorldSpec(target).family !== 'opamp') return false;
+    return (target.pins || []).some((pin: any) => {
+      const pinName = String(pin.name || pin.id || '').toUpperCase();
+      const pinType = String(pin.electricalType || pin.type || '').toLowerCase();
+      const isInput = pin.direction === 'in' || pinType === 'input' || /^IN\d*[+-]$/.test(pinName);
       return isInput && netByPin.get(`${target.id}_${pinName}`) === sourceNet;
     });
   });
@@ -412,7 +469,16 @@ export function verifyCircuitDesign(components: readonly any[], wires: readonly 
       components.some(isLogicGate) &&
       sourceComps.length > 0 &&
       sourceComps.some((source) => sourceDrivesLogicInput(source, components, nets));
-    if (noStructuralErrorsSoFar && dryClosed.loopState === 'OPEN' && !hasAcReturnPath && !isDigitalLogicCircuit) {
+    const sourceDrivesOpAmp = sourceComps.some((source) =>
+      sourceDrivesOpAmpInput(source, components, nets)
+    );
+    if (
+      noStructuralErrorsSoFar &&
+      dryClosed.loopState === 'OPEN' &&
+      !hasAcReturnPath &&
+      !isDigitalLogicCircuit &&
+      !sourceDrivesOpAmp
+    ) {
       // Check if an LED is simply under-voltage (e.g. 1.5V battery < 2.0V Vf) or reverse-biased below Vr_max
       const hasUndervoltageOrReverseLed = components.some((c) => {
         if (getRealWorldSpec(c).family !== 'led') return false;

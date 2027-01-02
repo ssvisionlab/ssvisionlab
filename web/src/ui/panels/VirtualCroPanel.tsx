@@ -6,6 +6,7 @@ import {
 import {
   type SimulationDiagnostic,
 } from '../../core/api/simulateClient';
+import { computeCircuitSimulationSignature } from '../../electronics/electrical/circuitVerification';
 import {
   clearDmmReading,
   armCroProbe,
@@ -39,11 +40,14 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
   const lab = useLabInstruments(workspace);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const response = lab.lastResponse;
+  const components = workspace?.componentManager?.getAllComponents?.() || [];
+  const wires = workspace?.wireManager?.getWires?.() || [];
+  const designSignature = computeCircuitSimulationSignature(components, wires);
+  const response =
+    lab.responseDesignSignature === designSignature ? lab.lastResponse : null;
   const traces = response?.croTraces || [];
   const logicTracks = response?.logicTracks || [];
   const dtSec = response?.dtSec || (lab.cro.timePerDivSec * 10) / 239;
-  const components = workspace?.componentManager?.getAllComponents?.() || [];
   const componentLabels = buildComponentLabelMap(components);
   const croNodeOptions = components.flatMap((component: any) =>
     (component.pins || []).flatMap((pin: any) => {
@@ -60,11 +64,11 @@ export const VirtualCroPanel: React.FC<VirtualCroPanelProps> = ({ workspace, mod
   // Trigger initial capture or refresh when timebase changes while running
   useEffect(() => {
     if (!workspace) return;
-    if (!lab.lastResponse || lab.cro.runMode === 'run' || lab.cro.singleArmed) {
+    if (!response || lab.cro.runMode === 'run' || lab.cro.singleArmed) {
       void runLabSimulationRequest(workspace);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace, lab.cro.timePerDivSec, lab.cro.singleArmed]);
+  }, [workspace, designSignature, lab.cro.timePerDivSec, lab.cro.singleArmed]);
 
   const logicSourceTag: 'KERNEL' | 'LOCAL' | 'IDLE' =
     response?.source === 'backend'

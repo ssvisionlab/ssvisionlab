@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { computeCircuitSimulationSignature } from '../../electronics/electrical/circuitVerification';
 import {
   refreshLabSimulationLocal,
   setDmmOpen,
@@ -137,7 +138,12 @@ export const FloatingDmmWidget: React.FC<{ workspace?: any }> = ({ workspace }) 
 
   if (!dmm.open) return null;
 
-  const readout = lab.lastResponse?.dmm;
+  const components = workspace?.componentManager?.getAllComponents?.() || [];
+  const wires = workspace?.wireManager?.getWires?.() || [];
+  const responseIsCurrent =
+    lab.responseDesignSignature === computeCircuitSimulationSignature(components, wires);
+  const isReadingStale = lab.dmmReadingStale || !responseIsCurrent;
+  const readout = responseIsCurrent ? lab.lastResponse?.dmm : undefined;
   const rawVal = readout && typeof readout.value === 'number' ? readout.value : null;
   const liveDisplay = formatMas830lDisplay(
     activeStop,
@@ -155,15 +161,15 @@ export const FloatingDmmWidget: React.FC<{ workspace?: any }> = ({ workspace }) 
   };
   const shown = isHoldOn && heldSnapshot
     ? heldSnapshot
-    : lab.dmmReadingStale
+    : isReadingStale
       ? stoppedDisplay
       : liveDisplay;
-  const isBeeping = !lab.dmmReadingStale && !isOff && activeStop.group === 'cont' && Boolean(readout?.continuityBeep);
+  const isBeeping = !isReadingStale && !isOff && activeStop.group === 'cont' && Boolean(readout?.continuityBeep);
 
   const toggleHold = () => {
     if (isOff) return;
     if (!isHoldOn) {
-      setHeldSnapshot(lab.dmmReadingStale ? stoppedDisplay : liveDisplay);
+      setHeldSnapshot(isReadingStale ? stoppedDisplay : liveDisplay);
       updateDmmState({ hold: true });
     } else {
       setHeldSnapshot(null);

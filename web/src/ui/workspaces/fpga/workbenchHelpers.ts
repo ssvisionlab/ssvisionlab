@@ -3,6 +3,17 @@ import { makeUniqueProjectName } from '../../../core/utils/projectFileTransfer';
 
 export type FlowStepStatus = 'ready' | 'pending' | 'standby' | 'running' | 'completed' | 'failed';
 
+export type WorkbenchAuthStatus =
+  | 'guest'
+  | 'signing_in'
+  | 'signed_in'
+  | 'anonymous'
+  | 'needs_reauth';
+
+export function canAccessLocalProjects(status: WorkbenchAuthStatus): boolean {
+  return status !== 'signing_in';
+}
+
 export interface FPGAProjectMeta {
   platform: string;
   part: string;

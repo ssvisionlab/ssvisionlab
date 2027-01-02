@@ -143,6 +143,10 @@ func run(cfg *config.Config, log *slog.Logger) error {
 	}
 	jobScheduler := scheduler.NewWithQueueLimit(concurrencyVal, maxQueuedJobs)
 	jobRepo := repositories.NewInMemoryJobRepository()
+	if pgPool != nil {
+		jobRepo = repositories.NewPostgresJobRepository(pgPool)
+		log.Info("using PostgreSQL job repository")
+	}
 	jobService := services.NewJobService(
 		jobRepo,
 		pm,

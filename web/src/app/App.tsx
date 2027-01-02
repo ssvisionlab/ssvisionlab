@@ -4,6 +4,7 @@ import {
   LAST_SESSION_STORAGE_KEY,
   buildPathForRoute,
   getTargetDisplayLabel,
+  isProjectOverviewRoute,
   parseRouteFromPath,
   resolveAuthorizedRoute,
   type AppRouteState,
@@ -54,7 +55,6 @@ import {
   Terminal,
   Menu,
   X,
-  Loader2,
 } from 'lucide-react';
 
 interface WorkspaceErrorBoundaryState {
@@ -983,20 +983,7 @@ export default function App() {
                 })}
               </section>
             </div>
-          ) : activeView === 'project_overview' && (!authReady || !isAuthenticated) ? (
-            !authReady ? (
-              <div className="flex-1 flex flex-col items-center justify-center gap-3 text-slate-300 text-xs">
-                <Loader2 size={20} className="animate-spin text-sky-400" />
-                <span>Checking session...</span>
-              </div>
-            ) : (
-              <EntryScreen
-                isAuthenticated={false}
-                onRequestSignIn={() => openSignInForTarget(activeProjectId)}
-                onSelectProject={(projectId) => enterConsolePlayground(projectId)}
-              />
-            )
-          ) : activeView === 'project_overview' ? (
+          ) : isProjectOverviewRoute({ view: activeView, projectId: activeProjectId }) ? (
             /* ------------------ PROJECT DETAILS PAGE ------------------ */
             <div className="max-w-6xl mx-auto w-full flex flex-col gap-8 py-6 px-6 md:px-12 relative z-10">
               <div className="text-[10px] font-mono text-slate-500 flex items-center gap-1.5">
