@@ -31,6 +31,7 @@ import {
   buildLabQuickTestRequest,
   buildLabTruthTableVectors,
   buildLabTestBenchRequest,
+  buildKnownLabTruthTableRows,
   canTraceLabDut,
   classifyIcTesterSlot,
   getLabDutGroup,
@@ -234,6 +235,7 @@ function getPsuCurrentA(response: SimulateResponsePayload): number | null {
     return typeof currentMa === 'number' ? currentMa / 1000 : Number.NaN;
   };
   const candidateCurrents = [
+    response.branchCurrents?.PSU,
     response.wireTelemetry.LAB_W_PSU_DUT?.currentA,
     response.wireTelemetry.LAB_W_PSU_LIMIT?.currentA,
     response.nodeTelemetry['PSU.POS']?.currentA,
@@ -242,7 +244,11 @@ function getPsuCurrentA(response: SimulateResponsePayload): number | null {
       .filter(([node]) => node.startsWith('DUT.'))
       .map(([, telemetry]) => telemetry.currentA),
     response.dmm.mode === 'a' && response.dmm.value !== null
-      ? response.dmm.value
+      ? response.dmm.unit.trim().toLowerCase() === 'ma'
+        ? response.dmm.value / 1000
+        : response.dmm.unit.trim().toLowerCase() === 'µa' || response.dmm.unit.trim().toLowerCase() === 'ua'
+          ? response.dmm.value / 1e6
+          : response.dmm.value
       : undefined,
     metricCurrent('PSU'),
     metricCurrent('DUT'),
@@ -391,7 +397,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
         ? selectedDut.ports.filter(
             (port) =>
               /^(in|input)/i.test(port.direction || '') &&
-              !/^(vcc|vdd|v\+|gnd|vss|v-|0v)$/i.test(port.name),
+              !/^(vcc|vdd|v\+|gnd|vss|v-|0v|ground|nc)$/i.test(port.name),
           )
         : [],
     [digitalDut, selectedDut],
@@ -402,7 +408,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
         ? selectedDut.ports.filter(
             (port) =>
               /^(out|output|bidir)/i.test(port.direction || '') &&
-              !/^(vcc|vdd|v\+|gnd|vss|v-|0v)$/i.test(port.name),
+              !/^(vcc|vdd|v\+|gnd|vss|v-|0v|ground|nc)$/i.test(port.name),
           )
         : [],
     [digitalDut, selectedDut],
@@ -518,10 +524,10 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     setSuiteStamp(null);
     const isDig = isLabDigitalDut(selectedDut);
     const inList = isDig
-      ? selectedDut.ports.filter((pin) => /^(in|input)/i.test(pin.direction || '') && !/^(vcc|vdd|v\+|gnd|vss|v-|0v)$/i.test(pin.name))
+      ? selectedDut.ports.filter((pin) => /^(in|input)/i.test(pin.direction || '') && !/^(vcc|vdd|v\+|gnd|vss|v-|0v|ground|nc)$/i.test(pin.name))
       : [];
     const outList = isDig
-      ? selectedDut.ports.filter((pin) => /^(out|output|bidir)/i.test(pin.direction || '') && !/^(vcc|vdd|v\+|gnd|vss|v-|0v)$/i.test(pin.name))
+      ? selectedDut.ports.filter((pin) => /^(out|output|bidir)/i.test(pin.direction || '') && !/^(vcc|vdd|v\+|gnd|vss|v-|0v|ground|nc)$/i.test(pin.name))
       : [];
     setDigitalInputs(Object.fromEntries(inList.map((pin) => [pin.name, 0])));
     setTestVectors([
@@ -613,6 +619,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     psuOutputEnabled,
     psuPosPin,
     psuNegPin,
+    psuGndPin,
     psuVoltageV,
   ]);
 
@@ -650,6 +657,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     controller: AbortController,
     inputs: Record<string, 0 | 1>,
     dutOverride?: LabDut,
+    applyFault = true,
   ): Promise<Record<string, 0 | 1>> => {
     const targetDut = dutOverride || selectedDut;
     const request = buildLabDigitalSolveRequest(targetDut, inputs);
@@ -678,7 +686,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
           if (value !== 0 && value !== 1) {
             throw new Error(`Logic evaluator did not return a binary value for "${pin}".`);
           }
-          return [pin, fault === 'stuck_high' ? 1 : fault === 'stuck_low' ? 0 : value];
+          return [pin, applyFault && fault === 'stuck_high' ? 1 : applyFault && fault === 'stuck_low' ? 0 : value];
         }),
       ) as Record<string, 0 | 1>;
     } finally {
@@ -755,6 +763,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
         blackPin: blackPin || psuNegPin || activeDut.ports[1]?.name || activeDut.ports[0]?.name || '',
         psuPosPin,
         psuNegPin,
+        psuGndPin,
         supplyVoltage: psuOutputEnabled ? psuVoltageV : 0,
         psuCurrentLimitA,
         seriesResistance: isSigDrivingDut ? 50 : 0,
@@ -868,6 +877,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     blackPin,
     psuPosPin,
     psuNegPin,
+    psuGndPin,
     psuOutputEnabled,
     psuVoltageV,
     psuCurrentLimitA,
@@ -917,6 +927,7 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     blackPin,
     psuPosPin,
     psuNegPin,
+    psuGndPin,
     psuOutputEnabled,
     psuVoltageV,
     psuCurrentLimitA,
@@ -1007,6 +1018,21 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     setTruthTable([]);
     setStatus(`Solving truth table (${vectors.length} vectors)…`);
     try {
+      const knownRows = buildKnownLabTruthTableRows(selectedDut, vectors, fault);
+      if (knownRows) {
+        const rows: LabTruthTableRow[] = knownRows.map((row) => ({
+          inputs: inputPins.map((pin) => `${pin.name}=${row.inputMap[pin.name] || 0}`).join(' '),
+          outputs: Object.entries(row.outputMap).map(([pin, value]) => `${pin}=${value}`).join(' '),
+          ...row,
+        }));
+        setTruthTable(rows);
+        setTimingHistory(rows.map((row) => ({ ...row.inputMap, ...row.outputMap })).slice(-32));
+        setLatestOutputs(rows.at(-1)?.outputMap || {});
+        const passedCount = rows.filter((row) => row.passed).length;
+        setSuiteStamp(passedCount === rows.length ? 'PASS' : 'FAIL');
+        setStatus(`${passedCount}/${rows.length} expected truth-table rows passed.`);
+        return;
+      }
       const activeDut = await ensureDutInternals(selectedDut);
       if (activeRunRef.current !== controller) return;
       const baseStates = vectors[0];
@@ -1033,18 +1059,24 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
                   return [pin.name, (val ? 1 : 0) as 0 | 1];
                 }),
               );
-              const outputMap = Object.fromEntries(
+              const expectedMap = Object.fromEntries(
                 Object.entries(baseRequest.outputNodes).map(([pin, node]) => {
                   const rawVal = entry.outputs?.[node];
-                  const val = fault === 'stuck_high' ? 1 : fault === 'stuck_low' ? 0 : rawVal ? 1 : 0;
-                  return [pin, val as 0 | 1];
+                  return [pin, (rawVal ? 1 : 0) as 0 | 1];
                 }),
               );
+              const outputMap = Object.fromEntries(
+                Object.entries(expectedMap).map(([pin, value]) => [
+                  pin,
+                  fault === 'stuck_high' ? 1 : fault === 'stuck_low' ? 0 : value,
+                ]),
+              ) as Record<string, 0 | 1>;
               return {
                 inputs: inputPins.map((pin) => `${pin.name}=${inputMap[pin.name]}`).join(' '),
                 outputs: Object.entries(outputMap).map(([pin, value]) => `${pin}=${value}`).join(' '),
                 inputMap,
                 outputMap,
+                passed: outputPins.every((pin) => expectedMap[pin.name] === outputMap[pin.name]),
               };
             });
           }
@@ -1065,11 +1097,15 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
           const solved = await Promise.all(
             batch.map(async (states) => {
               const outputs = await runDigitalSolve(controller, states, activeDut);
+              const expected = fault === 'none'
+                ? outputs
+                : await runDigitalSolve(controller, states, activeDut, false);
               return {
                 inputs: inputPins.map((pin) => `${pin.name}=${states[pin.name]}`).join(' '),
                 outputs: Object.entries(outputs).map(([pin, value]) => `${pin}=${value}`).join(' '),
                 inputMap: states,
                 outputMap: outputs,
+                passed: outputPins.every((pin) => expected[pin.name] === outputs[pin.name]),
               };
             }),
           );
@@ -1082,8 +1118,9 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
       setTruthTable(rows);
       setTimingHistory(rows.map((row) => ({ ...row.inputMap, ...row.outputMap })).slice(-32));
       setLatestOutputs(rows.at(-1)?.outputMap || {});
-      setSuiteStamp('PASS');
-      setStatus(`${rows.length} truth-table vectors verified.`);
+      const passedCount = rows.filter((row) => row.passed !== false).length;
+      setSuiteStamp(passedCount === rows.length ? 'PASS' : 'FAIL');
+      setStatus(`${passedCount}/${rows.length} expected truth-table rows passed.`);
     } catch (error) {
       if (activeRunRef.current === controller) {
         if (isRateLimitError(error)) {
@@ -1309,6 +1346,30 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
     if (!targets) return;
     setSigPin((current) => current || targets.signalPin);
     setCh1Pin((current) => current || targets.scopePin);
+  };
+
+  const handlePsuTerminalClick = (terminal: 'psu_pos' | 'psu_gnd' | 'psu_neg') => {
+    const hasGroundableProbe =
+      activeProbe === 'red' || activeProbe === 'black' ||
+      activeProbe === 'ch1' || activeProbe === 'ch2' ||
+      activeProbe?.startsWith('la:');
+    if (terminal === 'psu_gnd' && hasGroundableProbe) {
+      setPsuGndPin('GND');
+      if (activeProbe === 'red') setRedPin('GND');
+      else if (activeProbe === 'black') setBlackPin('GND');
+      else if (activeProbe === 'ch1') setCh1Pin('GND');
+      else if (activeProbe === 'ch2') setCh2Pin('GND');
+      else if (activeProbe?.startsWith('la:')) {
+        const channel = Number(activeProbe.slice(3));
+        setLaPins((current) => ({ ...current, [channel]: 'GND' }));
+      } else {
+        setActiveProbe((current) => (current === terminal ? null : terminal));
+        return;
+      }
+      setActiveProbe(null);
+      return;
+    }
+    setActiveProbe((current) => (current === terminal ? null : terminal));
   };
 
   const pinLogicStates: Record<string, 0 | 1 | 'Z'> = useMemo(
@@ -2018,11 +2079,20 @@ export function ComponentLabWorkspace(_props: ComponentLabWorkspaceProps) {
                 activePickTerminal={
                   activeProbe === 'psu_pos' || activeProbe === 'psu_gnd' || activeProbe === 'psu_neg'
                     ? activeProbe
-                    : null
+                    : activeProbe === 'red' || activeProbe === 'black' ||
+                        activeProbe === 'ch1' || activeProbe === 'ch2' ||
+                        activeProbe?.startsWith('la:')
+                      ? 'psu_gnd'
+                      : null
+                }
+                groundReferencePick={
+                  activeProbe === 'red' || activeProbe === 'black' ||
+                  activeProbe === 'ch1' || activeProbe === 'ch2' ||
+                  activeProbe?.startsWith('la:')
                 }
                 onClickTerminal={(terminal) => {
                   unlockAudio();
-                  setActiveProbe((cur) => (cur === terminal ? null : terminal));
+                  handlePsuTerminalClick(terminal);
                 }}
               />
             ) : rightTab === 'ic_tester' ? (

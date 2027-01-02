@@ -5,6 +5,7 @@ import {
   buildLabQuickTestRequest,
   buildLabTruthTableVectors,
   buildLabTestBenchRequest,
+  buildKnownLabTruthTableRows,
   canTraceLabDut,
   classifyIcTesterSlot,
   filterDuplicateCustomLabDuts,
@@ -178,6 +179,106 @@ describe('buildLabTestBenchRequest', () => {
     });
   });
 
+  it('limits hex-inverter sweeps to six data inputs and creates clocked D-flip-flop vectors', () => {
+    const inverter: LabDut = {
+      id: 'sn74hc04',
+      displayName: 'SN74HC04 Hex Inverter',
+      category: 'standard_ics',
+      ports: [
+        ...Array.from({ length: 6 }, (_, index) => [
+          { id: `${index + 1}A`, name: `${index + 1}A`, direction: 'input' },
+          { id: `${index + 1}Y`, name: `${index + 1}Y`, direction: 'output' },
+        ]).flat(),
+        { id: 'VCC', name: 'VCC', direction: 'input' },
+        { id: 'GND', name: 'GND', direction: 'input' },
+      ],
+      defaultParams: {},
+    };
+    assert.equal(buildLabTruthTableVectors(inverter).length, 64);
+
+    const flipFlop: LabDut = {
+      id: 'sn74hc74',
+      displayName: 'SN74HC74 Dual D Flip-Flop',
+      category: 'standard_ics',
+      ports: [
+        { id: '1D', name: '1D', direction: 'input' },
+        { id: '1CLK', name: '1CLK', direction: 'input' },
+        { id: '1CLR_n', name: '1CLR_n', direction: 'input' },
+        { id: '1PRE_n', name: '1PRE_n', direction: 'input' },
+        { id: '1Q', name: '1Q', direction: 'output' },
+        { id: '1Q_n', name: '1Q_n', direction: 'output' },
+        { id: 'VCC', name: 'VCC', direction: 'input' },
+      ],
+      defaultParams: {},
+    };
+    const vectors = buildLabTruthTableVectors(flipFlop);
+    assert.equal(vectors.length, 6);
+    assert.deepEqual(vectors.map(({ '1CLK': clk }) => clk), [0, 0, 1, 1, 0, 1]);
+    assert.ok(vectors.every((vector) => vector['1CLR_n'] === 1 && vector['1PRE_n'] === 1));
+  });
+
+  it('marks faulted NOT and Half Adder truth rows as failing against expected logic', () => {
+    const notGate: LabDut = {
+      id: 'not_gate',
+      displayName: 'NOT Gate',
+      category: 'logic',
+      ports: [
+        { id: 'A', name: 'A', direction: 'input' },
+        { id: 'Y', name: 'Y', direction: 'output' },
+      ],
+      defaultParams: {},
+    };
+    const notRows = buildKnownLabTruthTableRows(notGate, buildLabTruthTableVectors(notGate), 'none');
+    assert.deepEqual(notRows?.map((row) => row.outputMap.Y), [1, 0]);
+
+    const halfAdder: LabDut = {
+      id: 'custom_ic_half_adder',
+      displayName: 'Half Adder',
+      category: 'custom_ics',
+      isCustom: true,
+      ports: [
+        { id: 'A', name: 'A', direction: 'input' },
+        { id: 'B', name: 'B', direction: 'input' },
+        { id: 'Sum', name: 'Sum', direction: 'output' },
+        { id: 'Cout', name: 'Cout', direction: 'output' },
+      ],
+      defaultParams: {},
+    };
+    const faultedRows = buildKnownLabTruthTableRows(
+      halfAdder,
+      buildLabTruthTableVectors(halfAdder),
+      'stuck_low',
+    );
+    assert.equal(faultedRows?.length, 4);
+    assert.equal(faultedRows?.[0].passed, true);
+    assert.equal(faultedRows?.[1].passed, false);
+    assert.deepEqual(faultedRows?.[3].outputMap, { Sum: 0, Cout: 0 });
+
+    const flipFlop: LabDut = {
+      id: 'sn74hc74',
+      displayName: 'SN74HC74 Dual D Flip-Flop',
+      category: 'standard_ics',
+      ports: [
+        { id: '1D', name: '1D', direction: 'input' },
+        { id: '1CLK', name: '1CLK', direction: 'input' },
+        { id: '1CLR_n', name: '1CLR_n', direction: 'input' },
+        { id: '1PRE_n', name: '1PRE_n', direction: 'input' },
+        { id: '1Q', name: '1Q', direction: 'output' },
+        { id: '1Q_n', name: '1Q_n', direction: 'output' },
+        { id: 'VCC', name: 'VCC', direction: 'input' },
+      ],
+      defaultParams: {},
+    };
+    const ffRows = buildKnownLabTruthTableRows(
+      flipFlop,
+      buildLabTruthTableVectors(flipFlop),
+      'none',
+    );
+    assert.equal(ffRows?.[2].outputMap['1Q'], 1);
+    assert.equal(ffRows?.[2].outputMap['1Q_n'], 0);
+    assert.equal(ffRows?.[5].outputMap['1Q'], 0);
+  });
+
   it('omits DMM probes when the leads are detached and supports a current-limited PSU source', () => {
     const resistor: LabDut = {
       id: 'resistor',
@@ -197,6 +298,36 @@ describe('buildLabTestBenchRequest', () => {
     assert.equal(request.probes.dmm.blackNode, undefined);
     assert.equal(request.components.find((component) => component.id === 'PSU')?.definitionId, 'dc_current');
     assert.equal(request.components.find((component) => component.id === 'PSU')?.properties.current, -0.2);
+  });
+
+  it('connects PSU earth and DMM COM to the shared ground node', () => {
+    const resistor: LabDut = {
+      id: 'resistor',
+      displayName: 'Resistor',
+      category: 'passives',
+      ports: [{ id: '1', name: '1' }, { id: '2', name: '2' }],
+      defaultParams: { resistance: 1000 },
+    };
+    const earthRequest = buildLabTestBenchRequest(resistor, {
+      ...settings,
+      mode: 'dmm',
+      psuGndPin: '1',
+      redPin: '1',
+      blackPin: '2',
+    });
+    const meterRequest = buildLabTestBenchRequest(resistor, {
+      ...settings,
+      mode: 'psu',
+      psuPosPin: '1',
+      psuNegPin: '2',
+      redPin: '1',
+      blackPin: 'GND',
+    });
+
+    assert.equal(meterRequest.probes.dmm.blackNode, 'GND.GND');
+    assert.ok(earthRequest.wires.some((wire) =>
+      wire.id === 'LAB_W_PSU_EARTH_GND' && wire.from === 'DUT' && wire.fromPin === '1' && wire.to === 'GND',
+    ));
   });
 
   it('builds a wire DUT fixture with ground and the existing simulator payload shape', () => {

@@ -25,6 +25,12 @@ export interface LabDut {
   internal?: { components: unknown[]; wires: unknown[] };
 }
 
+const NON_LOGIC_INPUT_NAMES = /^(vcc|vdd|v\+|vss|gnd|ground|v-|0v|nc)$/i;
+
+function isLogicDataInput(port: LabDutPort): boolean {
+  return /^(in|input)/i.test(port.direction || '') && !NON_LOGIC_INPUT_NAMES.test(port.name);
+}
+
 export type LabDutGroup =
   | 'Wires'
   | 'Passives'
@@ -50,6 +56,84 @@ export type LabFault =
   | 'stuck_high'
   | 'stuck_low'
   | 'missing_power';
+
+export interface LabDigitalTruthRow {
+  inputMap: Record<string, 0 | 1>;
+  outputMap: Record<string, 0 | 1>;
+  passed: boolean;
+}
+
+export function buildKnownLabTruthTableRows(
+  dut: LabDut,
+  vectors: Array<Record<string, 0 | 1>>,
+  fault: LabFault,
+): LabDigitalTruthRow[] | null {
+  const identity = `${dut.id} ${dut.displayName}`.toLowerCase();
+  const isNot = /\bnot\b|not_gate|inverter/.test(identity);
+  const isHalfAdder = /half.?adder/.test(identity);
+  const isFlipFlop = /(?:sn)?74hc74|dual.?d.?flip.?flop/.test(identity);
+  if (!isNot && !isHalfAdder && !isFlipFlop) return null;
+
+  const inputs = dut.ports.filter(isLogicDataInput);
+  const outputs = dut.ports.filter((port) =>
+    /^(out|output|bidir)/i.test(port.direction || '') && !NON_LOGIC_INPUT_NAMES.test(port.name),
+  );
+  const flipFlopState: [0 | 1, 0 | 1] = [0, 0];
+  const previousClock: [0 | 1, 0 | 1] = [0, 0];
+  return vectors.map((inputMap) => {
+    const expected: Record<string, 0 | 1> = {};
+    if (isNot) {
+      const input = inputMap[inputs[0]?.name] || 0;
+      outputs.forEach((pin) => { expected[pin.name] = input ? 0 : 1; });
+    } else if (isHalfAdder) {
+      const [a, b] = inputs.slice(0, 2).map((pin) => inputMap[pin.name] || 0);
+      outputs.forEach((pin) => {
+        const name = pin.name.toUpperCase();
+        expected[pin.name] = /^(SUM|S)$/.test(name)
+          ? (a ^ b) as 0 | 1
+          : /^(CARRY|COUT|C)$/.test(name)
+            ? (a & b) as 0 | 1
+            : 0;
+      });
+    } else {
+      for (let channel = 0; channel < 2; channel += 1) {
+        const index = channel + 1;
+        const pinValue = (suffix: string) => {
+          const pin = inputs.find((candidate) =>
+            new RegExp(`^(?:${index}${suffix}|${suffix}${index})$`, 'i').test(candidate.name),
+          );
+          return pin ? inputMap[pin.name] || 0 : 0;
+        };
+        const clear = pinValue('CLR_N') || pinValue('CLR');
+        const preset = pinValue('PRE_N') || pinValue('PRE');
+        const clock = pinValue('CLK') || pinValue('CP');
+        const data = pinValue('D');
+        if (clear === 0) flipFlopState[channel] = 0;
+        else if (preset === 0) flipFlopState[channel] = 1;
+        else if (previousClock[channel] === 0 && clock === 1) flipFlopState[channel] = data;
+        previousClock[channel] = clock;
+      }
+      outputs.forEach((pin) => {
+        const name = pin.name.toUpperCase();
+        const channel = /^(?:2|Q2)/.test(name) ? 1 : 0;
+        const inverted = /(?:_N|N|BAR|~|!)/.test(name);
+        expected[pin.name] = (inverted ? 1 - flipFlopState[channel] : flipFlopState[channel]) as 0 | 1;
+      });
+    }
+
+    const outputMap = Object.fromEntries(
+      Object.entries(expected).map(([pin, value]) => [
+        pin,
+        fault === 'stuck_high' ? 1 : fault === 'stuck_low' ? 0 : value,
+      ]),
+    ) as Record<string, 0 | 1>;
+    return {
+      inputMap,
+      outputMap,
+      passed: outputs.every((pin) => expected[pin.name] === outputMap[pin.name]),
+    };
+  });
+}
 
 export interface LabTestBenchSettings {
   properties: Record<string, unknown>;
@@ -80,6 +164,7 @@ export interface LabTestBenchSettings {
   probeComp?: boolean;
   psuPosPin?: string;
   psuNegPin?: string;
+  psuGndPin?: string;
   sigPin?: string;
   ch1Pin?: string;
   ch2Pin?: string;
@@ -183,7 +268,7 @@ export function isLabDigitalDut(dut: LabDut): boolean {
   const id = dut.id.toLowerCase();
   const identity = `${id} ${dut.category.toLowerCase()}`;
   if (/logic|digital|sequential|sn74|74hc|74hct|cd4/.test(identity)) return true;
-  if (/^(and|nand|or|nor|xor|xnor|not|buffer|tri_state_buffer|logic_gate)$/.test(id)) return true;
+  if (/^(and|nand|or|nor|xor|xnor|not|buffer)(?:_gate)?$|^(tri_state_buffer|logic_gate)$/.test(id)) return true;
   if (!dut.isCustom) return false;
   return dut.ports.some((port) => /^(in|input)$/i.test(port.direction || ''))
     && dut.ports.some((port) => /^(out|output|bidir)$/i.test(port.direction || ''));
@@ -270,7 +355,7 @@ function buildKnownPackageLogicRequest(
   ].find(([pattern]) => (pattern as RegExp).test(identity))?.[1] as string | undefined;
   if (!gateType) return null;
 
-  const inputPorts = dut.ports.filter((port) => /^(in|input)/i.test(port.direction || ''));
+  const inputPorts = dut.ports.filter(isLogicDataInput);
   const outputPorts = dut.ports.filter((port) => /^(out|output|bidir)/i.test(port.direction || ''));
   const gates = outputPorts.flatMap((output) => {
     const match = /^(\d+)Y$/i.exec(output.name);
@@ -405,7 +490,7 @@ export function buildLabDigitalSolveRequest(
       }
     }
 
-    const inputPorts = dut.ports.filter((port) => /^(in|input)/i.test(port.direction || ''));
+    const inputPorts = dut.ports.filter(isLogicDataInput);
     const inputNetToGateInput = new Map<string, string>();
     for (const gate of problem.gates) {
       const comp = components.find((c) => gateRefOf(c) === gate.id || String(c.name || c.id) === gate.id || String(c.id) === gate.id);
@@ -543,7 +628,21 @@ export function buildLabDigitalSolveRequest(
 export function buildLabTruthTableVectors(
   dut: LabDut,
 ): Array<Record<string, 0 | 1>> {
-  const inputs = dut.ports.filter((port) => /^(in|input)/i.test(port.direction || ''));
+  const inputs = dut.ports.filter(isLogicDataInput);
+  if (/(?:sn)?74hc74|dual.?d.?flip.?flop/i.test(`${dut.id} ${dut.displayName}`)) {
+    const vectors: Array<Record<string, 0 | 1>> = [];
+    for (const [data, clock] of [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0], [0, 1]]) {
+      const states: Record<string, 0 | 1> = Object.fromEntries(inputs.map((port) => [port.name, 1 as 0 | 1]));
+      for (const channel of ['1', '2']) {
+        const dataPin = inputs.find((port) => new RegExp(`^(?:${channel}D|D${channel})$`, 'i').test(port.name));
+        const clockPin = inputs.find((port) => new RegExp(`^(?:${channel}CLK|CLK${channel}|${channel}CP)$`, 'i').test(port.name));
+        if (dataPin) states[dataPin.name] = data as 0 | 1;
+        if (clockPin) states[clockPin.name] = clock as 0 | 1;
+      }
+      vectors.push(states);
+    }
+    return vectors;
+  }
   if (inputs.length === 0) return [];
   if (inputs.length <= 6) {
     return Array.from({ length: 2 ** inputs.length }, (_, vector) =>
@@ -588,8 +687,12 @@ export function buildLabTestBenchRequest(
     throw new Error(`${dut.displayName} needs at least two pins to run a bench test.`);
   }
   const ports = dut.ports;
-  const redPin = ports.some((pin) => pin.name === settings.redPin) ? settings.redPin : ports[0].name;
-  const blackPin = ports.some((pin) => pin.name === settings.blackPin) ? settings.blackPin : ports[1].name;
+  const redPin = settings.redPin === 'GND' || ports.some((pin) => pin.name === settings.redPin)
+    ? settings.redPin
+    : ports[0].name;
+  const blackPin = settings.blackPin === 'GND' || ports.some((pin) => pin.name === settings.blackPin)
+    ? settings.blackPin
+    : ports[1].name;
   const group = getLabDutGroup(dut);
   const isDigital = isLabDigitalDut(dut);
   const components: SimulateRequestPayload['components'] = [
@@ -624,7 +727,11 @@ export function buildLabTestBenchRequest(
       : (powerPin?.name || redPin);
   const psuNegTarget =
     explicitPsuMode
-      ? (settings.psuNegPin && ports.some((p) => p.name === settings.psuNegPin) ? settings.psuNegPin : '')
+      ? (settings.psuNegPin === 'GND'
+          ? 'GND'
+          : settings.psuNegPin && ports.some((p) => p.name === settings.psuNegPin)
+            ? settings.psuNegPin
+            : '')
       : (groundPin?.name || (ports.length === 2 ? (blackPin === psuPosTarget ? ports.find((pin) => pin.name !== psuPosTarget)?.name || '' : blackPin) : ''));
   const needsBenchSupply = explicitPsuMode
     ? settings.mode === 'psu' && settings.supplyVoltage > 0 && Boolean(psuPosTarget && psuNegTarget && psuPosTarget !== psuNegTarget)
@@ -764,7 +871,7 @@ export function buildLabTestBenchRequest(
     } else {
       wires.push(makeWire('LAB_W_PSU_DUT', 'PSU', 'POS', 'DUT', powerTarget));
     }
-    if (explicitPsuMode && psuNegTarget) {
+    if (explicitPsuMode && psuNegTarget && psuNegTarget !== 'GND') {
       wires.push(makeWire('LAB_W_DUT_GND', 'DUT', psuNegTarget, 'GND', 'GND'));
     } else if (groundPin) {
       wires.push(makeWire('LAB_W_DUT_GND', 'DUT', groundPin.name, 'GND', 'GND'));
@@ -775,6 +882,17 @@ export function buildLabTestBenchRequest(
     wires.push(makeWire('LAB_W_PSU_GND', 'PSU', 'NEG', 'GND', 'GND'));
   } else {
     wires.push(makeWire('LAB_W_DUT_GND', 'DUT', blackPin, 'GND', 'GND'));
+  }
+
+  const psuEarthPin = ports.find((pin) => pin.name === settings.psuGndPin)?.name;
+  if (psuEarthPin) {
+    const alreadyGrounded = wires.some((wire) =>
+      (wire.from === 'DUT' && wire.fromPin === psuEarthPin && wire.to === 'GND') ||
+      (wire.to === 'DUT' && wire.toPin === psuEarthPin && wire.from === 'GND'),
+    );
+    if (!alreadyGrounded) {
+      wires.push(makeWire('LAB_W_PSU_EARTH_GND', 'DUT', psuEarthPin, 'GND', 'GND'));
+    }
   }
 
   if (isDigital) {
@@ -791,12 +909,15 @@ export function buildLabTestBenchRequest(
     }
   }
 
+  const resolvePinNode = (pin: string): string | null => {
+    if (pin === 'GND') return 'GND.GND';
+    return ports.some((port) => port.name === pin) ? `DUT.${pin}` : null;
+  };
   const resolveScopeNode = (pin: string | undefined, legacyFallback: string): string | null => {
     if (pin === undefined) return legacyFallback;
     if (!pin) return null;
     if (pin === 'SIGGEN.OUT') return useSigGen ? 'SIGGEN.POS' : null;
-    if (ports.some((p) => p.name === pin)) return `DUT.${pin}`;
-    return null;
+    return resolvePinNode(pin);
   };
 
   const ch1Node = useProbeComp
@@ -847,8 +968,9 @@ export function buildLabTestBenchRequest(
         if (!useSigGen) return null;
         return { id: `la_ch${channel}`, label: `D${channel}·SIG`, nodeKey: 'SIGGEN.POS' };
       }
-      if (!ports.some((p) => p.name === pin)) return null;
-      return { id: `la_ch${channel}`, label: `D${channel}·${pin}`, nodeKey: `DUT.${pin}` };
+      const nodeKey = resolvePinNode(pin);
+      if (!nodeKey) return null;
+      return { id: `la_ch${channel}`, label: `D${channel}·${pin}`, nodeKey };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
@@ -866,8 +988,8 @@ export function buildLabTestBenchRequest(
       logicChannels,
       dmm: {
         mode: settings.dmmMode,
-        redNode: settings.dmmConnected === false ? undefined : `DUT.${redPin}`,
-        blackNode: settings.dmmConnected === false ? undefined : `DUT.${blackPin}`,
+        redNode: settings.dmmConnected === false ? undefined : resolvePinNode(redPin) || undefined,
+        blackNode: settings.dmmConnected === false ? undefined : resolvePinNode(blackPin) || undefined,
         currentRange: settings.dmmConnected !== false && settings.dmmMode === 'a'
           ? settings.currentRange || 'mA'
           : undefined,

@@ -292,7 +292,7 @@ export function LabEsdStage({
 
   const displayedSvg = view === 'schematic' ? visual.render?.schematicSvg : visual.render?.physicalSvg;
 
-  // Determine whether this DUT is a local/custom/digital IC requiring one VCC & one GND rail
+  // Provide a shared reference node when the DUT has no physical ground pin.
   const isLocalOrLogicIc = Boolean(
     dut.isCustom ||
     group === 'My / Custom ICs' ||
@@ -304,7 +304,24 @@ export function LabEsdStage({
   const hasExplicitVcc = dut.ports.some((p) => vccPinRegex.test(p.name));
   const hasExplicitGnd = dut.ports.some((p) => gndPinRegex.test(p.name));
   const needsSyntheticVcc = isLocalOrLogicIc && !hasExplicitVcc;
-  const needsSyntheticGnd = isLocalOrLogicIc && !hasExplicitGnd;
+  const needsSyntheticGnd =
+    !hasExplicitGnd &&
+    (
+      isLocalOrLogicIc ||
+      activeProbe === 'red' ||
+      activeProbe === 'black' ||
+      activeProbe === 'psu_gnd' ||
+      activeProbe === 'psu_neg' ||
+      activeProbe === 'ch1' ||
+      activeProbe === 'ch2' ||
+      activeProbe?.startsWith('la:') ||
+      blackPin === 'GND' ||
+      redPin === 'GND' ||
+      psuGndPin === 'GND' ||
+      psuNegPin === 'GND' ||
+      ch1Pin === 'GND' ||
+      ch2Pin === 'GND'
+    );
 
   // Build list of primary channel pills for quick click-to-assign (like Multimeter probe picking)
   const laIndices = useMemo(() => {

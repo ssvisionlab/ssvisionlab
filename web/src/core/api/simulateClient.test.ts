@@ -210,7 +210,7 @@ test('adapts instrument payloads to the backend transient solver contract', () =
       dtSec: 0.001,
       nodeAliases: { 'fg.OUT': 'X1.OUT' },
       nodeVoltages: { 'X1.OUT': 0 },
-      branches: { X1: { i: 0 } },
+      branches: { X1: { i: 0 }, PSU: { current_n1_to_n2: -0.125 } },
       actualValues: { r1: { nominal: 1000, actual: 1020 } },
       noiseMetrics: {
         rmsNoiseV: { cro_CH1: 0.001 },
@@ -225,6 +225,7 @@ test('adapts instrument payloads to the backend transient solver contract', () =
 
     assert.equal(response.nodeTelemetry['fg.OUT'].voltageV, 2);
     assert.equal(response.nodeTelemetry['fg.OUT'].currentA, 0.02);
+    assert.equal(response.branchCurrents?.PSU, -0.125);
     assert.equal(response.actualValues?.r1.actual, 1020);
     assert.equal(response.noiseMetrics?.thermalTempC?.r1, 42);
   });

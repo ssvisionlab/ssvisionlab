@@ -38,6 +38,7 @@ export interface LabTruthTableRow {
   outputs: string;
   inputMap: Record<string, 0 | 1>;
   outputMap: Record<string, 0 | 1>;
+  passed?: boolean;
 }
 
 export interface LabTestVector {
@@ -567,18 +568,35 @@ export function LabBottomDock(props: LabBottomDockProps) {
                   </tr>
                 </thead>
                 <tbody>
-                  {props.truthTable.map((row, idx) => (
-                    <tr key={idx} className="border-b border-slate-800/50 last:border-b-0">
+                  {                  props.truthTable.map((row, idx) => (
+                    <tr
+                      key={idx}
+                      className={`border-b border-slate-800/50 last:border-b-0 ${
+                        row.passed === false ? 'bg-rose-950/30' : ''
+                      }`}
+                    >
                       {inKeys.map((k) => (
                         <td key={`in-${k}`} className="px-2 py-0.5 text-slate-200 tabular-nums">{row.inputMap[k] ?? 0}</td>
                       ))}
                       {Array.from(new Set(props.truthTable.flatMap((r) => Object.keys(r.outputMap)))).map((k) => (
-                        <td key={`out-${k}`} className="px-2 py-0.5 text-cyan-200 border-l border-slate-800/50 tabular-nums">{row.outputMap[k] ?? 0}</td>
+                        <td
+                          key={`out-${k}`}
+                          className={`px-2 py-0.5 border-l border-slate-800/50 tabular-nums ${
+                            row.passed === false ? 'text-rose-300' : 'text-cyan-200'
+                          }`}
+                        >
+                          {row.outputMap[k] ?? 0}
+                        </td>
                       ))}
                     </tr>
                   ))}
                 </tbody>
               </table>
+            )}
+            {props.truthTable.some((row) => row.passed === false) && (
+              <div className="mt-2 text-[10px] font-mono font-bold text-rose-300">
+                FAIL · mismatched outputs are highlighted
+              </div>
             )}
           </div>
         )}

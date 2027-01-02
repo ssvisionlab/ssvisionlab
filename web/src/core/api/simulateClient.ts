@@ -145,6 +145,7 @@ export interface SimulateResponsePayload {
   nodeTelemetry: Record<string, NodeProbeTelemetry>;
   wireTelemetry: Record<string, NodeProbeTelemetry>;
   componentMetrics?: Record<string, any>;
+  branchCurrents?: Record<string, number>;
   internalComponentMetrics?: Record<string, any>;
   actualValues?: Record<string, Record<string, number>>;
   noiseMetrics?: {
@@ -1187,6 +1188,19 @@ export function normalizeBackendResponse(
   const transientBranchCurrents = raw.transient?.branchCurrents && typeof raw.transient.branchCurrents === 'object'
     ? raw.transient.branchCurrents
     : {};
+  const branchCurrents: Record<string, number> = {};
+  for (const [branchId, branch] of Object.entries(rawBranches)) {
+    const current = (branch as any)?.current_n1_to_n2 ?? (branch as any)?.i;
+    const numeric = current && typeof current === 'object' && 'mag' in current
+      ? Number((current as { mag: unknown }).mag)
+      : Number(current);
+    if (Number.isFinite(numeric)) branchCurrents[branchId] = numeric;
+  }
+  for (const [branchId, samples] of Object.entries(transientBranchCurrents)) {
+    if (branchCurrents[branchId] !== undefined || !Array.isArray(samples) || samples.length === 0) continue;
+    const lastSample = Number(samples[samples.length - 1]);
+    if (Number.isFinite(lastSample)) branchCurrents[branchId] = lastSample;
+  }
   const transientSampleIndices: Record<string, number> = {};
   for (const [nodeKey, nodeId] of Object.entries(nodeAliases)) {
     const rawVoltage = rawNodeVoltages[String(nodeId)];
@@ -1256,6 +1270,7 @@ export function normalizeBackendResponse(
     nodeTelemetry: Object.keys(nodeTelemetry).length > 0 ? nodeTelemetry : fallback.nodeTelemetry,
     wireTelemetry: Object.keys(wireTelemetry).length > 0 ? wireTelemetry : fallback.wireTelemetry,
     componentMetrics: raw.componentMetrics && typeof raw.componentMetrics === 'object' ? raw.componentMetrics : undefined,
+    branchCurrents,
     internalComponentMetrics: raw.internalComponentMetrics && typeof raw.internalComponentMetrics === 'object' ? raw.internalComponentMetrics : undefined,
     actualValues: raw.actualValues && typeof raw.actualValues === 'object'
       ? raw.actualValues

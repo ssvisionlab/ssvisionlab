@@ -175,7 +175,7 @@ export function HandheldIcTester({
       .join(' ');
     const line2Text =
       truthTable.length > 0
-        ? `${truthTable.length} VEC ${outSummary || 'OK'}`
+        ? `${truthTable.length} VEC ${suiteStamp || 'DONE'}`
         : catalogIcCount > 0
           ? dbSummary
           : outSummary || `VCC ${supplyVoltage.toFixed(1)}V ${dut.ports.length}P`;

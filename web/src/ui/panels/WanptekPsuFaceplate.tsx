@@ -18,6 +18,7 @@ export interface WanptekPsuFaceplateProps {
   negPin: string;
   gndPin?: string;
   activePickTerminal: WanptekTerminal | null;
+  groundReferencePick?: boolean;
   onClickTerminal: (terminal: WanptekTerminal) => void;
   className?: string;
 }
@@ -105,6 +106,7 @@ function BindingPost({
   ringHex,
   pinLabel,
   active,
+  groundReferencePick = false,
   onClick,
 }: {
   terminal: WanptekTerminal;
@@ -112,6 +114,7 @@ function BindingPost({
   ringHex: string;
   pinLabel: string;
   active: boolean;
+  groundReferencePick?: boolean;
   onClick: (terminal: WanptekTerminal) => void;
 }) {
   const wired = Boolean(pinLabel);
@@ -122,9 +125,11 @@ function BindingPost({
         aria-label={`Wanptek PSU ${symbol} terminal (${pinLabel || 'unwired'})`}
         aria-pressed={active}
         title={
-          active
-            ? `Click any component pin to attach PSU ${symbol}`
-            : `Click to pick up PSU ${symbol} lead (${wired ? `connected to ${pinLabel}` : 'open'})`
+          groundReferencePick
+            ? 'Click to connect the armed instrument lead to PSU common ground'
+            : active
+              ? `Click any component pin to attach PSU ${symbol}`
+              : `Click to pick up PSU ${symbol} lead (${wired ? `connected to ${pinLabel}` : 'open'})`
         }
         onClick={() => onClick(terminal)}
         className={`relative w-[36px] h-[36px] rounded-full p-0 border-[3px] cursor-pointer flex items-center justify-center transition-transform ${
@@ -184,6 +189,7 @@ export function WanptekPsuFaceplate({
   negPin,
   gndPin = '',
   activePickTerminal,
+  groundReferencePick = false,
   onClickTerminal,
   className = '',
 }: WanptekPsuFaceplateProps) {
@@ -453,6 +459,7 @@ export function WanptekPsuFaceplate({
             ringHex="#ef4444"
             pinLabel={posPin}
             active={activePickTerminal === 'psu_pos'}
+            groundReferencePick={false}
             onClick={onClickTerminal}
           />
           <BindingPost
@@ -461,6 +468,7 @@ export function WanptekPsuFaceplate({
             ringHex="#22c55e"
             pinLabel={gndPin}
             active={activePickTerminal === 'psu_gnd'}
+            groundReferencePick={groundReferencePick}
             onClick={onClickTerminal}
           />
           <BindingPost
@@ -469,6 +477,7 @@ export function WanptekPsuFaceplate({
             ringHex="#111827"
             pinLabel={negPin}
             active={activePickTerminal === 'psu_neg'}
+            groundReferencePick={false}
             onClick={onClickTerminal}
           />
         </div>

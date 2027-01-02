@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Power } from 'lucide-react';
 import type { DmmMode, SimulateResponsePayload } from '../core/api/simulateClient';
 import {
@@ -52,6 +52,10 @@ export function BenchMultimeterFaceplate({
   const [backlight, setBacklight] = useState(true);
   const [heldSnapshot, setHeldSnapshot] = useState<Mas830lDisplayValue | null>(null);
 
+  useEffect(() => {
+    setHeldSnapshot(null);
+  }, [dmmMode, redPin, blackPin]);
+
   const activeStop: Mas830lDialStop = useMemo(() => {
     const byId = MAS830L_STOPS.find((s) => s.id === dialStopId && s.mode === dmmMode);
     if (byId) return byId;
@@ -63,7 +67,7 @@ export function BenchMultimeterFaceplate({
 
   const isOff = activeStop.group === 'off';
   const rawValue = (() => {
-    if (!result?.dmm || result.dmm.value === null) return null;
+    if (!redPin || !blackPin || result?.dmm.mode !== dmmMode || result.dmm.value === null) return null;
     const val = result.dmm.value;
     const unit = result.dmm.unit.trim().toLowerCase();
     if (activeStop.group === 'dca') {
@@ -83,7 +87,7 @@ export function BenchMultimeterFaceplate({
     return val;
   })();
 
-  const liveDisplay = isSolving
+  const liveDisplay = isSolving || Boolean(result && result.dmm.mode !== dmmMode)
     ? { text: '---', negative: false, unit: '', hv: false, overRange: false }
     : formatMas830lDisplay(
         activeStop,
